@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Command, Face, Mark, Sheet, buttonOrder, firstName } from "../kit";
 import { useBrowser } from "./ctx";
 import { checkOutWhy } from "./guards";
@@ -6,6 +6,8 @@ import { MiniOf } from "./FileInspector";
 import { isAssembly } from "./state";
 import { swChanges, swKey } from "./services/swChanges";
 import { heldText } from "./words";
+
+const FORGET_MS = 20_000;
 
 /**
  * SolidWorks changes assemblies that use an edited part, also ones nobody opened.
@@ -18,6 +20,14 @@ export function SwChanges() {
   const list = useMemo(() => swChanges(v.swDocs, v.files ?? [], v.folders ?? [], v.vaultPath, v.states), [v.swDocs, v.files, v.folders, v.vaultPath, v.states]);
   const key = swKey(list);
   const [hidden, setHidden] = useState("");
+  // Hide is about these changes. Once they are gone, the next ones are news, also in
+  // the same files. Not at once: SolidWorks says nothing while it is busy.
+  const none = list.length === 0;
+  useEffect(() => {
+    if (!none) return;
+    const t = setTimeout(() => setHidden(""), FORGET_MS);
+    return () => clearTimeout(t);
+  }, [none]);
   const [open, setOpen] = useState(false);
   if (!list.length || (key === hidden && !open)) return null;
   const free = list.filter((c) => c.st.who === "nobody" && checkOutWhy(v, c.file, c.st, true) === null);

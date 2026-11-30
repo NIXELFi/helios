@@ -11,12 +11,19 @@ import type { Browser } from "./ctx";
 import type { AddedBack } from "./services/verbs";
 import { checkInWhy, checkOutWhy, deleteWhy, getFileWhy, getWhy, giveBackWhy, jobWhy, moveWhy, serverWhy, writeWhy } from "./guards";
 import { bytesOf, type LocalWhy, type Row } from "./rows";
-import { hasEdits } from "./state";
+import { hasEdits, isCad } from "./state";
+import { IS_WINDOWS } from "../../lib/platform";
 import { named } from "./words";
 
 const copy = (b: Browser, text: string, what: string) => void navigator.clipboard?.writeText(text).then(() => b.say(`${what} copied.`), () => b.say({ text: "It could not be copied.", tone: "error" }));
 
 /** Verbs of one file, or of many when several are selected. */
+/** SolidWorks is asked, and what it says is said: a large assembly takes a while. */
+export function openPart(b: Browser, path: string, name: string): void {
+  b.say(`Opening ${name} in SolidWorks.`);
+  void b.v.verbs.openPart(path, name).then((r) => { if (!r.ok) b.say({ text: r.text, tone: "error" }); });
+}
+
 export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   const { v } = b;
   if (ids.length > 1) return manyMenu(b, ids);
@@ -29,6 +36,7 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   const busy = jobWhy(f.id);
   const vaultPath = [folderNamePath(f.folder_id, v.folders ?? []), f.name].filter(Boolean).join("/");
   return [
+    path && IS_WINDOWS && isCad(f.name) ? { label: WORDS.openPart, why: busy, run: () => openPart(b, path, f.name) } : null,
     path ? { label: WORDS.show, run: () => void v.verbs.show(path) } : null,
     s.here === "behind" || s.here === "notHere" ? { label: `Get ${f.latest ? `v${f.latest.version_num}` : "it"}`, why: busy ?? getFileWhy(v, s), run: () => b.get([f.id]) } : null,
     s.here === "current" && s.who !== "me" && f.latest ? { label: "Get it again", why: busy ?? getWhy(v), run: () => b.get([f.id]) } : null,
@@ -126,7 +134,7 @@ export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
 }
 
 /** Verbs of a file that Search offers too, with the reason when one is off. Check in and out have commands of their own. */
-const IN_SEARCH = /^(Get |Give back|Set revision|Move\.\.\.|Throw away|Release the lock|Ask |Save a copy|Show in |Watch)/;
+const IN_SEARCH = /^(Open in SolidWorks|Get |Give back|Set revision|Move\.\.\.|Throw away|Release the lock|Ask |Save a copy|Show in |Watch)/;
 const ALSO: readonly (readonly [RegExp, string])[] = [[/^Get /, "download update newest"], [/^Give back/, "undo check out unlock release"], [/^Set revision/, "rev release"], [/^Throw away/, "discard revert"], [/^Show in/, "reveal open folder"]];
 
 /** Pure but for `first`, which brings the Vault on screen. */

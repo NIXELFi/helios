@@ -45,6 +45,9 @@ namespace HeliosSwReadonly
         //     failed-dirty  (rw: still read-only, has unsaved changes)
         //     stale-dirty   (rwr: open with unsaved changes, so not reloaded)
         //     flipped-dirty (ro: made read-only, but had unsaved changes)
+        // Open a file in the running SOLIDWORKS:
+        //   HeliosSwReadonly.exe --open "<full path>" <result file>
+        //   <result file>: opened | active | same-name<TAB>path | error<TAB>number | none
         [STAThread]
         private static int Main(string[] args)
         {
@@ -56,6 +59,11 @@ namespace HeliosSwReadonly
             catch (Exception ex) { Diag("message filter: " + ex.Message); }
             try
             {
+                if (args.Length >= 3 && args[0] == "--open")
+                {
+                    File.WriteAllText(args[2], OpenOne(args[1]) + "\n", new UTF8Encoding(false));
+                    return 0;
+                }
                 if (args.Length >= 4 && args[0] == "--batch")
                 {
                     var mode = ParseMode(args[1]);
@@ -86,6 +94,61 @@ namespace HeliosSwReadonly
                 }
             }
         }
+
+        /// <summary>Opens <paramref name="target"/> in the running SOLIDWORKS and says
+        /// what it said. Never starts one, never closes or saves anything.</summary>
+        private static string OpenOne(string target)
+        {
+            var sw = ConnectToSolidWorks();
+            if (sw == null) return "none";
+            string norm = Norm(target), name = Path.GetFileName(norm);
+            IModelDoc2 here = null;
+            try
+            {
+                if (sw.GetDocuments() is object[] docs)
+                    foreach (var o in docs)
+                    {
+                        if (!(o is IModelDoc2 d)) continue;
+                        string p;
+                        try { p = d.GetPathName(); } catch { continue; }
+                        if (string.IsNullOrEmpty(p)) continue;
+                        if (Norm(p) == norm) { here = d; break; }
+                        // One document of a name, whatever the folder.
+                        if (Path.GetFileName(Norm(p)) == name) return "same-name\t" + p;
+                    }
+            }
+            catch (Exception ex) { Diag("open: GetDocuments threw: " + ex.Message); }
+
+            int type = name.EndsWith(".sldasm") ? 2 : name.EndsWith(".slddrw") ? 3 : 1;
+            // Not silent: what it wants to ask, it asks. A file that is read-only on
+            // disk is opened read-only, without a question about it.
+            int options = 0;
+            try { if ((File.GetAttributes(target) & FileAttributes.ReadOnly) != 0) options |= 2; } catch { }
+            bool was = false;
+            try { was = here != null && here.Visible; } catch { }
+            int errors = 0, warnings = 0;
+            IModelDoc2 doc;
+            // Also for one that is loaded behind another document: this gives it a window.
+            try { doc = sw.OpenDoc6(target, type, options, "", ref errors, ref warnings) as IModelDoc2; }
+            catch (Exception ex) { Diag("OpenDoc6 threw: " + ex.Message); return "error\t-1"; }
+            Diag($"OpenDoc6 errors={errors} warnings={warnings} doc={doc != null}");
+            if (doc == null) return "error\t" + errors;
+            try { int e = 0; sw.ActivateDoc3(doc.GetTitle(), false, 2, ref e); } catch (Exception ex) { Diag("ActivateDoc3 threw: " + ex.Message); }
+            try { sw.Visible = true; } catch { }
+            try
+            {
+                object frame = sw.Frame();
+                var h = new IntPtr(((Frame)frame).GetHWndx64());
+                if (IsIconic(h)) ShowWindow(h, 9); // SW_RESTORE
+                SetForegroundWindow(h);
+            }
+            catch (Exception ex) { Diag("foreground: " + ex.Message); }
+            return was ? "active" : "opened";
+        }
+
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
 
         private static Mode ParseMode(string mode)
         {

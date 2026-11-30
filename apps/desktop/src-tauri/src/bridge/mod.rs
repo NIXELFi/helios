@@ -245,10 +245,11 @@ impl BridgeState {
         }
     }
 
-    /// Keep the latest report. True when it says something else than before.
+    /// Keep the latest report. True when it says something else than before, or when
+    /// the last one was too old to count: the same again is news then.
     pub(crate) fn set_sw_docs(&self, docs: Vec<SwDoc>) -> bool {
         let mut cur = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = cur.0 != docs;
+        let changed = cur.0 != docs || now_ms().saturating_sub(cur.1) > SW_DOCS_STALE_MS;
         *cur = (docs, now_ms());
         changed
     }
@@ -752,6 +753,18 @@ pub fn bridge_sw_docs(state: State<'_, Arc<BridgeState>>) -> Vec<SwDoc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_report_is_news_after_a_silence() {
+        let s = BridgeState::new();
+        let d = || vec![SwDoc { path: "C:/a".into(), dirty: true, ..Default::default() }];
+        assert!(s.set_sw_docs(d()));
+        assert!(!s.set_sw_docs(d()));
+        s.sw_docs.lock().unwrap().1 -= SW_DOCS_STALE_MS + 1;
+        assert!(s.sw_docs().is_empty());
+        assert!(s.set_sw_docs(d()));
+        assert_eq!(s.sw_docs().len(), 1);
+    }
 
     #[test]
     fn sw_docs_are_bounded_ordered_and_unique() {

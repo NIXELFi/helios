@@ -279,27 +279,45 @@ namespace HeliosVault
         private List<SwDocState> GetUnsavedDocs()
         {
             var list = new List<SwDocState>();
+            var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var answered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool allNamed = true;
             try
             {
                 if (_sw == null) return null;
-                if (!(_sw.GetDocuments() is object[] docs)) return list; // none open
+                if (!(_sw.GetDocuments() is object[] docs)) { _lastUnsaved = list; return list; } // none open
                 foreach (var o in docs)
                 {
                     if (!(o is IModelDoc2 doc)) continue;
+                    string path = null;
                     try
                     {
-                        if (!doc.GetSaveFlag()) continue;
-                        var path = doc.GetPathName();
+                        path = doc.GetPathName();
                         if (string.IsNullOrEmpty(path)) continue; // never saved
-                        list.Add(new SwDocState { Path = path, Dirty = true, ReadOnly = doc.IsOpenedReadOnly(), Visible = doc.Visible });
+                        open.Add(path);
+                        bool dirty = doc.GetSaveFlag();
+                        if (dirty) list.Add(new SwDocState { Path = path, Dirty = true, ReadOnly = doc.IsOpenedReadOnly(), Visible = doc.Visible });
+                        answered.Add(path);
                     }
-                    // Busy or closing. Half a list would say the rest was saved.
-                    catch { return null; }
+                    // Busy or closing. One that does not answer must not silence the rest,
+                    // nor be taken for saved: what it last said stands (below).
+                    catch { if (path == null) allNamed = false; }
                 }
             }
             catch { return null; } // SOLIDWORKS is busy: next time
+            foreach (var was in _lastUnsaved)
+            {
+                if (answered.Contains(was.Path)) continue;
+                // Not among the open ones, and all of those gave their names: it was closed.
+                if (allNamed && !open.Contains(was.Path)) continue;
+                if (!list.Exists(x => string.Equals(x.Path, was.Path, StringComparison.OrdinalIgnoreCase))) list.Add(was);
+            }
+            _lastUnsaved = list;
             return list;
         }
+
+        /// <summary>The last report, for documents that do not answer this time.</summary>
+        private List<SwDocState> _lastUnsaved = new List<SwDocState>();
 
         /// <summary>Best-effort silent save of the active document, so a check-in
         /// uploads the user's current edits (check-in reads from disk).</summary>

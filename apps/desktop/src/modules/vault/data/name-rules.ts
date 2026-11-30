@@ -15,6 +15,12 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+/** A new file without a type is one no program opens. Files that are dropped in keep
+ *  their names. */
+export function fileTypeProblem(name: string): string | null {
+  return /[^.]\.[^.\s]+$/.test(name.trim()) ? null : "Add the file type at the end, such as .SLDPRT or .SLDASM. Without it SolidWorks cannot open the file.";
+}
+
 /** "A folder named X already exists here" beats a raw 23505. Case folded, as
  *  Windows and macOS disks are. */
 export function duplicateProblem(

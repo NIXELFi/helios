@@ -13,7 +13,8 @@ export interface SwDoc {
 }
 
 const NONE: SwDoc[] = [];
-const POLL_MS = 10_000;
+/** In this process: asking costs nothing. */
+const POLL_MS = 4_000;
 const same = (a: readonly SwDoc[], b: readonly SwDoc[]) => a.length === b.length && a.every((x, i) => x.path === b[i]!.path && x.dirty === b[i]!.dirty && x.readOnly === b[i]!.readOnly && x.visible === b[i]!.visible);
 
 /** Empty off Windows, without the add-in, or with one that does not report yet. */
@@ -31,8 +32,11 @@ export function useSwDocs(enabled: boolean): SwDoc[] {
     };
     void ask();
     const timer = setInterval(() => void ask(), POLL_MS);
+    // Back from SolidWorks: what it just said, not what it said a while ago.
+    const back = () => void ask();
+    window.addEventListener("focus", back);
     listen("bridge://sw-docs", () => void ask()).then((u) => (off ? u() : (un = u)), () => {});
-    return () => { off = true; clearInterval(timer); un?.(); };
+    return () => { off = true; clearInterval(timer); window.removeEventListener("focus", back); un?.(); };
   }, [enabled]);
   return docs;
 }

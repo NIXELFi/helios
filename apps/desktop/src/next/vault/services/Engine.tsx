@@ -25,6 +25,7 @@ import { useDocumentVisible, useBusy } from "../../shell";
 import { computeStates, ledgerHeals, versionPairs, type StateInput } from "../state";
 import { addinConnected, asked, askedStore, settleAsked, useVerbs } from "./verbs";
 import { useFreshScan } from "./freshScan";
+import { useReadSwYears } from "../../../modules/vault/data/useSwYears";
 import { jobs, useBusyNow } from "./jobs";
 import { useRemotePreviews } from "../../../modules/vault/data/remotePreview";
 import { useSwDocs } from "../../../modules/vault/data/useSwDocs";
@@ -212,7 +213,8 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
   const localFiles = rootIs === "wait" ? null : s.localFiles;
   const rootMissing = s.rootMissing && rootIs === "gone";
   const cadRunning = useCadRunning(live);
-  const swDocs = useSwDocs(live && cadRunning);
+  // Not only once the slower check has seen SolidWorks: its first report would be missed.
+  const swDocs = useSwDocs(live && IS_WINDOWS);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setKept(new Set()), [vaultId]);
 
@@ -260,6 +262,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
   const rescanId = s.rescan;
   const rescan = useCallback(() => void rescanId(), [rescanId]);
   const freshScan = useFreshScan(s.lastScan, rescanId, vaultFolderPath);
+  useReadSwYears(localFiles);
 
   /* ---------- offline, and coming back ---------- */
   // Between a failure and the next answer the error is cleared while it asks again.

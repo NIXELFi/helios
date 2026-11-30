@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, FileName, Inspector, OS, Section, Sheet, TextArea, announce, buttonOrder, cx, plural, sizeText, splitName, useDraft } from "../kit";
+import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import type { BatchResult } from "../../modules/vault/data/useVaultBatchOps";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Plan, type PlanOp } from "./ctx";
@@ -106,6 +107,8 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
   const ticked = inPlan.needs.filter((n) => ticks.has(n.file.id));
   const sends = [...inPlan.will, ...ticked];
   const backs = back ? inPlan.back : [];
+  const { yearOf } = useSwYears();
+  const up = sends.filter((x) => !x.st.draft && movesUp(yearOf(x.st.local?.sha256), yearOf(x.file.latest?.sha256), 0));
 
   const start = async (said: ReadonlyMap<string, string>, work: () => Promise<BatchResult | null>, after?: (r: BatchResult) => void) => {
     setResult(null);
@@ -268,6 +271,7 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
       {op === "checkin" && (
         <>
           {list("Will check in", inPlan.will)}
+          {up.length > 0 && <Section><p className="nx-danger" role="status">{up.length <= 3 ? nameList(up.map((x) => bare(x.file.name))) : `${up.length} of these`} {up.length === 1 ? "is" : "are"} now saved in a newer SolidWorks than in the vault. People who still have the older one may not be able to open {up.length === 1 ? "it" : "them"} any more.</p></Section>}
           {inPlan.needs.length > 1 && asksSaved.length > 1 && (
             <div className="nx-sec nx-vault-allsaved" data-plantick="">
               <p className="nx-q nx-s12">SolidWorks may hold newer changes to {asksSaved.length <= 3 ? nameList(asksSaved.map((n) => bare(n.file.name))) : someOpen ? `${asksSaved.length} of these` : `these ${asksSaved.length}`}.</p>

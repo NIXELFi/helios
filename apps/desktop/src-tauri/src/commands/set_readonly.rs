@@ -97,7 +97,7 @@ fn batch_mode(readonly: bool, reload: bool) -> &'static str {
 }
 
 /// The bundled helper, or None when it isn't shipped / resolvable.
-fn resolve_sw_helper(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_sw_helper(app: &AppHandle) -> Option<PathBuf> {
     match app
         .path()
         .resolve("swhelper/HeliosSwReadonly.exe", tauri::path::BaseDirectory::Resource)
@@ -248,7 +248,7 @@ fn run_helper(exe: &Path, path: &str, mode: &str, timeout: Duration) -> bool {
     run_helper_args(exe, &[path.to_string(), mode.to_string()], timeout)
 }
 
-fn run_helper_args(exe: &Path, args: &[String], timeout: Duration) -> bool {
+pub(crate) fn run_helper_args(exe: &Path, args: &[String], timeout: Duration) -> bool {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
     #[cfg(windows)]

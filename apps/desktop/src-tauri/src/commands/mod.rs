@@ -8,3 +8,5 @@ pub mod restart;
 pub mod reveal;
 pub mod scan_folder;
 pub mod set_readonly;
+pub mod sw_open;
+pub mod sw_version;

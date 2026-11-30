@@ -132,8 +132,12 @@ fn walk(
     };
     for entry in listing.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Hidden + common cruft.
-        if name.starts_with('.') {
+        // Hidden folders + common cruft. A dot FILE can be in the vault (ANSYS keeps
+        // `.project_cache`), and one that is not seen could be checked out but never
+        // in. Those the vault does not know are left out later (find-unmatched).
+        if name.starts_with('.')
+            && (name == ".DS_Store" || name.starts_with("._") || !entry.file_type().is_ok_and(|t| t.is_file()))
+        {
             continue;
         }
         // In-flight download temps (`<dest>.<uuid>.part`, see download.rs).
@@ -438,7 +442,9 @@ mod tests {
     #[test]
     fn skips_hidden_names_and_captures_sw_sidecars() {
         let root = scratch("hidden");
-        write(&root.join(".secret"), "x");
+        write(&root.join(".DS_Store"), "x");
+        write(&root.join("._Part.SLDPRT"), "x");
+        write(&root.join(".git").join("config"), "x");
         write(&root.join("Part.SLDPRT"), "hello");
         write(&root.join("~$Part.SLDPRT"), "lock");
         write(&root.join("Sub").join("~$Deep.SLDASM"), "lock");
@@ -449,8 +455,10 @@ mod tests {
         let mut cache = ShaCache::new();
         let (res, _) = scan_dir(root.to_str().unwrap(), &mut cache);
 
-        let rels: Vec<&str> = res.entries.iter().map(|e| e.relative_path.as_str()).collect();
-        assert_eq!(rels, vec!["Part.SLDPRT"]);
+        // A dot file may be one of the vault's; a dot folder is not looked into.
+        let mut rels: Vec<&str> = res.entries.iter().map(|e| e.relative_path.as_str()).collect();
+        rels.sort_unstable();
+        assert_eq!(rels, vec!["Part.SLDPRT", "Sub/.dotfile"]);
         let mut open = res.open_in_sw.clone();
         open.sort();
         assert_eq!(open, vec!["Part.SLDPRT".to_string(), "Sub/Deep.SLDASM".to_string()]);

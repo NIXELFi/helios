@@ -22,7 +22,7 @@ import { emptyTreeSelection } from "../components/FolderTree";
 import { useFolderFiles } from "../data/vault-files-context";
 import { useVaultSession } from "../data/useVaultSession";
 import { descendantFolderIds, fileCountByFolder, filesUnder } from "../data/folder-scope";
-import { duplicateProblem, nameProblem } from "../data/name-rules";
+import { duplicateProblem, fileTypeProblem, nameProblem } from "../data/name-rules";
 import { useAutoSync } from "../data/useAutoSync";
 import { useModuleLive } from "../../../shell/module-activity";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "../data/ansys-solver-output";
@@ -297,7 +297,7 @@ export function BrowseScreen() {
     const name = promptValue.trim();
     if (!name || !vaultId || !prompt) return;
     setPromptError(null);
-    const bad = nameProblem(name);
+    const bad = nameProblem(name) ?? (prompt.kind === "file" ? fileTypeProblem(name) : null);
     if (bad) {
       setPromptError(bad);
       return;

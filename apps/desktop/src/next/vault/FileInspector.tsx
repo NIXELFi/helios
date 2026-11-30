@@ -7,6 +7,7 @@ import { PartStage } from "../part3d";
 import { useInContext } from "../../modules/vault/data/useInContext";
 import { filesOf } from "./services/inContext";
 import { useContains, useWhereUsed } from "../../modules/vault/data/useReferences";
+import { noType, tooNew, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useFileProperties } from "../../modules/vault/data/useFileProperties";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "../../modules/vault/data/ansys-solver-output";
 import type { VaultFile, Version } from "../../modules/vault/data/types";
@@ -15,7 +16,8 @@ import { formatMass, parseMassGrams } from "../../modules/vault/lib/massStats";
 import { useBrowser } from "./ctx";
 import { FileLine } from "./Lines";
 import { bytesWhy, checkInWhy, checkOutWhy, getFileWhy, getWhy, putBackWhy, serverWhy, writeWhy } from "./guards";
-import { addLocals, fileMenu, localMenu, putBackLocal, putBackLocalWhy } from "./menus";
+import { addLocals, fileMenu, localMenu, openPart, putBackLocal, putBackLocalWhy } from "./menus";
+import { IS_WINDOWS } from "../../lib/platform";
 import { codeOf, hasEdits, isAssembly, isCad, noteText, type FileState } from "./state";
 import { factLine, heldText, refusal } from "./words";
 import { jobWhy, useFileJob, type FileJob } from "./services/jobs";
@@ -208,6 +210,7 @@ function Primary({ file, st }: { file: VaultFile; st: FileState }) {
   if (!v.vaultPath) return null;
   if (st.here === "behind") return <Button key="get" kind="filled" why={getFileWhy(v, st)} testId="file-get" onClick={() => b.get([file.id])}>Get v{file.latest?.version_num}</Button>;
   if (st.here === "notHere") return <Button key="get" kind="filled" why={getWhy(v) ?? (file.latest ? null : "It has no version yet")} testId="file-get" onClick={() => b.get([file.id])}>{st.who === "me" ? "Get it back" : "Get"}{file.latest ? `, ${sizeText(file.latest.size_bytes)}` : ""}</Button>;
+  if (st.local && IS_WINDOWS && isCad(file.name)) return <Button key="open" why={bytesWhy(v)} testId="file-open" onClick={() => openPart(b, st.local!.absolutePath, file.name)}>{WORDS.openPart}</Button>;
   if (st.local) return <Button key="show" why={bytesWhy(v)} testId="file-show" onClick={() => void v.verbs.show(st.local!.absolutePath)} aria-label={WORDS.show}><ShowLabel /></Button>;
   return null;
 }
@@ -330,6 +333,10 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
   const meta = ver ?? file.latest ?? null;
   const { props, notDownloaded, loading } = useFileProperties(ver, shown ? null : (st.local?.absolutePath ?? null), file.name);
   const [all, setAll] = useFold("vault.props", false);
+  const { yearOf, newestHere } = useSwYears();
+  // The copy here may hold edits: what it is saved in now is what opens or does not.
+  const year = yearOf(shown ? shown.sha256 : (st.local?.sha256 ?? file.latest?.sha256));
+  const sw = [tooNew(year, newestHere), noType(file.name, year)].filter((x): x is string => !!x);
 
   const note = noteText(meta?.comment);
   const author = meta?.author_id ? v.nameOf(meta.author_id) : null;
@@ -350,6 +357,7 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
           />
         </Section>
       )}
+      {sw.length > 0 && <Section>{sw.map((x) => <p key={x} className="nx-danger" role="status">{x}</p>)}</Section>}
       <Section>
         <Facts
           rows={[
@@ -357,6 +365,7 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
             ["Material", pick(props, MATERIAL)],
             ["Mass", grams !== null ? formatMass(grams) : mass],
             ["Kind", fileKind(file.name).word],
+            ["Saved in", year !== null ? `SolidWorks ${year}` : null],
             ["Revision", meta?.revision ?? null],
             // Yours is said in the line under the name, once.
             ["Checked out", st.lock && (st.who !== "me" || st.draft) ? <>{st.who === "me" ? "You" : v.nameOf(st.lock.user_id)}, since {dateText(st.lock.acquired_at, { time: true })}, {heldText(st.lock.acquired_at)}</> : null],

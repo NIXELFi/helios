@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, ConfirmDialog, MOD, ReachLine, TextField, WORDS, ageText, buttonOrder, dateText, plural, sizeText, readDraft, useDraft, writeDraft } from "../kit";
 import { nameProblem } from "../../modules/vault/data/name-rules";
+import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useWhereUsed, type WhereUsedRow } from "../../modules/vault/data/useReferences";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Ask, type Browser, type Line } from "./ctx";
@@ -110,6 +111,8 @@ function CheckInLine({ file, st }: { file: VaultFile; st: FileState }) {
     : hasEdits(st) ? `v${file.latest?.version_num ?? 0} to ${next}${size}.` : "Nothing changed here. It is given back, with no new version.";
   const where = usedText(used.data);
   const same = !hasEdits(st) && !st.draft;
+  const { yearOf } = useSwYears();
+  const up = same || st.draft ? null : movesUp(yearOf(st.local?.sha256), yearOf(file.latest?.sha256), file.latest?.version_num ?? 0);
   const commit = async (note: string) => {
     // It was never made from the newest: the question comes before anything is sent.
     if (fork) return b.openLine({ kind: "stale", fileId: file.id, note: note || null, why, asSaved });
@@ -147,6 +150,7 @@ function CheckInLine({ file, st }: { file: VaultFile; st: FileState }) {
     >
       <div className="nx-b5 nx-vault-break">{same ? "Give back" : "Check in"} {file.name}</div>
       <div className="nx-q">{from} {where}</div>
+      {up && <div className="nx-danger" role="status">{up}</div>}
       {file.name.match(/\.sldasm$/i) && used.error ? <div className="nx-q">Could not read what uses it.</div> : null}
     </ReachLine>
   );

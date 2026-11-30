@@ -28,6 +28,8 @@ follow [semver](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- New look, Vault: Open in SolidWorks, on the file and in its menu. It says why when SolidWorks does not open it.
+- New look, Vault: says which SolidWorks a file was saved in, warns when it is newer than the one on your computer, and warns before a check-in moves a file to a newer SolidWorks.
 - Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
 - New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
 - New look, Vault: says when SolidWorks has unsaved changes in assemblies you have not checked out, and offers to check them out. Needs the add-in from this version.
@@ -39,6 +41,11 @@ follow [semver](https://semver.org/).
 - New look, Vault: files are listed by type: assemblies, parts, drawings, other CAD, then the rest. Sort by name or anything else from the list menu.
 
 ### Fixed
+- Vault: a file no longer reads as open in SolidWorks after SolidWorks crashed.
+- New look, Vault: the note about unsaved changes in SolidWorks appears by itself, and Hide only hides the changes it was about. Needs the add-in from this version.
+- Vault: a new file needs a file type in its name; a SolidWorks file without one is pointed out.
+- Vault: files whose names start with a dot (ANSYS keeps some) can be checked in again.
+- Vault: the first check-in of a new file records its references and properties.
 - Vault: a checked-out file whose copy you removed to save space is no longer deleted for everyone when a leave-out rule goes away or you switch looks.
 - Vault: read-only marks stay right without the SolidWorks add-in, in manual mode too: after an admin takes a lock away, when a file open in SolidWorks cannot be replaced, and when Windows refuses the change (Helios now says so).
 - Vault: Helios says when SolidWorks is running but could not be reached, instead of taking its files for closed.

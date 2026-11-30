@@ -29,6 +29,7 @@ import { useAddLocalFile, type FolderLookupCache } from "../../../modules/vault/
 import { OPEN_HERE, SAVED_A_MOMENT_AGO, TRANSFER_CONCURRENCY, useVaultBatchOps, type BatchCtx, type BatchOp, type BatchResult, type BatchRunOptions } from "../../../modules/vault/data/useVaultBatchOps";
 import { duplicateProblem, nameProblem } from "../../../modules/vault/data/name-rules";
 import { revealInExplorer } from "../../../modules/vault/data/reveal";
+import { openInSolidWorks } from "../../../modules/vault/data/sw-open";
 import { runPool } from "../../../modules/vault/lib/pool";
 import { bytesAre, holdStill, onDisk, sha256Of } from "../../../modules/vault/data/disk-guard";
 import { loadLedger } from "../../../modules/vault/data/sync-ledger";
@@ -108,6 +109,8 @@ export interface Verbs {
   /** `declined`: the person said no to a huge file. Their own answer, not a failure. */
   addLocal: (files: readonly LocalFile[]) => Promise<{ added: number; failed: { name: string; why: string }[]; declined: number; /** They were there, or came back out of Deleted. */ back?: AddedBack[] }>;
   show: (path: string) => Promise<boolean>;
+  /** Opens the copy here in SolidWorks itself, and says why when it does not. */
+  openPart: (path: string, name: string) => Promise<Outcome>;
   stop: (run: number) => void;
   busy: () => boolean;
 }
@@ -460,6 +463,7 @@ export function useVerbs(input: VerbInput): Verbs {
       busy: () => anyBusy(),
       stop: (id) => jobs.stop(id),
       show: (path) => revealInExplorer(path),
+      openPart: (path, name) => openInSolidWorks(path, name),
 
       checkOut: (id, mode = "replace") => {
         const same = here();
