@@ -47,10 +47,14 @@ let memo: { key: readonly unknown[]; value: Derived } | null = null;
 export function derive(v: VaultServices | null): Derived {
   if (!v?.files || !v.folders) return NONE;
   const known = v.localFiles !== null && v.locks !== null;
-  const key = [v.files, v.folders, v.states, v.names, known];
+  const key = [v.files, v.folders, v.states, v.names, known, v.leaveOut?.test];
   if (memo && memo.key.every((k, i) => k === key[i])) return memo.value;
   const folders = v.folders;
-  const files = v.files.map((f) => toTodayFile(f, v.states.get(f.id), folders, v.me, v.nameOf, known));
+  const left = v.leaveOut?.test ?? null;
+  const files = v.files.map((f) => {
+    const t = toTodayFile(f, v.states.get(f.id), folders, v.me, v.nameOf, known);
+    return left?.(f) ? { ...t, leftOut: true } : t;
+  });
   const value: Derived = { files, byId: new Map(files.map((f) => [f.id, f])), folders: folders.map((f) => ({ id: f.id, name: f.name, where: whereOf(f.parent_id, folders) })) };
   memo = { key, value };
   return value;

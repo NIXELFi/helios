@@ -221,6 +221,12 @@ button.nx-vault-pickrow:hover { background: var(--nx-well); }
 .nx-vault-settings .nx-actions { margin-top: 2px; }
 .nx-vault-paths { display: grid; gap: 4px; }
 .nx-vault-paths > li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; }
+.nx-vault-leave { display: grid; gap: 6px; padding-top: 8px; }
+.nx-vault-leave > ul { display: grid; gap: 4px; }
+.nx-vault-leave li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: baseline; }
+.nx-vault-leaveadd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.nx-vault-leaveadd > .nx-fieldwrap { flex: 1 1 200px; max-width: 280px; }
+.nx-vault-leavebig { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .nx-vault-form { display: grid; gap: 12px; }
 .nx-vault-form > label { display: grid; gap: 4px; max-width: 420px; }
 .nx-vault-first { display: grid; gap: 16px; }

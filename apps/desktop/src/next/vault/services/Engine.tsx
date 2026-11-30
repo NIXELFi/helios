@@ -321,6 +321,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
     vault, vaultId, vaults: s.vaults, vaultsState: s.vaults.length ? "ready" : s.vaultsError ? "error" : s.vaultsLoading ? "loading" : "none", vaultsError: s.vaultsError?.message ?? null, refetchVaults, setVault,
     perms: s.perms,
     root: s.heliosRoot, vaultPath: vaultFolderPath, setRoot: s.setHeliosRoot, mode: s.downloadMode, chosenMode: s.chosenDownloadMode, setMode: s.setDownloadMode, archived: s.vaultArchived,
+    leaveOut: { test: s.leaveOut, mine: s.leaveOutMine, team: s.leaveOutTeam, setMine: s.setLeaveOutMine },
     files, filesError, fileById, versionsByFileId, folders: folderList, foldersError, folderById, loadedAt,
     locks: shownLocks, lockByFile, locksError, locksAsOf: s.locksAsOf, asked: askedIds,
     deletedFiles: s.deletedFiles, deletedFolders: s.deletedFolders, deletedError: (s.deletedFilesError ?? s.deletedFoldersError)?.message ?? null,
@@ -333,7 +334,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [
     me, access, retry, vault, vaultId, s.vaults, s.vaultsError, s.vaultsLoading, refetchVaults, setVault, s.perms.canEdit, s.perms.isAdmin, s.perms.isVaultAdmin, s.perms.ready,
-    s.heliosRoot, vaultFolderPath, s.setHeliosRoot, s.downloadMode, s.chosenDownloadMode, s.setDownloadMode, s.vaultArchived,
+    s.heliosRoot, vaultFolderPath, s.setHeliosRoot, s.downloadMode, s.chosenDownloadMode, s.setDownloadMode, s.vaultArchived, s.leaveOut, s.leaveOutMine, s.leaveOutTeam, s.setLeaveOutMine,
     files, filesError, fileById, versionsByFileId, folderList, foldersError, folderById, loadedAt, shownLocks, lockByFile, locksError, s.locksAsOf, askedIds,
     s.deletedFiles, s.deletedFolders, s.deletedFilesError, s.deletedFoldersError, localFiles, rootMissing, s.openInSw, s.scanError, cadRunning,
     states, nameOf, names, s.unmatched, s.blockedSolverOutput, s.autoAdd, answers.failed, answers.waiting, watched, offlineSince, refresh, rescan, freshScan, verbs,
@@ -380,6 +381,7 @@ function Sync({ session: s, locks, known, enabled }: { session: ReturnType<typeo
     rootMissing: s.rootMissing,
     // A checked out copy that is gone from this disk asks first (A1).
     propagateDeletes: false,
+    leaveOut: s.leaveOut,
     disk: diskGuard,
     known,
     onComplete: rescan,

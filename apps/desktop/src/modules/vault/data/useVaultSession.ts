@@ -11,6 +11,8 @@ import { useFolders } from "./useFolders";
 import { useLocks } from "./useLocks";
 import { useVaultPermissions } from "./useVaultPermissions";
 import { useVaultFolder } from "./useVaultFolder";
+import { leaveOutTest } from "./leave-out";
+import { useMyLeaveOut, useTeamLeaveOut } from "./useLeaveOut";
 import { useDownloadMode } from "./useDownloadMode";
 import { useLocalFolderScan } from "./useLocalFolderScan";
 import { useVaultFiles } from "./vault-files-context";
@@ -97,6 +99,10 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
   const vaultArchived = vault?.archived === true;
   const downloadMode = vaultArchived ? "manual" : chosenDownloadMode;
   const autoSyncEnabled = downloadMode === "auto";
+  // What is not downloaded by itself, for everyone and on this computer.
+  const { mine: leaveOutMine, setMine: setLeaveOutMine } = useMyLeaveOut(vaultId);
+  const { team: leaveOutTeam } = useTeamLeaveOut(vault);
+  const leaveOut = useMemo(() => leaveOutTest(leaveOutTeam, leaveOutMine, folders ?? []), [leaveOutTeam, leaveOutMine, folders]);
   // useAutoSync (run by the caller) → setSyncBusy → useLocalFolderScan paused.
   // While a sync pass is writing files we suppress automatic rescans so the
   // file table doesn't flicker between modified/synced as bytes land; the
@@ -384,6 +390,7 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     locks, locksLoading, locksError, refetchLocks, locksAsOf,
     heliosRoot, vaultFolderPath, setHeliosRoot,
     chosenDownloadMode, downloadMode, setDownloadMode, vaultArchived, autoSyncEnabled,
+    leaveOut, leaveOutMine, setLeaveOutMine, leaveOutTeam,
     syncBusy, setSyncBusy,
     localFiles, rootMissing, openInSw, scanLoading, scanError, lastScan, rescan,
     allFiles, allFilesLoading, allFilesError, refetchAllFiles, patchAllFiles, refreshFolder, refreshIds,

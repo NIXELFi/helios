@@ -17,6 +17,9 @@ export interface Vault {
   /** A previous year's car: Helios doesn't auto-sync it (download on demand).
    *  Admin-changeable; missing on servers without the 20261109 migration. */
   archived?: boolean;
+  /** Folders and formats nobody's Helios downloads by itself (leave-out.ts).
+   *  Admin-changeable; missing on servers without the 20261201 migration. */
+  leave_out?: unknown;
 }
 
 export interface Folder {

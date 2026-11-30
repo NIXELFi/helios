@@ -2,6 +2,7 @@
  * What the Vault knows, published once per window by the engine and read
  * anywhere: Vault, Today, Search, Agora. Reading never fetches anything.
  */
+import type { LeaveOut, LeaveOutTest, RuleKind } from "../../../modules/vault/data/leave-out";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { AutoSyncStatus } from "../../../modules/vault/data/useAutoSync";
 import type { AutoAddStatus } from "../../../modules/vault/data/useAutoAddDrafts";
@@ -38,6 +39,8 @@ export interface VaultServices {
   chosenMode: DownloadMode;
   setMode: (m: DownloadMode) => void;
   archived: boolean;
+  /** What is not downloaded by itself. Absent only in tests. */
+  leaveOut?: { test: LeaveOutTest | null; mine: LeaveOut; team: LeaveOut; setMine: (kind: RuleKind, value: string, on: boolean) => void };
 
   /** Null until the catalog arrived once. */
   files: VaultFile[] | null;

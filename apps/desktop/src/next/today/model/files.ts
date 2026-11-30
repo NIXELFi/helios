@@ -22,6 +22,8 @@ export interface TodayFile {
   saved?: "saved" | "unsaved" | "unknown";
   /** Asking the server: nothing else about the lock is known to be current. */
   asking?: boolean;
+  /** Left out of downloads: newer in the vault is no news here. */
+  leftOut?: boolean;
   holder: { id: string; name: string; since: string; me: boolean } | null;
 }
 
@@ -111,7 +113,7 @@ export const danger = (files: readonly TodayFile[]): TodayFile[] =>
   files.filter((f) => f.state === "fork" || f.state === "loose").sort((a, b) => (a.state === b.state ? a.name.localeCompare(b.name) : a.state === "fork" ? -1 : 1));
 export const newer = (files: readonly TodayFile[]): TodayFile[] =>
   // Parts first: they are what a picture and a name say something about.
-  files.filter((f) => f.state === "behind").sort((a, b) => Number(CAD.test(b.name)) - Number(CAD.test(a.name)) || (b.at ?? "").localeCompare(a.at ?? ""));
+  files.filter((f) => f.state === "behind" && !f.leftOut).sort((a, b) => Number(CAD.test(b.name)) - Number(CAD.test(a.name)) || (b.at ?? "").localeCompare(a.at ?? ""));
 const CAD = /\.(sldprt|sldasm|slddrw)$/i;
 
 export function newerLine(files: readonly TodayFile[], totalSize?: boolean): { title: string; fact: string } {

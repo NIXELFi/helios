@@ -327,6 +327,34 @@ describe("useAutoSync", () => {
     expect(result.current.lastDownloaded).toBe(1);
   });
 
+  it("downloads nothing that is left out", async () => {
+    const files = [makeFile("f1", "a.csv"), makeFile("f2", "b.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-csv")]], ["f2", [makeVersion("f2", "sha-prt")]]]);
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "team" as const, kind: "ext" as const, value: "csv" } : null);
+    renderHook(() => useAutoSync({ enabled: true, files, localFiles: EMPTY_LOCAL, versionsByFileId: versions, locks: EMPTY_LOCKS, currentUserId: "u1", vaultRoot: "/v", vaultId: null, folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("sha-prt")).toBe(true));
+    await act(async () => { resolveDownload("sha-prt", true); });
+    expect(downloadCalls.map((c) => c.sha)).toEqual(["sha-prt"]);
+  });
+
+  it("a left-out copy that is gone from disk is neither deleted from the vault nor fetched back", async () => {
+    // f1 is checked out by me and gone: without the rule this is the vault-wide delete.
+    // f2 is free and gone: without the rule it is fetched back with a warning.
+    seedLedger("a.csv", "b.csv");
+    const files = [makeFile("f1", "a.csv"), makeFile("f2", "b.csv"), makeFile("f3", "c.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]], ["f2", [makeVersion("f2", "s2")]], ["f3", [makeVersion("f3", "s3")]]]);
+    const locks: Lock[] = [{ id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null }];
+    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", size: 1, mtimeMs: 0, sha256: "z" } as LocalFile];
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "mine" as const, kind: "ext" as const, value: "csv" } : null);
+    const { result } = renderHook(() => useAutoSync({ enabled: true, files, localFiles: local, versionsByFileId: versions, locks, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("s3")).toBe(true));
+    await act(async () => { resolveDownload("s3", true); });
+    await waitFor(() => expect(result.current.lastRunAt).not.toBeNull());
+    expect(rpcCalls.filter((c) => c.name === "pdm_delete_file")).toEqual([]);
+    expect(ledgerTombstoneCalls).toEqual([]);
+    expect(downloadCalls.map((c) => c.sha)).toEqual(["s3"]);
+  });
+
   it("does not freeze a file whose download FAILED", async () => {
     const files: VaultFile[] = [makeFile("f1", "a.bin")];
     const versionsByFileId = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-fail")]]]);
