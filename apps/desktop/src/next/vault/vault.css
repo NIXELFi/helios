@@ -178,9 +178,12 @@ button.nx-vault-pickrow:hover { background: var(--nx-well); }
 .nx-vault-cmpone { grid-column: 1 / -1; min-height: 160px; display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; }
 .nx-vault-cmpframe { position: relative; height: 100%; max-width: 100%; aspect-ratio: 4 / 3; min-height: 0; }
 .nx-vault-cmpframe > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.nx-vault-cmpover { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
-.nx-vault-cmpframe:has(.nx-vault-cmpover) > img:first-child { clip-path: inset(0 0 0 var(--at)); }
-.nx-vault-cmpline { position: absolute; top: 0; bottom: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--nx-ink); }
+.nx-vault-cmpframe[data-wipe] { cursor: ew-resize; touch-action: none; user-select: none; }
+/* Older is left of the line and newer right of it, as the words under it say. */
+.nx-vault-cmpover { clip-path: inset(0 0 0 var(--at)); }
+.nx-vault-cmpframe:has(.nx-vault-cmpover) > img:first-child { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
+.nx-vault-cmpline { position: absolute; top: 0; bottom: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--nx-ink); pointer-events: none; }
+.nx-vault-cmpline::after { content: ""; position: absolute; top: 50%; left: 50%; width: 8px; height: 40px; margin: -20px -4px; border-radius: 4px; background: var(--nx-ink); }
 .nx-vault-cmpone:has(.nx-vault-cmprange) { padding-bottom: 52px; }
 .nx-vault-cmpone:has(.nx-vault-cmprange) .nx-vault-cmpframe { max-width: calc(100% - 48px); }
 .nx-vault-cmprange { position: absolute; top: calc(100% + 4px); left: -8px; right: -8px; display: flex; flex-wrap: wrap; justify-content: space-between; padding: 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { IconX } from "@tabler/icons-react";
 import { Button, Facts, Segmented, ToolButton, dateText, grow, leave, shrink, sizeText, useLayer } from "../kit";
 import { CamLink, PartStage, PartView } from "../part3d";
@@ -115,15 +115,31 @@ export function propChanges(older: Props, newer: Props): { name: string; text: s
 /** Both in one frame: wiped across, or with what moved in color. */
 function Overlay({ diff, how, older, newer }: { diff: PictureDiff; how: "slider" | "marks"; older: string; newer: string }) {
   const [at, setAt] = useState(50);
+  /** The line goes to the pointer, anywhere on the picture. */
+  const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (r.width) setAt(Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 1000) / 10);
+  };
+  const wipe = how !== "slider" ? {} : {
+    onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || (e.target as Element).closest(".nx-vault-cmprange")) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      drag(e);
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) drag(e);
+    },
+  };
   return (
     <div className="nx-stage nx-vault-cmpone">
-      <div className="nx-vault-cmpframe" style={{ "--at": `${at}%` } as CSSProperties}>
+      <div className="nx-vault-cmpframe" data-wipe={how === "slider" || undefined} {...wipe} style={{ "--at": `${at}%` } as CSSProperties}>
         <img src={how === "marks" ? diff.b : diff.a} alt={how === "marks" ? newer : older} draggable={false} />
         {how === "slider" ? <img className="nx-vault-cmpover" src={diff.b} alt={newer} draggable={false} /> : <img className="nx-vault-cmpmask" src={diff.mask} alt="What changed" draggable={false} />}
         {how === "slider" && <i className="nx-vault-cmpline" aria-hidden />}
       {how === "slider" && (
         // As wide as the picture plus half a knob at each end, so the knob is always under the line.
-        <label className="nx-vault-cmprange"><input type="range" min={0} max={100} value={at} aria-label={`${older} to ${newer}`} onChange={(e) => setAt(Number(e.target.value))} /><span className="nx-q">{older}</span><span className="nx-q">{newer}</span></label>
+        <label className="nx-vault-cmprange"><input type="range" min={0} max={100} step="any" value={at} data-t="cmp-range" aria-label={`${older} to ${newer}`} onChange={(e) => setAt(Number(e.target.value))} /><span className="nx-q">{older}</span><span className="nx-q">{newer}</span></label>
       )}
       </div>
     </div>
