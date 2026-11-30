@@ -312,6 +312,7 @@ pub fn run() {
             set_close_to_tray,
             commands::load_csv::load_csv,
             commands::restart::helios_relaunch,
+            commands::scan_folder::file_sha256,
             commands::set_readonly::set_path_readonly,
             commands::set_readonly::sw_flip_readonly,
             commands::set_readonly::sw_flip_readonly_batch,

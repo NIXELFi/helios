@@ -119,6 +119,54 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
     .join("");
 }
 
+/** The last step of every check-in: the server takes the version (or, for the
+ *  bytes it has already, just gives the checkout back). */
+async function commit(
+  client: ReturnType<typeof useSupabaseClient>,
+  file_id: FileId,
+  sha: string,
+  size: number,
+  comment: string | null,
+  baseSha?: string | null,
+): Promise<Version> {
+  const rpcStartedAt = Date.now();
+  let ver: unknown;
+  try {
+    const res = await withTimeout(
+      client.rpc("pdm_check_in", {
+        p_file_id: file_id,
+        p_sha256: sha,
+        p_size: size,
+        p_comment: comment,
+        ...(baseSha ? { p_base_sha256: baseSha } : {}),
+      }),
+      CHECK_IN_RPC_TIMEOUT_MS,
+      "The vault server didn't answer in time. The check-in may still have gone through; wait a moment and check the file's history before trying again.",
+    );
+    if (res.error) throw new Error(friendlyPgError(res.error, "version").message);
+    ver = res.data;
+  } catch (e) {
+    // The server may have committed even though we stopped waiting: if a
+    // version with exactly these bytes appeared since we asked, the
+    // check-in went through, so finish it as one (lock overlay, and the
+    // caller's read-only bit + ledger) instead of leaving a writable
+    // file with no lock and a confusing retry.
+    if (!(e instanceof CheckInTimeout)) throw e;
+    const landed = await findVersionSince(client, file_id, sha, rpcStartedAt);
+    if (!landed) throw e;
+    ver = landed;
+  }
+  // pdm_check_in releases the caller's lock server-side. Clear the pill
+  // this frame (optimistic remove) so check-in feels as instant as
+  // checkout, then broadcast so every mounted useLocks() refetches rather
+  // than waiting on the realtime channel — closes the window where
+  // auto-sync could clobber the file the user just checked in (see
+  // lock-events.ts). reconcile drops the overlay once the refetch lands.
+  setLockOverlay(file_id, { kind: "remove" });
+  notifyLockChange();
+  return ver as Version;
+}
+
 export function useCheckIn() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
@@ -148,6 +196,9 @@ export function useCheckIn() {
         fileName?: string;
         /** Who asked; decides how the huge-file warning is shown. */
         source?: UploadSource;
+        /** sha of the newest version this window knows. The same bytes are in
+         *  the bucket already, so nothing is asked or sent for them. */
+        latestSha?: string | null;
       } = {},
     ): Promise<Version | null> => {
       setLoading(true);
@@ -156,21 +207,24 @@ export function useCheckIn() {
       try {
         const sha = await sha256Hex(bytes);
         const path = `${sha.slice(0, 2)}/${sha}`;
+        const same = !!opts.latestSha && sha === opts.latestSha.toLowerCase();
 
         // Huge files ask first (a warning, not a limit): see huge-file-guard.ts.
         // Declining keeps the checkout so nothing is lost.
-        const gate = await checkHugeUpload({
-          key: `checkin|${file_id}|${sha}`,
-          name: opts.fileName ?? "This file",
-          bytes: bytes.byteLength,
-          action: "check in",
-          source: opts.source ?? "user",
-        });
-        if (!gate.ok) throw new Error(gate.error);
+        if (!same) {
+          const gate = await checkHugeUpload({
+            key: `checkin|${file_id}|${sha}`,
+            name: opts.fileName ?? "This file",
+            bytes: bytes.byteLength,
+            action: "check in",
+            source: opts.source ?? "user",
+          });
+          if (!gate.ok) throw new Error(gate.error);
+        }
 
         // "unknown" falls through to the upload attempt — the duplicate handling
         // below makes that safe even when the content was in fact already there.
-        if ((await objectExists(client, sha)) !== "present") {
+        if (!same && (await objectExists(client, sha)) !== "present") {
           // Gzip before upload — keeps payloads under Supabase's 50 MiB free-
           // plan cap for typical MoTeC / Link logs. Stored bytes are gzipped;
           // the version's sha256 (and storage path) still identify the
@@ -215,43 +269,9 @@ export function useCheckIn() {
           }
         }
 
-        const rpcStartedAt = Date.now();
-        let ver: unknown;
-        try {
-          const res = await withTimeout(
-            client.rpc("pdm_check_in", {
-              p_file_id: file_id,
-              p_sha256: sha,
-              p_size: bytes.byteLength,
-              p_comment: comment,
-              ...(opts.baseSha ? { p_base_sha256: opts.baseSha } : {}),
-            }),
-            CHECK_IN_RPC_TIMEOUT_MS,
-            "The vault server didn't answer in time. The check-in may still have gone through; wait a moment and check the file's history before trying again.",
-          );
-          if (res.error) throw new Error(friendlyPgError(res.error, "version").message);
-          ver = res.data;
-        } catch (e) {
-          // The server may have committed even though we stopped waiting: if a
-          // version with exactly these bytes appeared since we asked, the
-          // check-in went through, so finish it as one (lock overlay, and the
-          // caller's read-only bit + ledger) instead of leaving a writable
-          // file with no lock and a confusing retry.
-          if (!(e instanceof CheckInTimeout)) throw e;
-          const landed = await findVersionSince(client, file_id, sha, rpcStartedAt);
-          if (!landed) throw e;
-          ver = landed;
-        }
-        // pdm_check_in releases the caller's lock server-side. Clear the pill
-        // this frame (optimistic remove) so check-in feels as instant as
-        // checkout, then broadcast so every mounted useLocks() refetches rather
-        // than waiting on the realtime channel — closes the window where
-        // auto-sync could clobber the file the user just checked in (see
-        // lock-events.ts). reconcile drops the overlay once the refetch lands.
-        setLockOverlay(file_id, { kind: "remove" });
-        notifyLockChange();
-        setResult(ver as Version);
-        return ver as Version;
+        const ver = await commit(client, file_id, sha, bytes.byteLength, comment, opts.baseSha ?? (same ? sha : null));
+        setResult(ver);
+        return ver;
       } catch (e) {
         const err = e instanceof Error ? e : new Error(String(e));
         errorRef.current = err;
@@ -265,5 +285,27 @@ export function useCheckIn() {
     [client],
   );
 
-  return { run, loading, error, result, errorRef };
+  /**
+   * Check in bytes that ARE the newest version (the caller has just hashed the
+   * file): nothing is read, probed or sent. The newest version is also the
+   * base, so if another one landed meanwhile the server refuses.
+   */
+  const runSame = useCallback(
+    async (
+      file_id: FileId,
+      latest: { sha256: string; size_bytes: number },
+      comment: string | null,
+      opts: { onError?: (err: Error) => void } = {},
+    ): Promise<Version | null> => {
+      try {
+        return await commit(client, file_id, latest.sha256.toLowerCase(), latest.size_bytes, comment, latest.sha256);
+      } catch (e) {
+        opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+        return null;
+      }
+    },
+    [client],
+  );
+
+  return { run, runSame, loading, error, result, errorRef };
 }

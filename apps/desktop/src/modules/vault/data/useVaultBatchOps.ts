@@ -25,13 +25,15 @@ import { setReadonly, flipSwReadonly, type SwFlipOptions } from "./fs-readonly";
 import { activeLockMap, classifyCheckIn, classifyCheckOut, isUntouchedCopy, lockKind, type ClassifyCtx, baseOf, isUnproven } from "./batch-classify";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "./ansys-solver-output";
 import { UNREADABLE_HERE } from "./useCheckOutFile";
-import { runPool } from "../lib/pool";
+import { runPool, makeGate, recordLater } from "../lib/pool";
+import { sha256Of } from "./disk-guard";
 import { toast } from "./toast";
 import type { FileId, Folder, Lock, UserId, VaultFile, Version } from "./types";
 import type { LocalFile } from "./useLocalFolderScan";
 
-/** Check-in reads each file into memory, gzips and uploads it, so keep it to a
- *  few in flight: large SOLIDWORKS uploads would otherwise saturate the link. */
+/** A changed file is read into memory, gzipped and uploaded, so keep it to a
+ *  few in flight: large SOLIDWORKS uploads would otherwise saturate the link.
+ *  An unchanged one is a hash and one call, so those run as wide as a check-out. */
 const CHECKIN_CONCURRENCY = 3;
 /** Check-out and get latest are a lock insert plus (sometimes) a native
  *  download that never crosses the webview, so they can run wider. Most of a
@@ -276,6 +278,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         // keep the conservative classification
       }
     }
+    const heavy = makeGate(CHECKIN_CONCURRENCY);
     let ok = 0;
     // Op-specific counters for the one-line summary.
     const c = { fail: 0, skipped: 0, lockedByOther: 0, alreadyMine: 0, kept: 0, discarded: 0, restoreFailed: 0, notMine: 0 };
@@ -297,9 +300,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       getLatest: getLatestOne,
       delete: deleteOne,
     }[op];
-    const limit = op === "checkin" ? CHECKIN_CONCURRENCY
-      : op === "checkout" || op === "getLatest" ? TRANSFER_CONCURRENCY
-      : 1;
+    const limit = op === "delete" ? 1 : TRANSFER_CONCURRENCY;
     try {
       await runPool(ids, limit, tracked((id) => worker(id)), signal);
     } catch (e) {
@@ -509,92 +510,133 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       // Without a base the server cannot refuse it: somebody's newer version would be replaced unseen.
       if (opts.needBase && cls.changed && file.published_at !== null && ctx.versionsByFileId.get(id)?.[0] && baseOf(file, runCtx) === null) { c.skipped++; skip(id, NO_BASE); return; }
       const local = m.local!;
+      const needsLock = cls.needsLock;
       const prevVersionId = ctx.versionsByFileId.get(id)?.[0]?.id ?? null;
-      // `acquiredHere` records that THIS pass took the lock, so every exit
-      // path can give it back. A readFile throw (the part is open in
-      // SOLIDWORKS with an exclusive handle) must not strand a lock only an
-      // admin force-unlock could clear.
-      let acquiredHere = false;
-      if (cls.needsLock) {
-        const acquired = await acquireLock.run(id);
-        if (signal.aborted) { if (acquired) await releaseLock.run(id); return; }
-        if (!acquired) { c.fail++; fail(id, "Couldn't take the checkout (someone may have just checked it out)"); return; }
-        acquiredHere = true;
-      }
-      try {
-        const mtimeBefore = await mtimeOf(local.absolutePath);
-        const fileBytes = await readFile(local.absolutePath);
-        if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
-        const newest = ctx.versionsByFileId.get(id)?.[0];
-        if (promised && (!newest || (await hexOf(fileBytes)) !== newest.sha256.toLowerCase())) {
-          if (acquiredHere) await releaseLock.run(id);
-          c.skipped++;
-          skip(id, SAVED_A_MOMENT_AGO);
+      const newest = ctx.versionsByFileId.get(id)?.[0];
+      // Nothing to send: the file is hashed where it is, and the server only
+      // gives the checkout back. Hashed now, because the scan is a memory.
+      if (!cls.changed && newest) {
+        try {
+          const before = await mtimeOf(local.absolutePath);
+          const now = await sha256Of(local.absolutePath);
+          if (signal.aborted) return;
+          if (now === newest.sha256.toLowerCase()) {
+            let why: string | null = null;
+            const r = await checkIn.runSame(id, newest, opts.comment === undefined ? "bulk check-in" : opts.comment, { onError: (e) => { why = e.message; } });
+            if (r) await settle(r, before);
+            else if (!signal.aborted) refuse(why);
+            return;
+          }
+        } catch (e) {
+          if (!signal.aborted) unreadable(e);
           return;
         }
-        if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
-        const ab = fileBytes.buffer.slice(
-          fileBytes.byteOffset,
-          fileBytes.byteOffset + fileBytes.byteLength,
-        ) as ArrayBuffer;
-        const comment = opts.comment === undefined ? "bulk check-in" : opts.comment;
-        let why: string | null = null;
-        // Base version = what this machine last put at this path. Only for
-        // files with a version (a draft has nothing to be stale against).
-        const baseSha = prevVersionId
-          ? runCtx.ledger?.[normalizePathForCompare(vaultRelativePath(file, ctx.folders))]?.sha256 ?? null
-          : null;
-        const r = await checkIn.run(id, ab, comment, { onError: (e) => { why = e.message; }, baseSha, fileName: file.name });
-        // Aborted before the RPC landed: give the lock back and stop. If it DID
-        // land, fall through: the read-only + ledger finalize must run even on
-        // abort, or the checked-in copy stays writable and reads as an unsaved
-        // edit that sync holds back forever.
-        if (signal.aborted && !r) { if (acquiredHere) await releaseLock.run(id); return; }
-        if (r) {
-          ok++;
-          done.push(id);
-          if (r.id === prevVersionId) unchanged.push(id);
-          // pdm_check_in released the lock server-side; a later throw in this
-          // block must NOT try to release it again.
-          acquiredHere = false;
-          // Saved again while we were uploading? Then the disk no longer holds
-          // what was checked in. Freezing it would turn that newer edit into a
-          // read-only "stale" copy the next sync overwrites, so leave it
-          // writable (sync holds back writable edits) and say so.
-          const mtimeAfter = await mtimeOf(local.absolutePath);
-          const savedAgain = mtimeBefore !== null && mtimeAfter !== null && mtimeAfter !== mtimeBefore;
-          if (savedAgain) {
-            skip(id, "Checked in, but the file was saved again during the upload. Your newer edit was left writable; check it out and in again to keep it.");
-          } else {
-            await setReadonly(local.absolutePath, true);
-            flipIfOpen(file, local.absolutePath, true);
-            if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file, ctx.folders), r.sha256);
-          }
-          // New content: capture assembly references and the data card, like
-          // the single-file check-in. Best-effort, never fails the row.
-          // Skipped when the file was saved again: the disk no longer holds the
-          // bytes this version was made from.
-          if (r.id !== prevVersionId && !savedAgain) {
-            await Promise.allSettled([
-              recordRefs.run(r.id, local.absolutePath, local.basename ?? file.name, ctx.vaultId),
-              recordProperties.run(r.id, local.absolutePath, local.basename ?? file.name, true),
-            ]);
-          }
-        } else {
-          // Upload / RPC failed and the lock is still ours. Only give it back
-          // if we took it for this attempt (a lock the user already held stays
-          // theirs; they were mid-edit).
-          if (acquiredHere) await releaseLock.run(id);
-          c.fail++;
-          fail(id, isStaleBaseError(why)
-            ? `${why} To keep your copy anyway, check this file in on its own.`
-            : why ?? "Check-in failed");
+        if (promised) { c.skipped++; skip(id, SAVED_A_MOMENT_AGO); return; }
+      }
+      await heavy(send);
+
+      /** The server took it: the copy here is read-only again and in the ledger. */
+      async function settle(r: Version, before: number | null): Promise<boolean> {
+        ok++;
+        done.push(id);
+        if (r.id === prevVersionId) unchanged.push(id);
+        // Saved again while we were uploading? Then the disk no longer holds
+        // what was checked in. Freezing it would turn that newer edit into a
+        // read-only "stale" copy the next sync overwrites, so leave it
+        // writable (sync holds back writable edits) and say so.
+        const after = await mtimeOf(local.absolutePath);
+        if (before !== null && after !== null && after !== before) {
+          skip(id, "Checked in, but the file was saved again during the upload. Your newer edit was left writable; check it out and in again to keep it.");
+          return false;
         }
-      } catch (e) {
-        if (acquiredHere) await releaseLock.run(id);
-        if (signal.aborted) return;
+        await setReadonly(local.absolutePath, true);
+        flipIfOpen(file!, local.absolutePath, true);
+        if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file!, ctx.folders), r.sha256);
+        return true;
+      }
+      function refuse(why: string | null) {
+        c.fail++;
+        fail(id, isStaleBaseError(why)
+          ? `${why} To keep your copy anyway, check this file in on its own.`
+          : why ?? "Check-in failed");
+      }
+      function unreadable(e: unknown) {
         c.fail++;
         fail(id, `Couldn't read the local file${e instanceof Error && e.message ? ` (${e.message})` : ""}. Is it open in another program?`);
+      }
+
+      async function send() {
+        if (signal.aborted) return;
+        // `acquiredHere` records that THIS pass took the lock, so every exit
+        // path can give it back. A readFile throw (the part is open in
+        // SOLIDWORKS with an exclusive handle) must not strand a lock only an
+        // admin force-unlock could clear.
+        let acquiredHere = false;
+        if (needsLock) {
+          const acquired = await acquireLock.run(id);
+          if (signal.aborted) { if (acquired) await releaseLock.run(id); return; }
+          if (!acquired) { c.fail++; fail(id, "Couldn't take the checkout (someone may have just checked it out)"); return; }
+          acquiredHere = true;
+        }
+        try {
+          const mtimeBefore = await mtimeOf(local.absolutePath);
+          const fileBytes = await readFile(local.absolutePath);
+          if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
+          if (promised && (!newest || (await hexOf(fileBytes)) !== newest.sha256.toLowerCase())) {
+            if (acquiredHere) await releaseLock.run(id);
+            c.skipped++;
+            skip(id, SAVED_A_MOMENT_AGO);
+            return;
+          }
+          if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
+          const ab = fileBytes.buffer.slice(
+            fileBytes.byteOffset,
+            fileBytes.byteOffset + fileBytes.byteLength,
+          ) as ArrayBuffer;
+          const comment = opts.comment === undefined ? "bulk check-in" : opts.comment;
+          let why: string | null = null;
+          // Base version = what this machine last put at this path. Only for
+          // files with a version (a draft has nothing to be stale against).
+          const baseSha = prevVersionId
+            ? runCtx.ledger?.[normalizePathForCompare(vaultRelativePath(file!, ctx.folders))]?.sha256 ?? null
+            : null;
+          const r = await checkIn.run(id, ab, comment, { onError: (e) => { why = e.message; }, baseSha, fileName: file!.name, latestSha: newest?.sha256 ?? null });
+          // Aborted before the RPC landed: give the lock back and stop. If it DID
+          // land, fall through: the read-only + ledger finalize must run even on
+          // abort, or the checked-in copy stays writable and reads as an unsaved
+          // edit that sync holds back forever.
+          if (signal.aborted && !r) { if (acquiredHere) await releaseLock.run(id); return; }
+          if (r) {
+            // pdm_check_in released the lock server-side; a later throw in this
+            // block must NOT try to release it again.
+            acquiredHere = false;
+            const still = await settle(r, mtimeBefore);
+            // New content: capture assembly references and the data card, like
+            // the single-file check-in. Best-effort, never fails the row.
+            // Skipped when the file was saved again: the disk no longer holds the
+            // bytes this version was made from.
+            if (r.id !== prevVersionId && still) {
+              recordLater(async () => {
+                // Its turn may come after somebody edited it again.
+                if ((await mtimeOf(local.absolutePath)) !== mtimeBefore) return;
+                await Promise.allSettled([
+                  recordRefs.run(r.id, local.absolutePath, local.basename ?? file!.name, ctx.vaultId),
+                  recordProperties.run(r.id, local.absolutePath, local.basename ?? file!.name, true),
+                ]);
+              });
+            }
+          } else {
+            // Upload / RPC failed and the lock is still ours. Only give it back
+            // if we took it for this attempt (a lock the user already held stays
+            // theirs; they were mid-edit).
+            if (acquiredHere) await releaseLock.run(id);
+            refuse(why);
+          }
+        } catch (e) {
+          if (acquiredHere) await releaseLock.run(id);
+          if (signal.aborted) return;
+          unreadable(e);
+        }
       }
     }
 

@@ -13,7 +13,7 @@ export function useReleaseLock() {
   const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
-    async (file_id: FileId): Promise<boolean> => {
+    async (file_id: FileId, onError?: (e: Error) => void): Promise<boolean> => {
       setLoading(true);
       errorRef.current = null;
       setError(null);
@@ -29,6 +29,8 @@ export function useReleaseLock() {
         clearLockOverlay(file_id); // restore the pill — the cancel failed
         errorRef.current = new Error(friendlyPgError(err, "lock").message);
         setError(errorRef.current);
+        // Several may be on their way: this one's own reason.
+        onError?.(errorRef.current);
         return false;
       }
       // Broadcast so every mounted useLocks() refetches immediately rather

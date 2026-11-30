@@ -9,7 +9,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import { useSupabaseClient } from "@helios/auth";
 import { useCheckOutFile, type CheckOutCopyMode, type CheckOutTarget } from "../../../modules/vault/data/useCheckOutFile";
-import { checkInCandidate, readForCheckIn, useCheckInFile, type CheckInSource } from "../../../modules/vault/data/useCheckInFile";
+import { checkInCandidate, readForCheckIn, useCheckInFile, type CheckInOutcome, type CheckInSource } from "../../../modules/vault/data/useCheckInFile";
 import { useUndoCheckOut } from "../../../modules/vault/data/useUndoCheckOut";
 import { useGetFile } from "../../../modules/vault/data/useGetFile";
 import { useAcquireLock } from "../../../modules/vault/data/useAcquireLock";
@@ -26,14 +26,15 @@ import { useCreateFolder } from "../../../modules/vault/data/useCreateFolder";
 import { useCreateVault } from "../../../modules/vault/data/useCreateVault";
 import { useSetSpotlight } from "../../../modules/vault/data/useSetSpotlight";
 import { useAddLocalFile, type FolderLookupCache } from "../../../modules/vault/data/useAddLocalFile";
-import { OPEN_HERE, SAVED_A_MOMENT_AGO, useVaultBatchOps, type BatchCtx, type BatchOp, type BatchResult, type BatchRunOptions } from "../../../modules/vault/data/useVaultBatchOps";
+import { OPEN_HERE, SAVED_A_MOMENT_AGO, TRANSFER_CONCURRENCY, useVaultBatchOps, type BatchCtx, type BatchOp, type BatchResult, type BatchRunOptions } from "../../../modules/vault/data/useVaultBatchOps";
 import { duplicateProblem, nameProblem } from "../../../modules/vault/data/name-rules";
 import { revealInExplorer } from "../../../modules/vault/data/reveal";
-import { bytesAre, holdStill, onDisk } from "../../../modules/vault/data/disk-guard";
+import { runPool } from "../../../modules/vault/lib/pool";
+import { bytesAre, holdStill, onDisk, sha256Of } from "../../../modules/vault/data/disk-guard";
 import { loadLedger } from "../../../modules/vault/data/sync-ledger";
 import { deletedByPath } from "../../../modules/vault/data/deleted-paths";
 import { normalizePathForCompare } from "../../../modules/vault/data/local-match";
-import { localTarget, recordLedger } from "../../../modules/vault/data/local-target";
+import { localTarget, mtimeOf, recordLedger } from "../../../modules/vault/data/local-target";
 import { filesUnder } from "../../../modules/vault/data/folder-scope";
 import { lockReadsBegun } from "../../../modules/vault/data/useLocks";
 import { isAnsysSolverOutput } from "../../../modules/vault/data/ansys-solver-output";
@@ -43,7 +44,7 @@ import type { FileId, FolderId, Lock, VaultFile, Version, VersionId } from "../.
 import type { LocalFile } from "../../../modules/vault/data/useLocalFolderScan";
 import { plural, sizeText, splitName } from "../../kit";
 import { hasEdits, isDraft, relKey, type FileState } from "../state";
-import { refusal, unclear } from "../words";
+import { named, refusal, unclear } from "../words";
 import { anyBusy, jobWhy, markOwn, jobs, jobsStore, type FileJob, type Run } from "./jobs";
 import { makeStore, vaultStore, waitForVault, type VaultServices } from "./store";
 
@@ -79,6 +80,8 @@ export interface Verbs {
   checkInMany: (ids: readonly FileId[], note: string | null, o?: { asSaved?: ReadonlySet<FileId>; /** Promised to make no version: given back, or left as they are. */ unchanged?: ReadonlySet<FileId> }) => Promise<BatchResult | null>;
   /** Only when the bytes equal the vault's and everything is known to be saved. */
   giveBack: (id: FileId) => Promise<Outcome>;
+  /** The same for several, looked at once and given back side by side. */
+  giveBackMany: (ids: readonly FileId[]) => Promise<{ ok: number; text: string | null }>;
   /** Destroys the edits here. */
   throwAway: (id: FileId, o?: { restoreOnly?: boolean; /** Bytes that were on screen when it was agreed to. */ seen?: string | null }) => Promise<Outcome>;
   discardDraft: (id: FileId) => Promise<Outcome>;
@@ -528,33 +531,46 @@ export function useVerbs(input: VerbInput): Verbs {
         }
         const t = { ...target(f), latestVersionId: f.latest_version_id };
         const path = checkInCandidate(t);
-        if (!path) return { ok: false, text: v.vaultPath ? "Its folder is still being read. Try again in a moment." : "There is no copy on this computer to check in." };
-        let src: CheckInSource;
-        set(id, { verb: "checkin", phase: "running", text: "Reading" });
-        try {
-          src = await readForCheckIn(path, true);
-          if (!same()) return moved;
-        } catch {
-          const text = "Could not read it. Is it open in another program?";
-          set(id, { verb: "checkin", phase: "failed", text });
-          return { ok: false, text };
-        }
-        if (o.expectUnchanged && f.latest && (await hexOf(src.bytes)) !== f.latest.sha256.toLowerCase()) {
-          set(id, null);
-          return { ok: false, needs: "changed", text: "It was saved here a moment ago. Say what changed, then check it in." };
-        }
         const wasDraft = isDraft(f);
-        // Without a base the server cannot refuse it. The person is asked, with the newest version named.
-        const sha = !o.force && f.latest && !wasDraft && v.vaultId ? await hexOf(src.bytes) : null; if (sha !== null && v.vaultId && sha !== f.latest?.sha256.toLowerCase()) {
-          const base = (await loadLedger(v.vaultId)).entries[rel];
+        if (!path) return { ok: false, text: v.vaultPath ? "Its folder is still being read. Try again in a moment." : "There is no copy on this computer to check in." };
+        // The bytes here are the newest version: nothing has to travel.
+        let sent: CheckInOutcome | null = null;
+        if (!o.force && f.latest && stateOf(id)?.local?.sha256.toLowerCase() === f.latest.sha256.toLowerCase()) {
+          const latest = f.latest;
+          set(id, { verb: "checkin", phase: "running", text: "Checking" });
+          const mtime = await mtimeOf(path);
+          const now = await sha256Of(path).catch(() => null);
           if (!same()) return moved;
-          if (!base?.sha256 || base.deletedAt || base.sha256.toLowerCase() === sha) {
-            set(id, null);
-            return { ok: false, needs: "stale", text: NO_BASE };
-          }
+          if (now === latest.sha256.toLowerCase()) sent = await ref.current.h.checkIn.sendSame(t, { path, mtime }, latest, note);
         }
-        set(id, { verb: "checkin", phase: "running", text: `Sending ${sizeText(src.bytes.byteLength)}` });
-        const r = await ref.current.h.checkIn.send(t, src, note, o.force, o.over ?? null);
+        if (!sent) {
+          let src: CheckInSource;
+          set(id, { verb: "checkin", phase: "running", text: "Reading" });
+          try {
+            src = await readForCheckIn(path, true);
+            if (!same()) return moved;
+          } catch {
+            const text = "Could not read it. Is it open in another program?";
+            set(id, { verb: "checkin", phase: "failed", text });
+            return { ok: false, text };
+          }
+          if (o.expectUnchanged && f.latest && (await hexOf(src.bytes)) !== f.latest.sha256.toLowerCase()) {
+            set(id, null);
+            return { ok: false, needs: "changed", text: "It was saved here a moment ago. Say what changed, then check it in." };
+          }
+          // Without a base the server cannot refuse it. The person is asked, with the newest version named.
+          const sha = !o.force && f.latest && !wasDraft && v.vaultId ? await hexOf(src.bytes) : null; if (sha !== null && v.vaultId && sha !== f.latest?.sha256.toLowerCase()) {
+            const base = (await loadLedger(v.vaultId)).entries[rel];
+            if (!same()) return moved;
+            if (!base?.sha256 || base.deletedAt || base.sha256.toLowerCase() === sha) {
+              set(id, null);
+              return { ok: false, needs: "stale", text: NO_BASE };
+            }
+          }
+          set(id, { verb: "checkin", phase: "running", text: `Sending ${sizeText(src.bytes.byteLength)}` });
+          sent = await ref.current.h.checkIn.send(t, src, note, o.force, o.over ?? null);
+        }
+        const r = sent;
         after([id]);
         if (r.kind === "stale") {
           set(id, null);
@@ -634,6 +650,65 @@ export function useVerbs(input: VerbInput): Verbs {
         set(id, null);
         return { ok: true, text: "Given back." };
         }));
+      },
+
+      giveBackMany: async (ids) => {
+        const same = here();
+        let ok = 0;
+        let text: string | null = null;
+        const no = (id: FileId, why: string) => { text ??= named(fileOf(id)?.name ?? "One", why); };
+        const go = ids.filter((id) => { const t = taken(id); if (t) no(id, t.text); return !t; });
+        jobs.many(go, { verb: "giveback", phase: "asking" });
+        markOwn(go);
+        const failed = new Set<FileId>();
+        const back = new Set<FileId>();
+        await lanes.lock(async () => {
+          if (!same()) return;
+          const v = svc();
+          // One look at the folder for all of them. What each holds is asked of the disk again below.
+          const fresh = v.vaultPath ? await v.freshScan() : true;
+          if (!same()) return;
+          await runPool(go, TRANSFER_CONCURRENCY, async (id) => {
+            if (!same()) return;
+            const f = fileOf(id);
+            if (!f) return no(id, gone.text);
+            const s = stateOf(id);
+            let hold: (() => Promise<boolean>) | null = null;
+            if (v.vaultPath) {
+              if (!fresh || !s || s.saved !== "saved") return no(id, "SolidWorks may hold newer changes.");
+              if (hasEdits(s)) return no(id, "It was edited here. Check it in, or throw the changes away.");
+              if (s.local) {
+                hold = await holdStill(s.local.absolutePath);
+                if (!hold || !(await bytesAre(s.local.absolutePath, s.local.sha256))) return no(id, "It was saved here a moment ago. Check it in, or throw the changes away.");
+              }
+            }
+            if (!same()) return;
+            let error: string | undefined;
+            const r = await ref.current.h.releaseLock.run(id, (e) => { error = e.message; });
+            if (!r) {
+              const why = unclear(error) ? "No answer from the server. If it was given back, it shows so in a moment." : `Not given back. ${refusal(error, f.name)}`;
+              failed.add(id);
+              set(id, { verb: "giveback", phase: "failed", text: why, raw: error });
+              return no(id, why);
+            }
+            ok++;
+            back.add(id);
+            // Saved again in that moment: it stays writable, so it shows as an edit.
+            if (s?.local && hold && (await hold())) {
+              await setReadonly(s.local.absolutePath, true);
+              flipSwReadonly(s.local.absolutePath, true, { reason: "cancel" });
+              if (s.here === "current") recordLedger(target(f), f.latest?.sha256);
+            }
+          });
+          after([...go]);
+          if (back.size) await waitForVault((x) => x.lockByFile !== null && !x.locksError && [...back].every((id) => x.lockByFile!.get(id)?.user_id !== x.me), 5000);
+          const now = vaultStore.get();
+          if (now) settleAsked(now);
+        }).finally(() => {
+          markOwn(go);
+          jobs.many(go.filter((id) => !failed.has(id)), null);
+        });
+        return { ok, text };
       },
 
       throwAway: (id, o = {}) => {
