@@ -14,6 +14,34 @@ function isSwFile(name: string): boolean {
 
 const baseOf = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 
+/**
+ * One after another, so checking in 500 files is not 500 calls at once. Past the
+ * cap nothing is lost: the server reads what is left when it is asked to catch up,
+ * and a picture is cut when somebody looks.
+ */
+const LATER_MAX = 60;
+const laterQueue: (() => Promise<void>)[] = [];
+let laterBusy = false;
+function later(job: () => Promise<void>): void {
+  if (laterQueue.length >= LATER_MAX) return;
+  laterQueue.push(job);
+  if (laterBusy) return;
+  laterBusy = true;
+  void (async () => {
+    for (let j = laterQueue.shift(); j; j = laterQueue.shift()) await j().catch(() => {});
+    laterBusy = false;
+  })();
+}
+
+/** The picture of a new version is cut now, so the first person to look does not wait for it. */
+async function warmPicture(client: any, versionId: VersionId): Promise<void> {
+  if (typeof client?.functions?.invoke !== "function" || typeof client?.from !== "function") return;
+  try {
+    const { data } = await client.from("versions").select("sha256").eq("id", versionId).maybeSingle();
+    if (data?.sha256) await client.functions.invoke("vault-preview", { body: { sha256: data.sha256 } });
+  } catch { /* it is cut when somebody looks */ }
+}
+
 /** Best effort: a server without the function has nothing to say. */
 let noReader = false;
 async function askServerToRead(client: any, versionId: VersionId): Promise<void> {
@@ -112,7 +140,7 @@ export function useRecordRefs() {
         console.warn(`[vault] recording refs for ${fileName} failed (non-fatal):`, e);
       } finally {
         // The server reads the stored file as well, and last: it can tell files of one name apart. Nothing waits for it.
-        void askServerToRead(client, parentVersionId);
+        later(async () => { await askServerToRead(client, parentVersionId); await warmPicture(client, parentVersionId); });
       }
     },
     [client],

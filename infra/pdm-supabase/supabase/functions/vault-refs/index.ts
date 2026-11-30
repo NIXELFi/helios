@@ -40,8 +40,26 @@ async function rpc<T>(fn: string, body: unknown, headers: Record<string, string>
   return (t ? JSON.parse(t) : null) as T;
 }
 
+/**
+ * Read once for a run of catch-up calls: a vault's names are several thousand rows.
+ * A version is read only once, so a name that is too old to know a file would stay
+ * unknown for good: one version always reads them afresh, and a run does when a name
+ * is missing.
+ */
+const NAMES_MS = 120_000;
+const NAMES_MISSED_MS = 15_000;
+const namesKept = new Map<string, { at: number; names: Promise<Map<string, VaultName[]>> }>();
+function namesOf(vault: string, maxAge: number): Promise<Map<string, VaultName[]>> {
+  const hit = namesKept.get(vault);
+  if (hit && Date.now() - hit.at < maxAge) return hit.names;
+  const kept = { at: Date.now(), names: readNames(vault) };
+  namesKept.set(vault, kept);
+  kept.names.catch(() => { if (namesKept.get(vault) === kept) namesKept.delete(vault); });
+  return kept.names;
+}
+
 /** Every live SolidWorks file of a vault by name, with its folders: names repeat. */
-async function namesOf(vault: string): Promise<Map<string, VaultName[]>> {
+async function readNames(vault: string): Promise<Map<string, VaultName[]>> {
   const all = async <T>(q: string): Promise<T[]> => {
     const out: T[] = [];
     for (;;) {
@@ -85,7 +103,7 @@ async function load(sha: string): Promise<Uint8Array> {
   return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
-async function read(t: Todo, names: Map<string, VaultName[]>): Promise<string> {
+async function read(t: Todo, maxAge: number): Promise<string> {
   const store = (status: string, contains: unknown = [], context: unknown = []) => rpc("store_refs", { p_version_id: t.version_id, p_status: status, p_contains: contains, p_context: context }, asService);
   if ((t.size_bytes ?? 0) > MAX_FILE) {
     await store("too_large");
@@ -102,7 +120,8 @@ async function read(t: Todo, names: Map<string, VaultName[]>): Promise<string> {
     await store("unreadable");
     return "unreadable";
   }
-  const s = sortRefs(t.name, paths, names);
+  let s = sortRefs(t.name, paths, await namesOf(t.vault_id, maxAge));
+  if (maxAge && [...s.contains, ...s.context].some((x) => !x.id)) s = sortRefs(t.name, paths, await namesOf(t.vault_id, NAMES_MISSED_MS));
   await store("ok", s.contains, s.context);
   return "ok";
 }
@@ -132,11 +151,10 @@ Deno.serve(async (req) => {
       if (seen && (seen.status !== "failed" || seen.tries >= 3)) return json(200, { done: 0, status: seen.status });
       todo = [{ version_id: v.id, file_id: v.file_id, vault_id: f.vault_id, name: f.name, sha256: v.sha256, size_bytes: v.size_bytes }];
     }
-    const names = new Map<string, Map<string, VaultName[]>>();
+    const maxAge = typeof body.backfill === "number" ? NAMES_MS : 0;
     const out: Record<string, number> = {};
     for (const t of todo) {
-      if (!names.has(t.vault_id)) names.set(t.vault_id, await namesOf(t.vault_id));
-      const s = await read(t, names.get(t.vault_id)!);
+      const s = await read(t, maxAge);
       out[s] = (out[s] ?? 0) + 1;
     }
     return json(200, { done: todo.length, ...out });

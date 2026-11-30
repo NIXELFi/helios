@@ -206,44 +206,99 @@ async function fetchPreview(
 // ---- from the server --------------------------------------------------------
 
 /**
- * Asks the server for the picture inside a stored version (edge function
- * vault-preview). Null: it does not know. Set while someone is signed in; with
- * none, or a server without the function, a version never seen here has no
- * picture, as before.
+ * Asks the server for pictures inside stored versions (edge function
+ * vault-preview). `kept`: those it already has, many in one call; a sha that is
+ * not in the answer is not known yet. `cut`: one, read out of its file, which is
+ * the slow one. Null: it does not know.
  */
-export type RemotePreview = (sha: string) => Promise<{ png: string | null; drawing: boolean } | null>;
+export interface RemotePicture { png: string | null; drawing: boolean }
+export interface RemotePreview {
+  kept(shas: string[]): Promise<Map<string, RemotePicture> | null>;
+  cut(sha: string): Promise<RemotePicture | null>;
+}
 let remote: RemotePreview | null = null;
 const remoteSubs = new Set<() => void>();
-export function setRemotePreview(fn: RemotePreview | null): void {
-  remote = fn;
+export function setRemotePreview(r: RemotePreview | null): void {
+  remote = r;
   for (const f of remoteSubs) f();
 }
 
-const REMOTE_PARALLEL = 2;
-let remoteRunning = 0;
-const remoteWaiting: (() => void)[] = [];
+/** Files the server reads for one person at once. */
+const CUT_PARALLEL = 4;
+const KEPT_BATCH = 40;
+/** A strip of versions asks in one go. */
+const GATHER_MS = 25;
+
+interface Wait { sha: string; wanted: Set<() => boolean>; done: ((r: RemotePicture | null) => void)[]; state: "gather" | "kept" | "queued" | "cutting" }
+/** One entry per sha, from the first asking to the answer: the stage and the strip share it. */
+const waits = new Map<string, Wait>();
 /** Asked and not known, this session: not asked again. */
 const remoteMissed = new Set<string>();
-const remoteAsked = new Map<string, Promise<{ png: string | null; drawing: boolean } | null>>();
+let gathering: ReturnType<typeof setTimeout> | null = null;
+let cutting = 0;
 
-async function askRemote(sha: string, wanted: () => boolean): Promise<{ png: string | null; drawing: boolean } | null> {
-  const running = remoteAsked.get(sha);
-  if (running) return running;
-  if (remoteRunning >= REMOTE_PARALLEL) await new Promise<void>((ok) => remoteWaiting.push(ok));
-  // Scrolled past while it waited.
-  if (!wanted() || !remote) {
-    remoteWaiting.shift()?.();
-    return null;
+const isWanted = (w: Wait) => [...w.wanted].some((f) => f());
+function settleWait(w: Wait, r: RemotePicture | null, missed: boolean) {
+  waits.delete(w.sha);
+  if (missed) remoteMissed.add(w.sha);
+  for (const d of w.done) d(r);
+}
+
+async function gather() {
+  gathering = null;
+  const r = remote;
+  // What was asked for last is on screen now.
+  const list = [...waits.values()].filter((w) => w.state === "gather").reverse();
+  const now: Wait[] = [];
+  for (const w of list) {
+    if (!r || !isWanted(w)) settleWait(w, null, false);
+    else if (now.length < KEPT_BATCH) now.push(w);
   }
-  remoteRunning++;
-  const p = remote(sha).catch(() => null);
-  remoteAsked.set(sha, p);
-  const r = await p;
-  remoteRunning--;
-  remoteAsked.delete(sha);
-  if (!r) remoteMissed.add(sha);
-  remoteWaiting.shift()?.();
-  return r;
+  if (!r || !now.length) return;
+  for (const w of now) w.state = "kept";
+  if (list.length > now.length) gathering = setTimeout(() => void gather(), 0);
+  const got = await r.kept(now.map((w) => w.sha)).catch(() => null);
+  for (const w of now) {
+    const p = got?.get(w.sha);
+    if (p) settleWait(w, p, false);
+    else w.state = "queued";
+  }
+  pumpCuts();
+}
+
+function pumpCuts() {
+  while (cutting < CUT_PARALLEL) {
+    // The newest first, and nothing that was scrolled past.
+    const queue = [...waits.values()].filter((w) => w.state === "queued").reverse();
+    const w = queue.find(isWanted);
+    for (const x of queue) if (x !== w && !isWanted(x)) settleWait(x, null, false);
+    const r = remote;
+    if (!w) return;
+    if (!r) {
+      settleWait(w, null, false);
+      continue;
+    }
+    w.state = "cutting";
+    cutting++;
+    r.cut(w.sha).catch(() => null).then((p) => {
+      cutting--;
+      settleWait(w, p, !p);
+      pumpCuts();
+    });
+  }
+}
+
+function askRemote(sha: string, wanted: () => boolean): Promise<RemotePicture | null> {
+  return new Promise((done) => {
+    const w = waits.get(sha);
+    if (w) {
+      w.wanted.add(wanted);
+      w.done.push(done);
+      return;
+    }
+    waits.set(sha, { sha, wanted: new Set([wanted]), done: [done], state: "gather" });
+    gathering ??= setTimeout(() => void gather(), GATHER_MS);
+  });
 }
 
 async function fetchRemote(sha: string, size: PreviewSize, wanted: () => boolean): Promise<PartPreviewState | null> {
@@ -256,6 +311,8 @@ async function fetchRemote(sha: string, size: PreviewSize, wanted: () => boolean
     remember(`${sha}|${size}`, size, state);
     return state;
   } catch {
+    // It cannot be kept here: asking the server again would not change that.
+    remoteMissed.add(sha);
     return null;
   }
 }
@@ -354,9 +411,10 @@ export function __resetPartPreviews() {
   jobs.clear();
   running = 0;
   remote = null;
-  remoteRunning = 0;
-  remoteWaiting.length = 0;
+  if (gathering) clearTimeout(gathering);
+  gathering = null;
+  cutting = 0;
+  waits.clear();
   remoteMissed.clear();
-  remoteAsked.clear();
   remoteSubs.clear();
 }
