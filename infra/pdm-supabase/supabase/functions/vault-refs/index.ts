@@ -4,7 +4,7 @@
  *   POST {"version_id": "..."}   one version. The caller must be able to see it.
  *   POST {"backfill": 3}         the next ones nobody has read yet. Vault admins.
  *
- * NOT DEPLOYED. Needs migration 20261201020000, then:
+ * Deployed 2026-11-30. Archived vaults are never read. Needs migration 20261201020000, then:
  *   supabase functions deploy vault-refs         (JWT verification ON)
  */
 import { parseRefs, sortRefs, type VaultName } from "./refs.ts";
@@ -28,6 +28,10 @@ async function rows<T>(path: string, headers: Record<string, string>): Promise<T
   const r = await fetch(`${URL_}/rest/v1/${path}`, { headers });
   if (!r.ok) throw new Error(`${r.status}`);
   return await r.json();
+}
+/** Archived vaults are never read. One that cannot be asked counts as archived. */
+async function isOpen(vault: string): Promise<boolean> {
+  return (await rows<{ archived: boolean }>(`vaults?select=archived&id=eq.${vault}`, asService))[0]?.archived === false;
 }
 async function rpc<T>(fn: string, body: unknown, headers: Record<string, string>): Promise<T> {
   const r = await fetch(`${URL_}/rest/v1/rpc/${fn}`, { method: "POST", headers, body: JSON.stringify(body) });
@@ -122,6 +126,7 @@ Deno.serve(async (req) => {
       const f = v && (await rows<{ vault_id: string; name: string }>(`files?select=vault_id,name&id=eq.${v.file_id}`, asUser(auth)))[0];
       if (!v || !f) return json(404, { error: "no such version" });
       if (!/\.sld(prt|asm|drw)$/i.test(f.name)) return json(200, { done: 0 });
+      if (!(await isOpen(f.vault_id))) return json(200, { done: 0, status: "archived" });
       // Read once. A version never changes.
       const seen = (await rows<{ status: string; tries: number }>(`ref_reads?select=status,tries&version_id=eq.${id}`, asService))[0];
       if (seen && (seen.status !== "failed" || seen.tries >= 3)) return json(200, { done: 0, status: seen.status });

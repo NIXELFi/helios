@@ -7,7 +7,7 @@
  * is looked up as the caller, so only members of its vault get an answer. The
  * service key only moves bytes, after that.
  *
- * NOT DEPLOYED. Needs the migration 20261201010000 (the bucket) and:
+ * Deployed 2026-11-30. Archived vaults are never read. Needs the migration 20261201010000 (the bucket) and:
  *   supabase functions deploy vault-preview      (JWT verification ON)
  */
 import { extractPreview, headAndTail } from "./preview.ts";
@@ -45,12 +45,22 @@ Deno.serve(async (req) => {
   if (!/^[0-9a-f]{64}$/.test(sha)) return json(400, { error: "not a sha256" });
 
   // As the caller: no row means it is not theirs to see, or not there. One answer for both.
-  const v = await fetch(`${URL_}/rest/v1/versions?select=file_id,size_bytes&sha256=eq.${sha}&limit=1`, { headers: asUser(auth) });
-  if (!v.ok) return json(v.status === 401 ? 401 : 502, { error: "could not look it up" });
-  const row = (await v.json())[0] as { file_id: string; size_bytes: number | null } | undefined;
-  if (!row) return json(404, { error: "no such version" });
-  const f = await fetch(`${URL_}/rest/v1/files?select=name&id=eq.${row.file_id}&limit=1`, { headers: asUser(auth) });
-  const name = f.ok ? ((await f.json())[0]?.name as string | undefined) ?? "" : "";
+  const get = async <T>(path: string): Promise<T[] | number> => {
+    const r = await fetch(`${URL_}/rest/v1/${path}`, { headers: asUser(auth) });
+    return r.ok ? ((await r.json()) as T[]) : r.status;
+  };
+  const v = await get<{ file_id: string; size_bytes: number | null }>(`versions?select=file_id,size_bytes&sha256=eq.${sha}&limit=20`);
+  if (typeof v === "number") return json(v === 401 ? 401 : 502, { error: "could not look it up" });
+  if (!v.length) return json(404, { error: "no such version" });
+  // The same bytes can be in several vaults. Archived ones are never read: one that is open has to hold them.
+  const files = await get<{ id: string; name: string; vault_id: string }>(`files?select=id,name,vault_id&id=in.(${[...new Set(v.map((x) => x.file_id))].join(",")})`);
+  if (typeof files === "number") return json(502, { error: "could not look it up" });
+  const vaults = files.length ? await get<{ id: string }>(`vaults?select=id&archived=is.false&id=in.(${[...new Set(files.map((x) => x.vault_id))].join(",")})`) : [];
+  if (typeof vaults === "number") return json(502, { error: "could not look it up" });
+  const file = files.find((x) => vaults.some((y) => y.id === x.vault_id));
+  const row = file && v.find((x) => x.file_id === file.id);
+  if (!file || !row) return none("its vault is archived");
+  const name = file.name;
   if (!/\.(sldprt|sldasm|slddrw)$/i.test(name)) return none("not a SolidWorks file");
   const drawing = /\.slddrw$/i.test(name);
 

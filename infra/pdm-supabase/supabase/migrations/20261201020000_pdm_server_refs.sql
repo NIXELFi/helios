@@ -6,7 +6,7 @@
 -- go to a table of their own, so builds that do not know it are not told that a
 -- part "uses" an assembly.
 --
--- NOT APPLIED. Additive. Without it Helios reads what is on the computer.
+-- Applied 2026-11-30. Additive. Without it Helios reads what is on the computer.
 
 create table if not exists pdm.context_refs (
   part_version_id  uuid not null references pdm.versions(id) on delete cascade,
