@@ -481,7 +481,7 @@ function BrowserView({ v }: { v: VaultServices }) {
         return ids.length ? <Command why={writeWhy(v)} testId="group-checkin" onClick={() => (ids.length === 1 ? openLine({ kind: "checkin", fileId: ids[0]! }) : b.setPlan({ op: "checkin", name: "Yours", ids: g.items.map((r) => r.id) }))}>Check in {ids.length}...</Command> : null;
       }
       if (g.state === "differs" || g.state === "notHere") {
-        const fs = g.items.flatMap((r) => (r.kind === "file" && (r.st.here === "behind" || (r.st.here === "notHere" && r.file.latest)) ? [r.file] : []));
+        const fs = g.items.flatMap((r) => (r.kind === "file" && (r.st.here === "behind" || (r.st.here === "notHere" && r.file.latest)) && !v.leaveOut?.test?.(r.file) ? [r.file] : []));
         const add = g.items.flatMap((r) => (r.kind === "local" && (r.why === "unmatched" || r.why === "failed") ? [r.local] : []));
         return (
           <>

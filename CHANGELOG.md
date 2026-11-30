@@ -27,6 +27,9 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
+
 ## [6.7.2] - 2026-11-16
 
 ### Fixed

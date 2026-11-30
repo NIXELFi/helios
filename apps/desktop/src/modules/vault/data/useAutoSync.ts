@@ -21,6 +21,7 @@ import {
 import { useSupabaseClient } from "@helios/auth";
 import { exists } from "@tauri-apps/plugin-fs";
 import { isAnsysSolverOutput } from "./ansys-solver-output";
+import type { LeaveOutTest } from "./leave-out";
 import { continueSyncingToday, isOverBudget, isRepeatBlocked, loadGuard, recordSuccessfulFetch, REPEAT_LIMIT } from "./auto-sync-guard";
 import { toast } from "./toast";
 
@@ -163,6 +164,9 @@ export function useAutoSync(input: {
    *  deletes it for everyone, which also fires when the copy was removed
    *  before the checkout, or the checkout was made on another computer. */
   propagateDeletes?: boolean;
+  /** Left out of downloads (leave-out.ts): never fetched here, and a copy that
+   *  is gone from disk is never read as a deletion. Null: nothing is. */
+  leaveOut?: LeaveOutTest | null;
   onComplete?: () => void;
   /** With it the disk is asked again right before bytes land: what is there must
    *  still be what the scan saw. Without it the scan alone decides (as before). */
@@ -173,7 +177,7 @@ export function useAutoSync(input: {
 }): AutoSyncStatus & { resume: () => void } {
   const {
     enabled, files, localFiles, versionsByFileId, locks,
-    currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes = true, onComplete, disk, known: knownNow,
+    currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes = true, leaveOut = null, onComplete, disk, known: knownNow,
   } = input;
   // Through a ref: an answer about versions must not restart a running pass.
   const knownRef = useRef(knownNow);
@@ -388,7 +392,7 @@ export function useAutoSync(input: {
       // which means the user deleted their checked-out copy: propagate it as a
       // soft-delete (spec 2c). Either way the file is skipped from downloading.
       if (myLocks.has(file.id)) {
-        if (vaultId && !suppressDeletions && propagateDeletes) {
+        if (vaultId && !suppressDeletions && propagateDeletes && !leaveOut?.(file)) {
           const m0 = matchLocal(file, localFiles, versionsByFileId, folders);
           const rel = vaultRelativePath(file, folders);
           if (!m0.local && classifyMissing(ledger, rel, false) === "locally-deleted") {
@@ -403,6 +407,9 @@ export function useAutoSync(input: {
         skipped++;
         continue;
       }
+      // Left out, for everyone or on this computer. Before every look at what is
+      // missing here: clearing these copies is the point, not a deletion.
+      if (leaveOut?.(file)) { skipped++; continue; }
       // ANSYS solver output that reached the vault before it was blocked is
       // left in the cloud: each result file is hundreds of MB, regenerated on
       // every solve, and pulling it to every teammate is what stalled sync.
@@ -780,7 +787,7 @@ export function useAutoSync(input: {
       if (activeAbortRef.current === myAbort) activeAbortRef.current = null;
       lastFinishedAt.current = Date.now();
     }
-  }, [enabled, files, localFiles, versionsByFileId, locks, currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes, client, disk]);
+  }, [enabled, files, localFiles, versionsByFileId, locks, currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes, leaveOut, client, disk]);
 
   // Unmount cleanup: abort any in-flight pass so its writeFile doesn't fire
   // after the consumer is gone.

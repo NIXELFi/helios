@@ -61,7 +61,7 @@ export function BrowseScreen() {
     perms: { isAdmin, canEdit, isVaultAdmin },
     folders, foldersLoading, foldersError, refetchFolders,
     locks, locksError, refetchLocks,
-    heliosRoot, vaultFolderPath, setHeliosRoot, vaultArchived, downloadMode, autoSyncEnabled, setSyncBusy,
+    heliosRoot, vaultFolderPath, setHeliosRoot, vaultArchived, downloadMode, autoSyncEnabled, leaveOut, setSyncBusy,
     localFiles, rootMissing, openInSw, rescan,
     allFiles, allFilesError, refetchAllFiles, refreshFolder, refreshIds,
     refetchDeleted, refetchDeletedFolders,
@@ -134,6 +134,9 @@ export function BrowseScreen() {
   // view recursively — i.e. picking Brakes downloads every file in Brakes
   // and every subfolder of Brakes, not just the 4 SLDPRTs directly inside.
   // At the vault root this expands to every file in the whole vault.
+  // "Download everything" skips what is left out; a selection or a context menu does not.
+  const vaultToDownload = useMemo(() => (leaveOut ? (allFiles ?? []).filter((f) => !leaveOut(f)) : allFiles ?? []), [allFiles, leaveOut]);
+  const leftOutCount = (allFiles?.length ?? 0) - vaultToDownload.length;
   const filesToDownloadAll = useMemo(
     () => filesUnder(selectedFolder, allFiles ?? [], folders ?? []),
     [selectedFolder, allFiles, folders],
@@ -603,6 +606,7 @@ export function BrowseScreen() {
                   folders={folders ?? []}
                   vaultId={vaultId ?? null}
                   rootMissing={rootMissing}
+                  leaveOut={leaveOut}
                   onComplete={onAutoSyncComplete}
                   onBusyChange={onAutoSyncBusy}
                   onRescan={rescan}
@@ -663,7 +667,7 @@ export function BrowseScreen() {
                       master one wins for clarity. */}
                   {selectedFiles.length === 0 && selectedFolder !== null && (
                     <ManualDownloadAll
-                      files={filesToDownloadAll}
+                      files={leaveOut ? filesToDownloadAll.filter((f) => !leaveOut(f)) : filesToDownloadAll}
                       versionsByFileId={versionsByFileId}
                       heliosRoot={heliosRoot}
                       vaultName={vault?.name ?? null}
@@ -679,12 +683,12 @@ export function BrowseScreen() {
                   {(allFiles?.length ?? 0) > 0 && (
                     <button
                       type="button"
-                      onClick={() => bulk.start(allFiles ?? [])}
+                      onClick={() => bulk.start(vaultToDownload)}
                       disabled={bulk.running}
                       className="rounded bg-asu-gold px-2 py-0.5 text-xs text-white hover:bg-asu-gold/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-asu-gold disabled:opacity-50"
-                      title={`Download every file in ${vault?.name ?? "the active vault"} (${allFiles?.length ?? 0} files)`}
+                      title={`Download every file in ${vault?.name ?? "the active vault"} (${vaultToDownload.length} files${leftOutCount ? `, ${leftOutCount} left out` : ""})`}
                     >
-                      Download {vault?.name ?? "vault"} ({allFiles?.length ?? 0})
+                      Download {vault?.name ?? "vault"} ({vaultToDownload.length})
                     </button>
                   )}
                 </>
@@ -1417,6 +1421,7 @@ function VaultSyncSection(props: {
   folders: import("../data/types").Folder[];
   vaultId: string | null;
   rootMissing: boolean;
+  leaveOut: import("../data/leave-out").LeaveOutTest | null;
   onComplete: () => void;
   onBusyChange: (busy: boolean) => void;
   onRescan: () => void;
@@ -1432,6 +1437,7 @@ function VaultSyncSection(props: {
     folders: props.folders,
     vaultId: props.vaultId,
     rootMissing: props.rootMissing,
+    leaveOut: props.leaveOut,
     onComplete: props.onComplete,
   });
   const onBusyChange = props.onBusyChange;

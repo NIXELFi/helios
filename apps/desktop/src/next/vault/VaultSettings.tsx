@@ -11,6 +11,7 @@ import { useIsVaultAdmin } from "../../modules/vault/data/useVaultRole";
 import { useAssemblyAlert } from "../../modules/vault/data/useAssemblyAlert";
 import { useSetVaultArchived } from "../../modules/vault/data/useSetVaultArchived";
 import type { Vault } from "../../modules/vault/data/types";
+import { LeaveOutSettings } from "./LeaveOutSettings";
 import { useVaultServices } from "./services";
 import { isAssembly } from "./state";
 import { byName } from "./rows";
@@ -75,11 +76,13 @@ export function VaultSettings() {
           value={activeVault?.archived ? "manual" : mode}
           onChange={(m) => setMode(m)}
           options={[
-            { id: "auto", label: "Get them by itself", note: "Every file of this vault is kept on this computer.", why: !activeVaultId ? "No vault is open" : activeVault?.archived ? `${activeVault.name} is archived` : undefined },
+            { id: "auto", label: "Get them by itself", note: "Every file of this vault that is not left out is kept on this computer.", why: !activeVaultId ? "No vault is open" : activeVault?.archived ? `${activeVault.name} is archived` : undefined },
             { id: "manual", label: "Ask me before getting files", note: "Only what you get is here." },
           ]}
         />
       </Section>
+
+      {activeVault && <LeaveOutSettings key={`l${activeVault.id}`} vault={activeVault} admin={!!admin} />}
 
       {IS_WINDOWS && (
         <Section title="SolidWorks and Explorer">

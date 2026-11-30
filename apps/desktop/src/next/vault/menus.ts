@@ -1,7 +1,7 @@
 /** Context menus and More. The whole set of verbs, in words, with the reason when one is off. */
 import { folderNamePath } from "../../modules/vault/data/folder-paths";
 import { folderPath } from "../../modules/vault/data/folder-paths";
-import type { Folder } from "../../modules/vault/data/types";
+import type { Folder, VaultFile } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { FILE_MANAGER } from "../../lib/platform";
 import { KEYS, WORDS, plural, sizeText, type MenuItem } from "../kit";
@@ -70,11 +70,38 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   ];
 }
 
+/** What a Get of a whole folder brings, and what is left out of it. */
+export function splitLeftOut(b: Browser, files: readonly VaultFile[]): { now: VaultFile[]; left: VaultFile[] } {
+  const test = b.v.leaveOut?.test;
+  return { now: test ? files.filter((f) => !test(f)) : [...files], left: test ? files.filter((f) => test(f)) : [] };
+}
+
+const getLeft = (b: Browser, left: readonly VaultFile[], all: readonly VaultFile[], name: string | null): MenuItem =>
+  left.length ? { label: `Get the left out too, ${left.length.toLocaleString("en-US")}, ${sizeText(bytesOf(left))}${all.length > 20 ? "..." : ""}`, why: getWhy(b.v), run: () => (all.length > 20 ? b.setPlan({ op: "get", name, ids: all.map((f) => f.id) }) : b.get(all.map((f) => f.id))) } : null;
+
+/** Folders only: formats are set in Vault settings. */
+function leaveOutItem(b: Browser, folder: Folder): MenuItem {
+  const lo = b.v.leaveOut;
+  if (!lo) return null;
+  const mine = lo.mine.folders.includes(folder.id);
+  const by = mine ? null : lo.test?.({ name: "", folder_id: folder.id }) ?? null;
+  return {
+    label: "Leave out on this computer",
+    checked: mine || !!by,
+    why: by ? (by.by === "team" ? "It is left out for everyone" : `${b.v.folderById.get(by.value)?.name ?? "A folder above it"} is left out`) : null,
+    run: () => {
+      lo.setMine("folder", folder.id, !mine);
+      b.say(mine ? `${folder.name} is no longer left out.` : `${folder.name} is left out. Helios gets nothing in it by itself, and what is here stays. SolidWorks does not find parts of it that you have not got.`);
+    },
+  };
+}
+
 export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
   const { v } = b;
   const files = b.filesOf([`folder:${folder.id}`]);
   const ids = files.map((f) => f.id);
-  const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const all = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const { now: get, left } = splitLeftOut(b, all);
   const none = files.length ? null : "It has no files";
   const pinned = b.pins.includes(folder.id);
   return [
@@ -83,7 +110,9 @@ export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
     { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folderPath(folder.id, v.folders ?? []); if (v.vaultPath && p) void v.verbs.show(`${v.vaultPath}/${p}`); } },
     { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") },
     "-",
-    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : "Everything in it is here"), run: () => b.get(get.map((f) => f.id)) },
+    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything in it is here"), run: () => b.get(get.map((f) => f.id)) },
+    getLeft(b, left, all, folder.name),
+    leaveOutItem(b, folder),
     { label: "Check out everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids }) },
     { label: "Check in everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkin", name: folder.name, ids }) },
     "-",
@@ -165,7 +194,8 @@ export function hereMenu(b: Browser): MenuItem[] {
   const folderId = b.place.kind === "folder" ? b.place.folderId : null;
   const folder = folderId ? v.folderById.get(folderId) : null;
   const files = b.place.kind === "folder" ? b.filesOf([`folder:${folderId ?? ""}`]) : [];
-  const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const all = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const { now: get, left } = splitLeftOut(b, all);
   if (b.place.kind !== "folder") return [{ label: "Look again", keys: "F5", run: v.refresh }];
   return [
     { label: "New folder...", why: writeWhy(v), run: () => b.openLine({ kind: "newFolder", parent: folderId }) },
@@ -173,7 +203,9 @@ export function hereMenu(b: Browser): MenuItem[] {
     { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folder ? folderPath(folder.id, v.folders ?? []) : ""; if (v.vaultPath && (p || !folder)) void v.verbs.show(p ? `${v.vaultPath}/${p}` : v.vaultPath); } },
     folder ? { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") } : null,
     "-",
-    { label: folder ? `Get everything in ${folder.name}${get.length ? `, ${sizeText(bytesOf(get))}` : ""}${get.length > 20 ? "..." : ""}` : `Get all ${get.length.toLocaleString("en-US")}, ${sizeText(bytesOf(get))}...`, why: get.length ? getWhy(v) : "Everything is here", run: () => (get.length > 20 ? b.setPlan({ op: "get", name: folder?.name ?? v.vault?.name ?? null, ids: get.map((f) => f.id) }) : b.get(get.map((f) => f.id))) },
+    { label: folder ? `Get everything in ${folder.name}${get.length ? `, ${sizeText(bytesOf(get))}` : ""}${get.length > 20 ? "..." : ""}` : `Get all ${get.length.toLocaleString("en-US")}, ${sizeText(bytesOf(get))}...`, why: get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything is here", run: () => (get.length > 20 ? b.setPlan({ op: "get", name: folder?.name ?? v.vault?.name ?? null, ids: get.map((f) => f.id) }) : b.get(get.map((f) => f.id))) },
+    getLeft(b, left, all, folder?.name ?? v.vault?.name ?? null),
+    folder ? leaveOutItem(b, folder) : null,
     folder ? { label: "Check out everything in it...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids: files.map((f) => f.id) }) } : null,
     { label: "Check in everything of mine here...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: folder?.name ?? v.vault?.name ?? null, ids: files.filter((f) => v.states.get(f.id)?.who === "me").map((f) => f.id) }) },
     "-",

@@ -10,6 +10,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn().mockResolvedValue("/Users/me/SDM26-Vault"),
 }));
 
+// The "left out of downloads" section lists the folders.
+vi.mock("../../src/modules/vault/data/useFolders", () => ({ useFolders: () => ({ data: [], loading: false, error: null, refetch: () => {} }) }));
+
 function mockClient(role: string | null = "editor", isAdmin = false): SupabaseClient {
   return {
     auth: {
