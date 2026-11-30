@@ -4,17 +4,18 @@ import { BOARD_H, CHIPS, W, signed, usePlinko, xLabel, type PlinkoLook } from ".
 import { RISKS, ROW_OPTIONS, rtp } from "../../modules/games/games/plinko/logic";
 import { Button, Segmented, count, useIsDark } from "../kit";
 
-/* The board keeps its dark field in both themes. Everything around it is the app's. */
 const K = 2;
 const FONT = '-apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
-const bucket = (c: number): string => (c < 100 ? "#3B3734" : c < 200 ? "#6B5730" : c < 600 ? "#A87B2C" : "#B0395C");
-const text = (c: number): string => (c < 100 ? "#C6BEB6" : "#FFFFFF");
+const buckets = (dark: boolean) => (c: number): string => (c < 100 ? (dark ? "#3A3633" : "#E8E4DF") : c < 200 ? (dark ? "#6B5730" : "#E3C78B") : c < 600 ? (dark ? "#A0711F" : "#F4B928") : "#A52A4C");
+const texts = (dark: boolean) => (c: number): string => (c >= 600 ? "#FFFFFF" : dark ? (c < 100 ? "#C6BEB6" : "#FFFFFF") : "#3A2C10");
 const RISK = { low: "Low", med: "Medium", high: "High" } as const;
 
 export function Plinko(props: GameProps) {
   const { paused, money } = props;
   const dark = useIsDark();
-  const look = useMemo<PlinkoLook>(() => ({ peg: "#8D857E", ball: "#F4B928", bucket, text, font: (px) => `600 ${px}px ${FONT}`, glow: false, k: K }), [dark]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bucket = useMemo(() => buckets(dark), [dark]);
+  const text = useMemo(() => texts(dark), [dark]);
+  const look = useMemo<PlinkoLook>(() => ({ peg: dark ? "#8D857E" : "#A79D94", ball: dark ? "#F4B928" : "#8C1D40", bucket, text, font: (px) => `600 ${px}px ${FONT}`, glow: false, k: K }), [dark]); // eslint-disable-line react-hooks/exhaustive-deps
   const p = usePlinko(props, look);
   if (!money) return <div className="nx-pk nx-q" role="status">Reading the subteam's chips</div>;
   return (

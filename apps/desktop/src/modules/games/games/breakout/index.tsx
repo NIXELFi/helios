@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
 import { ignoreGameKey } from "../../lib/gameKeys";
-import { gameContext, hudFont, hudWord } from "../../lib/skin";
+import { gameContext, hudFont, hudWord, skinOf } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   W, H, PADDLE_W, PADDLE_H, PADDLE_Y, BALL_R, COLS, ROWS, BRICK_W, BRICK_H, BRICK_TOP,
@@ -132,6 +132,8 @@ function draw(
 ) {
   const ctx = gameContext(canvas, W, H);
   if (!ctx) return;
+  const skin = skinOf(canvas, "breakout");
+  if (skin) return skin(ctx, s, paddleX, trail);
 
   // Flat dark surface (bezel supplies the vignette).
   ctx.fillStyle = tcDark("deep");

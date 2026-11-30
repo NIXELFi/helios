@@ -1,5 +1,5 @@
 import "../../modules/games/games.css";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { SupabaseClient } from "@helios/auth";
 import { isMoney, type GameId } from "../../modules/games/api";
 import type { GameProps } from "../../modules/games/games/types";
@@ -12,6 +12,10 @@ import { Keys } from "../system/Panel";
 import { People, Moved } from "./Boards";
 import { useLedger } from "./data";
 import { GAME_KEYS, runFact, standing } from "./model";
+import { hudStore, publishHud } from "../../modules/games/lib/skin";
+import { registerSkins } from "./skins";
+
+registerSkins();
 
 export interface TableProps {
   client: SupabaseClient;
@@ -31,7 +35,18 @@ export interface TableProps {
   onAll: () => void;
 }
 
-const GROW = 1.6;
+/** The numbers of the run, over the board. */
+function Hud({ best, label }: { best: number | null; label: string }) {
+  const items = useSyncExternalStore(hudStore.sub, hudStore.get);
+  return (
+    <div className="nx-gm-hud" aria-hidden>
+      {items.map((x) => <span key={x.label}><span className="nx-q">{x.label}</span> <b className="nx-num">{count(x.value)}</b></span>)}
+      {best !== null && <span className="nx-gm-hudbest"><span className="nx-q">{label}</span> <b className="nx-num">{count(best)}</b></span>}
+    </div>
+  );
+}
+
+const GROW = 1.9;
 /** The game at its own size times what the room allows. It lays itself out as ever; only the picture is larger. */
 function Fit({ children }: { children: ReactNode }) {
   const outer = useRef<HTMLDivElement>(null);
@@ -70,6 +85,9 @@ export function Table({ client, g, paused, held, onResume, tab, me, live, detail
   const board = useLeaderboardData(client, tab, game.id, g.refreshToken);
   const own = OWN[game.id];
   const Game = own ?? game.component;
+  const mine = board.entries?.find((e) => e.userId === me)?.best ?? null;
+  // The last game's numbers are not this one's.
+  useLayoutEffect(() => publishHud([]), [game.id, g.run]);
   const box = useRef<HTMLDivElement>(null);
   // Keys go to the game: the button that opened it must not keep the focus.
   useEffect(() => {
@@ -91,7 +109,10 @@ export function Table({ client, g, paused, held, onResume, tab, me, live, detail
                   )}
                 </div>
               ) : (
+                <>
+                {!own && <Hud best={mine} label={tab === "weekly" ? "Your best this week" : "Your best"} />}
                 <Game key={g.run} onGameOver={g.onGameOver} paused={paused} rating={g.carried ?? undefined} money={g.money} />
+                </>
               )}
             </div>
           </Frame>
