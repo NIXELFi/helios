@@ -171,38 +171,76 @@ describe("helpers", () => {
 });
 
 describe("pictures from the server", () => {
-  const native = (kept = ready()) => invoke.mockImplementation(async (cmd: string) => (cmd === "keep_part_preview" ? kept : null));
-  it("asks for a version that was never here, keeps it, and asks once", async () => {
+  const native = (kept: unknown = ready()) => invoke.mockImplementation(async (cmd: string) => { if (cmd !== "keep_part_preview") return null; if (kept instanceof Error) throw kept; return kept; });
+  const server = (has: Record<string, string | null> = {}, cuts: Record<string, string | null | undefined> = {}) => {
+    const kept = vi.fn(async (shas: string[]) => new Map(shas.filter((x) => x in has).map((x) => [x, { png: has[x]!, drawing: false }])));
+    const cut = vi.fn(async (x: string) => (x in cuts ? { png: cuts[x] ?? null, drawing: false } : null));
+    setRemotePreview({ kept, cut });
+    return { kept, cut };
+  };
+  const ask = (sha: string, o = {}) => renderHook(() => usePartPreview(null, sha, { name: "a.SLDPRT", remote: true, ...o }));
+
+  it("a whole strip is one call, and what is kept is never cut again", async () => {
     native();
-    const ask = vi.fn(async () => ({ png: "QUJD", drawing: false }));
-    setRemotePreview(ask);
-    const a = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
-    const b = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
-    await waitFor(() => expect(a.result.current.status).toBe("ready"));
-    await waitFor(() => expect(b.result.current.status).toBe("ready"));
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("keep_part_preview", { sha256: SHA_A, png: "QUJD", drawing: false, size: "full" });
+    const shas = Array.from({ length: 12 }, (_, i) => String(i % 10).repeat(63) + (i % 2));
+    const uniq = [...new Set(shas)];
+    const sv = server(Object.fromEntries(uniq.map((x) => [x, "QUJD"])));
+    const hooks = uniq.map((x) => ask(x, { size: "thumb" }));
+    for (const h of hooks) await waitFor(() => expect(h.result.current.status).toBe("ready"));
+    expect(sv.kept).toHaveBeenCalledTimes(1);
+    expect(sv.kept.mock.calls[0]![0].sort()).toEqual([...uniq].sort());
+    expect(sv.cut).not.toHaveBeenCalled();
   });
-  it("never asks for lists, and does not ask again for what is not known", async () => {
+  it("the stage and the strip share one picture, even while it waits", async () => {
     native();
-    const ask = vi.fn(async () => null);
-    setRemotePreview(ask);
+    const sv = server({}, { [SHA_A]: "QUJD" });
+    const a = ask(SHA_A);
+    const b = ask(SHA_A, { size: "thumb" });
+    const c = ask(SHA_A);
+    for (const h of [a, b, c]) await waitFor(() => expect(h.result.current.status).toBe("ready"));
+    expect(sv.kept).toHaveBeenCalledTimes(1);
+    expect(sv.cut).toHaveBeenCalledTimes(1);
+  });
+  it("cuts four at once, and none that was scrolled past", async () => {
+    native();
+    const open: (() => void)[] = [];
+    const cut = vi.fn((_: string) => new Promise<{ png: string; drawing: boolean }>((ok) => open.push(() => ok({ png: "QUJD", drawing: false }))));
+    setRemotePreview({ kept: async () => new Map(), cut });
+    const hooks = Array.from({ length: 9 }, (_, i) => ask(String(i).repeat(64)));
+    await waitFor(() => expect(cut).toHaveBeenCalledTimes(4));
+    const running = new Set(cut.mock.calls.map((x) => x[0]));
+    hooks.forEach((h, i) => { if (!running.has(String(i).repeat(64))) h.unmount(); });
+    act(() => open.splice(0).forEach((f) => f()));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(cut).toHaveBeenCalledTimes(4);
+  });
+  it("never asks for lists, nor again for what is not known or cannot be kept here", async () => {
+    native();
+    const sv = server();
     const list = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT" }));
     await waitFor(() => expect(list.result.current.status).toBe("missing"));
-    expect(ask).not.toHaveBeenCalled();
-    const one = renderHook(() => usePartPreview(null, SHA_B, { name: "b.SLDPRT", remote: true }));
-    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(one.result.current.status).toBe("missing"));
+    const one = ask(SHA_B);
+    await waitFor(() => expect(sv.cut).toHaveBeenCalledTimes(1));
     one.unmount();
-    const two = renderHook(() => usePartPreview(null, SHA_B, { name: "b.SLDPRT", remote: true }));
-    await waitFor(() => expect(two.result.current.status).toBe("missing"));
-    expect(ask).toHaveBeenCalledTimes(1);
+    ask(SHA_B);
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(sv.cut).toHaveBeenCalledTimes(1);
+    expect(sv.kept).toHaveBeenCalledTimes(1);
+    native(new Error("no such command"));
+    const s2 = server({ [SHA_A]: "QUJD" });
+    const x = ask(SHA_A);
+    await waitFor(() => expect(s2.kept).toHaveBeenCalledTimes(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    x.unmount();
+    ask(SHA_A);
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(s2.kept).toHaveBeenCalledTimes(1);
   });
   it("starts when someone signs in while a picture is missing", async () => {
     native();
-    const { result } = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
+    const { result } = ask(SHA_A);
     await waitFor(() => expect(result.current.status).toBe("missing"));
-    act(() => setRemotePreview(async () => ({ png: null, drawing: false })));
+    act(() => { server({}, { [SHA_A]: null }); });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("keep_part_preview", expect.objectContaining({ png: null })));
   });
 });

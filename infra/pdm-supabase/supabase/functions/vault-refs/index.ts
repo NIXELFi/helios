@@ -36,8 +36,20 @@ async function rpc<T>(fn: string, body: unknown, headers: Record<string, string>
   return (t ? JSON.parse(t) : null) as T;
 }
 
+/** Read once for a run of calls: a vault's names are several thousand rows. */
+const NAMES_MS = 120_000;
+const namesKept = new Map<string, { at: number; names: Promise<Map<string, VaultName[]>> }>();
+function namesOf(vault: string): Promise<Map<string, VaultName[]>> {
+  const hit = namesKept.get(vault);
+  if (hit && Date.now() - hit.at < NAMES_MS) return hit.names;
+  const names = readNames(vault);
+  namesKept.set(vault, { at: Date.now(), names });
+  names.catch(() => namesKept.delete(vault));
+  return names;
+}
+
 /** Every live SolidWorks file of a vault by name, with its folders: names repeat. */
-async function namesOf(vault: string): Promise<Map<string, VaultName[]>> {
+async function readNames(vault: string): Promise<Map<string, VaultName[]>> {
   const all = async <T>(q: string): Promise<T[]> => {
     const out: T[] = [];
     for (;;) {
