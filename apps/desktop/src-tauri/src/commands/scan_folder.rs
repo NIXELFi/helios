@@ -261,6 +261,15 @@ fn hash_file(path: &str) -> std::io::Result<String> {
     Ok(hex_of(&hasher.finalize()))
 }
 
+/// What the file at `path` hashes to right now, never from the cache. A check-in
+/// of an unchanged file only needs this, not its bytes in the webview.
+#[tauri::command]
+pub async fn file_sha256(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || hash_file(&path).map_err(|e| format!("read {path}: {e}")))
+        .await
+        .map_err(|e| format!("file_sha256: {e}"))?
+}
+
 fn hex_of(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -362,6 +371,20 @@ mod tests {
     // sha256("hello") — the known-payload anchor.
     const HELLO_SHA: &str =
         "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+    #[test]
+    fn file_sha256_reads_what_is_there_now() {
+        let dir = scratch("sha");
+        let path = dir.join("a.txt");
+        write(&path, "abc");
+        let p = path.to_string_lossy().to_string();
+        let ask = |p: &str| tauri::async_runtime::block_on(file_sha256(p.to_string()));
+        assert_eq!(ask(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        write(&path, "abd");
+        assert_ne!(ask(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(ask(&dir.join("none").to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn walks_nested_files_and_hashes_them() {

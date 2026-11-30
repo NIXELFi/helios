@@ -15,6 +15,8 @@ export interface CheckInTarget extends LocalCtx {
   localFile?: LocalFile;
   /** To tell "nothing changed" (the server answers with this id) from a new version. */
   latestVersionId?: VersionId | null;
+  /** The bytes of that version. */
+  latestSha?: string | null;
 }
 
 /** Bytes read for a check-in, with what is needed to notice a later save. */
@@ -60,25 +62,7 @@ export function useCheckInFile() {
   const hooks = useRef({ checkIn, recordRefs, recordProperties });
   hooks.current = { checkIn, recordRefs, recordProperties };
 
-  /** `force` skips the base-version check (the user chose "Check in anyway").
-   *  `over` is the version that answer was given about: the server refuses when
-   *  another one is newest by the time it lands. */
-  const send = useCallback(async (t: CheckInTarget, src: CheckInSource, comment: string | null, force = false, over: string | null = null): Promise<CheckInOutcome> => {
-    const h = hooks.current;
-    const rel = relForCtx(t);
-    const baseSha = force ? over : src.fromWorkingCopy && t.vaultId && rel
-      ? (await ledgerShaFor(t.vaultId, rel)) ?? null
-      : null;
-    let why: string | null = null;
-    const result = await h.checkIn.run(t.fileId, src.bytes, comment, {
-      baseSha,
-      fileName: t.fileName ?? undefined,
-      onError: (e) => { why = e.message; },
-    });
-    if (!result) {
-      // Nothing was written and the checkout is still held on a stale base.
-      return isStaleBaseError(why) ? { kind: "stale", message: why! } : { kind: "failed", message: why };
-    }
+  const settle = async (t: CheckInTarget, src: { path: string; mtime: number | null }, result: Version): Promise<CheckInOutcome> => {
     recordBreadcrumb("action", `vault: check-in ${t.fileName ?? "file"}`);
     // The file is now the latest version and no longer checked out, so make the
     // local copy read-only (real-vault). Prefer the actual file we read; fall
@@ -98,13 +82,45 @@ export function useCheckInFile() {
     }
     // Record this version's assembly references (best-effort, fire-and-forget:
     // must never block or fail the check-in the user just completed).
+    const unchanged = !!t.latestVersionId && result.id === t.latestVersionId;
     const refName = t.localFile?.basename ?? t.fileName ?? "";
-    if (refName) {
-      void h.recordRefs.run(result.id, src.path, refName, t.vaultId);
-      void h.recordProperties.run(result.id, src.path, refName, true);
+    if (refName && !unchanged) {
+      void hooks.current.recordRefs.run(result.id, src.path, refName, t.vaultId);
+      void hooks.current.recordProperties.run(result.id, src.path, refName, true);
     }
-    return { kind: "done", version: result, savedAgain, unchanged: !!t.latestVersionId && result.id === t.latestVersionId };
+    return { kind: "done", version: result, savedAgain, unchanged };
+  };
+
+  /** `force` skips the base-version check (the user chose "Check in anyway").
+   *  `over` is the version that answer was given about: the server refuses when
+   *  another one is newest by the time it lands. */
+  const send = useCallback(async (t: CheckInTarget, src: CheckInSource, comment: string | null, force = false, over: string | null = null): Promise<CheckInOutcome> => {
+    const h = hooks.current;
+    const rel = relForCtx(t);
+    const baseSha = force ? over : src.fromWorkingCopy && t.vaultId && rel
+      ? (await ledgerShaFor(t.vaultId, rel)) ?? null
+      : null;
+    let why: string | null = null;
+    const result = await h.checkIn.run(t.fileId, src.bytes, comment, {
+      baseSha,
+      fileName: t.fileName ?? undefined,
+      latestSha: force ? null : t.latestSha,
+      onError: (e) => { why = e.message; },
+    });
+    if (!result) {
+      // Nothing was written and the checkout is still held on a stale base.
+      return isStaleBaseError(why) ? { kind: "stale", message: why! } : { kind: "failed", message: why };
+    }
+    return settle(t, src, result);
   }, []);
 
-  return { send, loading: checkIn.loading, error: checkIn.error };
+  /** Send a file the caller has just hashed as the newest version: no bytes travel. */
+  const sendSame = useCallback(async (t: CheckInTarget, src: { path: string; mtime: number | null }, latest: { sha256: string; size_bytes: number }, comment: string | null): Promise<CheckInOutcome> => {
+    let why: string | null = null;
+    const result = await hooks.current.checkIn.runSame(t.fileId, latest, comment, { onError: (e) => { why = e.message; } });
+    if (!result) return isStaleBaseError(why) ? { kind: "stale", message: why! } : { kind: "failed", message: why };
+    return settle(t, src, result);
+  }, []);
+
+  return { send, sendSame, loading: checkIn.loading, error: checkIn.error };
 }

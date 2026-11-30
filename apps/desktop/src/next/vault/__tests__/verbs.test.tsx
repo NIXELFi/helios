@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  checkOut: vi.fn(), send: vi.fn(), undo: vi.fn(), toVault: vi.fn(), toPath: vi.fn(), acquire: vi.fn(), release: vi.fn(), restore: vi.fn(), batch: vi.fn(), remove: vi.fn(), read: vi.fn(), bytesAre: vi.fn(), holdStill: vi.fn(), hold: vi.fn(), stop: vi.fn(), restoreFile: vi.fn(),
+  checkOut: vi.fn(), send: vi.fn(), undo: vi.fn(), toVault: vi.fn(), toPath: vi.fn(), acquire: vi.fn(), release: vi.fn(), restore: vi.fn(), batch: vi.fn(), remove: vi.fn(), read: vi.fn(), bytesAre: vi.fn(), holdStill: vi.fn(), hold: vi.fn(), stop: vi.fn(), restoreFile: vi.fn(), sendSame: vi.fn(), sha: vi.fn(),
   led: {} as Record<string, { sha256: string }>, move: vi.fn(), left: { current: null as string | null }, moveErr: { current: null as Error | null }, rev: vi.fn(), add: vi.fn(),
   acquireErr: { current: null as Error | null }, restoreErr: { current: null as Error | null }, save: vi.fn(),
 }));
@@ -11,15 +11,15 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: h.save }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn(async () => new Uint8Array([1])), writeFile: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => false) }));
 vi.mock("../../../modules/vault/data/useCheckOutFile", () => ({ useCheckOutFile: () => ({ run: h.checkOut }) }));
-vi.mock("../../../modules/vault/data/useCheckInFile", () => ({ useCheckInFile: () => ({ send: h.send }), checkInCandidate: () => "/v/f.SLDPRT", readForCheckIn: h.read }));
+vi.mock("../../../modules/vault/data/useCheckInFile", () => ({ useCheckInFile: () => ({ send: h.send, sendSame: h.sendSame }), checkInCandidate: () => "/v/f.SLDPRT", readForCheckIn: h.read }));
 vi.mock("../../../modules/vault/data/useUndoCheckOut", () => ({ useUndoCheckOut: () => ({ run: h.undo }) }));
 vi.mock("../../../modules/vault/data/useGetFile", () => ({ useGetFile: () => ({ toVault: h.toVault, toPath: h.toPath }) }));
 vi.mock("../../../modules/vault/data/useAcquireLock", () => ({ useAcquireLock: () => ({ run: h.acquire, errorRef: h.acquireErr }) }));
 vi.mock("../../../modules/vault/data/useReleaseLock", () => ({ useReleaseLock: () => ({ run: h.release, errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useRestoreVersion", () => ({ useRestoreVersion: () => ({ run: h.restore, errorRef: h.restoreErr }) }));
-vi.mock("../../../modules/vault/data/useVaultBatchOps", () => ({ OPEN_HERE: "It is open here and may hold changes that are not saved.", SAVED_A_MOMENT_AGO: "It was saved here a moment ago.", useVaultBatchOps: () => ({ run: h.batch, stop: h.stop, progress: null, stopping: false }) }));
+vi.mock("../../../modules/vault/data/useVaultBatchOps", () => ({ OPEN_HERE: "It is open here and may hold changes that are not saved.", SAVED_A_MOMENT_AGO: "It was saved here a moment ago.", TRANSFER_CONCURRENCY: 6, useVaultBatchOps: () => ({ run: h.batch, stop: h.stop, progress: null, stopping: false }) }));
 vi.mock("../../../modules/vault/data/fs-readonly", () => ({ setReadonly: vi.fn(), flipSwReadonly: vi.fn() }));
-vi.mock("../../../modules/vault/data/disk-guard", () => ({ onDisk: vi.fn(async () => false), bytesAre: h.bytesAre, holdStill: h.holdStill }));
+vi.mock("../../../modules/vault/data/disk-guard", () => ({ onDisk: vi.fn(async () => false), bytesAre: h.bytesAre, holdStill: h.holdStill, sha256Of: h.sha }));
 vi.mock("../../../modules/vault/data/sync-ledger", () => ({ loadLedger: async () => ({ entries: { ...h.led } }), ledgerRecord: vi.fn(async () => {}), ledgerRemove: vi.fn(async () => {}), ledgerShaFor: vi.fn() }));
 vi.mock("../../../modules/vault/data/useSetRevision", () => ({ useSetRevision: () => ({ run: h.rev, errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useForceUnlock", () => ({ useForceUnlock: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
@@ -55,11 +55,12 @@ function put(st: Partial<FileState>, locks: Lock[] | null = [], over: Partial<Va
 let verbs: Verbs;
 const kept: string[] = [];
 beforeEach(() => {
-  for (const k of ["checkOut", "send", "undo", "toVault", "toPath", "acquire", "release", "restore", "batch", "remove", "read", "save", "bytesAre", "holdStill", "hold", "stop", "restoreFile"] as const) h[k].mockReset();
+  for (const k of ["checkOut", "send", "undo", "toVault", "toPath", "acquire", "release", "restore", "batch", "remove", "read", "save", "bytesAre", "holdStill", "hold", "stop", "restoreFile", "sendSame", "sha"] as const) h[k].mockReset();
   for (const k of ["move", "rev", "add"] as const) h[k].mockReset();
   h.left.current = null;
   h.led["f.sldprt"] = { sha256: "six" };
   h.bytesAre.mockResolvedValue(true);
+  h.sha.mockResolvedValue("not asked");
   h.hold.mockResolvedValue(true);
   h.holdStill.mockImplementation(async () => h.hold);
   h.acquireErr.current = null;
@@ -301,6 +302,53 @@ describe("giving back", () => {
     h.undo.mockImplementation(async () => { put({ here: "notHere", local: null }, []); return { kind: "done" }; });
     expect((await verbs.giveBack("f")).ok).toBe(true);
     expect(h.undo.mock.calls[0]![0].vaultRoot).toBe(null);
+  });
+});
+
+describe("unchanged files are quick", () => {
+  const V6 = { ...file.latest! };
+  it("a check in of the newest bytes reads and sends nothing", async () => {
+    put({ who: "me" }, [lockOf("me")]);
+    h.sha.mockResolvedValue("six");
+    h.sendSame.mockImplementation(async () => { put({}, []); return { kind: "done", version: V6, savedAgain: false, unchanged: true }; });
+    expect((await verbs.checkIn("f", null, { expectUnchanged: true })).text).toBe("Nothing changed. Given back.");
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it("is asked of the disk, not of the scan: other bytes go the long way", async () => {
+    put({ who: "me" }, [lockOf("me")]);
+    h.sha.mockResolvedValue("saved just now");
+    expect(await verbs.checkIn("f", null, { expectUnchanged: true })).toMatchObject({ needs: "changed" });
+    expect(h.sendSame).not.toHaveBeenCalled();
+  });
+  it("many are looked at once and given back side by side; an edited one and a refused one stay", async () => {
+    const ids = ["a", "b", "c", "d", "edited", "held"];
+    const st = (id: string): FileState => ({ here: id === "edited" ? "edited" : "current", who: "me", lock: null, draft: false, saved: "saved", local: { ...local, absolutePath: `/v/${id}` }, localNum: 6, baseNum: null });
+    let scans = 0;
+    const gone = new Set<string>();
+    const show = () => put({}, [], {
+      fileById: new Map(ids.map((id) => [id, { ...file, id, name: `${id}.SLDPRT` }])), states: new Map(ids.map((id) => [id, st(id)])),
+      lockByFile: new Map(ids.filter((id) => !gone.has(id)).map((id) => [id, { ...lockOf("me"), file_id: id }])), freshScan: async () => { scans++; return true; },
+    });
+    show();
+    let now = 0, most = 0;
+    h.release.mockImplementation(async (id: string, bad: (e: Error) => void) => {
+      most = Math.max(most, ++now);
+      await new Promise((r) => setTimeout(r, 5));
+      now--;
+      if (id === "held") { bad(new Error("no active lock")); return false; }
+      gone.add(id);
+      show();
+      return true;
+    });
+    const r = await verbs.giveBackMany(ids);
+    expect(r.ok).toBe(4);
+    expect(r.text).toBeTruthy();
+    expect(scans).toBe(1);
+    expect(most).toBeGreaterThan(3);
+    expect(h.release.mock.calls.map((c) => c[0])).not.toContain("edited");
+    expect(jobsStore.get().files.get("held")?.phase).toBe("failed");
+    expect(jobsStore.get().files.has("a")).toBe(false);
   });
 });
 

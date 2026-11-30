@@ -145,16 +145,10 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
     });
     else getAll();
   };
-  /** One by one, each looked at first: what was edited meanwhile stays. */
+  /** Each is looked at first: what was edited meanwhile stays. */
   const giveBackAll = async (ids: readonly string[]) => {
-    let n = 0;
-    let no: string | null = null;
-    for (const id of ids) {
-      const r = await v.verbs.giveBack(id);
-      if (r.ok) n++;
-      else no ??= `${v.fileById.get(id)?.name ?? "One"}: ${r.text}`;
-    }
-    b.say(no ? { text: `Gave back ${n} of ${ids.length}. ${no}`, tone: "error" } : `Gave back ${plural(n, "file")}.`);
+    const r = await v.verbs.giveBackMany(ids);
+    b.say(r.text ? { text: `Gave back ${r.ok} of ${ids.length}. ${r.text}`, tone: "error" } : `Gave back ${plural(r.ok, "file")}.`);
   };
   const getAll = () => void start(new Map(getPlan.will.map((x) => [x.file.id, `v${x.file.latest?.version_num ?? ""} is here`])), () => v.verbs.get(getPlan.will.map((x) => x.file.id)));
   const resultText = (r: BatchResult): string => {

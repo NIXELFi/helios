@@ -4,6 +4,7 @@
 // or an antivirus drops it), and a file it saw may have been saved since.
 // Everything here fails safe: what cannot be read counts as somebody's work.
 
+import { invoke } from "@tauri-apps/api/core";
 import { exists, readFile, stat } from "@tauri-apps/plugin-fs";
 
 /** Reading more than this into the webview to compare it is not reasonable. */
@@ -30,15 +31,25 @@ export async function stampOf(path: string): Promise<string | null> {
   }
 }
 
+/** What the file holds right now. Hashed by the app itself, so a big file does
+ *  not travel through the webview. Throws when it cannot be read. */
+export async function sha256Of(path: string): Promise<string> {
+  try {
+    const hex = await invoke<unknown>("file_sha256", { path });
+    if (typeof hex === "string" && /^[0-9a-f]{64}$/.test(hex)) return hex;
+  } catch {
+    // Not in the app, or not readable: the read below says which.
+  }
+  const digest = await crypto.subtle.digest("SHA-256", (await readFile(path)) as BufferSource);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Do the bytes there still hash to `sha`? Anything unreadable counts as no. */
 export async function bytesAre(path: string, sha: string): Promise<boolean> {
   try {
     const i = await stat(path);
     if (i.size > MAX_COMPARE) return false;
-    const bytes = await readFile(path);
-    const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-    const hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
-    return hex === sha.toLowerCase();
+    return (await sha256Of(path)) === sha.toLowerCase();
   } catch {
     return false;
   }
