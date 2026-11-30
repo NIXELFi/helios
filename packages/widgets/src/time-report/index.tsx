@@ -16,3 +16,4 @@ export const timeReportWidget: Widget<TimeReportConfig> = {
 };
 
 export type { TimeReportConfig } from "./render";
+export { computeSummary, type SummaryStats } from "./render";

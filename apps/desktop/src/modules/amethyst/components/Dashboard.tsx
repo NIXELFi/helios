@@ -7,7 +7,8 @@ import {
   IconListDetails,
   IconPhoto,
 } from "@tabler/icons-react";
-import type { KbNote, KbVault } from "../types";
+import type { KbVault } from "../types";
+import { figureCount, quickNotes } from "../data/facets";
 import { BarChart, type BarDatum } from "./Charts";
 
 export function Dashboard({
@@ -43,7 +44,7 @@ export function Dashboard({
       const st = n.frontmatter.subteam;
       const e = m.get(st) ?? { notes: 0, figs: 0 };
       e.notes++;
-      e.figs += n.body.match(/!\[\[/g)?.length ?? 0;
+      e.figs += figureCount(n);
       m.set(st, e);
     }
     return [...m.entries()]
@@ -70,18 +71,7 @@ export function Dashboard({
     [vault.notes],
   );
 
-  const quick = useMemo(() => {
-    const pick = (frag: string) =>
-      vault.notes.find((n) => n.id.toLowerCase() === frag.toLowerCase()) ??
-      vault.notes.find((n) => n.basename.toLowerCase() === frag.split("/").pop()!.toLowerCase());
-    return [
-      { label: "Home", note: pick("Home") },
-      { label: "Competition Results", note: pick("Reference/Competition Results") },
-      { label: "Decisions Log", note: pick("Reference/Decisions Log") },
-      { label: "Lessons Learned", note: pick("Reference/Lessons Learned") },
-      { label: "Glossary", note: pick("Reference/Glossary") },
-    ].filter((q): q is { label: string; note: KbNote } => !!q.note);
-  }, [vault.notes]);
+  const quick = useMemo(() => quickNotes(vault.notes), [vault.notes]);
 
   return (
     <div className="kb-scroll h-full overflow-y-auto">

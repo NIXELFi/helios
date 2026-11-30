@@ -285,6 +285,19 @@ function markDirty(vaultId: string): void {
   }, delay);
 }
 
+type LedgerListener = (vaultId: string) => void;
+const listeners = new Set<LedgerListener>();
+
+/** Told after any entry of a vault's ledger changed in memory. A view that
+ *  shows what is here re-reads with loadLedger (a burst fires per entry, so
+ *  debounce). Returns an unsubscribe function. */
+export function subscribeLedger(cb: LedgerListener): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
 function enqueue(vaultId: string, mutate: (l: SyncLedger) => void): Promise<void> {
   const prev = chains.get(vaultId) ?? Promise.resolve();
   const next = prev
@@ -293,6 +306,7 @@ function enqueue(vaultId: string, mutate: (l: SyncLedger) => void): Promise<void
       const ledger = await ownedLedger(vaultId);
       mutate(ledger);
       markDirty(vaultId);
+      for (const cb of listeners) cb(vaultId);
     });
   chains.set(vaultId, next);
   return next;

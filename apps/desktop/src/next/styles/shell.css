@@ -1,0 +1,176 @@
+/* Window grammar: sidebar, toolbar, content. The fixed block of the sidebar never moves. */
+html[data-ui="next"], html[data-ui="next"] body { background: #1f1d1c; }
+html[data-ui="next"][data-theme="light"], html[data-ui="next"][data-theme="light"] body { background: #fff; }
+.nx-app { --nx-side-w: 220px; }
+@media (max-width: 1300px) { .nx-app { --nx-side-w: 216px; } }
+@media (min-width: 1800px) { .nx-app { --nx-side-w: 236px; } }
+/* absolute, not fixed: a fixed box is a stacking context, and floats here must sit above the inset's own dialogs. */
+.nx-win { position: absolute; inset: 0; overflow: hidden; display: grid; grid-template: var(--nx-bar) minmax(0, 1fr) / var(--nx-side-w) minmax(0, 1fr); background: var(--nx-content); }
+.nx-noside .nx-win { grid-template-columns: 0 minmax(0, 1fr); }
+.nx-main { position: relative; min-width: 0; min-height: 0; grid-column: 2; grid-row: 2; background: var(--nx-content); }
+.nx-scene { position: absolute; inset: 0; min-width: 0; min-height: 0; outline: none; }
+.nx-well-fill { position: absolute; inset: 0; background: var(--nx-well); }
+
+.nx-side { grid-row: 1 / 3; grid-column: 1; background: var(--nx-side); border-right: var(--nx-hair) solid var(--nx-line); display: flex; flex-direction: column; min-height: 0; min-width: 0; width: var(--nx-side-w); }
+.nx-noside .nx-side { visibility: hidden; }
+.nx-sidehead { height: var(--nx-bar); display: flex; align-items: center; padding: 0 12px 0 16px; flex: none; }
+.nx-sidehead > .nx-tb { margin-left: auto; }
+.nx-brand img { width: 18px; height: 18px; border-radius: 4px; }
+.nx-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+/* Room for the real traffic lights. Nothing is ever drawn there. */
+.nx-lights { width: 62px; height: 14px; flex: none; }
+.nx-full .nx-lights { width: 0; }
+.nx-bar .nx-lights { width: 72px; }
+.nx-full .nx-bar .nx-lights { width: 0; }
+.nx-sidebody { flex: 1; min-height: 0; padding: 4px 8px 12px; }
+.nx[data-bars="classic"] .nx-sidebody { padding-right: 0; scrollbar-gutter: stable; }
+.nx-srow { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border-radius: var(--nx-r-row); }
+.nx-srow > .nx-ic, .nx-srow > svg { color: var(--nx-ink2); width: 16px; flex: none; }
+.nx-srow > .nx-mk { width: 16px; }
+.nx-srow:hover { background: var(--nx-well2); }
+[data-theme="dark"] .nx-srow:hover { background: var(--nx-well); }
+.nx-srow .nx-ct { margin-left: auto; }
+.nx-srow .nx-schev { margin-left: auto; color: var(--nx-ink2); }
+.nx-srow .nx-schev ~ .nx-ct { margin-left: 0; }
+.nx-srow[aria-expanded="true"] .nx-schev .nx-ic { transform: rotate(90deg); }
+.nx .nx-srow[aria-current] { background: var(--nx-off); font-weight: 600; }
+.nx-srow[aria-current] .nx-ct { font-weight: 400; }
+.nx-duo .nx-ic path { fill: currentColor; fill-opacity: .14; }
+.nx-duo .nx-schev .nx-ic path { fill: none; }
+.nx-duo .nx-srow[aria-current] > .nx-ic { color: var(--nx-active-ic); }
+.nx-duo .nx-srow[aria-current] > .nx-ic path { fill-opacity: .3; }
+.nx-srow.nx-dimrow { color: var(--nx-ink2); }
+.nx-srow.nx-dimrow > .nx-ic { opacity: .7; }
+.nx-srow[aria-disabled="true"] { color: var(--nx-ink2); }
+.nx-srow[aria-disabled="true"]:hover { background: none; }
+.nx-srow.nx-in2 { padding-left: 24px; }
+.nx-srow.nx-lv1 { padding-left: 24px; }
+.nx-srow.nx-droprow { box-shadow: inset 0 0 0 2px var(--nx-focus); }
+.nx-rowdot { width: 6px; height: 6px; border-radius: 50%; background: var(--nx-ink); margin-left: auto; flex: none; }
+.nx .nx-shh, .nx-subh { font: 600 12px / 16px var(--nx-font); color: var(--nx-ink2); padding: 20px 8px 5px; }
+.nx-subh { padding-top: 12px; }
+
+.nx-bar { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 10px; min-width: 0; border-bottom: var(--nx-hair) solid var(--nx-line); background: var(--nx-content); position: relative; z-index: 6; }
+.nx-slot { display: flex; align-items: center; min-width: 0; }
+.nx-slot:empty { display: none; }
+.nx-grp { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.nx-where { flex: 0 1 auto; min-width: 140px; }
+.nx-slotwhere { flex: 0 1 auto; }
+.nx-how { flex: 1 1 auto; justify-content: center; display: flex !important; min-width: max-content; }
+/* Search and filter give way first; nothing in here is ever pushed under the caption buttons. */
+.nx-every { flex: 0 1 auto; min-width: 0; margin-left: auto; justify-content: flex-end; gap: 4px; }
+.nx-every > * { flex: none; }
+/* Buttons keep their size; only the filter and Search give way. */
+.nx-every > .nx-slotcmd { display: contents; }
+.nx-slotcmd > * { flex: none; }
+.nx-slotcmd > .nx-fltbox { flex: 0 1 auto; min-width: 72px; display: flex; margin: 0 2px; }
+.nx-title { display: flex; flex-direction: column; min-width: 0; max-width: 340px; padding: 2px 8px; margin-left: 4px; border-radius: var(--nx-r-ctl); text-align: left; }
+button.nx-title:hover, button.nx-title[aria-expanded="true"] { background: var(--nx-well); }
+.nx-title > span { display: block; }
+.nx-title > .nx-ttl { display: flex; white-space: pre; min-width: 0; }
+.nx-flt { width: 168px; min-width: 72px; flex: 0 1 auto; }
+.nx-every > .nx-srchbox { display: flex; justify-content: flex-end; width: 220px; margin-right: 8px; flex: 0 1 auto; min-width: 28px; container: nx-srch / inline-size; }
+.nx-srch { width: 100%; text-align: left; cursor: default; overflow: hidden; }
+/* A word is whole or it is not there: without the room Search is its icon. */
+@container nx-srch (max-width: 84px) {
+  .nx .nx-srch.nx-soft { width: 28px; padding: 0 7px; background: none; }
+  .nx .nx-srch.nx-soft:hover { background: var(--nx-well); }
+  .nx-srchword, .nx-srchkey { display: none; }
+}
+@container nx-srch (max-width: 112px) { .nx-srchkey { display: none; } }
+.nx-srchkey { margin-left: auto; white-space: nowrap; }
+.nx-lb { font-weight: 500; margin: 0 4px 0 6px; color: var(--nx-ink); white-space: nowrap; }
+.nx-sync { padding: 0 6px; }
+.nx-sync .nx-dot { left: 18px; right: auto; top: 4px; }
+.nx-people { padding: 0 6px; gap: 6px; }
+.nx-acct { padding: 0 2px; }
+.nx-acct .nx-dot { top: 1px; right: 0; }
+@media (max-width: 1640px) { .nx-every > .nx-srchbox { width: 196px; } }
+@media (max-width: 1500px) {
+  .nx[data-os="win"] .nx-every > .nx-srchbox { width: 150px; }
+}
+@media (max-width: 1365px) {
+  .nx-srchkey { display: none; } .nx-every > .nx-srchbox { width: 150px; }
+  /* Words are never cut: the filter is its icon until it is used. */
+  .nx-slotcmd > .nx-fltbox { min-width: 28px; }
+  .nx-flt { width: 190px; }
+  .nx-flt:not(:focus-within):not(:has(input:not(:placeholder-shown))) { width: 28px; min-width: 28px; }
+  .nx-flt:not(:focus-within):not(:has(input:not(:placeholder-shown))) .nx-field { padding: 0 7px; background: none; cursor: default; }
+  .nx-flt:not(:focus-within):not(:has(input:not(:placeholder-shown))) .nx-field:hover { background: var(--nx-well); }
+  .nx-flt:not(:focus-within):not(:has(input:not(:placeholder-shown))) input { opacity: 0; width: 0; cursor: default; }
+}
+@media (max-width: 1099px) {
+  .nx[data-os] .nx-every > .nx-srchbox { width: 28px; flex: none; margin-right: 0; }
+  .nx-every { gap: 2px; }
+  .nx-where { min-width: 110px; }
+}
+.nx-inactive .nx-title .nx-h-pane { color: var(--nx-ink2); }
+
+/* Windows: the toolbar is the title bar, caption buttons at the corner. */
+.nx[data-os="win"][data-frame="drawn"] .nx-bar { padding-right: 146px; }
+.nx-caps { position: absolute; right: 0; top: 0; height: var(--nx-bar); display: flex; }
+.nx-caps button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--nx-ink); }
+.nx-caps button:hover { background: var(--nx-well2); }
+.nx-caps button:active { background: var(--nx-well3); }
+.nx-caps .nx-capclose:hover { background: #C42B1C; color: #fff; }
+.nx-caps .nx-capclose:active { background: #B0281A; color: #fff; }
+.nx-inactive .nx-caps { opacity: .55; }
+/* A window over the app leaves the buttons free; the strip behind them dims with the rest. */
+body:has(.nx-sys-caps) .nx-caps:not(.nx-sys-scrim *) { background: var(--nx-scrim); }
+
+/* Below 1100 the sidebar comes over the content. */
+.nx-sideover .nx-side { visibility: visible; position: fixed; z-index: 40; left: 0; top: 0; bottom: 0; width: 232px; border-right: 0; box-shadow: 0 0 0 var(--nx-hair) var(--nx-float-ring), var(--nx-float-shadow); animation: nx-slide .16s var(--nx-ease); }
+.nx-overscrim { position: fixed; inset: 0; z-index: 39; }
+@keyframes nx-slide { from { transform: translateX(-12px); opacity: 0; } }
+
+/* Popover contents */
+.nx-poplist { max-height: 420px; margin: 0 -8px; padding: 0 8px; }
+.nx-pop .nx-fieldwrap { display: flex; margin-bottom: 8px; }
+.nx .nx-pg { font: 600 12px / 16px var(--nx-font); color: var(--nx-ink2); padding: 10px 0 2px; }
+.nx-pghead { display: flex; justify-content: space-between; align-items: flex-end; }
+.nx-prow { display: flex; align-items: center; gap: 8px; height: 32px; border-radius: var(--nx-r-ctl); padding: 0 6px; margin: 0 -6px; width: calc(100% + 12px); }
+.nx-prow:hover { background: var(--nx-well); }
+.nx-prow .nx-q { margin-left: auto; }
+.nx-nitem { display: flex; align-items: center; gap: 8px; }
+.nx-nrow { display: flex; gap: 10px; align-items: flex-start; flex: 1; min-width: 0; padding: 6px; margin: 0 -6px; border-radius: var(--nx-r-ctl); width: calc(100% + 12px); }
+.nx-nrow:hover { background: var(--nx-well); }
+.nx-nrow[aria-disabled="true"]:hover { background: none; }
+.nx-nbody { display: grid; gap: 1px; min-width: 0; }
+.nx-nrow.nx-unread .nx-nbody { font-weight: 600; }
+.nx-nrow.nx-unread .nx-nbody .nx-q { font-weight: 400; }
+.nx-npic { width: 36px; height: 28px; flex: none; }
+
+/* Search */
+.nx-searchpanel { margin-top: 88px; width: 560px; max-width: calc(100vw - 32px); height: 448px; max-height: calc(100vh - 120px); display: flex; flex-direction: column; background: var(--nx-float); border-radius: 8px; box-shadow: 0 0 0 var(--nx-hair) var(--nx-float-ring), var(--nx-float-shadow); overflow: hidden; }
+.nx-searchpanel.nx-wide { width: 720px; }
+.nx-searchfield { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; flex: none; border-bottom: var(--nx-hair) solid var(--nx-line); }
+.nx-searchfield .nx-ic { color: var(--nx-ink2); }
+.nx .nx-searchfield input { flex: 1; min-width: 0; border: 0; background: none; outline: none; box-shadow: none; padding: 0; font: 400 var(--nx-obj) / var(--nx-obj-lh) var(--nx-font); }
+.nx-searchbody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.nx-wide .nx-searchbody { grid-template-columns: minmax(0, 1fr) 320px; }
+.nx-searchlist { padding: 4px 8px 8px; }
+.nx-searchlist .nx-pg { padding: 10px 8px 2px; }
+.nx-hit { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--nx-r-row); }
+.nx-hit[aria-selected="true"] { background: var(--nx-row); box-shadow: inset 0 0 0 var(--nx-hair) var(--nx-row-edge); color: #fff; --nx-ink2: var(--nx-row-ink2); }
+.nx-hit[aria-disabled="true"] { color: var(--nx-ink2); }
+.nx-hitpic { width: 28px; height: 22px; display: grid; place-items: center; flex: none; color: var(--nx-ink2); }
+.nx-hitfact { margin-left: auto; flex: 0 1 auto; }
+.nx-hitkey { flex: none; padding-left: 8px; white-space: nowrap; }
+.nx-hitfact + .nx-hitkey { margin-left: 0; }
+.nx-searchnone { padding: 16px 8px; }
+.nx-searchstage { border-left: var(--nx-hair) solid var(--nx-line); min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--nx-insp); }
+
+/* Modules that have not moved, in an inset that says what is Helios and what is old. */
+.nx-legacy { position: absolute; padding: 12px; overflow: hidden; }
+.nx-legacy.nx-gone { display: none; }
+.nx-legacybox { position: relative; height: 100%; border-radius: 8px; overflow: hidden; background: rgb(var(--helios-base)); color: rgb(var(--helios-text)); box-shadow: 0 0 0 1px rgb(var(--helios-line)); }
+@media (max-width: 1099px) { .nx-legacy { padding: 8px; } }
+
+/* Half of a small screen, or 200 percent zoom: who is here is one press away in Search. */
+@media (max-width: 820px) {
+  .nx-every > .nx-people { display: none; }
+  /* The view control is whole or it is wrong: the title gives way, then the gaps. */
+  .nx-how { flex: none; }
+  .nx-where { min-width: 56px; }
+  .nx-every { gap: 0; flex: none; }
+}

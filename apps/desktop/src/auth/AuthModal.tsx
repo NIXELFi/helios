@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
 
 import { useConnection, useHeliosAuth } from "./AuthShell";
-import { validateConnectionFields, type SupabaseConnection } from "./connection";
-import { EMAIL_RE, signupErrorMessage, validateSignupEmail } from "./signupEmail";
+import type { SupabaseConnection } from "./connection";
+import { MIN_PASSWORD_LEN, connectionHost, useConnectionForm, useCredentialsForm, useForgotForm, useResetForm } from "./useAuthForms";
 
 interface Props {
   open: boolean;
@@ -11,16 +10,6 @@ interface Props {
 }
 
 type ModalStep = "connect" | "signin" | "signup" | "forgot" | "reset";
-
-/** Safely derive the host to show in the header. A malformed persisted URL
- *  must not crash the modal render, so we fall back to the raw string. */
-function connectionHost(url: string): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-}
 
 /** Shared modal a11y: Escape-to-close, focus-trap, and focus-restore.
  *  Mirrors the recipe in components/ConfirmDialog.tsx. Returns a ref to
@@ -237,20 +226,7 @@ function ConnectStep(props: {
   initial: SupabaseConnection | null;
   onConnect: (c: SupabaseConnection) => void;
 }) {
-  const [url, setUrl] = useState(props.initial?.url ?? "");
-  const [anonKey, setAnonKey] = useState(props.initial?.anonKey ?? "");
-  const [error, setError] = useState<string | null>(null);
-
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    const check = validateConnectionFields(url, anonKey);
-    if (!check.ok) {
-      setError(check.reason);
-      return;
-    }
-    setError(null);
-    props.onConnect({ url: url.trim(), anonKey: anonKey.trim() });
-  }
+  const { url, setUrl, anonKey, setAnonKey, error, submit: onSubmit } = useConnectionForm(props.initial, props.onConnect);
 
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
@@ -261,7 +237,7 @@ function ConnectStep(props: {
       </p>
       <Field label="Supabase URL" value={url} onChange={setUrl} placeholder="https://abc123.supabase.co" autoFocus />
       <Field label="Anon key" value={anonKey} onChange={setAnonKey} placeholder="eyJhbGc…" />
-      {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
+      {error && <p className="text-xs text-red-300" role="alert">{error.text}</p>}
       <p className="text-[10px] text-helios-muted">
         The anon key is safe to store on this machine — Supabase enforces
         permissions on the server side via Row-Level Security.
@@ -293,168 +269,10 @@ function CredentialsStep(props: {
   onDone: () => void;
 }) {
   const { mode, client, onSwitchMode, onChangeConnection, onForgot, onDone } = props;
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [subteam, setSubteam] = useState("");
-  const [subteams, setSubteams] = useState<{ name: string }[]>([]);
-  // Track the subteam-picker load separately from the form-level error so a
-  // failed fetch surfaces a distinct inline message instead of silently
-  // leaving an empty picker that dead-ends sign-up.
-  const [subteamsLoading, setSubteamsLoading] = useState(false);
-  const [subteamsError, setSubteamsError] = useState<string | null>(null);
-  // True once a load finished without error, so an empty list gets its own
-  // message instead of a picker with nothing but the placeholder.
-  const [subteamsLoaded, setSubteamsLoaded] = useState(false);
-  // Sign-up domain allowlist (null = not loaded → the server gate alone decides).
-  const [signupDomains, setSignupDomains] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  // Reset error/info chrome when the user flips between sign-in / sign-up.
-  useEffect(() => {
-    setError(null);
-    setInfo(null);
-  }, [mode]);
-
-  // Load the managed subteam list for the sign-up picker. Sign-up happens before
-  // auth, so we read through the anon-callable list_signup_subteams() RPC, which
-  // returns the de-duplicated UNION of both subteam sources (pdm.subteams for
-  // identity/officer roles + pm.subteams for PM engineering subsystems). This
-  // way a subteam added in EITHER admin surface shows up here.
-  useEffect(() => {
-    if (mode !== "signup") return;
-    let on = true;
-    setSubteamsLoading(true);
-    setSubteamsError(null);
-    setSubteamsLoaded(false);
-    (async () => {
-      try {
-        // The client defaults to the `pdm` schema, but list_signup_subteams()
-        // lives in `public` (anon-callable), so target it explicitly — otherwise
-        // PostgREST looks for pdm.list_signup_subteams() and 404s the picker.
-        const { data, error } = await (client.schema("public").rpc("list_signup_subteams") as any);
-        if (!on) return;
-        if (error) {
-          // Don't swallow: an empty picker silently dead-ends sign-up. Surface
-          // it so the user knows the list failed to load (and can retry).
-          setSubteamsError(error.message ?? "Couldn't load subteams.");
-          return;
-        }
-        setSubteams(Array.isArray(data) ? (data as { name: string }[]) : []);
-        setSubteamsLoaded(true);
-      } catch (e) {
-        if (on) setSubteamsError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (on) setSubteamsLoading(false);
-      }
-    })();
-    return () => { on = false; };
-  }, [mode, client]);
-
-  // Load the sign-up domain allowlist so a non-allowed address is rejected
-  // inline. Best-effort: on failure we skip the client check and fall back to
-  // mapping the server's rejection in signupErrorMessage().
-  useEffect(() => {
-    if (mode !== "signup") return;
-    let on = true;
-    (async () => {
-      try {
-        const { data, error } = await (client.schema("public").rpc("list_signup_domains") as any);
-        if (!on || error) return;
-        const rows = Array.isArray(data) ? (data as { domain?: unknown }[]) : [];
-        setSignupDomains(rows.flatMap((r) => (typeof r?.domain === "string" ? [r.domain] : [])));
-      } catch {
-        // Older backend without the RPC — leave the check to the server.
-      }
-    })();
-    return () => { on = false; };
-  }, [mode, client]);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    // Guard against re-entry (Enter pressed again while in flight) — the
-    // disabled button doesn't block a second keyboard submit.
-    if (busy) return;
-    setError(null);
-    setInfo(null);
-    if (mode === "signin") {
-      // Catch an obviously-malformed email inline rather than round-tripping a
-      // generic "invalid credentials" from the server.
-      if (!EMAIL_RE.test(email.trim())) {
-        setError("Enter a valid email address.");
-        return;
-      }
-      setBusy(true);
-      try {
-        const { error } = await client.auth.signInWithPassword({ email, password });
-        if (error) {
-          setError(error.message);
-          return;
-        }
-        // On success the AuthShell picks up SIGNED_IN via
-        // onAuthStateChange; close the modal so the user sees the sidebar
-        // pill update.
-        onDone();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
-      }
-    } else {
-      // Sign-up. Validate the email format / domain first (H-1 hardening) so a
-      // malformed or disallowed address is rejected inline before any round-trip.
-      const emailErr = validateSignupEmail(email, signupDomains);
-      if (emailErr) {
-        setError(emailErr);
-        return;
-      }
-      // Display name + subteam are mandatory and land in user_metadata
-      // (display_name drives the sidebar pill; subteam shows in the admin panel).
-      if (!displayName.trim()) {
-        setError("Display name is required.");
-        return;
-      }
-      if (!subteam) {
-        setError("Select your subteam.");
-        return;
-      }
-      // Client-side length pre-check so the user gets the same friendly
-      // inline message as ResetStep / ChangePasswordModal instead of a
-      // server round-trip error. The server still enforces the real minimum.
-      if (password.length < MIN_PASSWORD_LEN) {
-        setError(`Password must be at least ${MIN_PASSWORD_LEN} characters.`);
-        return;
-      }
-      setBusy(true);
-      try {
-        const { error, data } = await client.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { display_name: displayName.trim(), subteam },
-          },
-        });
-        if (error) {
-          setError(signupErrorMessage(error, signupDomains));
-          return;
-        }
-        // If the project requires email confirmation, Supabase returns a
-        // user but no session. Surface that so the user knows to check
-        // their inbox before they can sign in.
-        if (data.session) {
-          onDone();
-        } else {
-          setInfo("Account created. Check your email for a confirmation link, then sign in.");
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
-      }
-    }
-  }
+  const f = useCredentialsForm({ mode, client, onDone });
+  const { email, setEmail, password, setPassword, displayName, setDisplayName, subteam, setSubteam, error, busy, submit: onSubmit } = f;
+  const { subteams, loading: subteamsLoading, error: subteamsError, loaded: subteamsLoaded } = f.options;
+  const info = f.created ? "Account created. Check your email for a confirmation link, then sign in." : null;
 
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
@@ -529,7 +347,7 @@ function CredentialsStep(props: {
           )}
         </label>
       )}
-      {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
+      {error && <p className="text-xs text-red-300" role="alert">{error.text}</p>}
       {info && <p className="text-xs text-asu-gold">{info}</p>}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col items-start gap-1">
@@ -575,8 +393,6 @@ function CredentialsStep(props: {
 // Step: Forgot password — request an OTP code by email
 // ──────────────────────────────────────────────────────────────────────
 
-const MIN_PASSWORD_LEN = 12;
-
 function ForgotStep(props: {
   client: SupabaseClient;
   initialEmail: string;
@@ -584,37 +400,7 @@ function ForgotStep(props: {
   onCodeSent: (email: string) => void;
 }) {
   const { client, initialEmail, onBack, onCodeSent } = props;
-  const [email, setEmail] = useState(initialEmail);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    // Guard against re-entry (Enter pressed again while in flight).
-    if (busy) return;
-    setError(null);
-    if (!email.trim()) {
-      setError("Enter your email.");
-      return;
-    }
-    setBusy(true);
-    try {
-      // Sends the recovery email. With the recovery template configured to
-      // include {{ .Token }}, the email carries a 6-digit OTP the user types
-      // on the next step — no web redirect, which is what makes this work in
-      // a desktop app. We deliberately DON'T branch on the result error to
-      // avoid leaking whether an address is registered: we always advance to
-      // the code step. (verifyOtp on the next step rejects bogus codes.)
-      await client.auth.resetPasswordForEmail(email.trim());
-    } catch (e) {
-      // Even a transport-level throw shouldn't reveal account existence; log
-      // for diagnosis but still advance so the UX is identical either way.
-      console.error("resetPasswordForEmail failed", e);
-    } finally {
-      setBusy(false);
-    }
-    onCodeSent(email.trim());
-  }
+  const { email, setEmail, error, busy, submit: onSubmit } = useForgotForm(client, initialEmail, onCodeSent);
 
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
@@ -623,7 +409,7 @@ function ForgotStep(props: {
         password — you'll type it on the next screen.
       </p>
       <Field label="Email" value={email} onChange={setEmail} type="email" autoComplete="username" autoFocus />
-      {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
+      {error && <p className="text-xs text-red-300" role="alert">{error.text}</p>}
       <div className="flex items-center justify-between gap-2">
         <button type="button" onClick={onBack} className="text-[11px] text-helios-dim hover:text-asu-gold">
           Back to sign in
@@ -652,75 +438,8 @@ function ResetStep(props: {
   onDone: () => void;
 }) {
   const { client, email, onBack, onResend, onDone } = props;
-  const [code, setCode] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    // Guard against re-entry (Enter pressed again while in flight).
-    if (busy) return;
-    setError(null);
-    setInfo(null);
-    // Accept 4–10 digits rather than hard-coding 6, so the flow survives a
-    // project whose mailer_otp_length differs from ours. verifyOtp rejects
-    // wrong codes anyway; this guard just catches obvious fat-fingers.
-    if (!/^\d{4,10}$/.test(code.trim())) {
-      setError("Enter the numeric code from your email.");
-      return;
-    }
-    if (password.length < MIN_PASSWORD_LEN) {
-      setError(`Password must be at least ${MIN_PASSWORD_LEN} characters.`);
-      return;
-    }
-    if (password !== confirm) {
-      setError("Passwords don't match.");
-      return;
-    }
-    setBusy(true);
-    try {
-      // Verify the recovery OTP → this returns a session (signs the user in).
-      const { error: vErr } = await client.auth.verifyOtp({
-        email,
-        token: code.trim(),
-        type: "recovery",
-      });
-      if (vErr) {
-        setError(vErr.message);
-        return;
-      }
-      // Now authorized — set the new password on the freshly-recovered session.
-      const { error: uErr } = await client.auth.updateUser({ password });
-      if (uErr) {
-        setError(uErr.message);
-        return;
-      }
-      // User is now signed in with the new password; close the modal.
-      onDone();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function resend() {
-    if (busy) return;
-    setError(null);
-    setInfo(null);
-    setBusy(true);
-    try {
-      await onResend();
-      setInfo("A new code is on its way.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { code, setCode, password, setPassword, confirm, setConfirm, error, resent, busy, submit: onSubmit, resend } = useResetForm({ client, email, onResend, onDone });
+  const info = resent ? "A new code is on its way." : null;
 
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
@@ -732,7 +451,7 @@ function ResetStep(props: {
       <Field label="New password" value={password} onChange={setPassword} type="password" autoComplete="new-password" />
       <Field label="Confirm new password" value={confirm} onChange={setConfirm} type="password" autoComplete="new-password" />
       <p className="-mt-1 text-[10px] text-helios-muted">At least {MIN_PASSWORD_LEN} characters.</p>
-      {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
+      {error && <p className="text-xs text-red-300" role="alert">{error.text}</p>}
       {info && <p className="text-xs text-asu-gold">{info}</p>}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col items-start gap-1">

@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconChevronDown, IconSearch, IconX } from "@tabler/icons-react";
 import type { KbNote, KbVault } from "../types";
+import { CAT_ORDER, FACETS, categoryOf, facetOptions, facetValue, type FacetKey } from "../data/facets";
 import { makeSnippet, searchIndex, type SearchIndex } from "../data/searchIndex";
 import { NotePreviewCard, useNotePreview } from "./HoverPreview";
-
-type FacetKey = "car" | "subteam" | "type";
-const FACETS: { key: FacetKey; label: string }[] = [
-  { key: "car", label: "Car" },
-  { key: "subteam", label: "Subteam" },
-  { key: "type", label: "Type" },
-];
 
 export interface SearchState {
   query: string;
@@ -17,21 +11,6 @@ export interface SearchState {
   phraseOnly: boolean;
 }
 export const EMPTY_SEARCH: SearchState = { query: "", filters: { car: "", subteam: "", type: "" }, phraseOnly: false };
-
-function facetValue(n: KbNote, key: FacetKey): string | null {
-  const v = n.frontmatter[key];
-  return typeof v === "string" ? v : null;
-}
-
-const CAT_ORDER = ["Design notes", "Reference", "Meetings", "Overview", "Other"];
-function categoryOf(n: KbNote): string {
-  const t = typeof n.frontmatter.type === "string" ? n.frontmatter.type : "";
-  if (t === "meeting" || n.dir.startsWith("Meetings")) return "Meetings";
-  if (t === "register" || t === "reference") return "Reference";
-  if (t === "moc" || t === "index" || t === "home") return "Overview";
-  if (typeof n.frontmatter.subteam === "string") return "Design notes";
-  return "Other";
-}
 
 interface Group {
   cat: string;
@@ -64,18 +43,7 @@ export function SearchPanel({
   const listRef = useRef<HTMLDivElement | null>(null);
   const [sel, setSel] = useState(0);
 
-  const facetOptions = useMemo(() => {
-    const opt: Record<FacetKey, string[]> = { car: [], subteam: [], type: [] };
-    for (const { key } of FACETS) {
-      const s = new Set<string>();
-      for (const n of vault.notes) {
-        const v = facetValue(n, key);
-        if (v) s.add(v);
-      }
-      opt[key] = [...s].sort();
-    }
-    return opt;
-  }, [vault.notes]);
+  const options = useMemo(() => facetOptions(vault.notes), [vault.notes]);
 
   const results = useMemo(() => {
     let base: KbNote[];
@@ -174,8 +142,8 @@ export function SearchPanel({
 
         <div className="grid grid-cols-3 gap-1.5">
           {FACETS.map(({ key, label }) =>
-            facetOptions[key].length > 1 ? (
-              <FilterSelect key={key} label={label} value={filters[key]} options={facetOptions[key]} onChange={(v) => setFilter(key, v)} />
+            options[key].length > 1 ? (
+              <FilterSelect key={key} label={label} value={filters[key]} options={options[key]} onChange={(v) => setFilter(key, v)} />
             ) : (
               <div key={key} />
             ),

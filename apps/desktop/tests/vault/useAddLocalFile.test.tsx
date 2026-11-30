@@ -272,7 +272,7 @@ describe("useAddLocalFile", () => {
     });
     await waitFor(() => expect(result.current.hook.loading).toBe(false));
 
-    expect(returned).toEqual({ ok: true, lockAcquired: false, alreadyExisted: true });
+    expect(returned).toEqual({ ok: true, lockAcquired: false, alreadyExisted: true, existing: { versionNum: null, same: null } });
     expect(result.current.hook.error).toBeNull();
   });
 

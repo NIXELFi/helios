@@ -20,6 +20,7 @@ import type {
 import type { SupabaseClient } from "@helios/auth";
 import { create } from "zustand";
 import * as db from "./mutations";
+import { taskSubtree, wouldCreateCycle } from "./taskGraph";
 
 // Per-project snapshot of the working arrays. The store keeps one of these
 // projected into its flat top-level fields (the active project) so every
@@ -329,6 +330,95 @@ function groupByPatch(
   return [...groups.values()];
 }
 
+// --- Rollback ---------------------------------------------------------------
+// A failed write takes back ONLY what it changed. Restoring the whole array as
+// it stood before the write (what this used to do) also took back whatever else
+// had changed since: other people's edits from realtime and the user's own newer
+// edits (BUGS-pm B7). So a rollback is a three way merge, row by row and column
+// by column: a column goes back only while it still holds what this write put
+// there.
+type AnyRow = Record<string, unknown>;
+
+function rowKey(row: unknown): string {
+  if (typeof row === "string") return row;
+  const r = row as AnyRow;
+  if (typeof r.id === "string") return r.id;
+  if (typeof r.predecessor_id === "string") return `${r.predecessor_id}>${String(r.successor_id)}`;
+  return String(r.task_id ?? JSON.stringify(row));
+}
+const sameValue = (a: unknown, b: unknown): boolean =>
+  Object.is(a, b) || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
+
+/** `cur` with the step `prev -> next` taken out. Anything else that moved stays. */
+export function withoutStep<T>(cur: readonly T[], prev: readonly T[], next: readonly T[]): T[] {
+  if (cur === next) return prev as T[];
+  const before = new Map(prev.map((r) => [rowKey(r), r]));
+  const after = new Map(next.map((r) => [rowKey(r), r]));
+  const here = new Set(cur.map(rowKey));
+  const out: T[] = [];
+  for (const row of cur) {
+    const k = rowKey(row);
+    const a = after.get(k);
+    const b = before.get(k);
+    if (a !== undefined && b === undefined) continue; // this write added it
+    if (a === undefined || b === undefined || a === b) {
+      out.push(row);
+      continue;
+    }
+    if (row === a) {
+      out.push(b);
+      continue;
+    }
+    const merged: AnyRow = { ...(row as AnyRow) };
+    for (const col of new Set([...Object.keys(a as AnyRow), ...Object.keys(b as AnyRow)])) {
+      const was = (b as AnyRow)[col];
+      const put = (a as AnyRow)[col];
+      if (!sameValue(was, put) && sameValue(merged[col], put)) merged[col] = was;
+    }
+    out.push(merged as T);
+  }
+  // This write removed these: put them back where they stood.
+  prev.forEach((row, i) => {
+    const k = rowKey(row);
+    if (!after.has(k) && !here.has(k)) out.splice(Math.min(i, out.length), 0, row);
+  });
+  return out;
+}
+
+/** What an undo or redo left alone because it was changed since. */
+export interface UndoResult {
+  applied: number;
+  skipped: { id: string; title: string }[];
+}
+
+/** The values a command expects to find, against what is there now. */
+function movedSince(current: TaskRow | undefined, expected: Partial<TaskRow>): boolean {
+  if (!current) return true;
+  const cur = current as unknown as AnyRow;
+  return Object.entries(expected).some(([k, v]) => !sameValue(cur[k] ?? null, v ?? null));
+}
+
+// Several statements that are not one transaction. Once the first has saved, a
+// later failure is a PARTIAL write: rolling back alone would show a lie.
+async function inOrder(steps: ReadonlyArray<() => Promise<void>>, what: string): Promise<void> {
+  let saved = 0;
+  for (const step of steps) {
+    try {
+      await step();
+      saved += 1;
+    } catch (err) {
+      if (saved === 0 || err instanceof db.PartialWriteError) throw err;
+      const raw = (err instanceof Error ? err.message : String(err)).replace(/\.\s*$/, "");
+      throw new db.PartialWriteError(
+        `${what} only partly saved: ${raw}. Reloading to show what actually stuck.`,
+      );
+    }
+  }
+}
+
+const NOT_SAVED = Promise.resolve(false);
+const NOTHING_TO_SAVE = Promise.resolve(true);
+
 interface PmState {
   hydrated: boolean;
   projectId: string;
@@ -339,6 +429,13 @@ interface PmState {
   // Most recent failed write, for the toast. Null when all is well.
   lastWriteError: WriteError | null;
   clearWriteError: () => void;
+  reportWriteError: (message: string) => void;
+  // Tasks whose last write was refused, with the server's reason, so the row and
+  // the details can say it was not saved. Cleared by the next write that saves.
+  failedWrites: Record<string, string>;
+  clearFailedWrite: (id: string) => void;
+  // Forget everything: the signed-in user left.
+  clearWorkspace: () => void;
   // Manual retry for the forced post-partial-write reload (the toast's "Reload
   // now"), for when the automatic one failed — e.g. the network dropped between
   // the partial commit and the re-pull.
@@ -398,8 +495,13 @@ interface PmState {
   // a command here so Cmd+Z reverses inline edits too.
   undoStack: PmCommand[];
   redoStack: PmCommand[];
-  undo: () => void;
-  redo: () => void;
+  // A task changed since the command ran is left alone (BUGS-pm B8) and named in
+  // the result; the caller says so.
+  /** The newest one, or exactly the one that was named (nothing when it is no longer there). */
+  undo: (named?: PmCommand) => UndoResult;
+  redo: (named?: PmCommand) => UndoResult;
+  /** The same, with the server's answer: false when it refused and everything went back. */
+  replay: (dir: "undo" | "redo", named?: PmCommand) => UndoResult & { saved: Promise<boolean> };
 
   // Per-view memory of the most recently viewed milestone for the details popover
   selectedMilestoneId: string | null;
@@ -428,7 +530,7 @@ interface PmState {
   // in tests / before mount: createProject then surfaces a clear error.
   reloadWorkspace: (() => Promise<void>) | null;
   registerReloadWorkspace: (fn: (() => Promise<void>) | null) => void;
-  renameProject: (id: string, patch: { name?: string; description?: string | null }) => void;
+  renameProject: (id: string, patch: { name?: string; description?: string | null }) => Promise<boolean>;
   // Reconcile browser-persisted project list + active id over the seed.
   reconcilePersisted: (persisted: {
     projects?: Project[];
@@ -444,22 +546,26 @@ interface PmState {
   // Set (or clear with null) a subteam's display icon. Persisted server-wide via
   // the capability-gated `pm.set_subteam_icon` RPC (any lead/exec/owner); null
   // reverts to the auto-derived glyph.
-  setSubteamIcon: (id: string, icon: string | null) => void;
+  setSubteamIcon: (id: string, icon: string | null) => Promise<boolean>;
 
   // DISPLAY-ONLY server-wide subteam hide/show for the ACTIVE project's sidebar
   // nav list. Gated server-side by `pm.manage_project_subteams` (the RPC re-checks
   // the capability and is the source of truth). These ONLY change what the sidebar
   // lists — never task assignment, membership, or permissions. Optimistically
   // updates `hiddenSubteams` + the active ProjectData; realtime reconciles.
-  hideProjectSubteam: (subteamId: string) => void;
-  showProjectSubteam: (subteamId: string) => void;
+  hideProjectSubteam: (subteamId: string) => Promise<boolean>;
+  showProjectSubteam: (subteamId: string) => Promise<boolean>;
 
   // Subsystem mutations (admin-gated). Single primary subteam (schema limit);
   // delete relies on the tasks.subsystem_id ON DELETE SET NULL FK.
-  addSubsystem: (subsystem: Subsystem) => void;
-  updateSubsystem: (id: string, patch: Partial<Subsystem>) => void;
-  removeSubsystem: (id: string) => void;
+  addSubsystem: (subsystem: Subsystem) => Promise<boolean>;
+  updateSubsystem: (id: string, patch: Partial<Subsystem>) => Promise<boolean>;
+  removeSubsystem: (id: string) => Promise<boolean>;
 
+  // Writes resolve true once the server has saved them and false when it refused
+  // (the change is taken back on screen and `lastWriteError` says why). They never
+  // reject, so callers that do not care may ignore the promise.
+  //
   // Task mutations. `extra` lets the create dialog hand off ADDITIONAL subteam
   // memberships and dependencies so they persist in the SAME persist() as the
   // task INSERT — sequentially AFTER insertTask commits — instead of racing
@@ -472,37 +578,46 @@ interface PmState {
       prerequisiteIds?: string[];
       dependentIds?: string[];
     },
-  ) => void;
-  updateTask: (id: string, patch: Partial<TaskRow>, opts?: { withHistory?: boolean }) => void;
+  ) => Promise<boolean>;
+  updateTask: (id: string, patch: Partial<TaskRow>, opts?: { withHistory?: boolean }) => Promise<boolean>;
   bulkUpdateTasks: (
     ids: string[],
     patch: Partial<TaskRow>,
     opts?: { withHistory?: boolean },
-  ) => void;
-  deleteTask: (id: string) => void;
+  ) => Promise<boolean>;
+  // One edit, one undo entry, different values per task (a drag plus what it
+  // pushes, a week shift).
+  applyTaskPatches: (
+    entries: ReadonlyArray<{ id: string; patch: Partial<TaskRow> }>,
+    opts?: { withHistory?: boolean },
+  ) => Promise<boolean>;
+  deleteTask: (id: string) => Promise<boolean>;
+  // The server deletes a task's whole subtree with it (ON DELETE CASCADE).
+  // `keepChildren` detaches the direct subtasks first.
+  deleteTaskTree: (id: string, opts?: { keepChildren?: boolean }) => Promise<boolean>;
 
   // Multi-subteam membership mutations
-  addTaskSubteam: (taskId: string, subteamId: string) => void;
-  removeTaskSubteam: (taskId: string, subteamId: string) => void;
-  setPrimarySubteam: (taskId: string, subteamId: string) => void;
-  addTaskOwner: (taskId: string, ownerId: string) => void;
-  removeTaskOwner: (taskId: string, ownerId: string) => void;
-  setPrimaryOwner: (taskId: string, ownerId: string) => void;
+  addTaskSubteam: (taskId: string, subteamId: string) => Promise<boolean>;
+  removeTaskSubteam: (taskId: string, subteamId: string) => Promise<boolean>;
+  setPrimarySubteam: (taskId: string, subteamId: string) => Promise<boolean>;
+  addTaskOwner: (taskId: string, ownerId: string) => Promise<boolean>;
+  removeTaskOwner: (taskId: string, ownerId: string) => Promise<boolean>;
+  setPrimaryOwner: (taskId: string, ownerId: string) => Promise<boolean>;
   // Re-home the PRIMARY membership onto a DIFFERENT subteam, dropping the old
   // primary entirely (used to evict the catch-all "Unknown" subteam from a task).
-  reassignPrimarySubteam: (taskId: string, newSubteamId: string) => void;
+  reassignPrimarySubteam: (taskId: string, newSubteamId: string) => Promise<boolean>;
 
   // Dependency mutations
-  addDependency: (dep: TaskDependency) => void;
-  removeDependency: (predecessorId: string, successorId: string) => void;
+  addDependency: (dep: TaskDependency) => Promise<boolean>;
+  removeDependency: (predecessorId: string, successorId: string) => Promise<boolean>;
 
   // Block mutations
   updateBlock: (id: string, patch: Partial<Block>) => void;
 
   // Milestone mutations
-  addMilestone: (m: Milestone) => void;
-  updateMilestone: (id: string, patch: Partial<Milestone>) => void;
-  deleteMilestone: (id: string) => void;
+  addMilestone: (m: Milestone) => Promise<boolean>;
+  updateMilestone: (id: string, patch: Partial<Milestone>) => Promise<boolean>;
+  deleteMilestone: (id: string) => Promise<boolean>;
 
   // Vendor mutations (Build workspace)
   addVendor: (v: Vendor) => void;
@@ -510,15 +625,15 @@ interface PmState {
   deleteVendor: (id: string) => void;
 
   // Comment mutations
-  addComment: (c: TaskComment) => void;
-  deleteComment: (id: string) => void;
-  addLink: (link: TaskLink) => void;
-  deleteLink: (id: string) => void;
+  addComment: (c: TaskComment) => Promise<boolean>;
+  deleteComment: (id: string) => Promise<boolean>;
+  addLink: (link: TaskLink) => Promise<boolean>;
+  deleteLink: (id: string) => Promise<boolean>;
 
   // Calendar event mutations
-  addEvent: (e: CalendarEvent) => void;
-  updateEvent: (id: string, patch: Partial<CalendarEvent>) => void;
-  deleteEvent: (id: string) => void;
+  addEvent: (e: CalendarEvent) => Promise<boolean>;
+  updateEvent: (id: string, patch: Partial<CalendarEvent>) => Promise<boolean>;
+  deleteEvent: (id: string) => Promise<boolean>;
 
   // Build record mutations (part file / drawing / review)
   updateBuildRecord: (taskId: string, patch: Partial<BuildRecord>) => void;
@@ -638,13 +753,61 @@ export const usePmStore = create<PmState>((set, get) => {
     }
   }
 
+  // Take `snap` out of the store again, should the write be refused. Call it
+  // right after the optimistic set (as an argument of persist): what the store
+  // holds at that moment is what the write put there.
+  function snapBack(snap: Partial<PmState>): () => void {
+    const keys = Object.keys(snap) as (keyof PmState)[];
+    const now = get();
+    const put = Object.fromEntries(keys.map((k) => [k, now[k]])) as Partial<PmState>;
+    return () =>
+      set((s) => {
+        const back: AnyRow = {};
+        for (const k of keys) {
+          const prev = snap[k] as unknown;
+          const next = put[k] as unknown;
+          if (prev === next) continue;
+          back[k] = Array.isArray(prev) && Array.isArray(next) && Array.isArray(s[k])
+            ? withoutStep(s[k] as unknown[], prev as unknown[], next as unknown[])
+            : prev;
+        }
+        return back as Partial<PmState>;
+      });
+  }
+
+  // A command whose write was refused never happened: it must not sit on the
+  // undo stack, where undoing it would write the old value over a newer one.
+  function dropCommand(command: PmCommand | null): void {
+    if (!command) return;
+    set((s) => ({
+      undoStack: s.undoStack.filter((c) => c !== command),
+      redoStack: s.redoStack.filter((c) => c !== command),
+    }));
+  }
+
+  function markFailed(ids: readonly string[], message: string | null): void {
+    if (ids.length === 0) return;
+    set((s) => {
+      if (message === null && !ids.some((id) => id in s.failedWrites)) return {};
+      const failedWrites = { ...s.failedWrites };
+      for (const id of ids) {
+        if (message === null) delete failedWrites[id];
+        else failedWrites[id] = message;
+      }
+      return { failedWrites };
+    });
+  }
+
   // Optimistic-write helper. The action has already applied its change to the
   // store; this fires the matching DB write in the background. If it fails, we
   // restore the captured pre-image (`rollback`) and surface the error.
+  //
+  // `taskIds` names the tasks this writes, so a refusal can be shown on them.
   function persist(
     run: (client: SupabaseClient) => Promise<void>,
     rollback: () => void,
-  ): void {
+    taskIds: readonly string[] = [],
+  ): Promise<boolean> {
     const client = get().client;
     // No client = nothing can be saved. This is only reachable before hydrate
     // wires one in (or in a test that never seeds one), but a SAVE path must
@@ -653,13 +816,14 @@ export const usePmStore = create<PmState>((set, get) => {
     // the zero-rows-affected check exists to prevent. Undo the change and say so.
     if (!client) {
       rollback();
+      markFailed(taskIds, "Not connected.");
       set({
         lastWriteError: {
           message: "Not connected — your change couldn't be saved.",
           at: Date.now(),
         },
       });
-      return;
+      return NOT_SAVED;
     }
     // Capture the project the write targets. A rollback restores this project's
     // flat fields (the snapshot was taken from it), so if the user switched to a
@@ -669,7 +833,11 @@ export const usePmStore = create<PmState>((set, get) => {
     // project's snapshotFlat already captured the optimistic state on switch).
     const proj = get().activeProjectId;
     set((s) => ({ inFlightWrites: s.inFlightWrites + 1, writeEpoch: s.writeEpoch + 1 }));
-    void run(client)
+    return run(client)
+      .then(() => {
+        markFailed(taskIds, null);
+        return true;
+      })
       .catch((err: unknown) => {
         // Only the ROLLBACK is project-conditional (see above). The ERROR is not:
         // the toast is global, and a user who navigated to another season while
@@ -679,6 +847,7 @@ export const usePmStore = create<PmState>((set, get) => {
         const switched = get().activeProjectId !== proj;
         if (!switched) rollback();
         const raw = err instanceof Error ? err.message : String(err);
+        markFailed(taskIds, raw);
         const name = switched
           ? get().projects.find((p) => p.id === proj)?.name ?? null
           : null;
@@ -697,6 +866,7 @@ export const usePmStore = create<PmState>((set, get) => {
           },
         });
         if (needsReload) void resyncAfterPartialWrite();
+        return false;
       })
       .finally(() => {
         set((s) => ({ inFlightWrites: Math.max(0, s.inFlightWrites - 1) }));
@@ -709,19 +879,31 @@ export const usePmStore = create<PmState>((set, get) => {
   // grouped (one .in() per identical patch) with a per-id patchTask fallback.
   // `withHistory:false` on the inner edits ensures this replay never spawns a
   // fresh undo entry — the stack juggling is done by the caller (undo/redo).
-  // `stackSnap` lets undo()/redo() include the pre-images of BOTH stacks in the
-  // rollback. They mutate the stacks synchronously before the (async) reversing
-  // write; if that write fails we must restore the stacks too, otherwise the
-  // command silently jumps from one stack to the other while its data is rolled
-  // back — leaving the stacks inconsistent with the on-screen data.
-  function applyCommand(
-    command: PmCommand,
-    dir: "undo" | "redo",
-    stackSnap?: { undoStack: PmCommand[]; redoStack: PmCommand[] },
-  ): void {
+  // Entries that were changed since are left alone: writing the old value over a
+  // newer one would undo someone else's work. If the write fails, the command
+  // goes back to the stack it came from.
+  function applyCommand(command: PmCommand, dir: "undo" | "redo"): UndoResult & { saved: Promise<boolean> } {
     const pick = (e: TaskPatchEntry) => (dir === "undo" ? e.before : e.after);
-    const groups = groupByPatch(command.entries, pick);
-    const snap = { tasks: get().tasks, activity: get().activity, ...stackSnap };
+    const expect = (e: TaskPatchEntry) => (dir === "undo" ? e.after : e.before);
+    const byId = new Map(get().tasks.map((t) => [t.id, t]));
+    const live: TaskPatchEntry[] = [];
+    const skipped: UndoResult["skipped"] = [];
+    for (const e of command.entries) {
+      const cur = byId.get(e.id);
+      if (movedSince(cur, expect(e))) skipped.push({ id: e.id, title: cur?.title ?? "A deleted task" });
+      else live.push(e);
+    }
+    const replay: PmCommand | null = live.length > 0 ? { kind: "bulkPatch", entries: live } : null;
+    const from = dir === "undo" ? "undoStack" : "redoStack";
+    const to = dir === "undo" ? "redoStack" : "undoStack";
+    set((s) => ({
+      [from]: s[from].filter((c) => c !== command),
+      [to]: replay ? [...s[to], replay].slice(-UNDO_CAP) : s[to],
+    }));
+    if (!replay) return { applied: 0, skipped, saved: Promise.resolve(true) };
+
+    const groups = groupByPatch(live, pick);
+    const snap = { tasks: get().tasks, activity: get().activity };
 
     // Optimistic store apply (single set across all groups), no history.
     set((s) => {
@@ -733,21 +915,33 @@ export const usePmStore = create<PmState>((set, get) => {
       const activity = logActivity(s, {
         action: "updated",
         target_type: "task",
-        target_id: command.entries[0]!.id,
+        target_id: live[0]!.id,
         target_name: null,
         subteam_ids: [],
-        payload: { [dir]: true, count: command.entries.length },
+        payload: { [dir]: true, count: live.length },
       });
       return { tasks, activity };
     });
+    const back = snapBack(snap);
 
     // Reversing DB writes: one .in() per group, or patchTask for singletons.
-    persist(async (c) => {
-      for (const g of groups) {
-        if (g.ids.length === 1) await db.patchTask(c, g.ids[0]!, g.patch);
-        else await db.batchPatchTasks(c, g.ids, g.patch);
-      }
-    }, () => set(snap));
+    const saved = persist(
+      (c) => inOrder(groups.map((g) => () => patchGroup(c, g)), dir === "undo" ? "The undo" : "The redo"),
+      () => {
+        back();
+        // The command stays undoable: it did not move.
+        set((s) => ({
+          [to]: s[to].filter((x) => x !== replay),
+          [from]: [...s[from].filter((x) => x !== replay), replay].slice(-UNDO_CAP),
+        }));
+      },
+      live.map((e) => e.id),
+    );
+    return { applied: live.length, skipped, saved };
+  }
+
+  function patchGroup(c: SupabaseClient, g: { ids: string[]; patch: Partial<TaskRow> }): Promise<void> {
+    return g.ids.length === 1 ? db.patchTask(c, g.ids[0]!, g.patch) : db.batchPatchTasks(c, g.ids, g.patch);
   }
 
   return {
@@ -759,6 +953,30 @@ export const usePmStore = create<PmState>((set, get) => {
     registerReloadWorkspace: (fn) => set({ reloadWorkspace: fn }),
     lastWriteError: null,
     clearWriteError: () => set({ lastWriteError: null }),
+    reportWriteError: (message) => set({ lastWriteError: { message, at: Date.now() } }),
+    failedWrites: {},
+    clearFailedWrite: (id) => markFailed([id], null),
+    clearWorkspace: () =>
+      set({
+        ...loadFlat(emptyProjectData({ subteams: [], subsystems: [], users: [] })),
+        hydrated: false,
+        client: null,
+        currentUserId: "",
+        projectId: "",
+        activeProjectId: "",
+        projects: [],
+        projectData: {},
+        projectRoles: {},
+        baselineOrg: { subteams: [], subsystems: [], users: [] },
+        lastWriteError: null,
+        failedWrites: {},
+        selectedTaskId: null,
+        selectedTaskIds: new Set<string>(),
+        selectedMilestoneId: null,
+        undoStack: [],
+        redoStack: [],
+        reloadWorkspace: null,
+      }),
     retryWriteErrorReload: () => {
       const err = get().lastWriteError;
       if (!err?.needsReload || err.reload === "pending") return;
@@ -916,7 +1134,7 @@ export const usePmStore = create<PmState>((set, get) => {
         persistProjects(projects);
         return { projects };
       });
-      persist(
+      return persist(
         (c) => db.patchProject(c, id, patch),
         () => {
           set(snap);
@@ -987,18 +1205,18 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { code: subteam.code },
         }),
       }));
-      persist((c) => db.insertSubteam(c, subteam), () => set(snap));
+      persist((c) => db.insertSubteam(c, subteam), snapBack(snap));
     },
 
     addSubsystem: (subsystem) => {
       const snap = { subsystems: get().subsystems };
       set((s) => ({ subsystems: [...s.subsystems, subsystem] }));
-      persist((c) => db.insertSubsystem(c, subsystem), () => set(snap));
+      return persist((c) => db.insertSubsystem(c, subsystem), snapBack(snap));
     },
 
     updateSubsystem: (id, patch) => {
       const current = get().subsystems.find((x) => x.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const snap = { subsystems: get().subsystems, tasks: get().tasks };
       set((s) => {
         const next: Subsystem = { ...current, ...patch };
@@ -1008,12 +1226,12 @@ export const usePmStore = create<PmState>((set, get) => {
           tasks: s.tasks.map((t) => (t.subsystem_id === id ? { ...t, subsystem: next } : t)),
         };
       });
-      persist((c) => db.patchSubsystem(c, id, patch), () => set(snap));
+      return persist((c) => db.patchSubsystem(c, id, patch), snapBack(snap));
     },
 
     removeSubsystem: (id) => {
       const removed = get().subsystems.find((x) => x.id === id);
-      if (!removed) return;
+      if (!removed) return NOT_SAVED;
       const snap = { subsystems: get().subsystems, tasks: get().tasks };
       set((s) => ({
         subsystems: s.subsystems.filter((x) => x.id !== id),
@@ -1022,7 +1240,7 @@ export const usePmStore = create<PmState>((set, get) => {
           t.subsystem_id === id ? { ...t, subsystem_id: null, subsystem: null } : t,
         ),
       }));
-      persist((c) => db.removeSubsystem(c, id), () => set(snap));
+      return persist((c) => db.removeSubsystem(c, id), snapBack(snap));
     },
 
     updateSubteam: (id, patch) => {
@@ -1045,12 +1263,12 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.patchSubteam(c, id, patch), () => set(snap));
+      persist((c) => db.patchSubteam(c, id, patch), snapBack(snap));
     },
 
     setSubteamIcon: (id, icon) => {
       const current = get().subteams.find((x) => x.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const snap = { subteams: get().subteams, tasks: get().tasks, activity: get().activity };
       set((s) => {
         const next: Subteam = { ...current, icon };
@@ -1068,7 +1286,7 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.setSubteamIcon(c, id, icon), () => set(snap));
+      return persist((c) => db.setSubteamIcon(c, id, icon), snapBack(snap));
     },
 
     deleteSubteam: (id, fallbackId) => {
@@ -1190,26 +1408,24 @@ export const usePmStore = create<PmState>((set, get) => {
       // membership, so the task always retains exactly one membership. Co-owned
       // tasks promote a survivor / demember as before. No task is ever deleted.
       persist(
-        async (c) => {
-          for (const taskId of sole) {
-            await db.setPrimarySubteam(c, taskId, fallbackId);
-            await db.removeTaskSubteam(c, taskId, id);
-          }
-          for (const r of reassign) {
-            await db.setPrimarySubteam(c, r.taskId, r.newPrimaryId);
-          }
-          // The re-homed primary's old subsystem can't belong to its new subteam,
-          // so null it explicitly (matches the in-store update) rather than
-          // relying solely on a DB cascade.
-          for (const taskId of clearedSubsystem) {
-            await db.patchTask(c, taskId, { subsystem_id: null });
-          }
-          for (const taskId of demember) {
-            await db.removeTaskSubteam(c, taskId, id);
-          }
-          await db.removeSubteam(c, id);
-        },
-        () => set(snap),
+        (c) =>
+          inOrder(
+            [
+              ...sole.flatMap((taskId) => [
+                () => db.setPrimarySubteam(c, taskId, fallbackId),
+                () => db.removeTaskSubteam(c, taskId, id),
+              ]),
+              ...reassign.map((r) => () => db.setPrimarySubteam(c, r.taskId, r.newPrimaryId)),
+              // The re-homed primary's old subsystem can't belong to its new
+              // subteam, so null it explicitly (matches the in-store update)
+              // rather than relying solely on a DB cascade.
+              ...clearedSubsystem.map((taskId) => () => db.patchTask(c, taskId, { subsystem_id: null })),
+              ...demember.map((taskId) => () => db.removeTaskSubteam(c, taskId, id)),
+              () => db.removeSubteam(c, id),
+            ],
+            `Removing ${removed.name}`,
+          ),
+        snapBack(snap),
       );
     },
 
@@ -1219,7 +1435,7 @@ export const usePmStore = create<PmState>((set, get) => {
     // refresh reconciles the authoritative set. DISPLAY-ONLY — no task/membership
     // mutation happens here.
     hideProjectSubteam: (subteamId) => {
-      if (get().hiddenSubteams.includes(subteamId)) return;
+      if (get().hiddenSubteams.includes(subteamId)) return NOT_SAVED;
       const projectId = get().activeProjectId;
       const snap = { hiddenSubteams: get().hiddenSubteams };
       set((s) => {
@@ -1230,16 +1446,16 @@ export const usePmStore = create<PmState>((set, get) => {
           : s.projectData;
         return { hiddenSubteams, projectData };
       });
-      persist(
+      return persist(
         (c) => db.hideProjectSubteam(c, projectId, subteamId),
-        () => set(snap),
+        snapBack(snap),
       );
     },
 
     // Server-wide DISPLAY un-hide (removes the row so the subteam shows for
     // everyone again). Mirror of hideProjectSubteam.
     showProjectSubteam: (subteamId) => {
-      if (!get().hiddenSubteams.includes(subteamId)) return;
+      if (!get().hiddenSubteams.includes(subteamId)) return NOT_SAVED;
       const projectId = get().activeProjectId;
       const snap = { hiddenSubteams: get().hiddenSubteams };
       set((s) => {
@@ -1250,9 +1466,9 @@ export const usePmStore = create<PmState>((set, get) => {
           : s.projectData;
         return { hiddenSubteams, projectData };
       });
-      persist(
+      return persist(
         (c) => db.showProjectSubteam(c, projectId, subteamId),
-        () => set(snap),
+        snapBack(snap),
       );
     },
 
@@ -1304,9 +1520,9 @@ export const usePmStore = create<PmState>((set, get) => {
       const newDeps: TaskDependency[] = [];
       const seenDep = new Set<string>();
       const pushDep = (predecessor_id: string, successor_id: string) => {
-        if (predecessor_id === successor_id) return;
+        if (predecessor_id === successor_id) return NOT_SAVED;
         const key = `${predecessor_id}->${successor_id}`;
-        if (seenDep.has(key)) return;
+        if (seenDep.has(key)) return NOT_SAVED;
         seenDep.add(key);
         newDeps.push({ predecessor_id, successor_id, dep_type: "FS", lag_days: 0 });
       };
@@ -1343,7 +1559,7 @@ export const usePmStore = create<PmState>((set, get) => {
       // failure is a partial write — keep the task, surface it as one, and let
       // the resync show what actually stuck.
       let taskCommitted = false;
-      persist(
+      return persist(
         async (c) => {
           // Order is FK-critical: the task row MUST commit before any membership
           // or dependency that references it (bug H-10 — these used to be
@@ -1363,18 +1579,23 @@ export const usePmStore = create<PmState>((set, get) => {
             );
           }
         },
-        () => {
-          if (!taskCommitted) set(snap);
-        },
+        (() => {
+          const back = snapBack(snap);
+          return () => {
+            if (!taskCommitted) back();
+          };
+        })(),
       );
     },
 
     updateTask: (id, patch, opts) => {
       const current = get().tasks.find((t) => t.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const withHistory = opts?.withHistory !== false;
       // Capture the minimal before/after diff BEFORE mutating, for undo/redo.
       const entry = diffTaskPatch(current, patch);
+      const command: PmCommand | null =
+        withHistory && entry ? { kind: "bulkPatch", entries: [entry] } : null;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const next = embedTaskPatch(s, current, patch);
@@ -1402,19 +1623,24 @@ export const usePmStore = create<PmState>((set, get) => {
             });
 
         // Record a 1-entry command so a single inline edit is undoable too.
-        const history =
-          withHistory && entry
-            ? pushUndo(s, { kind: "bulkPatch", entries: [entry] })
-            : {};
+        const history = command ? pushUndo(s, command) : {};
         return { tasks, activity, ...history };
       });
-      persist((c) => db.patchTask(c, id, patch), () => set(snap));
+      const back = snapBack(snap);
+      return persist(
+        (c) => db.patchTask(c, id, patch),
+        () => {
+          back();
+          dropCommand(command);
+        },
+        [id],
+      );
     },
 
     bulkUpdateTasks: (ids, rawPatch, opts) => {
       const idSet = new Set(ids);
       const targets = get().tasks.filter((t) => idSet.has(t.id));
-      if (targets.length === 0) return;
+      if (targets.length === 0) return NOT_SAVED;
       const withHistory = opts?.withHistory !== false;
       // A bulk subteam move clears subsystem for ALL selected so the store and
       // the single atomic DB write agree (we can't differentiate per-row in one
@@ -1424,6 +1650,8 @@ export const usePmStore = create<PmState>((set, get) => {
       const entries = targets
         .map((t) => diffTaskPatch(t, patch))
         .filter((e): e is TaskPatchEntry => e !== null);
+      const command: PmCommand | null =
+        withHistory && entries.length > 0 ? { kind: "bulkPatch", entries } : null;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) =>
@@ -1438,51 +1666,102 @@ export const usePmStore = create<PmState>((set, get) => {
           subteam_ids: [...new Set(targets.map((t) => t.subteam_id))],
           payload: { patch, count: targets.length },
         });
-        const history =
-          withHistory && entries.length > 0
-            ? pushUndo(s, { kind: "bulkPatch", entries })
-            : {};
+        const history = command ? pushUndo(s, command) : {};
         return { tasks, activity, ...history };
       });
+      const back = snapBack(snap);
       // ONE atomic .in() write for the whole batch.
-      persist((c) => db.batchPatchTasks(c, ids, patch), () => set(snap));
+      return persist(
+        (c) => db.batchPatchTasks(c, ids, patch),
+        () => {
+          back();
+          dropCommand(command);
+        },
+        targets.map((t) => t.id),
+      );
     },
 
-    undo: () => {
-      const stack = get().undoStack;
-      const command = stack[stack.length - 1];
-      if (!command) return;
-      // Capture both stacks BEFORE moving the command across them so a failed
-      // reversing write can restore them (keeping the command undoable).
-      const stackSnap = { undoStack: get().undoStack, redoStack: get().redoStack };
-      set((s) => ({
-        undoStack: s.undoStack.slice(0, -1),
-        redoStack: [...s.redoStack, command].slice(-UNDO_CAP),
-      }));
-      applyCommand(command, "undo", stackSnap);
+    applyTaskPatches: (list, opts) => {
+      const byId = new Map(get().tasks.map((t) => [t.id, t]));
+      const entries = list
+        .map(({ id, patch }) => {
+          const cur = byId.get(id);
+          return cur ? diffTaskPatch(cur, withSubteamMove(patch)) : null;
+        })
+        .filter((e): e is TaskPatchEntry => e !== null);
+      if (entries.length === 0) return NOTHING_TO_SAVE;
+      const command: PmCommand = { kind: "bulkPatch", entries };
+      const withHistory = opts?.withHistory !== false;
+      const groups = groupByPatch(entries, (e) => e.after);
+      const snap = { tasks: get().tasks, activity: get().activity };
+      set((s) => {
+        const patchOf = new Map(entries.map((e) => [e.id, e.after]));
+        const tasks = s.tasks.map((t) => {
+          const patch = patchOf.get(t.id);
+          return patch ? embedTaskPatch(s, t, patch) : t;
+        });
+        const activity = logActivity(s, {
+          action: "updated",
+          target_type: "task",
+          target_id: entries[0]!.id,
+          target_name: null,
+          subteam_ids: [...new Set(entries.map((e) => byId.get(e.id)!.subteam_id))],
+          payload: { count: entries.length },
+        });
+        return { tasks, activity, ...(withHistory ? pushUndo(s, command) : {}) };
+      });
+      const back = snapBack(snap);
+      return persist(
+        (c) => inOrder(groups.map((g) => () => patchGroup(c, g)), "That change"),
+        () => {
+          back();
+          dropCommand(command);
+        },
+        entries.map((e) => e.id),
+      );
     },
 
-    redo: () => {
-      const stack = get().redoStack;
-      const command = stack[stack.length - 1];
-      if (!command) return;
-      const stackSnap = { undoStack: get().undoStack, redoStack: get().redoStack };
-      set((s) => ({
-        redoStack: s.redoStack.slice(0, -1),
-        undoStack: [...s.undoStack, command].slice(-UNDO_CAP),
-      }));
-      applyCommand(command, "redo", stackSnap);
+    replay: (dir, named) => {
+      const stack = dir === "undo" ? get().undoStack : get().redoStack;
+      const command = named ? stack.find((c) => c === named) : stack[stack.length - 1];
+      return command ? applyCommand(command, dir) : { applied: 0, skipped: [], saved: Promise.resolve(true) };
+    },
+    undo: (named) => {
+      const { applied, skipped } = get().replay("undo", named);
+      return { applied, skipped };
+    },
+    redo: (named) => {
+      const { applied, skipped } = get().replay("redo", named);
+      return { applied, skipped };
     },
 
-    deleteTask: (id) => {
+    deleteTask: (id) => get().deleteTaskTree(id),
+
+    deleteTaskTree: (id, opts) => {
       const removed = get().tasks.find((t) => t.id === id);
-      if (!removed) return;
-      const snap = { tasks: get().tasks, dependencies: get().dependencies, activity: get().activity };
+      if (!removed) return NOT_SAVED;
+      const children = get().tasks.filter((t) => t.parent_task_id === id);
+      const keep = opts?.keepChildren === true && children.length > 0;
+      // The server cascades to subtasks, comments, links, owners and
+      // dependencies. Removing only the row left its subtasks on screen under a
+      // parent that no longer existed (BUGS-pm B2).
+      const gone = new Set(keep ? [id] : taskSubtree(get().tasks, id).map((t) => t.id));
+      const snap = {
+        tasks: get().tasks,
+        dependencies: get().dependencies,
+        comments: get().comments,
+        links: get().links,
+        activity: get().activity,
+      };
       set((s) => ({
-        tasks: s.tasks.filter((t) => t.id !== id),
+        tasks: s.tasks
+          .filter((t) => !gone.has(t.id))
+          .map((t) => (keep && t.parent_task_id === id ? { ...t, parent_task_id: null } : t)),
         dependencies: s.dependencies.filter(
-          (d) => d.predecessor_id !== id && d.successor_id !== id,
+          (d) => !gone.has(d.predecessor_id) && !gone.has(d.successor_id),
         ),
+        comments: s.comments.filter((c) => !gone.has(c.task_id)),
+        links: s.links.filter((l) => !gone.has(l.task_id)),
         activity: logActivity(s, {
           action: "deleted",
           target_type: "task",
@@ -1492,19 +1771,32 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: null,
         }),
       }));
-      persist((c) => db.removeTask(c, id), () => set(snap));
+      return persist(
+        (c) =>
+          inOrder(
+            [
+              ...(keep
+                ? [() => db.batchPatchTasks(c, children.map((t) => t.id), { parent_task_id: null })]
+                : []),
+              () => db.removeTask(c, id),
+            ],
+            `Deleting "${removed.title}"`,
+          ),
+        snapBack(snap),
+        [id],
+      );
     },
 
     addTaskSubteam: (taskId, subteamId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      if (!task) return NOT_SAVED;
       // Already a member → no-op (don't double-insert, which the unique PK rejects).
-      if ((task.subteams ?? []).some((s) => s.id === subteamId)) return;
+      if ((task.subteams ?? []).some((s) => s.id === subteamId)) return NOT_SAVED;
       // Resolve the Subteam record from the active org (fall back to baseline).
       const st =
         get().subteams.find((x) => x.id === subteamId) ??
         get().baselineOrg.subteams.find((x) => x.id === subteamId);
-      if (!st) return;
+      if (!st) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) =>
@@ -1522,16 +1814,16 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.insertTaskSubteam(c, taskId, subteamId), () => set(snap));
+      return persist((c) => db.insertTaskSubteam(c, taskId, subteamId), snapBack(snap), [taskId]);
     },
 
     removeTaskSubteam: (taskId, subteamId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      if (!task) return NOT_SAVED;
       // GUARD: the primary membership can never be removed directly — reassign
       // the primary first (via setPrimarySubteam) and then remove.
-      if (subteamId === task.subteam_id) return;
-      if (!(task.subteams ?? []).some((s) => s.id === subteamId)) return;
+      if (subteamId === task.subteam_id) return NOT_SAVED;
+      if (!(task.subteams ?? []).some((s) => s.id === subteamId)) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) =>
@@ -1551,20 +1843,20 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.removeTaskSubteam(c, taskId, subteamId), () => set(snap));
+      return persist((c) => db.removeTaskSubteam(c, taskId, subteamId), snapBack(snap), [taskId]);
     },
 
     setPrimarySubteam: (taskId, subteamId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      if (!task) return NOT_SAVED;
       // Must already be a membership — promotion only flips an existing member to
       // primary; it never adds a brand-new team (use addTaskSubteam for that).
-      if (!(task.subteams ?? []).some((s) => s.id === subteamId)) return;
-      if (subteamId === task.subteam_id) return; // already primary — no-op
+      if (!(task.subteams ?? []).some((s) => s.id === subteamId)) return NOT_SAVED;
+      if (subteamId === task.subteam_id) return NOT_SAVED; // already primary — no-op
       const st =
         get().subteams.find((x) => x.id === subteamId) ??
         get().baselineOrg.subteams.find((x) => x.id === subteamId);
-      if (!st) return;
+      if (!st) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) => {
@@ -1585,18 +1877,18 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.setPrimarySubteam(c, taskId, subteamId), () => set(snap));
+      return persist((c) => db.setPrimarySubteam(c, taskId, subteamId), snapBack(snap), [taskId]);
     },
 
     addTaskOwner: (taskId, ownerId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      if (!task) return NOT_SAVED;
       // Already an owner → no-op (the unique PK would reject a double-insert).
-      if ((task.owners ?? []).some((u) => u.id === ownerId)) return;
+      if ((task.owners ?? []).some((u) => u.id === ownerId)) return NOT_SAVED;
       const u =
         get().users.find((x) => x.id === ownerId) ??
         get().baselineOrg.users.find((x) => x.id === ownerId);
-      if (!u) return;
+      if (!u) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) =>
@@ -1614,13 +1906,13 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.insertTaskOwner(c, taskId, ownerId), () => set(snap));
+      return persist((c) => db.insertTaskOwner(c, taskId, ownerId), snapBack(snap), [taskId]);
     },
 
     removeTaskOwner: (taskId, ownerId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
-      if (!(task.owners ?? []).some((u) => u.id === ownerId)) return;
+      if (!task) return NOT_SAVED;
+      if (!(task.owners ?? []).some((u) => u.id === ownerId)) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) => {
@@ -1645,18 +1937,18 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.removeTaskOwner(c, taskId, ownerId), () => set(snap));
+      return persist((c) => db.removeTaskOwner(c, taskId, ownerId), snapBack(snap), [taskId]);
     },
 
     setPrimaryOwner: (taskId, ownerId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
-      if (ownerId === task.owner_id) return; // already primary — no-op
+      if (!task) return NOT_SAVED;
+      if (ownerId === task.owner_id) return NOT_SAVED; // already primary — no-op
       const u =
         get().users.find((x) => x.id === ownerId) ??
         get().baselineOrg.users.find((x) => x.id === ownerId) ??
         (task.owners ?? []).find((x) => x.id === ownerId);
-      if (!u) return;
+      if (!u) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) => {
@@ -1678,19 +1970,19 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.setPrimaryOwner(c, taskId, ownerId), () => set(snap));
+      return persist((c) => db.setPrimaryOwner(c, taskId, ownerId), snapBack(snap), [taskId]);
     },
 
     reassignPrimarySubteam: (taskId, newSubteamId) => {
       const task = get().tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      if (!task) return NOT_SAVED;
       const oldPrimaryId = task.subteam_id;
       // No-op if the target already IS the primary — there'd be nothing to evict.
-      if (newSubteamId === oldPrimaryId) return;
+      if (newSubteamId === oldPrimaryId) return NOT_SAVED;
       const st =
         get().subteams.find((x) => x.id === newSubteamId) ??
         get().baselineOrg.subteams.find((x) => x.id === newSubteamId);
-      if (!st) return;
+      if (!st) return NOT_SAVED;
       const snap = { tasks: get().tasks, activity: get().activity };
       set((s) => {
         const tasks = s.tasks.map((t) => {
@@ -1728,27 +2020,47 @@ export const usePmStore = create<PmState>((set, get) => {
       // the old catch-all via removeTaskSubteam (which refuses a still-primary id).
       // This never leaves the task with zero memberships — the new primary is
       // attached before the old one is removed.
-      persist(
-        async (c) => {
-          await db.setPrimarySubteam(c, taskId, newSubteamId);
-          await db.removeTaskSubteam(c, taskId, oldPrimaryId);
-          if (task.subsystem_id != null) await db.patchTask(c, taskId, { subsystem_id: null });
-        },
-        () => set(snap),
+      return persist(
+        (c) =>
+          inOrder(
+            [
+              () => db.setPrimarySubteam(c, taskId, newSubteamId),
+              () => db.removeTaskSubteam(c, taskId, oldPrimaryId),
+              ...(task.subsystem_id != null
+                ? [() => db.patchTask(c, taskId, { subsystem_id: null })]
+                : []),
+            ],
+            `Moving "${task.title}"`,
+          ),
+        snapBack(snap),
+        [taskId],
       );
     },
 
     addDependency: (dep) => {
-      if (dep.predecessor_id === dep.successor_id) return;
+      if (dep.predecessor_id === dep.successor_id) return NOT_SAVED;
       const deps = get().dependencies;
       const exists = deps.some(
         (d) => d.predecessor_id === dep.predecessor_id && d.successor_id === dep.successor_id,
       );
-      if (exists) return;
+      if (exists) return NOT_SAVED;
       const reverseExists = deps.some(
         (d) => d.predecessor_id === dep.successor_id && d.successor_id === dep.predecessor_id,
       );
-      if (reverseExists) return;
+      if (reverseExists) return NOT_SAVED;
+      // A loop of three or more was accepted and silently emptied the critical
+      // path for the whole season (BUGS-pm B13). The server does not check.
+      const loop = wouldCreateCycle(deps, dep.predecessor_id, dep.successor_id);
+      if (loop) {
+        const name = (id: string) => get().tasks.find((t) => t.id === id)?.title ?? "a task";
+        set({
+          lastWriteError: {
+            message: `That would run in a circle: ${loop.slice(0, -1).map(name).join(", then ")}.`,
+            at: Date.now(),
+          },
+        });
+        return NOT_SAVED;
+      }
 
       const snap = { dependencies: get().dependencies, activity: get().activity };
       set((s) => {
@@ -1770,14 +2082,14 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.insertDependency(c, dep), () => set(snap));
+      return persist((c) => db.insertDependency(c, dep), snapBack(snap));
     },
 
     removeDependency: (predecessorId, successorId) => {
       const exists = get().dependencies.some(
         (d) => d.predecessor_id === predecessorId && d.successor_id === successorId,
       );
-      if (!exists) return;
+      if (!exists) return NOT_SAVED;
       const snap = { dependencies: get().dependencies, activity: get().activity };
       set((s) => {
         const pred = s.tasks.find((t) => t.id === predecessorId);
@@ -1799,7 +2111,7 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.removeDependency(c, predecessorId, successorId), () => set(snap));
+      return persist((c) => db.removeDependency(c, predecessorId, successorId), snapBack(snap));
     },
 
     // Pages/blocks have no live desktop UI yet (ComingSoon), so block edits stay
@@ -1824,12 +2136,12 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { date: m.target_date, type: m.type },
         }),
       }));
-      persist((c) => db.insertMilestone(c, m), () => set(snap));
+      return persist((c) => db.insertMilestone(c, m), snapBack(snap));
     },
 
     updateMilestone: (id, patch) => {
       const current = get().milestones.find((x) => x.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const snap = { milestones: get().milestones, activity: get().activity };
       set((s) => {
         const next = { ...current, ...patch };
@@ -1845,12 +2157,12 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.patchMilestone(c, id, patch), () => set(snap));
+      return persist((c) => db.patchMilestone(c, id, patch), snapBack(snap));
     },
 
     deleteMilestone: (id) => {
       const removed = get().milestones.find((x) => x.id === id);
-      if (!removed) return;
+      if (!removed) return NOT_SAVED;
       const snap = { milestones: get().milestones, activity: get().activity };
       set((s) => ({
         milestones: s.milestones.filter((m) => m.id !== id),
@@ -1863,7 +2175,7 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: null,
         }),
       }));
-      persist((c) => db.removeMilestone(c, id), () => set(snap));
+      return persist((c) => db.removeMilestone(c, id), snapBack(snap));
     },
 
     addVendor: (v) => {
@@ -1879,7 +2191,7 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { category: v.category },
         }),
       }));
-      persist((c) => db.insertVendor(c, v), () => set(snap));
+      persist((c) => db.insertVendor(c, v), snapBack(snap));
     },
 
     updateVendor: (id, patch) => {
@@ -1902,7 +2214,7 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.patchVendor(c, id, patch), () => set(snap));
+      persist((c) => db.patchVendor(c, id, patch), snapBack(snap));
     },
 
     deleteVendor: (id) => {
@@ -1920,31 +2232,31 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: null,
         }),
       }));
-      persist((c) => db.removeVendor(c, id), () => set(snap));
+      persist((c) => db.removeVendor(c, id), snapBack(snap));
     },
 
     addComment: (c) => {
       const snap = { comments: get().comments };
       set((s) => ({ comments: [c, ...s.comments] }));
-      persist((client) => db.insertComment(client, c), () => set(snap));
+      return persist((client) => db.insertComment(client, c), snapBack(snap));
     },
 
     deleteComment: (id) => {
       const snap = { comments: get().comments };
       set((s) => ({ comments: s.comments.filter((c) => c.id !== id) }));
-      persist((client) => db.removeComment(client, id), () => set(snap));
+      return persist((client) => db.removeComment(client, id), snapBack(snap));
     },
 
     addLink: (link) => {
       const snap = { links: get().links };
       set((s) => ({ links: [link, ...s.links] }));
-      persist((client) => db.insertTaskLink(client, link), () => set(snap));
+      return persist((client) => db.insertTaskLink(client, link), snapBack(snap));
     },
 
     deleteLink: (id) => {
       const snap = { links: get().links };
       set((s) => ({ links: s.links.filter((l) => l.id !== id) }));
-      persist((client) => db.removeTaskLink(client, id), () => set(snap));
+      return persist((client) => db.removeTaskLink(client, id), snapBack(snap));
     },
 
     addEvent: (e) => {
@@ -1952,7 +2264,7 @@ export const usePmStore = create<PmState>((set, get) => {
       set((s) => ({
         events: [...s.events, e].sort((a, b) => a.date.localeCompare(b.date)),
       }));
-      persist((c) => db.insertEvent(c, e), () => set(snap));
+      return persist((c) => db.insertEvent(c, e), snapBack(snap));
     },
 
     updateEvent: (id, patch) => {
@@ -1962,13 +2274,13 @@ export const usePmStore = create<PmState>((set, get) => {
           .map((e) => (e.id === id ? { ...e, ...patch } : e))
           .sort((a, b) => a.date.localeCompare(b.date)),
       }));
-      persist((c) => db.patchEvent(c, id, patch), () => set(snap));
+      return persist((c) => db.patchEvent(c, id, patch), snapBack(snap));
     },
 
     deleteEvent: (id) => {
       const snap = { events: get().events };
       set((s) => ({ events: s.events.filter((e) => e.id !== id) }));
-      persist((c) => db.removeEvent(c, id), () => set(snap));
+      return persist((c) => db.removeEvent(c, id), snapBack(snap));
     },
 
     updateBuildRecord: (taskId, patch) => {
@@ -1990,7 +2302,7 @@ export const usePmStore = create<PmState>((set, get) => {
         return { buildRecords };
       });
       const record = get().buildRecords.find((b) => b.task_id === taskId);
-      if (record) persist((c) => db.upsertBuildRecord(c, taskId, record), () => set(snap));
+      if (record) persist((c) => db.upsertBuildRecord(c, taskId, record), snapBack(snap));
     },
 
     reviewDrawing: (taskId, review) => {
@@ -2024,7 +2336,7 @@ export const usePmStore = create<PmState>((set, get) => {
         };
       });
       const record = get().buildRecords.find((b) => b.task_id === taskId);
-      if (record) persist((c) => db.upsertBuildRecord(c, taskId, record), () => set(snap));
+      if (record) persist((c) => db.upsertBuildRecord(c, taskId, record), snapBack(snap));
     },
   };
 });

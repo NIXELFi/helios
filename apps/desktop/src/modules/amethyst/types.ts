@@ -40,6 +40,8 @@ export interface KbVault {
   backlinks: Map<string, string[]>;
   /** attachment filename (lowercased) -> absolute path. */
   attachments: Map<string, string>;
+  /** Relative paths that were not read: linked folders, files that refused. */
+  skipped?: string[];
 }
 
 export interface OutlineItem {

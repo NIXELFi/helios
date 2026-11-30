@@ -1,0 +1,296 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { SupabaseClient } from "@helios/auth";
+import type { TaskRow, User } from "@helios/pm-ui";
+import { usePmStore } from "@pm/lib/pmStore";
+import { addWaiting, askDelete, change, setDates, setField, setOwner, setRights, setStatus, toggleDone, undoPm } from "../actions";
+import { resetProjectsUi, useUi } from "../state";
+
+const SUS = { id: "sus", name: "Suspension", code: "SUS", slug: "sus", color: null };
+const U = (id: string): User => ({ id, name: `${id} Person`, email: null });
+const T = (id: string, owner: string | null, over: Partial<TaskRow> = {}): TaskRow => ({
+  id, project_id: "p", subteam_id: "sus", subsystem_id: null, parent_task_id: null, title: `Task ${id}`, description: null, type: "general", status: "not_started", priority: "medium",
+  owner_id: owner, start_date: "2026-12-01", due_date: "2026-12-04", estimate_days: null, mrl: null, on_critical_path: false, created_by: null, subteam: SUS, subteams: [SUS], subsystem: null,
+  owner: owner ? U(owner) : null, owners: owner ? [U(owner)] : [], ...over,
+});
+interface Write { table: string; op: string; payload?: unknown }
+function client(fail: string | null = null) {
+  const writes: Write[] = [];
+  const tbl = (table: string) => {
+    const start = (op: string, payload?: unknown) => {
+      let ids: unknown[] | null = null;
+      const chain: Record<string, unknown> = {
+        eq: () => chain, in: (_c: string, v: unknown[]) => ((ids = v), chain), select: () => chain,
+        then: (f: (v: unknown) => unknown) => {
+          writes.push({ table, op, payload });
+          return Promise.resolve(fail ? { data: null, error: { message: fail } } : { data: (ids ?? [1]).map(() => ({ id: "x" })), error: null }).then(f);
+        },
+      };
+      return chain;
+    };
+    return { insert: (p: unknown) => start("insert", p), update: (p: unknown) => start("update", p), delete: () => start("delete") };
+  };
+  return { c: { schema: () => ({ from: tbl, rpc: () => Promise.resolve({ data: null, error: null }) }) } as unknown as SupabaseClient, writes };
+}
+function hydrate(c: SupabaseClient, tasks: TaskRow[]) {
+  const data = { tasks, subteams: [SUS], subsystems: [], users: ["me", "luca", "wren"].map(U), dependencies: [], milestones: [], pages: [], blocks: [], activity: [], vendors: [], comments: [], links: [], buildRecords: [], events: [], hiddenSubteams: [] };
+  usePmStore.getState().clearWorkspace();
+  usePmStore.getState().hydrate({ projects: [{ id: "p", name: "SDM27", description: null }], projectData: { p: data }, activeProjectId: "p", currentUserId: "me", baselineOrg: { subteams: [SUS], subsystems: [], users: data.users }, client: c, roles: { p: "engineer" } });
+}
+const task = (id: string) => usePmStore.getState().tasks.find((t) => t.id === id)!;
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const commit = () => useUi.getState().reach!.run("");
+
+beforeEach(() => {
+  resetProjectsUi();
+  vi.restoreAllMocks();
+  setRights({ me: "me", role: "engineer", can: () => false, canAnywhere: () => false, checking: false });
+});
+
+describe("the reach rule", () => {
+  test("mine and nobody's are saved at once, with Undo", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me"), T("b", null)]);
+    toggleDone([task("a")]);
+    setStatus([task("b")], "in_progress");
+    await flush();
+    expect(writes.map((w) => w.payload)).toEqual([{ status: "done" }, { status: "in_progress" }]);
+    expect(useUi.getState().reach).toBeNull();
+    expect(useUi.getState().note!.action!.label).toBe("Undo");
+  });
+  test("someone else's waits for a yes, and no write happens before it", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    for (let i = 0; i < 50; i++) toggleDone([task("a")]);
+    await flush();
+    expect(writes).toEqual([]);
+    expect(task("a").status).toBe("not_started");
+    await commit();
+    await flush();
+    expect(writes).toHaveLength(1);
+  });
+  test("giving my task away asks, taking a free one does not", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me"), T("b", null)]);
+    setOwner([task("a")], "wren");
+    expect(useUi.getState().reach!.commit).toBe("Give to wren");
+    expect(writes).toEqual([]);
+    useUi.getState().closeReach();
+    setOwner([task("b")], "me");
+    await flush();
+    expect(writes).toHaveLength(1);
+  });
+  test("a drop on another's task leaves the dates alone until the line is answered, and Cancel puts the bar back", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    setDates(task("a"), "2026-12-01", "2026-12-11");
+    expect(useUi.getState().trial?.due).toBe("2026-12-11");
+    expect(task("a").due_date).toBe("2026-12-04");
+    useUi.getState().closeReach();
+    expect(useUi.getState().trial).toBeNull();
+    expect(writes).toEqual([]);
+  });
+  test("the value it already has is not a change", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    setField([task("a")], { priority: "medium" }, { commit: "Set", done: "Set." });
+    await flush();
+    expect(useUi.getState().reach).toBeNull();
+    expect(useUi.getState().note).toBeNull();
+    expect(writes).toEqual([]);
+  });
+  test("a refused write is taken back and said", async () => {
+    const { c } = client("new row violates row-level security");
+    hydrate(c, [T("a", "me")]);
+    setStatus([task("a")], "done");
+    expect(task("a").status).toBe("done");
+    await flush();
+    await flush();
+    expect(task("a").status).toBe("not_started");
+    expect(useUi.getState().note!.text).toContain("Not saved.");
+    expect(usePmStore.getState().failedWrites.a).toContain("permission");
+    expect(usePmStore.getState().undoStack).toEqual([]);
+  });
+  test("offline nothing is written", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me")]);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    setStatus([task("a")], "done");
+    await flush();
+    expect(writes).toEqual([]);
+    expect(task("a").status).toBe("not_started");
+    expect(String(useUi.getState().note!.text)).toContain("cannot be reached");
+  });
+  test("a viewer changes nothing", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me"), T("b", null)]);
+    setRights({ me: "me", role: "viewer", can: () => false, canAnywhere: () => false, checking: false });
+    setStatus([task("a")], "done");
+    setOwner([task("b")], "me");
+    addWaiting("a", "b");
+    askDelete([task("a")]);
+    await flush();
+    expect(writes).toEqual([]);
+    expect(useUi.getState().deleting).toBeNull();
+  });
+  test("deleting always asks in the dialog, for those who may", () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me")]);
+    askDelete([task("a")]);
+    expect(useUi.getState().deleting).toBeNull(); // an engineer may not
+    setRights({ me: "me", role: "lead", can: () => false, canAnywhere: () => false, checking: false });
+    askDelete([task("a")]);
+    expect(useUi.getState().deleting!.ids).toEqual(["a"]);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("undo", () => {
+  test("Mod Z on another's task asks first", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    setStatus([task("a")], "in_progress");
+    await commit();
+    useUi.setState({ reach: null });
+    await flush();
+    undoPm();
+    expect(writes).toHaveLength(1);
+    expect(useUi.getState().reach!.commit).toBe("Change back");
+  });
+  test("the line takes back the change it names, not a newer one", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca"), T("b", "me")]);
+    setStatus([task("a")], "in_progress");
+    await commit();
+    useUi.setState({ reach: null });
+    await flush();
+    undoPm();
+    const line = useUi.getState().reach!;
+    // My own task changes while the question is open.
+    setStatus([task("b")], "done");
+    await flush();
+    void line.run("");
+    await flush();
+    expect(task("a").status).toBe("not_started");
+    expect(task("b").status).toBe("done");
+    expect(writes).toHaveLength(3);
+  });
+  test("reassigned while the line is open: nothing goes, the line takes the new name and asks again", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    setStatus([task("a")], "in_progress");
+    const first = useUi.getState().reach!;
+    usePmStore.setState({ tasks: [T("a", "wren")] });
+    expect(String(await commit())).toContain("Look at the names again");
+    expect(writes).toEqual([]);
+    expect(useUi.getState().reach!.id).toBe(first.id);
+    await commit();
+    expect(writes).toHaveLength(1);
+    expect(String(useUi.getState().note!.text)).toContain("wren Person is told");
+    useUi.setState({ reach: null });
+    // The undo of it names who has it when it is asked for, and again when it is answered.
+    undoPm();
+    usePmStore.setState({ tasks: [{ ...task("a"), owner_id: "luca", owner: U("luca"), owners: [U("luca")] }] });
+    expect(String(await commit())).toContain("Look at the names again");
+    expect(writes).toHaveLength(1);
+    await commit();
+    expect(writes).toHaveLength(2);
+  });
+  test("a task that became mine while the line was open still asks once more", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca")]);
+    setStatus([task("a")], "in_progress");
+    usePmStore.setState({ tasks: [T("a", "me")] });
+    expect(String(await commit())).toContain("Look at the names again");
+    await commit();
+    expect(writes).toHaveLength(1);
+    expect(String(useUi.getState().note!.text)).not.toContain("told");
+  });
+  test("Undone is said after the server answered, and a refusal says Not undone in its place", async () => {
+    const ok = client();
+    hydrate(ok.c, [T("a", "me")]);
+    setStatus([task("a")], "done");
+    await flush();
+    undoPm();
+    expect(String(useUi.getState().note!.text)).toBe("Changing back.");
+    expect(useUi.getState().note!.action).toBeUndefined();
+    await flush();
+    expect(String(useUi.getState().note!.text)).toBe("Undone.");
+    const bad = client();
+    hydrate(bad.c, [T("a", "me")]);
+    setStatus([task("a")], "done");
+    await flush();
+    const press = useUi.getState().note!.action!.run;
+    usePmStore.setState({ client: client("new row violates row-level security").c });
+    press();
+    await flush();
+    await flush();
+    expect(String(useUi.getState().note!.text)).toContain("Not undone.");
+    expect(task("a").status).toBe("done");
+  });
+  test("the line says no when what it names is no longer there to take back", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca"), T("b", "me")]);
+    setStatus([task("b")], "in_progress");
+    await flush();
+    setStatus([task("a")], "in_progress");
+    await commit();
+    useUi.setState({ reach: null });
+    await flush();
+    undoPm();
+    const line = useUi.getState().reach!;
+    usePmStore.setState((s) => ({ undoStack: s.undoStack.slice(0, -1) }));
+    void line.run("");
+    await flush();
+    expect(task("b").status).toBe("in_progress");
+    expect(writes).toHaveLength(2);
+    expect(String(useUi.getState().note!.text)).toContain("Something else changed since");
+  });
+  test("a value changed since is left alone and named", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me")]);
+    setStatus([task("a")], "in_progress");
+    await flush();
+    usePmStore.setState({ tasks: [{ ...task("a"), status: "needs_review" }] });
+    undoPm();
+    await flush();
+    expect(writes).toHaveLength(1);
+    expect(task("a").status).toBe("needs_review");
+    expect(String(useUi.getState().note!.text)).toContain("changed since");
+  });
+});
+
+test("a circle is refused in words", async () => {
+  const { c, writes } = client();
+  hydrate(c, [T("a", "me"), T("b", "me"), T("x", "me")]);
+  addWaiting("a", "b");
+  addWaiting("b", "x");
+  await flush();
+  addWaiting("x", "a");
+  await flush();
+  expect(writes).toHaveLength(2);
+  expect(String(useUi.getState().note!.text)).toContain("circle");
+});
+
+test("several tasks are one change and one undo", async () => {
+  const { c } = client();
+  hydrate(c, [T("a", "me"), T("b", "me")]);
+  change([{ id: "a", patch: { due_date: "2026-12-09" } }, { id: "b", patch: { due_date: "2026-12-10" } }], { commit: "Move", done: "Moved." });
+  await flush();
+  expect(usePmStore.getState().undoStack).toHaveLength(1);
+  undoPm();
+  await flush();
+  expect([task("a").due_date, task("b").due_date]).toEqual(["2026-12-04", "2026-12-04"]);
+});
+
+test("Projects has no filled button, no window.confirm, and nothing outside ASCII", () => {
+  const root = join(__dirname, "..");
+  const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? (f === "__tests__" ? [] : files(join(d, f))) : [join(d, f)]));
+  for (const f of files(root)) {
+    const t = readFileSync(f, "utf8");
+    expect(t, f).not.toMatch(/kind="filled"|window\.(confirm|prompt|alert)|[^\w.]confirm\(/);
+    // eslint-disable-next-line no-control-regex
+    expect(t, f).toMatch(/^[\x00-\x7F]*$/);
+  }
+});

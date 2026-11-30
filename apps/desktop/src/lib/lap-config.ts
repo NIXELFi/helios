@@ -110,17 +110,36 @@ export function defaultLapConfig(store: ChannelStore): LapDetectionConfig {
   return { mode: "none" };
 }
 
-/** Pick a sensible speed channel for distance integration. Preference order:
- *  gps.speed → engine.wheel_speed_avg → engine.speed → first channel whose
- *  units suggest velocity. */
-function pickSpeedChannel(store: ChannelStore): string | undefined {
-  const candidates = ["gps.speed", "vehicle.speed", "wheel.speed_avg", "engine.wheel_speed_avg"];
-  for (const id of candidates) if (store.get(id)) return id;
-  for (const meta of store.list()) {
-    const u = meta.units.toLowerCase();
-    if (u === "m/s" || u === "km/h" || u === "kph" || u === "mph") return meta.id;
+/** Pick a speed channel for distance: the well-known ones in order, then any
+ *  channel in a speed unit. One that never moves (a dead wheel, a GPS accuracy
+ *  column) is only taken when nothing else is there. */
+export function pickSpeedChannel(store: ChannelStore): string | undefined {
+  const isSpeed = (m: { units: string }) => {
+    const u = m.units.toLowerCase();
+    return u === "m/s" || u === "km/h" || u === "kph" || u === "mph";
+  };
+  const known = [
+    "gps.speed", "drivetrain.vehicle_speed", "drivetrain.driven_wheel_speed", "drivetrain.driving_wheel_speed",
+    "vehicle.speed", "wheel.speed_avg", "engine.wheel_speed_avg",
+  ].filter((id) => store.get(id) !== undefined);
+  const rest = store.list().filter((m) => isSpeed(m) && !known.includes(m.id) && !/accuracy|limit|target/i.test(m.id + m.display_name)).map((m) => m.id);
+  const all = [...known, ...rest];
+  return all.find((id) => moves(store, id)) ?? all[0];
+}
+
+/** Whether a channel ever leaves its first value. */
+function moves(store: ChannelStore, id: string): boolean {
+  const v = store.column(id)?.values;
+  if (!v) return false;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i]!;
+    if (!Number.isFinite(x)) continue;
+    if (x < lo) lo = x;
+    if (x > hi) hi = x;
+    if (hi - lo > 1e-6) return true;
   }
-  return undefined;
+  return false;
 }
 
 /** Pick the GPS-line center as the median of valid GPS points. Returns null
@@ -146,8 +165,7 @@ function pickGpsLineCenter(store: ChannelStore): { lat: number; lon: number } | 
 }
 
 function readChannel(store: ChannelStore, id: string): Float64Array | undefined {
-  const g = store.groupOf(id);
-  return g?.columns.get(id);
+  return store.column(id)?.values;
 }
 
 /** Build a LapInputs adapter that reads from a ChannelStore. Resampling
@@ -166,10 +184,9 @@ export function lapInputsFor(store: ChannelStore): LapInputs {
   return {
     timeUs: base.time,
     resolve: (id: string) => {
-      const g = store.groupOf(id);
-      if (!g) return undefined;
-      const col = g.columns.get(id);
-      if (!col) return undefined;
+      const c = store.column(id);
+      if (!c) return undefined;
+      const { group: g, values: col } = c;
       if (g.id === base.id) return col;
       // Cross-rate: resample to base.time via binary search.
       const out = new Float64Array(base.time.length);
@@ -186,6 +203,6 @@ export function lapInputsFor(store: ChannelStore): LapInputs {
       }
       return out;
     },
-    unitsOf: (id: string) => store.get(id)?.units,
+    unitsOf: (id: string) => (store.column(id)?.source ?? store.get(id))?.units,
   };
 }

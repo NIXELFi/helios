@@ -2,31 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { folderPath } from "../data/folder-paths";
 import type { FileId, Folder, FolderId, VaultFile } from "../data/types";
 import type { VaultPropertiesMap } from "../data/useVaultProperties";
-import {
-  parseSearchQuery,
-  matchesProperties,
-  propertyTextMatch,
-} from "../lib/propertySearch";
+import { searchFiles } from "../lib/searchFiles";
 
 interface Hit {
   file: VaultFile;
   path: string;
-}
-
-/** Case-insensitive subsequence match ("frm" hits "frame.sldprt"); contiguous
- *  substring matches rank first, then shorter names. Cheap enough to run on
- *  every keystroke over the in-memory vault list. */
-function score(name: string, q: string): number | null {
-  const n = name.toLowerCase();
-  const idx = n.indexOf(q);
-  if (idx >= 0) return idx * 1000 + n.length; // substring: earlier + shorter wins
-  // Subsequence fallback.
-  let i = 0;
-  for (const ch of n) {
-    if (ch === q[i]) i++;
-    if (i === q.length) return 1_000_000 + n.length;
-  }
-  return null;
 }
 
 const MAX_HITS = 30;
@@ -64,73 +44,12 @@ export function VaultSearch({
   const rootRef = useRef<HTMLDivElement>(null);
 
   const rawQ = query.trim();
-  const parsed = useMemo(() => parseSearchQuery(rawQ), [rawQ]);
-  const hasPropFilters = parsed.propFilters.length > 0;
 
-  const hits = useMemo<Hit[]>(() => {
-    if (rawQ.length === 0) return [];
-
-    // The "filename text" part — use the free-text portion for scoring if
-    // there are prop tokens; use the whole raw query otherwise (preserves
-    // existing behaviour when no prop: tokens are present). Lowercase either way:
-    // `score()` lowercases the filename but NOT the needle, so without this the
-    // free text left after stripping prop: tokens (parseSearchQuery keeps plain
-    // words verbatim) would make filename matching case-SENSITIVE — typing
-    // "Frame prop:Material=7075" wouldn't match "frame.sldprt".
-    const scoreText = (hasPropFilters ? parsed.text : rawQ).toLowerCase();
-
-    const scored: Array<{ hit: Hit; s: number }> = [];
-    for (const f of allFiles) {
-      const fileProps = propertiesMap?.get(f.id) ?? null;
-
-      // 1. Filename score (existing subsequence logic, or a fixed score when
-      //    free text is empty because the whole query was prop: tokens).
-      let filenameScore: number | null = scoreText.length > 0
-        ? score(f.name, scoreText)
-        : null;
-
-      // 2. Property text match — does any property value contain the free text?
-      //    Contributes when propertiesMap is available AND there is free text.
-      const propValueHit =
-        propertiesMap !== null && parsed.text.length > 0
-          ? propertyTextMatch(fileProps, parsed.text)
-          : false;
-
-      // 3. Prop filter check — ALL prop: tokens must match (AND).
-      //    If no prop tokens present, this is vacuously true.
-      const propFilterPass = hasPropFilters
-        ? matchesProperties(fileProps, parsed.propFilters)
-        : true;
-
-      // A file is a hit if:
-      //   • prop filters all pass (or there are none), AND
-      //   • at least one of: filename matches OR property value matches
-      if (!propFilterPass) continue;
-
-      const anyTextMatch = filenameScore !== null || propValueHit;
-
-      // When there are ONLY prop: tokens and no free text, every file that
-      // passes the prop filters is a hit.
-      if (!anyTextMatch && !hasPropFilters) continue;
-      if (!anyTextMatch && hasPropFilters && parsed.text.length > 0) continue;
-
-      const dir = folderPath(f.folder_id, folders);
-      // Assign a score: prefer filename hits, then property-value hits.
-      const s =
-        filenameScore !== null
-          ? filenameScore
-          : propValueHit
-          ? 2_000_000 + f.name.length // property hit, no filename match
-          : 3_000_000 + f.name.length; // prop-filter only (no free text)
-
-      scored.push({
-        hit: { file: f, path: dir ? `${dir}/${f.name}` : f.name },
-        s,
-      });
-    }
-    scored.sort((a, b) => a.s - b.s);
-    return scored.slice(0, MAX_HITS).map((x) => x.hit);
-  }, [allFiles, folders, propertiesMap, rawQ, parsed, hasPropFilters]);
+  const hits = useMemo<Hit[]>(() =>
+    searchFiles(rawQ, allFiles, propertiesMap).slice(0, MAX_HITS).map(({ file }) => {
+      const dir = folderPath(file.folder_id, folders);
+      return { file, path: dir ? `${dir}/${file.name}` : file.name };
+    }), [allFiles, folders, propertiesMap, rawQ]);
 
   // Keep the keyboard cursor in range as the hit list changes.
   useEffect(() => {

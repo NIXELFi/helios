@@ -1,24 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
-import { useUser, useSupabaseClient } from "@helios/auth";
+import { useSupabaseClient } from "@helios/auth";
 import { FILE_MANAGER } from "../../../lib/platform";
-import { useActiveVault } from "../data/useActiveVault";
-import { useFolders } from "../data/useFolders";
-import { useLocks } from "../data/useLocks";
-import { useIsAdmin } from "../data/useIsAdmin";
-import { useMyRole } from "../data/useMyRole";
-import { useCanEditVault, useIsVaultAdmin } from "../data/useVaultRole";
 import { useCreateFolder } from "../data/useCreateFolder";
 import { useDeleteFolder } from "../data/useDeleteFolder";
 import { useDeleteFile } from "../data/useDeleteFile";
 import { useVaultDropImport } from "../data/useVaultDropImport";
 import { folderPath, isDescendantOf, nearestLiveAncestor, selectionAfterPartialDelete } from "../data/folder-paths";
+import * as diskGuard from "../data/disk-guard";
 import { matchLocal } from "../data/local-match";
 import { revealInExplorer } from "../data/reveal";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { useCreateFile } from "../data/useCreateFile";
-import { useVaultFolder } from "../data/useVaultFolder";
-import { useDownloadMode } from "../data/useDownloadMode";
 import { useFolderHistory } from "../data/useFolderHistory";
 import { ManualDownloadAll } from "../components/ManualDownloadAll";
 import { useBulkDownload } from "../data/useBulkDownload";
@@ -26,21 +19,13 @@ import { BulkDownloadModal } from "../components/BulkDownloadModal";
 import { TreeContextMenu, type MenuAction } from "../components/TreeContextMenu";
 import type { TreeContextTarget, TreeSelection } from "../components/FolderTree";
 import { emptyTreeSelection } from "../components/FolderTree";
-import { useLocalFolderScan } from "../data/useLocalFolderScan";
-import { useFolderFiles, useVaultFiles } from "../data/vault-files-context";
-import { useDeletedFiles } from "../data/useDeletedFiles";
-import { applyFileEvent, applyVersionEvent, type RowEvent } from "../data/apply-events";
-import { useDeletedFolders } from "../data/useDeletedFolders";
-import { useDeletedFileReaper } from "../data/useDeletedFileReaper";
-import { ensureLocalFolderTree } from "../data/ensureLocalFolderTree";
+import { useFolderFiles } from "../data/vault-files-context";
+import { useVaultSession } from "../data/useVaultSession";
+import { descendantFolderIds, fileCountByFolder, filesUnder } from "../data/folder-scope";
+import { duplicateProblem, nameProblem } from "../data/name-rules";
 import { useAutoSync } from "../data/useAutoSync";
-import { useVaultRealtime } from "../data/useVaultRealtime";
-import { useVaultCursor } from "../data/useVaultCursor";
-import type { VaultCursor } from "../data/vault-cursor";
 import { useModuleLive } from "../../../shell/module-activity";
-import { useVaultUsers } from "../data/useVaultUsers";
-import { findUnmatchedLocal, vaultSnapshotConsistent } from "../data/find-unmatched";
-import { ANSYS_SOLVER_OUTPUT_NOTE, partitionSolverOutput } from "../data/ansys-solver-output";
+import { ANSYS_SOLVER_OUTPUT_NOTE } from "../data/ansys-solver-output";
 import { friendlyPgError, type PgErrorContext } from "../data/pg-errors";
 import { FolderTree } from "../components/FolderTree";
 import { FileTable } from "../components/FileTable";
@@ -50,14 +35,12 @@ import { UnmatchedFilesBanner } from "../components/UnmatchedFilesBanner";
 import { AutoAddBanner } from "../components/AutoAddBanner";
 import { VaultWarningBanner } from "../components/VaultWarningBanner";
 import { SolverOutputNotice } from "../components/SolverOutputNotice";
-import { useAutoAddDrafts } from "../data/useAutoAddDrafts";
 import { LocalDeleteBanner } from "../components/LocalDeleteBanner";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { VaultSearch } from "../components/VaultSearch";
 import { useVaultProperties } from "../data/useVaultProperties";
 import { SkeletonRows, SkeletonTree } from "../components/Skeleton";
 import { RecentActivity } from "../components/RecentActivity";
-import { usePeopleNames } from "../data/usePeopleNames";
 import { useMoveFile } from "../data/useMoveFile";
 import { toast } from "../data/toast";
 import { fetchWhereUsed } from "../data/useReferences";
@@ -67,50 +50,32 @@ import { DetailPane, DetailPaneToggle, useDetailPaneLayout } from "../components
 import { useWatchedFilesContext } from "../data/WatchedFilesContext";
 import type { FileId, FolderId, UserId, VaultFile, Version } from "../data/types";
 
-// How often to fall back to a full local rescan if the filesystem watcher
-// drops events. 30s is short enough to feel live, long enough to be cheap.
-const LOCAL_RESCAN_INTERVAL_MS = 30_000;
-
-// How often to probe the vault's cheap change-signature (useVaultCursor) as a
-// safety net behind realtime. Each probe is a handful of empty head requests,
-// not a full-list refetch, so 15s stays near-live without the egress cost — a
-// full reconcile only runs when the signature actually moves.
-const VAULT_POLL_MS = 15_000;
-
-// Apply realtime payloads incrementally (patch the changed row into the list)
-// instead of re-pulling the whole vault on every event. Makes a teammate's
-// check-in/add/delete/rename appear in the next React commit instead of after a
-// full refetch (noticeable at the vault root on big vaults). Any unusable
-// payload falls back to a refetch (REFETCH sentinel), and the useVaultCursor
-// count poll self-heals drift — flip to false for the pure-refetch behavior.
-const VAULT_INCREMENTAL_APPLY = true;
-
 export function BrowseScreen() {
-  const user = useUser();
+  // Vault is kept mounted by the Shell when the user switches modules. While it
+  // isn't the module on screen (or the window is hidden) the periodic disk walk
+  // and the Supabase change-probe stand down — the filesystem WATCHER stays on
+  // so background auto-sync still reacts to a SOLIDWORKS save.
+  const live = useModuleLive();
+  const {
+    user, vault, vaultId, vaults, vaultsLoading,
+    perms: { isAdmin, canEdit, isVaultAdmin },
+    folders, foldersLoading, foldersError, refetchFolders,
+    locks, locksError, refetchLocks,
+    heliosRoot, vaultFolderPath, setHeliosRoot, vaultArchived, downloadMode, autoSyncEnabled, setSyncBusy,
+    localFiles, rootMissing, openInSw, rescan,
+    allFiles, allFilesError, refetchAllFiles, refreshFolder, refreshIds,
+    refetchDeleted, refetchDeletedFolders,
+    peopleNames, holderEmailById,
+    unmatched, blockedSolverOutput, autoAdd, refetchAfterAdd,
+    versionsByFileId,
+  } = useVaultSession({ live });
   const supabase = useSupabaseClient();
-  // Global admin — used only for truly global affordances (e.g. "you can
-  // create a vault" messaging). In-vault edit/admin checks are per-vault below.
-  const isAdmin = useIsAdmin();
-
-  const { activeVault: vault, activeVaultId: vaultId, vaults, loading: vaultsLoading } = useActiveVault();
-  // Per-active-vault permissions, UNIONED with the global role. The per-vault
-  // helper (pdm_can_edit_in) is authoritative when present; the global fallback
-  // (admin/owner via pdm_is_admin, or a global editor via useMyRole) keeps edit
-  // affordances working when that RPC isn't deployed yet (the server RLS
-  // enforces the real rule regardless of what the client shows).
-  const myRole = useMyRole();
-  const canEdit =
-    useCanEditVault(vaultId) || isAdmin || myRole === "editor" || myRole === "owner";
-  // Per-vault admin, unioned with the global admin role — same shape as
-  // `canEdit` above. Gates deleting a folder that still contains live files.
-  const isVaultAdmin = useIsVaultAdmin(vaultId) || isAdmin;
 
   // Watch set — consume the single instance owned by VaultHome (via context).
   // Previously a second independent useWatchedFiles call here caused the
   // notification feed to miss toggles made in FileDetailPanel (HIGH defect).
   const { isWatched, toggle: toggleWatch } = useWatchedFilesContext();
 
-  const { data: folders, loading: foldersLoading, error: foldersError, refetch: refetchFolders } = useFolders(vaultId ?? undefined);
   // Folder navigation keeps a back/forward history (mouse thumb buttons,
   // Alt+←/→ and the arrows by the breadcrumbs), like File Explorer.
   const liveFolderIds = useMemo(
@@ -127,7 +92,6 @@ export function BrowseScreen() {
   const { current: selectedFolder, navigate: setSelectedFolder, reset: resetFolderNav } = folderNav;
   const detailPane = useDetailPaneLayout();
 
-  const { data: locks, error: locksError, refetch: refetchLocks } = useLocks();
   const [selectedFile, setSelectedFile] = useState<FileId | null>(null);
   const [selected, setSelected] = useState<Set<FileId>>(new Set());
 
@@ -137,10 +101,6 @@ export function BrowseScreen() {
     resetFolderNav();
     setSelectedFile(null);
     setSelected(new Set());
-    // Version watermarks are per-vault; carrying SDM25's newest timestamp into
-    // SDM26 would make the delta query skip real check-ins. (The ref is
-    // declared further down — effects run after the whole render body.)
-    lastVersionSeenRef.current = "";
   }, [vaultId, resetFolderNav]);
 
   // Clear the checkbox multi-selection whenever the effective folder context
@@ -153,66 +113,6 @@ export function BrowseScreen() {
     setSelected(new Set());
   }, [selectedFolder]);
 
-  // Local vault folder scan — auto-rescan on window focus + 30s interval +
-  // native filesystem watcher so the synced/modified state stays live without
-  // the user touching a button. The folder is per-vault: SDM26 and SDM27 each
-  // remember their own working directory.
-  // Shared-root model: user picks ONE root in Settings, each vault syncs
-  // into `<root>/<vault.name>/`. The hook computes the effective path for
-  // the active vault from its name. We thread BOTH the root and the vault
-  // name into useBulkDownload so a prompt-for-destination flow still nests
-  // the files under the vault name correctly.
-  const { root: heliosRoot, path: vaultFolderPath, setRoot: setHeliosRoot } =
-    useVaultFolder({ vaultName: vault?.name ?? null });
-  const { mode: chosenDownloadMode } = useDownloadMode(vaultId);
-  // An archived vault (a previous year's car) behaves as download-on-click
-  // whatever this computer chose: nobody auto-syncs old cars.
-  const vaultArchived = vault?.archived === true;
-  const downloadMode = vaultArchived ? "manual" : chosenDownloadMode;
-  const autoSyncEnabled = downloadMode === "auto";
-  // useAutoSync (declared below) → setSyncBusy → useLocalFolderScan paused.
-  // While a sync pass is writing files we suppress automatic rescans so the
-  // file table doesn't flicker between modified/synced as bytes land; the
-  // explicit rescan from onComplete catches the final state.
-  const [syncBusy, setSyncBusy] = useState(false);
-  // Vault is kept mounted by the Shell when the user switches modules. While it
-  // isn't the module on screen (or the window is hidden) the periodic disk walk
-  // and the Supabase change-probe stand down — the filesystem WATCHER stays on
-  // so background auto-sync still reacts to a SOLIDWORKS save.
-  const live = useModuleLive();
-  const {
-    files: localFilesRaw,
-    scanRoot,
-    rootMissing,
-    openInSw,
-    refetch: rescan,
-  } = useLocalFolderScan(vaultFolderPath, {
-    intervalMs: live ? LOCAL_RESCAN_INTERVAL_MS : 0,
-    rescanOnFocus: live,
-    watchFs: true,
-    paused: syncBusy,
-  });
-  // Only accept a scan snapshot that was produced from the ACTIVE vault's
-  // root. The hook nulls its snapshot on a root change, but that lands one
-  // commit later — and in that window vault A's disk listing pairs with vault
-  // B's rows, fabricating "locally deleted" / "add to vault" verdicts (and,
-  // worse, letting a sync pass re-download the whole vault over itself). Null
-  // is the safe "no data yet" state every consumer already handles.
-  const localFiles = scanRoot === vaultFolderPath ? localFilesRaw : null;
-
-  // The vault-wide catalog, provided ONCE by VaultHome (vault-files-context).
-  // It drives the auto-sync pass (so it covers folders the user hasn't opened
-  // yet), unmatched-local detection, AND the file table — the per-folder query
-  // that used to run alongside it is gone; a folder view is a filter over this
-  // list, refreshed folder-at-a-time after a mutation.
-  const {
-    data: allFiles,
-    error: allFilesError,
-    refetch: refetchAllFiles,
-    patch: patchAllFiles,
-    refreshFolder,
-    refreshIds,
-  } = useVaultFiles();
   // "Re-read the folder the user is looking at." Replaces the old
   // refetchFiles() at call sites that only needed the current folder back from
   // the server; call sites that already refetch the whole catalog don't need it.
@@ -222,103 +122,6 @@ export function BrowseScreen() {
   // Property map for search (lazy, loads once per vault). When null (loading)
   // VaultSearch falls back to filename-only matching — no errors.
   const vaultPropertiesMap = useVaultProperties(vaultId ?? undefined, allFiles);
-  // Soft-deleted files (the recycle bin). Threaded into the realtime/poll
-  // refetch below so a delete by another member lands here promptly, and fed to
-  // the reaper that removes their local working copies on this machine.
-  const { data: deletedFiles, refetch: refetchDeleted, patch: patchDeleted } = useDeletedFiles(vaultId ?? undefined);
-  // Soft-deleted folders — fed to the reaper so it can clean up their local
-  // directories, and also re-fetched wherever refetchDeleted is called so
-  // folder deletions propagate to this machine promptly.
-  const { data: deletedFolders, refetch: refetchDeletedFolders } = useDeletedFolders(vaultId ?? undefined);
-  // Propagate deletes to disk: remove the local copy of any soft-deleted file
-  // and attempt to remove the local directory of any soft-deleted folder
-  // (non-recursive — a dir still containing untracked files fails safely).
-  // Only in auto-sync mode — in manual mode the user owns their local files and
-  // we never delete them out from under them.
-  useDeletedFileReaper({
-    enabled: autoSyncEnabled,
-    deletedFiles,
-    localFiles,
-    folders: folders ?? [],
-    deletedFolders,
-    vaultRoot: vaultFolderPath,
-    vaultId: vaultId ?? null,
-    // Enables the ledgered-clean-orphan pass: stranded old-path copies left
-    // behind by remote moves are removed instead of surfacing forever as
-    // phantom "not in vault" files.
-    liveFiles: allFiles,
-    onReaped: rescan,
-  });
-  // Materialize the vault folder scaffolding locally in BOTH download modes —
-  // empty folders included — so the local tree always mirrors the vault
-  // (spec 2a). Auto mode also runs this per sync pass; this effect covers
-  // manual mode and the time before the first pass.
-  useEffect(() => {
-    if (!vaultFolderPath || !folders || folders.length === 0) return;
-    // Vault-switch race guard: vaultFolderPath updates the instant the active
-    // vault changes (it's derived from the vault name), but `folders` keeps
-    // the PREVIOUS vault's rows until its refetch lands — materializing in
-    // that window builds vault A's tree inside vault B's local dir. Only
-    // proceed once every folder row actually belongs to the active vault.
-    if (!vaultId || folders.some((f) => f.vault_id !== vaultId)) return;
-    void ensureLocalFolderTree(folders, vaultFolderPath);
-  }, [folders, vaultFolderPath, vaultId]);
-  // Lock-holder names: map each user id → email (fall back to display name) so
-  // the FileTable can render "Checked out by <person>" instead of the generic label.
-  // Resolve via the VAULT-SCOPED list (pdm_list_vault_roles): the global RPC
-  // (pdm_admin_list_users) is gated to GLOBAL admins only, so a per-vault admin
-  // got an empty map and saw the generic "someone else" label for their own teammates. Both
-  // raise for non-members; we ignore the error and fall back to the generic
-  // label, so a viewer still sees the screen.
-  const { data: vaultUsers } = useVaultUsers(vaultId);
-  // Org directory names as the fallback base so a non-admin member (for whom
-  // the vault user RPC raises) still sees "Checked out by Jane".
-  const peopleNames = usePeopleNames(vaultUsers);
-  const holderEmailById = useMemo(() => {
-    const m = new Map<UserId, string>(peopleNames);
-    for (const u of vaultUsers ?? []) {
-      const label = u.display_name?.trim() || u.email;
-      if (label) m.set(u.user_id, label);
-    }
-    return m;
-  }, [vaultUsers, peopleNames]);
-  // Memoized: findUnmatchedLocal allocates a fresh array each call, so without
-  // this every render handed a new identity to <UnmatchedFilesBanner>.
-  // Consistency-gated (same discipline as useAutoSync / the reaper / the
-  // folder-tree materializer): rows from another vault, or file rows whose
-  // folder hasn't been fetched yet, make the comparison set wrong — local
-  // files then read as phantom "add" candidates, and auto-add below would act
-  // on them for real (cross-vault draft adds during a vault switch). An
-  // inconsistent pass yields [] and the refetch self-heals.
-  // ANSYS solver output is split off here so neither auto-add nor the manual
-  // banner ever offers it; the notice below tells the user to zip it instead.
-  const { allowed: unmatched, blocked: blockedSolverOutput } = useMemo(
-    () =>
-      partitionSolverOutput(
-        allFiles && localFiles && folders && vaultSnapshotConsistent(vaultId, allFiles, folders)
-          ? findUnmatchedLocal(allFiles, localFiles, folders)
-          : [],
-      ),
-    [allFiles, localFiles, folders, vaultId],
-  );
-
-  // SW-PDM-style auto-vaulting of new local files (auto mode only): each
-  // becomes a private draft checked out to this user; others see it only
-  // after the first check-in.
-  const autoAdd = useAutoAddDrafts({
-    vaultId: vaultId ?? undefined,
-    // Gated on canEdit: a read-only user's auto-adds would hammer
-    // pdm_add_and_lock with guaranteed RLS denials on every scan pass.
-    enabled: autoSyncEnabled && canEdit,
-    unmatched,
-    folders,
-    onAdded: () => {
-      refetchAllFiles();
-      refetchFolders();
-      refetchLocks();
-      rescan();
-    },
-  });
 
   // The current folder view (selectedFolder === null means the VAULT ROOT, not
   // "nothing selected") derived from the shared catalog. Folder navigation is
@@ -331,34 +134,10 @@ export function BrowseScreen() {
   // view recursively — i.e. picking Brakes downloads every file in Brakes
   // and every subfolder of Brakes, not just the 4 SLDPRTs directly inside.
   // At the vault root this expands to every file in the whole vault.
-  const filesToDownloadAll = useMemo(() => {
-    const all = allFiles ?? [];
-    if (selectedFolder === null) return all;
-    const wanted = new Set<string>([selectedFolder]);
-    const stack = [selectedFolder];
-    while (stack.length > 0) {
-      const id = stack.pop()!;
-      for (const f of (folders ?? [])) {
-        if (f.parent_id === id && !wanted.has(f.id)) {
-          wanted.add(f.id);
-          stack.push(f.id);
-        }
-      }
-    }
-    return all.filter((f) => f.folder_id && wanted.has(f.folder_id));
-  }, [selectedFolder, allFiles, folders]);
-
-  // Latest version per file, read from the `latest` row EMBEDDED by the catalog
-  // query — no separate per-vault version fetch. The folder view is a subset of
-  // this list, so one pass covers both the visible rows and the folders the
-  // user hasn't opened yet (auto-sync / bulk download).
-  const versionsByFileId = useMemo(() => {
-    const m = new Map<FileId, Version[]>();
-    for (const f of allFiles ?? []) {
-      if (f.latest) m.set(f.id, [{ ...f.latest, properties: null }]);
-    }
-    return m;
-  }, [allFiles]);
+  const filesToDownloadAll = useMemo(
+    () => filesUnder(selectedFolder, allFiles ?? [], folders ?? []),
+    [selectedFolder, allFiles, folders],
+  );
 
   // File-area error/loading state (H1). Every file row now comes from the one
   // catalog query, so a failure there blocks the table wherever the user is.
@@ -375,120 +154,13 @@ export function BrowseScreen() {
     refetchLocks();
   }, [refetchAllFiles, refetchLocks]);
 
-  // Realtime: when anyone checks in / locks / unlocks / adds a file in this
-  // vault, update the affected slice. With VAULT_INCREMENTAL_APPLY we patch the
-  // changed row straight from the payload (instant, no round trip); otherwise —
-  // or for any payload we can't apply safely (the patch updater returns REFETCH
-  // and the hook refetches that list) — we fall back to a full refetch. The
-  // auto-sync hook below picks up the new version state and downloads the bytes.
-  const onVersion = useCallback((payload?: unknown) => {
-    if (!VAULT_INCREMENTAL_APPLY || !payload) { refetchAllFiles(); return; }
-    const ev = payload as RowEvent<Version>;
-    // One patch, one list: the folder view is derived from the catalog, so the
-    // second patch the old code needed (the per-folder list) is gone.
-    patchAllFiles((rows) => applyVersionEvent(rows, ev));
-  }, [refetchAllFiles, patchAllFiles]);
-  const onLock = useCallback(() => { refetchLocks(); }, [refetchLocks]);
-  const onFile = useCallback((payload?: unknown) => {
-    if (!VAULT_INCREMENTAL_APPLY || !payload || !vaultId) {
-      refetchAllFiles(); refetchDeleted(); refetchDeletedFolders(); return;
-    }
-    const ev = payload as RowEvent<VaultFile>;
-    // Each list's `belongs` predicate mirrors its query WHERE clause; a single
-    // soft-delete UPDATE thus drops the row from `allFiles` AND adds it to
-    // `deletedFiles` (and vice-versa on restore). The folder view follows for
-    // free because it filters the same list.
-    patchAllFiles((rows) => applyFileEvent(rows, ev, { vaultId, belongs: (f) => f.deleted_at == null }));
-    patchDeleted((rows) => applyFileEvent(rows, ev, { vaultId, belongs: (f) => f.deleted_at != null }));
-    // A folder-cascade delete soft-deletes child files (fires file events,
-    // handled above) but the deleted FOLDERS list is refreshed by onFolder.
-  }, [vaultId, refetchAllFiles, refetchDeleted, refetchDeletedFolders, patchAllFiles, patchDeleted]);
-  // Folder create/rename/move/delete by anyone. The folder set is small, so a
-  // refetch feels instant — no incremental apply needed. Without this, folder
-  // changes weren't realtime at all (folders weren't subscribed), and a rename
-  // never propagated (the cursor count can't see it) until reload.
-  const onFolder = useCallback(() => { refetchFolders(); refetchDeletedFolders(); }, [refetchFolders, refetchDeletedFolders]);
-  useVaultRealtime(vaultId ?? undefined, { onVersion, onLock, onFile, onFolder });
-
-  // Newest version timestamp this client has seen, used to ask the server for
-  // ONLY the check-ins that happened since. Tracked off the catalog's embedded
-  // `latest` rows, so it advances by itself as merges land.
-  const lastVersionSeenRef = useRef<string>("");
-  useEffect(() => {
-    let max = lastVersionSeenRef.current;
-    for (const f of allFiles ?? []) {
-      const t = f.latest?.created_at;
-      if (t && t > max) max = t;
-    }
-    lastVersionSeenRef.current = max;
-  }, [allFiles]);
-
-  // Full reconcile of the vault metadata — the heavy path that re-pulls the
-  // file catalog, locks and recycle-bin lists. The safety net of last resort:
-  // used when the probe itself failed, so we can't know what moved.
-  const reconcileAll = useCallback(() => {
-    refetchAllFiles();
-    refetchFolders();
-    refetchLocks();
-    refetchDeleted();
-    refetchDeletedFolders();
-  }, [refetchAllFiles, refetchFolders, refetchLocks, refetchDeleted, refetchDeletedFolders]);
-
-  // A version count moved: someone checked in. Ask which files, then re-read
-  // exactly those rows instead of the whole catalog. A failure, or a count that
-  // moved with nothing newer visible, falls back to the full pull.
-  const refreshCheckedInFiles = useCallback(async () => {
-    const since = lastVersionSeenRef.current;
-    if (!since) { refetchAllFiles(); return; }
-    try {
-      const { data, error } = await (supabase.from("versions") as any)
-        .select("file_id,created_at")
-        .gt("created_at", since);
-      const rows = (data ?? []) as Array<{ file_id: FileId }>;
-      if (error || rows.length === 0) { refetchAllFiles(); return; }
-      refreshIds(rows.map((r) => r.file_id));
-    } catch {
-      refetchAllFiles();
-    }
-  }, [supabase, refetchAllFiles, refreshIds]);
-
-  // Targeted reconcile: the cursor tells us WHICH of the four signals moved, so
-  // refresh only the list behind it. Before this, any single change re-pulled
-  // all six lists — the catalog page alone was 30% of prod database time.
-  const reconcile = useCallback(
-    (prev: VaultCursor | null, next: VaultCursor | null) => {
-      if (!prev || !next) { reconcileAll(); return; } // probe failed — reconcile everything
-      if (prev.liveFiles !== next.liveFiles) { refetchAllFiles(); refetchDeleted(); }
-      if (prev.versions !== next.versions) { void refreshCheckedInFiles(); }
-      if (prev.liveFolders !== next.liveFolders) { refetchFolders(); refetchDeletedFolders(); }
-      if (prev.activeLocks !== next.activeLocks) { refetchLocks(); }
-    },
-    [reconcileAll, refetchAllFiles, refetchDeleted, refreshCheckedInFiles, refetchFolders, refetchDeletedFolders, refetchLocks],
-  );
-  // Periodic safety net behind realtime, but WITHOUT a per-cycle full re-pull.
-  // If realtime's channel drops, the app was backgrounded, or an event is
-  // missed, the old code re-fetched the entire catalog (~MBs) every 15s to find
-  // out — usually that nothing had changed. useVaultCursor instead probes a
-  // cheap count signature each cycle and only runs `reconcile` when something
-  // actually changed, so an idle vault costs a few empty head requests instead
-  // of megabytes. Realtime still delivers the live, instant updates.
-  // `enabled: live` stops the probe entirely while another module is on screen.
-  // The hook remembers the last cursor it saw per vault, so the first probe
-  // after the user comes back compares against what was true when they left and
-  // reconciles anything that moved in between.
-  useVaultCursor(vaultId ?? undefined, {
-    intervalMs: VAULT_POLL_MS,
-    onChange: reconcile,
-    enabled: live,
-  });
-
   // Background auto-sync lives inside <VaultSyncSection> so its rapid status
   // updates (one per file start + one per file end) re-render only that
   // subtree, never BrowseScreen / FolderTree / FileTable. Busy state and
   // completion are forwarded back up via callbacks for the rescan-pause and
   // refetch wiring.
   const onAutoSyncComplete = useCallback(() => { rescan(); }, [rescan]);
-  const onAutoSyncBusy = useCallback((b: boolean) => setSyncBusy(b), []);
+  const onAutoSyncBusy = useCallback((b: boolean) => setSyncBusy(b), [setSyncBusy]);
 
   // Multi-select in the tree (shift / cmd click + drag marquee) + right-click
   // context menu. The bulk-download hook is shared with ManualDownloadAll's
@@ -516,25 +188,8 @@ export function BrowseScreen() {
   const selectedFiles = useMemo(() => {
     const all = allFiles ?? [];
     if (treeSelection.files.size === 0 && treeSelection.folders.size === 0) return [];
-    const out = new Map<FileId, VaultFile>();
-    for (const fid of treeSelection.files) {
-      const f = all.find((x) => x.id === fid);
-      if (f) out.set(fid, f);
-    }
-    if (treeSelection.folders.size > 0) {
-      // Recursive descent — files under folder X plus every descendant folder.
-      const wanted = new Set<string>();
-      const stack = Array.from(treeSelection.folders);
-      while (stack.length > 0) {
-        const id = stack.pop()!;
-        wanted.add(id);
-        for (const f of (folders ?? [])) if (f.parent_id === id) stack.push(f.id);
-      }
-      for (const f of all) {
-        if (f.folder_id && wanted.has(f.folder_id)) out.set(f.id, f);
-      }
-    }
-    return Array.from(out.values());
+    const wanted = descendantFolderIds(treeSelection.folders, folders ?? []);
+    return all.filter((f) => treeSelection.files.has(f.id) || (f.folder_id !== null && wanted.has(f.folder_id)));
   }, [treeSelection, allFiles, folders]);
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; target: TreeContextTarget } | null>(null);
@@ -558,15 +213,7 @@ export function BrowseScreen() {
       const want = new Set(folderBatch.ids);
       return all.filter((f) => want.has(f.id));
     }
-    const wanted = new Set<FolderId>([sc.folderId]);
-    const stack: FolderId[] = [sc.folderId];
-    while (stack.length > 0) {
-      const id = stack.pop()!;
-      for (const f of folders ?? []) {
-        if (f.parent_id === id && !wanted.has(f.id)) { wanted.add(f.id); stack.push(f.id); }
-      }
-    }
-    return all.filter((f) => f.folder_id !== null && wanted.has(f.folder_id));
+    return filesUnder(sc.folderId, all, folders ?? []);
   }, [folderBatch, allFiles, folders]);
   const bulk = useBulkDownload({
     heliosRoot,
@@ -647,26 +294,17 @@ export function BrowseScreen() {
     const name = promptValue.trim();
     if (!name || !vaultId || !prompt) return;
     setPromptError(null);
-    // Reject path separators / traversal / control chars in the raw name. The
-    // DB stores the name verbatim and ensureFolderHierarchy splits folder paths
-    // on "/", so "a/b" or ".." would inject phantom folders or escape the
-    // intended location (sanitizePathSegment guards DISK paths, not the stored
-    // name). SW PDM rejects these outright too.
-    if (/[\\/]/.test(name) || name === "." || name === ".." || /[\x00-\x1f]/.test(name)) {
-      setPromptError('Names can’t contain "/" or "\\", be "." or "..", or include control characters.');
+    const bad = nameProblem(name);
+    if (bad) {
+      setPromptError(bad);
       return;
     }
     // Friendly duplicate check BEFORE the RPC: the server's unique constraint
-    // still backstops races, but "a folder named X already exists here" beats
-    // a raw 23505 message (SW PDM tells you immediately).
-    const lower = name.toLowerCase();
+    // still backstops races.
     const parentForDup = prompt.kind === "folder" ? (promptParent ?? selectedFolder) : selectedFolder;
-    const dup =
-      prompt.kind === "folder"
-        ? (folders ?? []).some((f) => f.parent_id === parentForDup && f.name.toLowerCase() === lower)
-        : (allFiles ?? []).some((f) => f.folder_id === parentForDup && f.name.toLowerCase() === lower);
+    const dup = duplicateProblem(prompt.kind, name, parentForDup, folders ?? [], allFiles ?? []);
     if (dup) {
-      setPromptError(`A ${prompt.kind === "folder" ? "folder" : "file"} named "${name}" already exists here.`);
+      setPromptError(dup);
       return;
     }
     if (prompt.kind === "folder") {
@@ -785,37 +423,7 @@ export function BrowseScreen() {
     [folders, selectedFolder],
   );
   // Recursive file count per folder for the subfolder rows' "Folder · N files".
-  const fileCountByFolder = useMemo(() => {
-    const direct = new Map<string, number>();
-    for (const f of allFiles ?? []) {
-      if (f.folder_id) direct.set(f.folder_id, (direct.get(f.folder_id) ?? 0) + 1);
-    }
-    const byParent = new Map<string | null, string[]>();
-    for (const f of folders ?? []) {
-      const arr = byParent.get(f.parent_id) ?? [];
-      arr.push(f.id);
-      byParent.set(f.parent_id, arr);
-    }
-    const total = new Map<string, number>();
-    function count(id: string, visiting: Set<string>): number {
-      const cached = total.get(id);
-      if (cached !== undefined) return cached;
-      // Cycle guard: a corrupt parent_id chain (a folder transitively under
-      // itself) would otherwise recurse forever and stack-overflow the whole
-      // screen. Seed the cache BEFORE recursing and skip any id already on the
-      // current path so the walk always terminates.
-      if (visiting.has(id)) return 0;
-      visiting.add(id);
-      total.set(id, 0);
-      let n = direct.get(id) ?? 0;
-      for (const child of byParent.get(id) ?? []) n += count(child, visiting);
-      visiting.delete(id);
-      total.set(id, n);
-      return n;
-    }
-    for (const f of folders ?? []) count(f.id, new Set());
-    return total;
-  }, [allFiles, folders]);
+  const folderCounts = useMemo(() => fileCountByFolder(allFiles ?? [], folders ?? []), [allFiles, folders]);
 
   // First-run onboarding: a brand-new vault (no folders, no files) gets a
   // 3-step walkthrough instead of a bare empty table.
@@ -852,12 +460,7 @@ export function BrowseScreen() {
         <UnmatchedFilesBanner
           vaultId={vaultId ?? undefined}
           unmatched={unmatched}
-          onDone={() => {
-            refetchAllFiles();
-            refetchFolders();
-            refetchLocks();
-            rescan();
-          }}
+          onDone={refetchAfterAdd}
         />
       )}
       {canEdit && <SolverOutputNotice blocked={blockedSolverOutput} />}
@@ -1179,6 +782,7 @@ export function BrowseScreen() {
                   holderLabelById={holderEmailById}
                   canEdit={canEdit}
                   openInSw={openInSw}
+                  disk={diskGuard}
                 />
                 <FileTable
                   files={files ?? []}
@@ -1205,7 +809,7 @@ export function BrowseScreen() {
                   }
                   childFolders={childFolders}
                   onOpenFolder={(id) => setSelectedFolder(id)}
-                  fileCountByFolder={fileCountByFolder}
+                  fileCountByFolder={folderCounts}
                 />
               </>
             )}
@@ -1589,6 +1193,7 @@ export function BrowseScreen() {
             currentUserId: user?.id ?? null,
             holderLabelById: holderEmailById,
             openInSw,
+            disk: diskGuard,
           }}
           onClose={() => setFolderBatch(null)}
           onDone={(ids) => {

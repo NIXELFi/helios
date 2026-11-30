@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FileId, LockId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -9,12 +9,15 @@ export function useForceUnlock() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   // `file_id` is needed (alongside the lock_id the RPC takes) so the optimistic
   // overlay — keyed by file — can clear the pill this frame.
   const run = useCallback(
     async (lock_id: LockId, file_id: FileId, reason: string): Promise<boolean> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       setLockOverlay(file_id, { kind: "remove" }); // optimistic clear
       const { error: err } = await client.rpc("pdm_force_unlock", {
@@ -24,7 +27,8 @@ export function useForceUnlock() {
       setLoading(false);
       if (err) {
         clearLockOverlay(file_id); // restore the pill — the unlock failed
-        setError(new Error(friendlyPgError(err, "lock").message));
+        errorRef.current = new Error(friendlyPgError(err, "lock").message);
+        setError(errorRef.current);
         return false;
       }
       // Broadcast so every mounted useLocks() refetches immediately rather
@@ -35,5 +39,5 @@ export function useForceUnlock() {
     [client],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

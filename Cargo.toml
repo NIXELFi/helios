@@ -6,6 +6,7 @@ members = [
   "crates/helios-csv",
   "crates/pdm-core",
   "crates/pdm-sw-parser",
+  "crates/sw-mesh",
   "crates/pdm-client",
   "crates/engine-sim",
   "crates/cfd-core",

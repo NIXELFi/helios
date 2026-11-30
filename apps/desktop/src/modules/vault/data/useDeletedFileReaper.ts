@@ -67,8 +67,13 @@ export function useDeletedFileReaper(input: {
   /** Called after at least one local copy was removed (e.g. to trigger a
    *  local rescan so the removed files leave the scan promptly). */
   onReaped?: () => void;
+  /** With it a copy goes only when its bytes are the deleted file's newest
+   *  version (a moved one: the newest of a live file), looked at again right before. */
+  disk?: { bytesAre: (path: string, sha: string) => Promise<boolean> };
 }): void {
-  const { enabled, deletedFiles, localFiles, folders, deletedFolders, vaultRoot, vaultId, liveFiles, onReaped } = input;
+  const { enabled, deletedFiles, localFiles, folders, deletedFolders, vaultRoot, vaultId, liveFiles, onReaped, disk } = input;
+  const diskRef = useRef(disk);
+  diskRef.current = disk;
 
   // Keep the callback in a ref so a fresh identity each render doesn't re-fire
   // the reap effect.
@@ -134,6 +139,15 @@ export function useDeletedFileReaper(input: {
 
       // ── File reap ──────────────────────────────────────────────────────────
       const heldBack: string[] = [];
+      const newest = (f: VaultFile) => new Set(f.latest ? [f.latest.sha256.toLowerCase()] : []);
+      const proven = async (local: LocalFile, latest: ReadonlySet<string>): Promise<boolean> => {
+        const guard = diskRef.current;
+        if (!guard) return true;
+        const sha = local.sha256?.toLowerCase();
+        // The server's own sha: the ledger alone may hold an entry that was written for something else.
+        if (!sha || !latest.has(sha)) return false;
+        return guard.bytesAre(local.absolutePath, sha);
+      };
       if (hasDeletedFiles && localFiles.length > 0) {
         for (const f of deletedFiles!) {
           if (cancelled) return;
@@ -159,6 +173,8 @@ export function useDeletedFileReaper(input: {
             }
             continue;
           }
+          if (!(await proven(local, newest(f)))) continue;
+          if (cancelled) return;
           try {
             // Vault working copies are kept read-only; clear the bit first or
             // remove() fails on Windows (can't delete a read-only file).
@@ -242,6 +258,7 @@ export function useDeletedFileReaper(input: {
               .filter((f) => folderResolvable(f.folder_id, combinedFolders))
               .map((f) => normalizePathForCompare(vaultRelativePath(f, combinedFolders))),
           );
+          const liveShas = new Set(liveFiles!.flatMap((f) => (f.latest ? [f.latest.sha256.toLowerCase()] : [])));
           const ledger = await loadLedger(vaultId!);
           for (const local of localFiles) {
             if (cancelled) return;
@@ -251,6 +268,8 @@ export function useDeletedFileReaper(input: {
             const entry = ledger.entries[key];
             if (!entry || entry.deletedAt) continue;
             if (!local.sha256 || entry.sha256.toLowerCase() !== local.sha256.toLowerCase()) continue;
+            if (!(await proven(local, liveShas))) continue;
+            if (cancelled) return;
             try {
               await setReadonly(local.absolutePath, false);
               if (cancelled) { void setReadonly(local.absolutePath, true); return; }

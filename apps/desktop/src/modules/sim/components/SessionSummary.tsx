@@ -11,6 +11,7 @@
  * Runs table it is sitting on top of is where the detail lives.
  */
 
+import { useModuleActive } from "../../../shell/module-activity";
 import { useEffect, useMemo } from "react";
 import { IconX, IconTrophy, IconFlag, IconAlertTriangle } from "@tabler/icons-react";
 import {
@@ -68,11 +69,13 @@ export function SessionSummary({
   canReplay: boolean;
 }) {
   // Esc closes it, like every other transient panel in Helios.
+  const onScreen = useModuleActive();
   useEffect(() => {
+    if (!onScreen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onScreen]);
 
   const stats = useMemo(() => {
     // Best PER COURSE. One minimum across the session called a 4.352 accel run

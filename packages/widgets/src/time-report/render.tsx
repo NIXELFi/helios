@@ -15,7 +15,7 @@ export interface TimeReportConfig {
   rollingWindow: number;
 }
 
-interface SummaryStats {
+export interface SummaryStats {
   best: number;
   mean: number;
   median: number;
@@ -26,7 +26,7 @@ interface SummaryStats {
   rollingStartIndex: number;
 }
 
-function computeSummary(laps: Lap[], rollingWindow: number): SummaryStats {
+export function computeSummary(laps: Lap[], rollingWindow: number): SummaryStats {
   const trusted = laps.filter((l) => l.trusted);
   const times = trusted.map((l) => l.durationS).filter((t) => Number.isFinite(t));
   if (times.length === 0) {

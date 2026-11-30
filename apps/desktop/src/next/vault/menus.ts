@@ -1,0 +1,182 @@
+/** Context menus and More. The whole set of verbs, in words, with the reason when one is off. */
+import { folderNamePath } from "../../modules/vault/data/folder-paths";
+import { folderPath } from "../../modules/vault/data/folder-paths";
+import type { Folder } from "../../modules/vault/data/types";
+import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
+import { FILE_MANAGER } from "../../lib/platform";
+import { KEYS, WORDS, plural, sizeText, type MenuItem } from "../kit";
+import type { Command } from "../shell";
+import type { Browser } from "./ctx";
+import type { AddedBack } from "./services/verbs";
+import { checkInWhy, checkOutWhy, deleteWhy, getFileWhy, getWhy, giveBackWhy, jobWhy, moveWhy, serverWhy, writeWhy } from "./guards";
+import { bytesOf, type LocalWhy, type Row } from "./rows";
+import { hasEdits } from "./state";
+import { named } from "./words";
+
+const copy = (b: Browser, text: string, what: string) => void navigator.clipboard?.writeText(text).then(() => b.say(`${what} copied.`), () => b.say({ text: "It could not be copied.", tone: "error" }));
+
+/** Verbs of one file, or of many when several are selected. */
+export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
+  const { v } = b;
+  if (ids.length > 1) return manyMenu(b, ids);
+  const f = v.fileById.get(ids[0] ?? "");
+  const s = f ? v.states.get(f.id) : undefined;
+  if (!f || !s) return [];
+  const lock = s.lock;
+  const path = s.local?.absolutePath ?? null;
+  // Something is being done to it: every verb on it waits for that.
+  const busy = jobWhy(f.id);
+  const vaultPath = [folderNamePath(f.folder_id, v.folders ?? []), f.name].filter(Boolean).join("/");
+  return [
+    path ? { label: WORDS.show, run: () => void v.verbs.show(path) } : null,
+    s.here === "behind" || s.here === "notHere" ? { label: `Get ${f.latest ? `v${f.latest.version_num}` : "it"}`, why: busy ?? getFileWhy(v, s), run: () => b.get([f.id]) } : null,
+    s.here === "current" && s.who !== "me" && f.latest ? { label: "Get it again", why: busy ?? getWhy(v), run: () => b.get([f.id]) } : null,
+    f.latest ? { label: "Save a copy of the newest...", why: v.offlineSince ? "Needs the server" : null, run: () => void v.verbs.openCopy(f, f.latest!).then((r) => r.text && b.say(r.ok ? r.text : { text: named(f.name, r.text), tone: "error" })) } : null,
+    f.latest ? { label: "Versions", run: () => { b.setNotes(true); } } : null,
+    { label: "Watch", checked: v.watched.isWatched(f.id), run: () => v.watched.toggle(f.id) },
+    "-",
+    s.who === "nobody" ? { label: "Check out", keys: "Mod+E", why: busy ?? checkOutWhy(v, f, s, true), run: () => b.checkOut(f.id) } : null,
+    s.who === "me" ? { label: "Check in...", keys: "Mod+Shift+E", why: busy ?? checkInWhy(v, s), run: () => b.openLine({ kind: "checkin", fileId: f.id }) } : null,
+    s.who === "me" && !s.draft ? { label: "Give back", why: busy ?? giveBackWhy(v, s), run: () => void v.verbs.giveBack(f.id).then((r) => b.say(r.ok ? `${f.name} is given back.` : { text: named(f.name, r.text), tone: "error" })) } : null,
+    s.who === "me" && !s.draft && (hasEdits(s) || s.saved !== "saved") ? { label: "Throw away my changes...", why: busy ?? writeWhy(v) ?? getWhy(v), run: () => b.setAsk({ kind: "throwaway", fileId: f.id }) } : null,
+    s.draft && f.created_by !== undefined && (f.created_by === null || f.created_by === v.me) ? { label: "Throw away...", why: busy ?? writeWhy(v), run: () => b.setAsk({ kind: "discard", fileId: f.id }) } : null,
+    s.who === "other" && lock ? { label: `Ask ${v.nameOf(lock.user_id).split(/\s+/)[0]}...`, run: () => b.openLine({ kind: "message", fileId: f.id }) } : null,
+    f.latest && !s.draft ? { label: "Set revision...", why: busy ?? writeWhy(v), run: () => b.setAsk({ kind: "revision", fileId: f.id }) } : null,
+    s.who === "other" && lock && v.perms.isVaultAdmin ? { label: "Release the lock...", why: busy ?? serverWhy(v), run: () => b.openLine({ kind: "release", fileId: f.id, lock }) } : null,
+    "-",
+    { label: "Copy name", run: () => copy(b, f.name, "Name") },
+    { label: "Copy vault path", run: () => copy(b, vaultPath, "Path") },
+    path ? { label: `Copy path on this computer`, run: () => copy(b, path, "Path") } : null,
+    { label: "Move...", why: busy ?? moveWhy(v), run: () => b.openLine({ kind: "move", ids: [f.id] }) },
+    { label: WORDS.moveToTrash, keys: KEYS.trash, why: busy ?? deleteWhy(v, [s]), run: () => b.openLine({ kind: "delete", ids: [f.id] }) },
+  ];
+}
+
+function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
+  const { v } = b;
+  const files = ids.map((id) => v.fileById.get(id)).filter((f): f is NonNullable<typeof f> => !!f);
+  const states = files.map((f) => v.states.get(f.id)!).filter(Boolean);
+  const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  return [
+    { head: plural(files.length, "file") },
+    get.length ? { label: `Get ${get.length}, ${sizeText(bytesOf(get))}`, why: getWhy(v), run: () => b.get(get.map((f) => f.id)) } : null,
+    { label: "Check out...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: null, ids: files.map((f) => f.id) }) },
+    { label: "Check in...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: null, ids: files.map((f) => f.id) }) },
+    "-",
+    { label: "Copy names", run: () => copy(b, files.map((f) => f.name).join("\n"), "Names") },
+    "-",
+    { label: "Move...", why: moveWhy(v), run: () => b.openLine({ kind: "move", ids: files.map((f) => f.id) }) },
+    { label: WORDS.moveToTrash, keys: KEYS.trash, why: deleteWhy(v, states), run: () => b.openLine({ kind: "delete", ids: files.map((f) => f.id) }) },
+  ];
+}
+
+export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
+  const { v } = b;
+  const files = b.filesOf([`folder:${folder.id}`]);
+  const ids = files.map((f) => f.id);
+  const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const none = files.length ? null : "It has no files";
+  const pinned = b.pins.includes(folder.id);
+  return [
+    { label: "Open", run: () => b.openFolder(folder.id) },
+    { label: pinned ? "Unpin" : "Pin to the sidebar", run: () => b.setPin(folder.id, !pinned) },
+    { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folderPath(folder.id, v.folders ?? []); if (v.vaultPath && p) void v.verbs.show(`${v.vaultPath}/${p}`); } },
+    { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") },
+    "-",
+    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : "Everything in it is here"), run: () => b.get(get.map((f) => f.id)) },
+    { label: "Check out everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids }) },
+    { label: "Check in everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkin", name: folder.name, ids }) },
+    "-",
+    { label: "New folder in it...", why: writeWhy(v), run: () => { b.openFolder(folder.id); b.openLine({ kind: "newFolder", parent: folder.id }); } },
+    { label: WORDS.moveToTrash, why: writeWhy(v) ?? (files.length === 0 || v.perms.isVaultAdmin ? null : "It holds files. An admin of this vault can delete it."), run: () => b.openLine({ kind: "deleteFolder", folder }) },
+  ];
+}
+
+/** Verbs of a file that Search offers too, with the reason when one is off. Check in and out have commands of their own. */
+const IN_SEARCH = /^(Get |Give back|Set revision|Move\.\.\.|Throw away|Release the lock|Ask |Save a copy|Show in |Watch)/;
+const ALSO: readonly (readonly [RegExp, string])[] = [[/^Get /, "download update newest"], [/^Give back/, "undo check out unlock release"], [/^Set revision/, "rev release"], [/^Throw away/, "discard revert"], [/^Show in/, "reveal open folder"]];
+
+/** Pure but for `first`, which brings the Vault on screen. */
+export function fileCommands(items: readonly MenuItem[], name: string, first: () => void): Command[] {
+  return items.flatMap((i): Command[] => {
+    if (!i || typeof i === "string" || !("label" in i) || typeof i.label !== "string" || !("run" in i) || !i.run || !IN_SEARCH.test(i.label)) return [];
+    const { label, run, why } = i;
+    return [{ id: `vault.file:${label}`, module: "vault", title: label, also: ALSO.find(([re]) => re.test(label))?.[1], fact: name, keys: "keys" in i ? i.keys : undefined, why: why || null, quiet: true, run: () => { first(); run(); } }];
+  });
+}
+
+/** An add that made no new file. Pure. */
+export function backText(x: AddedBack): string {
+  const v = x.num === null ? "what is there" : `v${x.num}`;
+  if (x.same === false) return `${x.name}: It was in Deleted and is back for everyone, with ${v}. Your copy is an edit of it.${x.mine ? "" : " Somebody else has it checked out."}`;
+  if (x.same === true) return `${x.name} is in the vault already, the same as ${v}.${x.mine ? " It is checked out to you." : " Somebody else has it checked out."}`;
+  return `${x.name} was in the vault already, or in Deleted and is back for everyone. Your copy here was left as it is.`;
+}
+
+/** Adds them and says how it went. Choosing not to add a huge file is an answer, not a failure. */
+export function addLocals(b: Browser, files: readonly LocalFile[]): Promise<void> {
+  const one = files.length === 1 ? files[0]!.basename : null;
+  return b.v.verbs.addLocal(files).then((r) => {
+    const back = r.back ?? [];
+    if (back.length === 1 && !r.added && !r.failed.length) return b.say(backText(back[0]!));
+    if (back.length && !r.failed.length) return b.say(`Added ${r.added}. ${plural(back.length, "file")} ${back.length === 1 ? "was" : "were"} in the vault already or in Deleted: ${back.map((x) => x.name).slice(0, 3).join(", ")}. Your copies are edits of what is there.`);
+    if (r.failed.length) return b.say({ text: one ? named(one, r.failed[0]!.why) : `Added ${r.added}. ${plural(r.failed.length, "file")} did not go: ${r.failed[0]!.name}, ${r.failed[0]!.why}`, tone: "error" });
+    if (r.added) return b.say(one ? `${one} is added. Only you see it until you check it in.` : `Added ${plural(r.added, "file")}. Only you see them until you check them in.`);
+    if (r.declined) b.say(one ? `${one} was not added.` : "Nothing was added.");
+  });
+}
+
+/** Its copy here, its record in Deleted: back as one file, with its history. */
+export function putBackLocal(b: Browser, id: string, name: string): Promise<void> {
+  return b.v.verbs.restoreFiles([id]).then((r) => b.say(r.done.includes(id) ? `${name} is back, not checked out.` : { text: r.failed.length ? named(name, r.failed[0]!.why) : `${name} was not put back.`, tone: "error" }));
+}
+/** The same rule as in Deleted: whoever deleted it, or an admin. */
+export function putBackLocalWhy(b: Browser, id: string): string | null {
+  const by = b.v.deletedFiles?.find((f) => f.id === id)?.deleted_by ?? null;
+  return writeWhy(b.v) ?? (by === b.v.me || b.v.perms.isVaultAdmin ? null : `${by ? b.v.nameOf(by) : "Whoever deleted it"} or an admin can put it back`);
+}
+
+export function localMenu(b: Browser, local: LocalFile, why: LocalWhy, goneId?: string): MenuItem[] {
+  const { v } = b;
+  return [
+    { label: WORDS.show, run: () => void v.verbs.show(local.absolutePath) },
+    why === "deleted" && goneId ? { label: "Put back", why: putBackLocalWhy(b, goneId), run: () => void putBackLocal(b, goneId, local.basename) } : null,
+    why === "deleted" ? { label: "Show in Deleted", run: () => b.go({ kind: "deleted" }) } : null,
+    why === "notStored" || why === "deleted" ? null : { label: why === "huge" ? "Add to the vault..." : "Add to the vault", why: writeWhy(v), run: () => addLocals(b, [local]) },
+    "-",
+    { label: "Copy name", run: () => copy(b, local.basename, "Name") },
+    { label: "Copy path", run: () => copy(b, local.absolutePath, "Path") },
+  ];
+}
+
+export function rowMenu(b: Browser, row: Row, ids: ReadonlySet<string>): MenuItem[] {
+  if (ids.size > 1) {
+    const files = b.filesOf(ids).map((f) => f.id);
+    if (files.length > 1) return fileMenu(b, files);
+  }
+  if (row.kind === "folder") return folderMenu(b, row.folder);
+  if (row.kind === "local") return localMenu(b, row.local, row.why, row.goneId);
+  return fileMenu(b, [row.id]);
+}
+
+/** Empty part of the list, and the title. */
+export function hereMenu(b: Browser): MenuItem[] {
+  const { v } = b;
+  const folderId = b.place.kind === "folder" ? b.place.folderId : null;
+  const folder = folderId ? v.folderById.get(folderId) : null;
+  const files = b.place.kind === "folder" ? b.filesOf([`folder:${folderId ?? ""}`]) : [];
+  const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  if (b.place.kind !== "folder") return [{ label: "Look again", keys: "F5", run: v.refresh }];
+  return [
+    { label: "New folder...", why: writeWhy(v), run: () => b.openLine({ kind: "newFolder", parent: folderId }) },
+    folder ? { label: b.pins.includes(folder.id) ? "Unpin this folder" : "Pin this folder", run: () => b.setPin(folder.id, !b.pins.includes(folder.id)) } : null,
+    { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folder ? folderPath(folder.id, v.folders ?? []) : ""; if (v.vaultPath && (p || !folder)) void v.verbs.show(p ? `${v.vaultPath}/${p}` : v.vaultPath); } },
+    folder ? { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") } : null,
+    "-",
+    { label: folder ? `Get everything in ${folder.name}${get.length ? `, ${sizeText(bytesOf(get))}` : ""}${get.length > 20 ? "..." : ""}` : `Get all ${get.length.toLocaleString("en-US")}, ${sizeText(bytesOf(get))}...`, why: get.length ? getWhy(v) : "Everything is here", run: () => (get.length > 20 ? b.setPlan({ op: "get", name: folder?.name ?? v.vault?.name ?? null, ids: get.map((f) => f.id) }) : b.get(get.map((f) => f.id))) },
+    folder ? { label: "Check out everything in it...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids: files.map((f) => f.id) }) } : null,
+    { label: "Check in everything of mine here...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: folder?.name ?? v.vault?.name ?? null, ids: files.filter((f) => v.states.get(f.id)?.who === "me").map((f) => f.id) }) },
+    "-",
+    { label: "Look again", keys: "F5", run: v.refresh },
+  ];
+}

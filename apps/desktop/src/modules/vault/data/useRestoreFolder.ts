@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FolderId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -13,14 +13,18 @@ export function useRestoreFolder() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(async (folder_id: FolderId): Promise<boolean> => {
     setLoading(true);
+    errorRef.current = null;
     setError(null);
     const { error: err } = await client.rpc("pdm_restore_folder", { p_folder_id: folder_id });
     setLoading(false);
     if (err) {
-      setError(new Error(friendlyPgError(err, "folder").message));
+      errorRef.current = new Error(friendlyPgError(err, "folder").message);
+      setError(errorRef.current);
       return false;
     }
     // Restoring brings the subtree (and its files) back; lock state is unchanged
@@ -29,5 +33,5 @@ export function useRestoreFolder() {
     return true;
   }, [client]);
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

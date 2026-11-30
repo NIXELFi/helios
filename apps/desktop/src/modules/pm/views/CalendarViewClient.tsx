@@ -52,6 +52,7 @@ import { EventDialog } from "@pm/components/EventDialog";
 import { MilestoneDialog } from "@pm/components/MilestoneDialog";
 import { TaskPeekCard } from "@pm/components/TaskPeekCard";
 import { TaskFilterBar } from "@pm/components/TaskFilterBar";
+import { askBefore } from "@pm/lib/ask";
 import { useOwnerOptions } from "@pm/lib/ownerScope";
 import { usePrimaryOnly } from "@pm/lib/primaryOnly";
 import { ViewHeader } from "@pm/components/ViewHeader";
@@ -643,8 +644,8 @@ export function CalendarViewClient({
             setEditingMilestone(null);
             setMilestoneDialogOpen(true);
           }}
-          onDelete={(m) => {
-            if (confirm(`Delete milestone "${m.name}"? This cannot be undone.`))
+          onDelete={async (m) => {
+            if (await askBefore(`Delete milestone "${m.name}"? This cannot be undone.`))
               deleteMilestone(m.id);
           }}
         />

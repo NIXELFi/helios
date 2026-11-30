@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ViewHeader } from "@pm/components/ViewHeader";
 import { Select } from "@pm/components/ui/Select";
 import { SubsystemEditor } from "@pm/components/SubsystemEditor";
+import { askBefore } from "@pm/lib/ask";
 import { scopeTasksToSubteam, selectIsAdmin, usePmStore, type CrossTeamRelation } from "@pm/lib/pmStore";
 import { usePrimaryOnly } from "@pm/lib/primaryOnly";
 import { PrimaryOnlyToggle } from "@pm/components/PrimaryOnlyToggle";
@@ -387,8 +388,8 @@ function TabStrip({
               <button
                 type="button"
                 aria-label={`Delete tab ${t.name}`}
-                onClick={() => {
-                  if (confirm(`Delete dashboard tab "${t.name}"?`)) onDelete(t.id);
+                onClick={async () => {
+                  if (await askBefore(`Delete dashboard tab "${t.name}"?`)) onDelete(t.id);
                 }}
                 className="rounded p-0.5 text-helios-dim hover:bg-helios-line/60 hover:text-red-400"
               >
@@ -1103,8 +1104,8 @@ function PhotoWidget({ subteamId }: { subteamId: string | null }) {
     if (file) void upload(file);
   }
 
-  function onDelete(photo: DashboardPhoto) {
-    if (confirm("Remove this photo?")) void remove(photo);
+  async function onDelete(photo: DashboardPhoto) {
+    if (await askBefore("Remove this photo? This cannot be undone.", "Remove")) void remove(photo);
   }
 
   return (

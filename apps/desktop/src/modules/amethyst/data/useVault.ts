@@ -21,21 +21,27 @@ interface RawFile {
   mtimeMs: number;
 }
 
-async function walk(dir: string, prefix: string, md: RawFile[], img: RawFile[], depth = 0): Promise<void> {
+async function walk(dir: string, prefix: string, md: RawFile[], img: RawFile[], skipped: string[], depth = 0): Promise<void> {
   if (depth > MAX_DEPTH) return;
   let entries;
   try {
     entries = await readDir(dir);
-  } catch {
+  } catch (e) {
+    // The chosen folder itself: that is a failure, not a vault with no notes.
+    if (depth === 0) throw e;
+    skipped.push(prefix);
     return;
   }
   for (const e of entries) {
     if (e.name.startsWith(".") || e.name.startsWith("~$")) continue;
-    if (e.isSymlink) continue;
+    if (e.isSymlink) {
+      skipped.push(prefix ? `${prefix}/${e.name}` : e.name);
+      continue;
+    }
     const abs = `${dir}/${e.name}`;
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
     if (e.isDirectory) {
-      await walk(abs, rel, md, img, depth + 1);
+      await walk(abs, rel, md, img, skipped, depth + 1);
     } else if (e.isFile) {
       if (MD_RE.test(e.name)) md.push({ abs, rel, name: e.name, mtimeMs: 0 });
       else if (IMG_RE.test(e.name)) img.push({ abs, rel, name: e.name, mtimeMs: 0 });
@@ -43,10 +49,11 @@ async function walk(dir: string, prefix: string, md: RawFile[], img: RawFile[], 
   }
 }
 
-async function buildVault(root: string): Promise<KbVault> {
+export async function buildVault(root: string): Promise<KbVault> {
   const mdFiles: RawFile[] = [];
   const imgFiles: RawFile[] = [];
-  await walk(root, "", mdFiles, imgFiles);
+  const skipped: string[] = [];
+  await walk(root, "", mdFiles, imgFiles, skipped);
 
   const notes: KbNote[] = [];
   for (const f of mdFiles) {
@@ -54,6 +61,7 @@ async function buildVault(root: string): Promise<KbVault> {
     try {
       raw = await readTextFile(f.abs);
     } catch {
+      skipped.push(f.rel);
       continue;
     }
     let mtimeMs = 0;
@@ -112,15 +120,24 @@ async function buildVault(root: string): Promise<KbVault> {
   for (const f of imgFiles) attachments.set(f.name.toLowerCase(), f.abs);
 
   notes.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  return { root, notes, resolve, backlinks, attachments };
+  return { root, notes, resolve, backlinks, attachments, skipped };
 }
 
-export function useKbVault(root: string | null) {
+/** `live` false (another module is on screen): changes on disk wait, and are read once when it is back. */
+export function useKbVault(root: string | null, live = true) {
   const [vault, setVault] = useState<KbVault | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const dirty = useRef(false);
+  useEffect(() => {
+    if (!live || !dirty.current) return;
+    dirty.current = false;
+    reload();
+  }, [live, reload]);
 
   useEffect(() => {
     if (!root) {
@@ -161,7 +178,10 @@ export function useKbVault(root: string | null) {
           root,
           () => {
             if (timer) clearTimeout(timer);
-            timer = setTimeout(reload, 800);
+            timer = setTimeout(() => {
+              if (liveRef.current) reload();
+              else dirty.current = true;
+            }, 800);
           },
           { recursive: true },
         );

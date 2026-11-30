@@ -15,6 +15,8 @@ import { create } from "zustand";
 export const PREFS_KEY = "helios:prefs";
 const PREFS_VERSION = 1;
 
+/** Which interface the window draws. Classic is the shipped one. */
+export type UiPref = "classic" | "next";
 export type LandingPref = "pm" | "logs" | "last";
 export type ThemePref = "system" | "dark" | "light";
 export type NotificationSource = "vault" | "updates" | "agora";
@@ -27,6 +29,8 @@ export interface QuietHours {
 }
 
 export interface Prefs {
+  /** Classic interface, or the new one (an older build that rewrites the blob drops this, back to classic). */
+  ui: UiPref;
   /** Dark (the Helios default), light, or follow the OS. */
   theme: ThemePref;
   /** Which module a signed-in launch opens on. */
@@ -49,6 +53,7 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
+  ui: "classic",
   theme: "dark",
   landing: "pm",
   lastModule: null,
@@ -78,6 +83,7 @@ export function sanitize(raw: unknown): Prefs {
   const q = (n.quiet && typeof n.quiet === "object" ? n.quiet : {}) as Record<string, unknown>;
   const d = DEFAULT_PREFS;
   return {
+    ui: r.ui === "next" ? "next" : d.ui,
     theme: typeof r.theme === "string" && THEMES.has(r.theme) ? (r.theme as ThemePref) : d.theme,
     landing: typeof r.landing === "string" && LANDING.has(r.landing) ? (r.landing as LandingPref) : d.landing,
     lastModule: typeof r.lastModule === "string" ? r.lastModule : null,

@@ -2,6 +2,8 @@ pub mod download;
 pub mod load_csv;
 pub mod open_url;
 pub mod parse_refs;
+pub mod part_mesh;
+pub mod part_preview;
 pub mod restart;
 pub mod reveal;
 pub mod scan_folder;

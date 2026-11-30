@@ -25,6 +25,8 @@ import {
   IconPlus,
   IconTrash,
 } from "@tabler/icons-react";
+import { askBefore } from "@pm/lib/ask";
+import { taskSubtree } from "@pm/lib/taskGraph";
 import { useRouter, useSearchParams } from "@pm/lib/router";
 import { useScrollMemory } from "@pm/lib/useScrollMemory";
 import { memo, useEffect, useMemo, useState } from "react";
@@ -352,8 +354,13 @@ export function TableViewClient({ teamSlug = null }: TableViewClientProps) {
           setDialogOpen(true);
         }}
         onAddExisting={() => setLinkParentId(task.id)}
-        onDelete={() => {
-          if (confirm(`Delete task "${task.title}"? This cannot be undone.`))
+        onDelete={async () => {
+          const subtaskCount = taskSubtree(tasks, task.id).length - 1;
+          const also =
+            subtaskCount > 0
+              ? ` Its ${subtaskCount === 1 ? "subtask is" : `${subtaskCount} subtasks are`} deleted with it, and so are comments and links.`
+              : "";
+          if (await askBefore(`Delete task "${task.title}"?${also} This cannot be undone.`))
             deleteTask(task.id);
         }}
       >

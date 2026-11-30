@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
+import { ignoreGameKey } from "../../lib/gameKeys";
+import { gameContext, hudFont, hudWord } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   WORLD, BIRD_X, BIRD_R, PIPE_W, GAP_H, PIPE_SPEED,
@@ -42,6 +44,7 @@ export function FlappyGame({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       if (paused) return;
       if (e.key === " ") {
         e.preventDefault();
@@ -104,7 +107,7 @@ export function FlappyGame({ onGameOver, paused }: GameProps) {
 }
 
 function draw(canvas: HTMLCanvasElement | null, s: FlappyState, sc: DrawScratch) {
-  const ctx = canvas?.getContext("2d");
+  const ctx = gameContext(canvas, WORLD.w, WORLD.h);
   if (!ctx) return;
 
   // --- Background: vertical gradient void -----------------------------------
@@ -215,7 +218,7 @@ function draw(canvas: HTMLCanvasElement | null, s: FlappyState, sc: DrawScratch)
   ctx.shadowColor = "rgba(255,198,39,0.4)";
   ctx.shadowBlur = 8;
   ctx.fillStyle = "#FFC627";
-  ctx.font = "900 28px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 900, 28);
   ctx.textAlign = "center";
   ctx.fillText(String(s.score), WORLD.w / 2, 44);
   ctx.restore();
@@ -225,9 +228,9 @@ function draw(canvas: HTMLCanvasElement | null, s: FlappyState, sc: DrawScratch)
   if (!s.started) {
     const pulse = 0.45 + 0.4 * (Math.sin(sc.t * 3.2) * 0.5 + 0.5);
     ctx.fillStyle = `rgba(144,151,160,${pulse})`;
-    ctx.font = "700 14px Orbitron, sans-serif";
+    ctx.font = hudFont(ctx.canvas, 700, 14);
     ctx.textAlign = "center";
-    ctx.fillText("PRESS SPACE", WORLD.w / 2, WORLD.h / 2);
+    ctx.fillText(hudWord(ctx.canvas, "PRESS SPACE"), WORLD.w / 2, WORLD.h / 2);
     ctx.textAlign = "left";
   }
 

@@ -40,6 +40,17 @@ export interface OrgRole {
   sort_order: number;
 }
 
+/** One read: the rows, or the error in words. Never throws. */
+async function ask<T>(run: () => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<{ rows: T | null; error: Error | null }> {
+  try {
+    const { data, error } = await run();
+    if (error) return { rows: null, error: new Error(error.message ?? String(error)) };
+    return { rows: data as T | null, error: null };
+  } catch (e) {
+    return { rows: null, error: e instanceof Error ? e : new Error(String(e)) };
+  }
+}
+
 /** The signed-in user's effective capabilities, with a `can(cap, subteamId?)`
  *  helper that mirrors the server resolver: an org-scoped grant (subteam_id null)
  *  applies everywhere; a subteam grant applies only to that subteam. */
@@ -94,19 +105,20 @@ export function usePeople() {
   const [data, setData] = useState<Person[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let mounted = true;
     setError(null);
     (async () => {
-      const { data: rows, error: err } = await client.schema("pm").rpc("list_people");
+      const { rows, error: err } = await ask<Person[]>(() => client.schema("pm").rpc("list_people"));
       if (!mounted) return;
-      if (err) {
-        setError(new Error(err.message ?? String(err)));
-        setData(null);
-      } else {
-        setData((rows as Person[]) ?? []);
+      // A failed reload keeps the last answer; `error` says it is not fresh.
+      if (err) setError(err);
+      else {
+        setData(rows ?? []);
+        setLoadedAt(new Date());
       }
       setLoading(false);
     })();
@@ -116,7 +128,7 @@ export function usePeople() {
   }, [client, tick]);
 
   const refetch = useCallback(() => setTick((t) => t + 1), []);
-  return { data, loading, error, refetch };
+  return { data, loading, error, loadedAt, refetch };
 }
 
 export interface Subteam {
@@ -186,6 +198,45 @@ export function canSetRoleProgram(
   return roleCapsHeldInScope(roleCaps, can, pr.subteam_id);
 }
 
+/**
+ * What this person may hand out, so the UI never offers what `pm.grant_role`
+ * would refuse. An org granter hands out any role in any subteam; a lead only
+ * subteam roles, and only where they hold the grant capability; nobody hands
+ * out a role holding more than they hold there; owner and executive need
+ * `org.manage_admins`.
+ */
+export function grantOptions<S extends { id: string }>(roles: readonly RoleWithCaps[], subteams: readonly S[], can: CanFn) {
+  const orgGranter = can("org.grant_roles");
+  const grantableSubteams = orgGranter ? [...subteams] : subteams.filter((s) => can("pm.grant_subteam_roles", s.id));
+  const inScope = (r: RoleWithCaps, subteamId: string | null) => roleCapsHeldInScope(r.capabilities, can, subteamId);
+  const subteamsFor = (r: RoleWithCaps) => grantableSubteams.filter((s) => inScope(r, s.id));
+  const canGrantAdmins = can("org.manage_admins");
+  /** Roles worth offering, with a subteam already chosen or not. */
+  const rolesFor = (subteamId: string | null): RoleWithCaps[] =>
+    (orgGranter ? [...roles] : roles.filter((r) => r.scope === "subteam")).filter((r) => {
+      if (r.scope === "org") {
+        if ((r.key === "owner" || r.key === "executive") && !canGrantAdmins) return false;
+        return inScope(r, null);
+      }
+      return subteamId ? inScope(r, subteamId) : subteamsFor(r).length > 0;
+    });
+  return { orgGranter, grantableSubteams, inScope, subteamsFor, rolesFor };
+}
+
+/**
+ * Client mirror of the server's admin tier guard (20260721000100): only the
+ * owner may edit or delete someone holding an org role that carries
+ * `org.grant_roles` or `org.manage_admins`. Legacy only admins are not visible
+ * here; the server still refuses those.
+ */
+export function isAdminTier(person: Pick<Person, "roles">, roles: readonly RoleWithCaps[]): boolean {
+  return person.roles.some((pr) => {
+    if (pr.scope !== "org") return false;
+    const caps = roles.find((r) => r.key === pr.role)?.capabilities ?? [];
+    return caps.includes("org.grant_roles") || caps.includes("org.manage_admins");
+  });
+}
+
 /** The capability set safe to send to `pm.upsert_role`: only caps the caller can
  *  actually grant org-wide. Filtering here prevents a disabled-but-selected cap
  *  (one the admin lacks) from being included in the payload and tripping the
@@ -197,108 +248,166 @@ export function grantableCapsPayload(selected: Iterable<string>, can: CanFn): st
 export function useSubteams() {
   const client = useSupabaseClient();
   const [data, setData] = useState<Subteam[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  // True after one success. Until then an empty list is "unknown", not "none".
+  const [loaded, setLoaded] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data: rows } = await client.schema("pm").from("subteams").select("id,name,code,color,icon").order("name");
-      if (mounted) setData((rows as Subteam[]) ?? []);
+      const { rows, error: err } = await ask<Subteam[]>(() => client.schema("pm").from("subteams").select("id,name,code,color,icon").order("name"));
+      if (!mounted) return;
+      setError(err);
+      if (!err) {
+        setData(rows ?? []);
+        setLoaded(true);
+      }
+      setLoading(false);
     })();
     return () => {
       mounted = false;
     };
   }, [client, tick]);
   const refetch = useCallback(() => setTick((t) => t + 1), []);
-  return { data, refetch };
+  return { data, loading, error, loaded, refetch };
 }
 
 export function useProjects() {
   const client = useSupabaseClient();
   const [data, setData] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data: rows } = await client.schema("pm").from("projects").select("id,name,program").order("name");
-      if (mounted) setData((rows as Project[]) ?? []);
+      const { rows, error: err } = await ask<Project[]>(() => client.schema("pm").from("projects").select("id,name,program").order("name"));
+      if (!mounted) return;
+      setError(err);
+      if (!err) {
+        setData(rows ?? []);
+        setLoaded(true);
+      }
+      setLoading(false);
     })();
     return () => {
       mounted = false;
     };
   }, [client, tick]);
   const refetch = useCallback(() => setTick((t) => t + 1), []);
-  return { data, refetch };
+  return { data, loading, error, loaded, refetch };
 }
 
 /** The subteam↔project map, as a Set of `${projectId}:${subteamId}` keys. */
 export function useProjectSubteams() {
   const client = useSupabaseClient();
   const [keys, setKeys] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  // False: the map is unknown. An unchecked box would be a lie.
+  const [loaded, setLoaded] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data: rows } = await client.schema("pm").from("project_subteams").select("project_id,subteam_id");
+      const { rows, error: err } = await ask<{ project_id: string; subteam_id: string }[]>(() => client.schema("pm").from("project_subteams").select("project_id,subteam_id"));
       if (!mounted) return;
-      const next = new Set<string>();
-      for (const r of (rows as { project_id: string; subteam_id: string }[]) ?? []) {
-        next.add(`${r.project_id}:${r.subteam_id}`);
+      setError(err);
+      if (!err) {
+        const next = new Set<string>();
+        for (const r of rows ?? []) next.add(`${r.project_id}:${r.subteam_id}`);
+        setKeys(next);
+        setLoaded(true);
       }
-      setKeys(next);
+      setLoading(false);
     })();
     return () => {
       mounted = false;
     };
   }, [client, tick]);
   const refetch = useCallback(() => setTick((t) => t + 1), []);
-  return { keys, refetch };
+  return { keys, loading, error, loaded, refetch };
 }
 
 export function useCapabilities() {
+  return useCapabilityCatalog().data;
+}
+
+/** The catalog with its state: an empty list before `loaded` is unknown. */
+export function useCapabilityCatalog() {
   const client = useSupabaseClient();
   const [data, setData] = useState<Capability[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data: rows } = await client.schema("pm").from("capabilities").select("key,label,description,scope");
-      if (mounted) setData((rows as Capability[]) ?? []);
+      const { rows, error: err } = await ask<Capability[]>(() => client.schema("pm").from("capabilities").select("key,label,description,scope"));
+      if (!mounted) return;
+      setError(err);
+      if (!err) {
+        setData(rows ?? []);
+        setLoaded(true);
+      }
+      setLoading(false);
     })();
     return () => {
       mounted = false;
     };
-  }, [client]);
-  return data;
+  }, [client, tick]);
+  const refetch = useCallback(() => setTick((t) => t + 1), []);
+  return { data, loading, error, loaded, refetch };
+}
+
+/** The roles as the server has them this moment. Throws with the server's sentence. */
+export async function fetchRolesWithCaps(client: ReturnType<typeof useSupabaseClient>): Promise<RoleWithCaps[]> {
+  const [roles, links] = await Promise.all([
+    ask<OrgRole[]>(() => client.schema("pm").from("roles").select("id,key,label,tag,scope,is_system,sort_order").order("sort_order")),
+    ask<{ role_id: string; capability_key: string }[]>(() => client.schema("pm").from("role_capabilities").select("role_id,capability_key")),
+  ]);
+  // Roles without their capabilities would read as roles that can do nothing.
+  const err = roles.error ?? links.error;
+  if (err) throw err;
+  const byRole = new Map<string, string[]>();
+  for (const l of links.rows ?? []) {
+    const arr = byRole.get(l.role_id) ?? [];
+    arr.push(l.capability_key);
+    byRole.set(l.role_id, arr);
+  }
+  return (roles.rows ?? []).map((r) => ({ ...r, capabilities: byRole.get(r.id) ?? [] }));
 }
 
 /** Roles plus the set of capability keys each one grants. */
 export function useRolesWithCaps() {
   const client = useSupabaseClient();
   const [data, setData] = useState<RoleWithCaps[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [roles, links] = await Promise.all([
-        client.schema("pm").from("roles").select("id,key,label,tag,scope,is_system,sort_order").order("sort_order"),
-        client.schema("pm").from("role_capabilities").select("role_id,capability_key"),
-      ]);
-      if (!mounted) return;
-      const byRole = new Map<string, string[]>();
-      for (const l of (links.data as { role_id: string; capability_key: string }[]) ?? []) {
-        const arr = byRole.get(l.role_id) ?? [];
-        arr.push(l.capability_key);
-        byRole.set(l.role_id, arr);
+      try {
+        const rows = await fetchRolesWithCaps(client);
+        if (!mounted) return;
+        setData(rows);
+        setError(null);
+      } catch (e) {
+        if (mounted) setError(e instanceof Error ? e : new Error(String(e)));
+      } finally {
+        if (mounted) setLoading(false);
       }
-      setData(
-        ((roles.data as OrgRole[]) ?? []).map((r) => ({ ...r, capabilities: byRole.get(r.id) ?? [] })),
-      );
     })();
     return () => {
       mounted = false;
     };
   }, [client, tick]);
   const refetch = useCallback(() => setTick((t) => t + 1), []);
-  return { data, refetch };
+  return { data, loading, error, refetch };
 }
 
 /** The role catalog (definitions), sorted for display. */

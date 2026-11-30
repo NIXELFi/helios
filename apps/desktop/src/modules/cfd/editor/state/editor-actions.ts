@@ -40,6 +40,8 @@ export type EditorAction =
   | { type: "loadFromConfig"; path: string; raw: Record<string, unknown>; isExample: boolean }
   | { type: "loadTemplate"; raw: Record<string, unknown> }
   | { type: "reset" }
+  /** Put a whole draft back over the open file: undo, the JSON view, a run's inputs. */
+  | { type: "restoreDraft"; draft: Record<string, unknown> }
   | { type: "setField"; path: string; value: unknown }
   | { type: "addPipeRow"; pipesKey: PipesKey }
   | { type: "removePipeRow"; pipesKey: PipesKey; index: number }
@@ -117,6 +119,10 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     }
     case "reset":
       return { ...initialEditorState };
+    case "restoreDraft": {
+      const draft = structuredClone(action.draft);
+      return { ...state, draft, fieldErrors: validateAll(SDM26_SCHEMA, draft), globalError: null };
+    }
 
     case "setField": {
       const draft = setAt(state.draft, action.path, action.value);

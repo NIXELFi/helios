@@ -24,6 +24,7 @@ import {
   IconTruck,
   type TablerIcon,
 } from "@tabler/icons-react";
+import { askBefore } from "@pm/lib/ask";
 import { Link } from "@pm/lib/router";
 import { usePathname, useRouter } from "@pm/lib/router";
 import { AllTeamsIcon, SubteamIcon, type SubteamGlyph } from "@pm/components/SubteamIcon";
@@ -365,7 +366,7 @@ export function Sidebar() {
     setSubteamDialogOpen(true);
   }
 
-  function handleDeleteSubteam(s: Subteam) {
+  async function handleDeleteSubteam(s: Subteam) {
     // Tasks whose ONLY membership is this subteam must land somewhere — the admin
     // chooses a fallback team and those tasks are reassigned (never deleted).
     const others = subteams.filter((x) => x.id !== s.id);
@@ -392,8 +393,9 @@ export function Sidebar() {
       return;
     }
     if (
-      window.confirm(
+      await askBefore(
         `Remove ${s.name} and reassign its sole-membership tasks to ${fallback.name}?`,
+        "Remove",
       )
     ) {
       deleteSubteam(s.id, fallback.id);

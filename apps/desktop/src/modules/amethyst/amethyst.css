@@ -31,6 +31,10 @@
 .kb-prose li { margin: 0.2rem 0; }
 .kb-prose li::marker { color: rgb(var(--helios-dim)); }
 
+.kb-prose li.kb-task { list-style: none; position: relative; }
+.kb-prose li.kb-task::before { content: ""; position: absolute; left: -1.3rem; top: 0.42em; width: 0.8em; height: 0.8em; border: 1px solid rgb(var(--helios-dim)); border-radius: 3px; }
+.kb-prose li.kb-task.kb-done::before { background: rgb(var(--helios-dim)); }
+
 .kb-prose hr { border: 0; border-top: 1px solid rgb(var(--helios-line)); margin: 1.6rem 0; }
 
 .kb-prose strong { color: rgb(var(--helios-text)); font-weight: 700; }

@@ -1,5 +1,6 @@
 import type { ChannelStore } from "@helios/store";
 import type { LapDetectionConfig, LapSet } from "@helios/lib";
+import type { RunFacts } from "./logs/file-head";
 import { loadSessionMeta, type SessionMeta } from "./app-state";
 
 export interface LoadedSession {
@@ -35,6 +36,12 @@ export interface LoadedSession {
    *  Undefined only before that first pass. The SessionPanel surfaces it in
    *  the row tooltip so a renamed session still says which file it came from. */
   defaultLabel?: string;
+  /** What the loader had to say about the file. */
+  warnings?: string[];
+  /** What the file's preamble says about the run. Only what is really there. */
+  facts?: RunFacts;
+  /** A copy of a dropped file: not remembered for the next launch. */
+  temporary?: boolean;
 }
 
 /** Distinct colors for overlay traces; first session gets first color, etc. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { avatarStyle, chipStyle, useTheme } from "../../lib/theme";
 import {
   IconActivity,
@@ -28,7 +28,8 @@ import {
   canRevokeRole,
   canSetRoleProgram,
   grantableCapsPayload,
-  roleCapsHeldInScope,
+  grantOptions,
+  isAdminTier,
   type Capability,
   type Person,
   type RoleWithCaps,
@@ -446,20 +447,8 @@ function PersonRow(props: {
   const [editName, setEditName] = useState(person.display_name ?? "");
   const [editSubteam, setEditSubteam] = useState(person.signup_subteam ?? "");
 
-  // Client mirror of the server's admin-tier delete/edit guard (20260721000100):
-  // a target holding an org-scoped role that carries org.grant_roles or
-  // org.manage_admins is owner-managed. Legacy-only pdm admin rows aren't
-  // visible from here — the server still refuses those; this only shapes the
-  // tooltip so the refusal isn't a surprise.
-  const targetIsAdminTier = useMemo(
-    () =>
-      person.roles.some((pr) => {
-        if (pr.scope !== "org") return false;
-        const caps = roles.find((r) => r.key === pr.role)?.capabilities ?? [];
-        return caps.includes("org.grant_roles") || caps.includes("org.manage_admins");
-      }),
-    [person.roles, roles],
-  );
+  // Shapes the tooltip so the server's refusal isn't a surprise (see isAdminTier).
+  const targetIsAdminTier = useMemo(() => isAdminTier(person, roles), [person, roles]);
   const deleteTitle = isMe
     ? "You can't delete your own account."
     : targetIsAdminTier
@@ -484,51 +473,10 @@ function PersonRow(props: {
     setEditing(false);
   }
 
-  // Only offer actions the server would actually accept. An org granter can
-  // grant any role org-wide; a subteam-only granter can grant just the
-  // subteam-scoped roles, and only into subteams it holds the grant cap for.
-  const isOrgGranter = can("org.grant_roles");
-  const grantableSubteams = useMemo(
-    () =>
-      isOrgGranter ? subteams : subteams.filter((s) => can("pm.grant_subteam_roles", s.id)),
-    [subteams, isOrgGranter, can],
-  );
-
-  // Server-side grant-subset rule (pm.grant_role): the role's capability set
-  // must be a subset of what the granter holds in the target scope. Mirror it
-  // client-side so we never offer a role the RPC would reject.
-  //   - org role into org scope → every cap must be held org-wide
-  //   - subteam role into subteam S → every cap must be held in scope S
-  //     (an org-wide grant of a cap counts in every subteam, per `can`)
-  const grantableInScope = useCallback(
-    (r: RoleWithCaps, scopeSubteamId: string | null) =>
-      roleCapsHeldInScope(r.capabilities, can, scopeSubteamId),
-    [can],
-  );
-
-  // Subteams this role could actually be granted into (caps-subset satisfied).
-  const subteamsForRole = useCallback(
-    (r: RoleWithCaps) => grantableSubteams.filter((s) => grantableInScope(r, s.id)),
-    [grantableSubteams, grantableInScope],
-  );
-
-  // The owner/executive org roles have an extra server gate (org.manage_admins)
-  // beyond the caps-subset rule; only offer them when the granter holds it.
-  const canGrantAdmins = can("org.manage_admins");
-  const grantableRoles = useMemo(() => {
-    const base = isOrgGranter ? roles : roles.filter((r) => r.scope === "subteam");
-    return base.filter((r) => {
-      if (r.scope === "org") {
-        if ((r.key === "owner" || r.key === "executive") && !canGrantAdmins) return false;
-        return grantableInScope(r, null);
-      }
-      // A subteam role is offerable only if there's at least one subteam the
-      // granter can grant it into; if a subteam is already picked, it must be
-      // grantable specifically there.
-      if (subteamId) return grantableInScope(r, subteamId);
-      return subteamsForRole(r).length > 0;
-    });
-  }, [roles, isOrgGranter, grantableInScope, subteamId, subteamsForRole, canGrantAdmins]);
+  // Only offer actions the server would actually accept (see grantOptions).
+  const options = useMemo(() => grantOptions(roles, subteams, can), [roles, subteams, can]);
+  const { grantableSubteams, inScope: grantableInScope, subteamsFor: subteamsForRole } = options;
+  const grantableRoles = useMemo(() => options.rolesFor(subteamId || null), [options, subteamId]);
 
   const selectedRole = grantableRoles.find((r) => r.key === roleKey) ?? null;
   const needsSubteam = selectedRole?.scope === "subteam";

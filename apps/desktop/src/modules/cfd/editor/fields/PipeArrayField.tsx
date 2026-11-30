@@ -107,16 +107,17 @@ function Row({
     setTw(String(row.wall_temperature));
   }, [row]);
 
+  // Only the cells that were typed in change. Every cell shows a rounded value,
+  // so committing the whole row on blur used to rewrite the ones beside it.
   function commit() {
-    const next: PipeRow = {
-      ...row,
-      name,
-      length: parseMm(lengthMm) ?? row.length,
-      diameter: parseMm(dIn) ?? row.diameter,
-      diameter_out: dOut.trim() === "" ? null : parseMm(dOut),
-      n_points: Number.isFinite(Number(nPts)) ? Math.round(Number(nPts)) : row.n_points,
-      wall_temperature: Number.isFinite(Number(tw)) ? Number(tw) : row.wall_temperature,
-    };
+    const next: PipeRow = { ...row };
+    if (name !== (row.name ?? "")) next.name = name;
+    if (lengthMm !== formatMm(row.length)) next.length = parseMm(lengthMm) ?? row.length;
+    if (dIn !== formatMm(row.diameter)) next.diameter = parseMm(dIn) ?? row.diameter;
+    if (dOut !== (row.diameter_out == null ? "" : formatMm(row.diameter_out))) next.diameter_out = dOut.trim() === "" ? null : parseMm(dOut);
+    if (nPts !== String(row.n_points) && nPts.trim() !== "" && Number.isFinite(Number(nPts))) next.n_points = Math.round(Number(nPts));
+    if (tw !== String(row.wall_temperature) && tw.trim() !== "" && Number.isFinite(Number(tw))) next.wall_temperature = Number(tw);
+    if ((Object.keys(next) as (keyof PipeRow)[]).every((k) => next[k] === row[k])) return;
     onCommit(next);
   }
 

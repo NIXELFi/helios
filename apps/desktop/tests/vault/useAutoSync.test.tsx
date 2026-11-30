@@ -170,6 +170,36 @@ describe("useAutoSync", () => {
     localStorage.clear(); // reset the per-vault read-only migration flag
   });
 
+  it("with the disk asked: bytes nobody knows, a save since the scan and an unseen file are left alone, an answer lets it on", async () => {
+    const files = [makeFile("f1", "x.bin")];
+    const versionsByFileId = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-new")]]]);
+    const ro = [{ relativePath: "x.bin", absolutePath: "/v/x.bin", sha256: "strange", sizeBytes: 1, basename: "x.bin", readonly: true }] as LocalFile[];
+    const locks: Lock[] = [];
+    const disk = { onDisk: async () => false, bytesAre: vi.fn(async () => true), holdStill: vi.fn(async () => async () => true) };
+    const unknown = () => null;
+    const base = { enabled: true, files, versionsByFileId, locks, currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: null, disk };
+    const wait = () => act(async () => { await new Promise((r) => setTimeout(r, AUTO_SYNC_QUIET_MS + 60)); });
+    const a = renderHook((o: { localFiles: LocalFile[]; known: (id: string, sha: string) => number | null }) => useAutoSync({ ...base, ...o }), { wrapper, initialProps: { localFiles: ro, known: unknown } });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    a.rerender({ localFiles: ro, known: () => 3 });
+    await waitFor(() => expect(downloadCalls).toHaveLength(1), { timeout: 15_000 });
+    await act(async () => { downloadResolvers.get("sha-new")!(true); });
+    a.unmount();
+    downloadCalls.length = 0;
+    disk.holdStill.mockResolvedValue(null as never);
+    const b = renderHook(() => useAutoSync({ ...base, localFiles: ro, known: () => 3 }), { wrapper });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    b.unmount();
+    disk.holdStill.mockResolvedValue(async () => true);
+    const none: LocalFile[] = [];
+    const c = renderHook(() => useAutoSync({ ...base, disk: { ...disk, onDisk: async () => true }, localFiles: none, known: unknown }), { wrapper });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    c.unmount();
+  }, 25_000);
+
   it("reconciles read-only bits to lock state (writable iff checked out by ME)", async () => {
     // All present files are synced (no downloads); the pass runs to reconcile.
     const files: VaultFile[] = [
@@ -732,6 +762,26 @@ describe("useAutoSync", () => {
     // Event fired with the file name.
     expect(propagated).toEqual(["frame.sldprt"]);
     unsub();
+  });
+
+  it("propagateDeletes: false leaves a checked-out file that is gone from disk alone", async () => {
+    const files: VaultFile[] = [makeFile("f1", "frame.sldprt")];
+    const versionsByFileId = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-1")]]]);
+    const locks: Lock[] = [
+      { id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null },
+    ];
+    seedLedger("frame.sldprt");
+    const { result } = renderHook(() =>
+      useAutoSync({
+        enabled: true, files, localFiles: EMPTY_LOCAL, versionsByFileId, locks, propagateDeletes: false,
+        currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: "v1", onComplete: () => {},
+      }),
+      { wrapper },
+    );
+    await waitFor(() => { expect(result.current.lastRunAt).not.toBeNull(); });
+    expect(downloadCalls).toHaveLength(0);
+    expect(rpcCalls.filter((c: { name: string }) => c.name === "pdm_delete_file")).toEqual([]);
+    expect(ledgerTombstoneCalls).toEqual([]);
   });
 
   it("does NOT propagate when the lock is held by ANOTHER user (propagation needs MY lock)", async () => {

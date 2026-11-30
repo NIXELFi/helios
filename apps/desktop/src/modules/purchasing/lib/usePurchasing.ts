@@ -32,9 +32,12 @@ export function usePurchasing(client: SupabaseClient | null, active: boolean) {
   const [data, setData] = useState<PurchasingData>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // null until one load succeeded: before that, nothing here may read as a fact
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
 
-  const reload = useCallback(async () => {
-    if (!client) return;
+  /** One read of everything. Throws when it fails; what it returns is what the server just said, not what is on screen. */
+  const read = useCallback(async (): Promise<PurchasingData> => {
+    if (!client) throw new Error("Not signed in.");
     try {
       const [items, approvals, subteams, projects, budgets, notifications, caps, vendors, carSubteams, views] = await Promise.all([
         fetchItems(client), fetchApprovals(client), fetchSubteams(client), fetchProjects(client),
@@ -46,14 +49,23 @@ export function usePurchasing(client: SupabaseClient | null, active: boolean) {
         // optional: before 20261005000000 there are only the built-in views
         fetchViews(client).catch(() => [] as SavedView[]),
       ]);
-      setData({ items, approvals, subteams, projects, budgets, notifications, caps, vendors, carSubteams, views });
+      const next = { items, approvals, subteams, projects, budgets, notifications, caps, vendors, carSubteams, views };
+      setData(next);
+      setLoadedAt(Date.now());
       setError(null);
+      return next;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      throw e;
     } finally {
       setLoading(false);
     }
   }, [client]);
+  /** The same, for screens: never throws, the failure is in `error`. */
+  const reload = useCallback(async () => {
+    if (!client) return;
+    try { await read(); } catch { /* in error */ }
+  }, [client, read]);
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
@@ -65,5 +77,5 @@ export function usePurchasing(client: SupabaseClient | null, active: boolean) {
     return () => { window.clearInterval(t); window.removeEventListener("focus", onFocus); };
   }, [active, reload]);
 
-  return { data, loading, error, reload };
+  return { data, loading, error, read, reload, loadedAt };
 }

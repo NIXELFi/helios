@@ -1,0 +1,34 @@
+/* The model is drawn full bleed, so nothing is cut while it turns; it starts 16 px clear. */
+.nx-p3d { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+.nx-p3d > * { grid-area: 1 / 1; }
+/* One object at a time: the poster is gone before the model comes, and the other way round.
+   Its camera is SolidWorks' and ours is not, so both at once is a double part. */
+.nx-p3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .1s var(--nx-ease); }
+.nx-p3d[data-showing="model"] > .nx-p3d-canvas { opacity: 1; transition: opacity .16s var(--nx-ease) .11s; }
+.nx-p3d-poster { width: calc(100% - 32px); height: calc(100% - 32px); object-fit: contain; min-width: 0; min-height: 0; transition: opacity .16s var(--nx-ease) .11s; pointer-events: none; }
+.nx-p3d-poster.nx-is-sheet { box-shadow: 0 0 0 1px rgba(0, 0, 0, .14); background: var(--nx-sheet); width: auto; height: auto; }
+.nx-p3d-poster.nx-p3d-light { background: radial-gradient(closest-side, rgba(140, 133, 126, .9), rgba(140, 133, 126, 0)); }
+[data-theme="dark"] .nx-p3d-poster.nx-is-plain { filter: brightness(.7) contrast(1.05) saturate(.85); }
+.nx-p3d-tile { min-width: 112px; transition: opacity .16s var(--nx-ease) .11s; }
+.nx-p3d[data-showing="model"] > .nx-p3d-poster, .nx-p3d[data-showing="model"] > .nx-p3d-tile { opacity: 0; transition: opacity .1s var(--nx-ease); }
+/* It stands in the same light as the pictures: a soft shadow under it, not while the whole window is the stage. */
+.nx-p3d:not(.nx-vault-viewer *) > .nx-p3d-canvas { filter: drop-shadow(0 9px 11px rgba(74, 56, 40, .17)); }
+[data-theme="dark"] .nx-p3d:not(.nx-vault-viewer *) > .nx-p3d-canvas { filter: drop-shadow(0 9px 12px rgba(0, 0, 0, .34)); }
+.nx-p3d[data-showing="model"], .nx-p3d[data-turn] { cursor: grab; }
+.nx-p3d-turn { position: absolute; right: 12px; bottom: 10px; z-index: 1; }
+/* Where it stands: a pool under the model, as under the picture. */
+.nx-p3d::before { content: ""; position: absolute; left: 50%; bottom: 7%; width: 46%; height: 9%; transform: translateX(-50%); background: radial-gradient(closest-side, rgba(74, 56, 40, .2), rgba(74, 56, 40, 0)); opacity: 0; pointer-events: none; transition: opacity .16s var(--nx-ease); }
+[data-theme="dark"] .nx-p3d::before { background: radial-gradient(closest-side, rgba(0, 0, 0, .42), rgba(0, 0, 0, 0)); }
+.nx-p3d[data-showing="model"]:not(.nx-vault-viewer *)::before { opacity: 1; }
+.nx-p3d[data-drag="turn"] { cursor: grabbing; }
+.nx-p3d[data-drag="pan"] { cursor: move; }
+.nx-p3d:focus-visible { box-shadow: inset 0 0 0 2px var(--nx-focus); }
+/* Titles and tools stay above the drawing. */
+.nx-p3d-stage > .nx-stagetitle, .nx-p3d-stage > .nx-stagetools { z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .nx-p3d-canvas, .nx-p3d-poster, .nx-p3d-tile { transition: none; }
+}
+@media (forced-colors: active) {
+  .nx-p3d:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  .nx-p3d-poster { forced-color-adjust: none; }
+}

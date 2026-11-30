@@ -1,16 +1,7 @@
-import { useMemo, useState } from "react";
-import { can } from "../../lib/api";
 import { Button, Card, Empty } from "../../components/ui";
-import { applyChange, saveTextFile } from "../api";
-import { allEvidence } from "../compute";
-import { looseEnds } from "../looseEnds";
-import { buildSnapshot, planChanges, readChanges, type Planned } from "../roundtrip";
-import { today } from "../../lib/dates";
-import { Badge, shortDate, whereLabel, type FinanceProps } from "./shared";
-
-/** What to type to Claude alongside the files. */
-const PROMPT = "Here is a snapshot of our team's books from Agora (agora-snapshot JSON), with new order emails, invoices and notes. "
-  + "Follow the instructions_for_claude inside the snapshot and send me back agora-changes.json. Add a note for anything you aren't sure about.";
+import type { Planned } from "../roundtrip";
+import { CLAUDE_PROMPT, useClaudeChanges, useSnapshot, type ChangeResult } from "../useClaude";
+import { Badge, shortDate, type FinanceProps } from "./shared";
 
 /**
  * Execs: keep Agora up to date with Claude's help. Export a snapshot (with
@@ -19,23 +10,7 @@ const PROMPT = "Here is a snapshot of our team's books from Agora (agora-snapsho
  * shown against what Agora says now, and only ticked ones are written.
  */
 export function ClaudeView({ client, fin, pur, reload, flash, me }: FinanceProps) {
-  const where = whereLabel(pur);
-  const evidence = useMemo(() => allEvidence(fin, pur.items, where), [fin, pur.items]);
-  const resolved = useMemo(() => new Set(fin.resolutions.map((r) => r.key)), [fin.resolutions]);
-  const ends = useMemo(() => looseEnds(fin.txns, evidence, resolved), [fin.txns, evidence, resolved]);
-
-  async function exportSnapshot() {
-    const snap = buildSnapshot({
-      items: pur.items, projects: pur.projects, subteams: pur.subteams, carSubteams: pur.carSubteams, vendors: pur.vendors,
-      accounts: fin.accounts, categories: fin.categories, txns: fin.txns, evidence: fin.evidence, reimbursements: fin.reimbursements,
-      looseEnds: ends, exportedAt: new Date().toISOString(), exportedBy: me,
-    });
-    try {
-      if (await saveTextFile(`agora-snapshot-${today()}.json`, JSON.stringify(snap, null, 1), { name: "JSON", extension: "json", mime: "application/json" })) {
-        flash("Snapshot saved. Give it to Claude with the new emails and invoices.");
-      }
-    } catch (e) { flash(`Couldn't save the file: ${e instanceof Error ? e.message : String(e)}`, true); }
-  }
+  const { ends, save: exportSnapshot } = useSnapshot({ fin, pur, flash, me });
 
   return (
     <div className="flex max-w-5xl flex-col gap-5">
@@ -52,7 +27,7 @@ export function ClaudeView({ client, fin, pur, reload, flash, me }: FinanceProps
         </p>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void exportSnapshot()}>Save snapshot</Button>
-          <Button kind="ghost" onClick={() => void navigator.clipboard.writeText(PROMPT).then(() => flash("Copied. Paste it into Claude with the files."))}>
+          <Button kind="ghost" onClick={() => void navigator.clipboard.writeText(CLAUDE_PROMPT).then(() => flash("Copied. Paste it into Claude with the files."))}>
             Copy the message for Claude</Button>
         </div>
       </Step>
@@ -81,57 +56,8 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-type Result = { ok: true } | { ok: false; error: string };
-
 function ChangesLoader({ client, fin, pur, reload, flash }: Pick<FinanceProps, "client" | "fin" | "pur" | "reload" | "flash">) {
-  const [file, setFile] = useState<{ name: string; basedOn: string; summary: string; changes: Record<string, unknown>[] } | null>(null);
-  const [ticked, setTicked] = useState<Set<number>>(new Set());
-  const [results, setResults] = useState<Map<number, Result>>(new Map());
-  const [busy, setBusy] = useState(false);
-  const override = can(pur.caps, "purchasing.override");
-
-  // re-checked against Agora every time it changes: once applied, a change shows as done
-  const planned = useMemo(() => file ? planChanges(file.changes, {
-    items: pur.items, projects: pur.projects, subteams: pur.subteams, vendors: pur.vendors, txns: fin.txns,
-    evidence: fin.evidence, categories: fin.categories, override,
-  }) : [], [file, pur, fin, override]);
-  const doable = planned.filter((p) => p.action && !p.problem && !p.nothing);
-  const notes = planned.filter((p) => p.note);
-  const changes = planned.filter((p) => !p.note);
-
-  async function pick(f: File) {
-    try {
-      const read = readChanges(await f.text());
-      setFile({ name: f.name, ...read });
-      setResults(new Map());
-      // tick everything that can be applied
-      const plan = planChanges(read.changes, {
-        items: pur.items, projects: pur.projects, subteams: pur.subteams, vendors: pur.vendors, txns: fin.txns,
-        evidence: fin.evidence, categories: fin.categories, override,
-      });
-      setTicked(new Set(plan.filter((p) => p.action && !p.problem && !p.nothing).map((p) => p.n)));
-    } catch (e) { flash(e instanceof Error ? e.message : String(e), true); }
-  }
-
-  async function apply() {
-    if (!file) return;
-    setBusy(true);
-    const out = new Map(results);
-    let done = 0, failed = 0;
-    for (const p of doable) {
-      if (!ticked.has(p.n) || !p.action) continue;
-      try { await applyChange(client, p.action, `claude:${file.name}:${p.n}`); out.set(p.n, { ok: true }); done++; }
-      catch (e) { out.set(p.n, { ok: false, error: e instanceof Error ? e.message : String(e) }); failed++; }
-    }
-    setResults(out);
-    setTicked(new Set());
-    await reload();
-    setBusy(false);
-    flash(failed ? `Made ${done} change${done === 1 ? "" : "s"}; ${failed} couldn't be made (see below).` : `Made ${done} change${done === 1 ? "" : "s"}.`, failed > 0);
-  }
-
-  const toggle = (n: number, on: boolean) => setTicked((s) => { const x = new Set(s); if (on) x.add(n); else x.delete(n); return x; });
-  const tickedCount = doable.filter((p) => ticked.has(p.n)).length;
+  const { file, pick, close, ticked, setTicked, toggle, results, busy, doable, notes, changes, tickedCount, apply } = useClaudeChanges({ client, fin, pur, reload, flash });
 
   return (
     <div className="flex flex-col gap-3">
@@ -177,7 +103,7 @@ function ChangesLoader({ client, fin, pur, reload, flash }: Pick<FinanceProps, "
 
           <div className="flex items-center gap-2">
             <Button disabled={busy || !tickedCount} onClick={() => void apply()}>{busy ? "Making changes..." : `Make ${tickedCount} change${tickedCount === 1 ? "" : "s"}`}</Button>
-            <Button kind="ghost" onClick={() => { setFile(null); setResults(new Map()); }}>Close</Button>
+            <Button kind="ghost" onClick={close}>Close</Button>
             <span className="text-xs text-helios-dim">Each change goes through the same checks as doing it by hand, and shows in the history.</span>
           </div>
         </>
@@ -186,7 +112,7 @@ function ChangesLoader({ client, fin, pur, reload, flash }: Pick<FinanceProps, "
   );
 }
 
-function ChangeRow({ p, on, toggle, result }: { p: Planned; on: boolean; toggle: (n: number, on: boolean) => void; result?: Result }) {
+function ChangeRow({ p, on, toggle, result }: { p: Planned; on: boolean; toggle: (n: number, on: boolean) => void; result?: ChangeResult }) {
   const doable = !!p.action && !p.problem && !p.nothing;
   return (
     <div className={`flex gap-3 px-3 py-2.5 text-sm ${doable ? "" : "bg-helios-strip/30"}`}>

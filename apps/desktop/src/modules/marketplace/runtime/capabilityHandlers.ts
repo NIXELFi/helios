@@ -140,17 +140,36 @@ async function pickFile(accept?: string): Promise<{ name: string; bytes: Uint8Ar
   });
 }
 
-function saveFile(bytes: Uint8Array | string, suggestedName: string): boolean {
-  const blob = new Blob([bytes as BlobPart], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = suggestedName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  // Defer the revoke a tick — revoking synchronously after click can cancel the
-  // download of larger blobs in some engines before the fetch begins.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+/**
+ * The save dialog the permission promises. A webview download action is
+ * cancelled on macOS (nothing was saved, and the plugin was told it had been),
+ * so inside Helios the real dialog is used and the real answer returned.
+ * True: written. False: cancelled. A failed write throws, and the plugin gets
+ * the error.
+ */
+export async function saveFile(bytes: Uint8Array | string, suggestedName: string): Promise<boolean> {
+  // A name, never a path: a plugin must not steer the dialog out of the folder
+  // the person is looking at.
+  const name = suggestedName.split(/[\\/]/).pop()?.trim() || "download.bin";
+  const data = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
+  if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+    // A plain browser (dev): download it.
+    const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Deferred: revoking right after the click can cancel a large download.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    return true;
+  }
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const { writeFile } = await import("@tauri-apps/plugin-fs");
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1];
+  const path = await save({ defaultPath: name, ...(ext ? { filters: [{ name: ext.toUpperCase(), extensions: [ext] }] } : {}) });
+  if (!path) return false;
+  await writeFile(path, data);
   return true;
 }

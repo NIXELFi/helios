@@ -24,16 +24,46 @@ export interface ClassifyCtx {
    *  byte-identical to what this machine last materialized be recognised as
    *  an older, untouched copy rather than an edit. Omitted = every writable
    *  differing copy counts as an edit (the conservative reading). */
-  ledger?: Record<string, { sha256: string }> | null;
+  ledger?: Record<string, { sha256: string; deletedAt?: string }> | null;
+  /** Which version of the file these bytes are, as far as the server has said.
+   *  Null: none, or not asked yet. Passed by the new look only: with it bytes of
+   *  an older version that the ledger does not name are an older copy, and bytes
+   *  nobody knows are never replaced. */
+  known?: ((fileId: FileId, sha: string) => number | null) | null;
 }
 
 /** True iff the local copy is exactly what this machine last materialized for
  *  the file (per the sync ledger): an untouched older copy, not an edit. Same
  *  rule auto-sync uses to decide a writable copy is safe to refresh. */
-function isUntouchedCopy(file: VaultFile, localSha: string | undefined, ctx: ClassifyCtx): boolean {
-  if (!ctx.ledger || !localSha) return false;
+export function isUntouchedCopy(file: VaultFile, localSha: string | undefined, ctx: ClassifyCtx): boolean {
+  if (!localSha) return false;
+  const latest = ctx.versionsByFileId.get(file.id)?.[0];
+  if (ctx.known && latest) {
+    const n = ctx.known(file.id, localSha);
+    // An entry alone proves nothing: older builds recorded what a person added
+    // over a deleted name. Bytes that are no version are nobody's to replace.
+    if (n === null) return false;
+    if (n < latest.version_num && !liveEntry(file, ctx)) return true;
+  }
+  if (!ctx.ledger) return false;
   const entry = ctx.ledger[normalizePathForCompare(vaultRelativePath(file, ctx.folders))];
-  return !!entry?.sha256 && entry.sha256.toLowerCase() === localSha.toLowerCase();
+  // A tombstone says a delete went out from here, not that this is our copy.
+  return !!entry?.sha256 && !entry.deletedAt && entry.sha256.toLowerCase() === localSha.toLowerCase();
+}
+
+function liveEntry(file: VaultFile, ctx: ClassifyCtx): string | null {
+  const e = ctx.ledger?.[normalizePathForCompare(vaultRelativePath(file, ctx.folders))];
+  return e && !e.deletedAt && e.sha256 ? e.sha256 : null;
+}
+
+/** Which version this computer's copy was made from, or null when nobody knows. */
+export const baseOf = (file: VaultFile, ctx: ClassifyCtx): string | null => liveEntry(file, ctx);
+
+/** Read-only bytes that are no version the server knows (or not yet): nothing
+ *  else proves what they are. Without `known` never (as before). */
+export function isUnproven(file: VaultFile, localSha: string | undefined, ctx: ClassifyCtx): boolean {
+  if (!ctx.known || !localSha) return false;
+  return ctx.known(file.id, localSha) === null;
 }
 
 export function activeLockMap(locks: readonly Lock[]): Map<FileId, Lock> {

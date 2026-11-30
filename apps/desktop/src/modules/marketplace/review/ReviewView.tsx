@@ -30,6 +30,7 @@ import {
   type ReviewItem,
 } from "../data/useReview";
 import type { AvailablePlugin } from "../data/useMarketplace";
+import { approveBlocked, isDrifted } from "./rules";
 
 export function ReviewView({
   reloadToken = 0,
@@ -197,19 +198,8 @@ function ReviewCard({
 
   const scan = reports[key];
   const busy = inspecting === key || previewing === key || reviewing;
-  // Approval is what ships code to members, so it waits for the reviewer's own
-  // scan of the uploaded bytes; over blocking findings it needs a written reason.
-  // Manifest drift is never overridable: the bundle is not what was submitted,
-  // and installs/launches would fail for everyone. Other blocking findings can
-  // be approved over with a written reason (scanner false positives happen).
-  const drifted = scan?.report.errors.some((e) => e.code === "manifest-drift") ?? false;
-  const approveBlockedReason = !scan
-    ? "Scan the uploaded bundle first"
-    : drifted
-      ? "The uploaded bundle does not match what was submitted, so it cannot be approved: reject it"
-      : !scan.report.ok && notes.trim().length === 0
-      ? "The scan has blocking findings: write a note saying why you are approving anyway"
-      : null;
+  const drifted = isDrifted(scan?.report);
+  const approveBlockedReason = approveBlocked(scan?.report, notes);
 
   async function decide(decision: "approved" | "rejected") {
     try {

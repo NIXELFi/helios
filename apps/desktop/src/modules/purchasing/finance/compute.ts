@@ -86,3 +86,11 @@ export function discrepancies(fin: FinanceData, evidence: Evidence[]): { open: D
     }),
   };
 }
+
+/** Open and resolved flags as CSV rows. */
+export function discrepancyRows(x: ReturnType<typeof discrepancies>): Record<string, unknown>[] {
+  return [...x.open.map((d) => ({ d, status: "open", note: "" })), ...x.resolved.map((r) => ({ d: r.d, status: "resolved", note: r.note }))].map(({ d, status, note }) => ({
+    severity: d.severity, kind: d.kind, message: d.message, amount: d.amount_cents === null ? "" : (d.amount_cents / 100).toFixed(2),
+    transactions: d.txn_ids.join(" "), status, note, key: d.key,
+  }));
+}

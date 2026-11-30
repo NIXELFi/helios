@@ -14,6 +14,7 @@ import { ReportButton } from "../components/ReportButton";
 import {
   carKeyForConfig,
   vehicleForCar,
+  fuelMapFromSweep,
   torqueCurveFromSweep,
   peakTorque,
   computeEvents,
@@ -57,7 +58,7 @@ export function CompareScreen() {
         source,
         curve,
         vehicle,
-        events: computeEvents(curve, vehicle, baseline),
+        events: computeEvents(curve, vehicle, baseline, { fuelMap: fuelMapFromSweep(source.points) ?? undefined }),
         color: PIN_COLORS[out.length % PIN_COLORS.length]!,
       });
     }

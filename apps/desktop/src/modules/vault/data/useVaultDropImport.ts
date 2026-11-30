@@ -8,6 +8,7 @@ import {
   sanitizePathSegment,
 } from "./folder-paths";
 import { resolveDropFolder } from "./drop-target";
+import { onDisk } from "./disk-guard";
 import type { Folder, FolderId, VaultId } from "./types";
 import type { LocalFile } from "./useLocalFolderScan";
 import { ANSYS_SOLVER_OUTPUT_NOTE, isAnsysSolverOutput } from "./ansys-solver-output";
@@ -17,6 +18,9 @@ export interface DropImportResult {
   name: string;
   ok: boolean;
   error?: string;
+  /** It made no new file: one was there, or came back out of Deleted. */
+  existing?: { versionNum: number | null; same: boolean | null };
+  mine?: boolean;
 }
 
 interface Options {
@@ -44,6 +48,12 @@ interface Options {
   /** Fired after a batch finishes (regardless of per-item success) so the
    *  caller can refetch + rescan. */
   onComplete?: () => void;
+  /** Does this vault path (on disk) stand in Deleted? Null: not read yet, then nothing is added. Left out: not asked. */
+  standsInDeleted?: (rel: string) => boolean | null;
+  /** Bring these back out of Deleted for everyone? Only with `standsInDeleted`. */
+  askDeleted?: (names: string[]) => Promise<boolean>;
+  /** Never write over anything that is there, read-only or not. */
+  refuseExisting?: boolean;
 }
 
 /** A dropped file plus its path relative to the drop (directory drops keep
@@ -83,7 +93,12 @@ export function useVaultDropImport({
   selectedFolder,
   vaultRoot,
   onComplete,
+  standsInDeleted,
+  askDeleted,
+  refuseExisting = false,
 }: Options) {
+  const gate = useRef({ standsInDeleted, askDeleted, refuseExisting });
+  gate.current = { standsInDeleted, askDeleted, refuseExisting };
   const addLocal = useAddLocalFile();
   const [hoverFolderId, setHoverFolderId] = useState<string | null>(null);
   // True while an OS file drag is over the window — drives the full-pane
@@ -291,9 +306,31 @@ export function useVaultDropImport({
       const sanitizedPrefix = folderPath(targetFolderId, foldersSnap);
 
       const collected: DropImportResult[] = [];
+      // Adding the copy of a deleted file brings the old row back for everyone.
+      // Asked once, before a byte is written.
+      const diskRel = (p: string) => [sanitizedPrefix, p.split("/").map(sanitizePathSegment).join("/")].filter(Boolean).join("/");
+      const g = gate.current;
+      const deleted = new Set<string>();
+      if (g.standsInDeleted) {
+        for (const item of items) {
+          const in_ = g.standsInDeleted(diskRel(item.relativePath));
+          if (in_ === null) {
+            setResults(items.map((x) => ({ name: x.relativePath, ok: false, error: "What is in Deleted has not been read yet. Try again in a moment." })));
+            return;
+          }
+          if (in_) deleted.add(item.relativePath);
+        }
+      }
+      const bringBack = deleted.size > 0 && !!g.askDeleted && (await g.askDeleted([...deleted]));
+      if (signal.aborted) return;
       for (const item of items) {
         if (signal.aborted) return;
         const name = item.relativePath;
+        if (deleted.has(name) && !bringBack) {
+          collected.push({ name, ok: false, error: "It stands in Deleted. It was left there, and nothing was written here." });
+          setResults([...collected]);
+          continue;
+        }
         // Before the read: a dropped solve folder can hold GB-sized results.
         if (isAnsysSolverOutput(prefix ? `${prefix}/${name}` : name)) {
           collected.push({ name, ok: false, error: ANSYS_SOLVER_OUTPUT_NOTE });
@@ -320,7 +357,13 @@ export function useVaultDropImport({
             // is a clean synced file and is safe to overwrite. `readonly` may be
             // absent on some platforms (stat blocked / type gap) — treat unknown
             // as writable (skip) to err on the side of preserving local work.
-            if (await exists(absolutePath)) {
+            const there = g.refuseExisting ? await onDisk(absolutePath) : await exists(absolutePath);
+            if (there && g.refuseExisting) {
+              collected.push({ name, ok: false, error: "A file of that name is already there on this computer. It was left as it is." });
+              setResults([...collected]);
+              continue;
+            }
+            if (there) {
               const writable = await stat(absolutePath)
                 .then((info) => (info as { readonly?: boolean }).readonly !== true)
                 .catch(() => true);
@@ -332,7 +375,8 @@ export function useVaultDropImport({
             }
             const dir = absolutePath.slice(0, absolutePath.lastIndexOf("/"));
             await mkdir(dir, { recursive: true }).catch(() => { /* may exist */ });
-            await writeFile(absolutePath, bytes);
+            // createNew: refused by the disk itself when something came there meanwhile.
+            await (g.refuseExisting ? writeFile(absolutePath, bytes, { createNew: true }) : writeFile(absolutePath, bytes));
           }
           if (signal.aborted) return;
 
@@ -346,7 +390,7 @@ export function useVaultDropImport({
           };
           const r = await addRunRef.current(vid, lf, prefix || undefined);
           if (signal.aborted) return;
-          collected.push(r.ok ? { name, ok: true } : { name, ok: false, error: r.error });
+          collected.push(r.ok ? { name, ok: true, ...(r.alreadyExisted ? { existing: r.existing ?? { versionNum: null, same: null }, mine: r.lockAcquired } : {}) } : { name, ok: false, error: r.error });
         } catch (e) {
           if (signal.aborted) return;
           collected.push({ name, ok: false, error: e instanceof Error ? e.message : String(e) });

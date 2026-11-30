@@ -1,35 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
-import {
-  CursorEmitter, ViewStateEmitter, LapSelectionEmitter, GpsPickerEmitter,
-  detectLaps, formatClock, formatLapTime,
-} from "@helios/lib";
-import type { LapDetectionConfig, LapSelection } from "@helios/lib";
-import { loadAllSessions, type LoadProgress } from "./lib/load-sample";
+import { formatClock, formatLapTime } from "@helios/lib";
+import type { CursorEmitter, ViewStateEmitter, LapDetectionConfig, LapSelection } from "@helios/lib";
 import { shortcut } from "./lib/platform";
 import type { LoadedSession } from "./lib/session";
-import { SESSION_PALETTE, applySessionMeta, colorForIndex } from "./lib/session";
-import { lapInputsFor, saveLapConfig } from "./lib/lap-config";
-import { saveChannelOverrides } from "./lib/channel-overrides";
-import { classifyPaths, loadUserSession, userSessionIdFor } from "./lib/load-user-session";
+import { SESSION_PALETTE } from "./lib/session";
+import { userSessionIdFor } from "./lib/load-user-session";
+import { logs, useLogs } from "./lib/logs/logs-store";
+import { PLAYBACK_SPEEDS } from "./lib/logs/playback";
 import { useFileDrop } from "./lib/use-file-drop";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import type { TileSpec, Workspace } from "./workspaces/types";
 import { loadWorkspaces, saveWorkspaces, resetToBuiltins } from "./lib/workspace-storage";
-import {
-  loadLastWorkspaceId, saveLastWorkspaceId,
-  loadRecentSessions, addRecentSession, removeRecentSession,
-  loadViewStateFor, saveViewStateFor,
-  loadLapSelection, saveLapSelection,
-  saveSessionMeta, removeSessionMeta, loadSessionMeta,
-} from "./lib/app-state";
-import { planRecentsBoot } from "./lib/boot-order";
+import { loadLastWorkspaceId, saveLastWorkspaceId, saveSessionMeta, loadSessionMeta } from "./lib/app-state";
 import { findNextFreeSlot, snapAllToGrid, GRID_COLS, GRID_ROWS } from "./lib/grid";
 import { stepToLapBoundary } from "./lib/lap-step";
 import { progressFraction } from "./lib/load-progress";
-import {
-  type MathChannel, applyMathChannels, loadMathChannels, saveMathChannels, computeMathChannelsUpdate,
-} from "./lib/math-channels";
 import { serializeBundle, parseBundle, mergeImported, slugifyForFilename } from "./lib/workspace-bundle";
 import { saveBundleFile, openBundleFile } from "./lib/workspace-dialog";
 import { useFileOpener, processBundlePaths } from "./lib/use-file-opener";
@@ -52,6 +38,8 @@ import { HelpModal } from "./help/HelpModal";
 import { useModuleLive } from "./shell/module-activity";
 
 import { tc } from "@helios/ui";
+export { mergeSessionsWithColors, computeOverrideChange } from "./lib/logs/session-list";
+
 export interface LogsAppProps {
   /** Current app version — used to stamp exported workspace bundles. The
    *  Shell owns the live `getVersion()` call so the wordmark + version in
@@ -102,12 +90,31 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
     setWorkspaceIdRaw(id);
     saveLastWorkspaceId(id);
   }, []);
-  const [sessions, setSessions] = useState<LoadedSession[] | null>(null);
-  // Mirror sessions/primaryId/mathChannels into refs so async handlers (file
-  // open, lap-config save) can read the LATEST committed values at apply time
-  // instead of whatever was captured in their closure when the handler ran.
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
+  // Runs, laps, math and the view live in the Logs store (lib/logs), shared
+  // with the new interface. Null until the first run is in (the loading screen).
+  // A layout effect: it must be set before any effect opens a file.
+  useLayoutEffect(() => {
+    logs.setClassic(true);
+    return () => logs.setClassic(false);
+  }, []);
+  const phase = useLogs((x) => x.phase);
+  const allSessions = useLogs((x) => x.sessions);
+  const sessions: LoadedSession[] | null = phase === "ready" && allSessions.length > 0 ? allSessions : null;
+  const primaryId = useLogs((x) => x.primaryId);
+  const primaryIdRef = useRef(primaryId);
+  primaryIdRef.current = primaryId;
+  const lapSelection = useLogs((x) => x.selection);
+  const mathChannels = useLogs((x) => x.mathChannels);
+  const mathErrors = useLogs((x) => x.mathErrors);
+  const loadProgress = useLogs((x) => x.progress);
+  const error = phase === "ready" && allSessions.length === 0
+    ? `No data loaded yet — open a CSV (${shortcut("O")}), or switch to Vault / CFD in the sidebar.`
+    : null;
+  const setPrimaryId = logs.setCurrent;
+  const emitter = logs.cursor;
+  const viewState = logs.view;
+  const lapSelectionEmitter = logs.lapSelection;
+  const gpsPickerEmitter = logs.picker;
   // Mirror keyboardShortcutsEnabled into a ref so the long-lived window
   // keydown listener (attached once with empty deps) always sees the current
   // value without needing to be torn down and re-registered on every tab
@@ -115,23 +122,6 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
   // active module (see: HIDDEN-MODULE-SHORTCUTS gate below).
   const keyboardShortcutsEnabledRef = useRef(keyboardShortcutsEnabled);
   keyboardShortcutsEnabledRef.current = keyboardShortcutsEnabled;
-  const [primaryId, setPrimaryId] = useState<string | null>(null);
-  const primaryIdRef = useRef(primaryId);
-  primaryIdRef.current = primaryId;
-  const [error, setError] = useState<string | null>(null);
-  const [emitter] = useState(() => new CursorEmitter());
-  const [viewState] = useState(() => new ViewStateEmitter());
-  // Global Main/Ref/Overlay lap selection — drives multi-lap traces in
-  // distance mode and the lap-panel selection chrome. Initialized to all
-  // null; auto-populated to (best lap, second-best lap) once sessions land
-  // so the user has a useful default without having to click anything.
-  const [lapSelectionEmitter] = useState(() => new LapSelectionEmitter());
-  const [lapSelection, setLapSelection] = useState<LapSelection>(lapSelectionEmitter.get());
-  useEffect(() => lapSelectionEmitter.subscribe(setLapSelection), [lapSelectionEmitter]);
-  // Picker for "click on the GPS track to pick a coordinate" flows. The Lap
-  // Config dialog arms it; the GPS Track widget responds to clicks while armed.
-  const [gpsPickerEmitter] = useState(() => new GpsPickerEmitter());
-
   const [editMode, setEditMode] = useState(false);
   const [selectedTileId, setSelectedTileId] = useState<string | null>(null);
   const [channelsOpen, setChannelsOpen] = useState(false);
@@ -155,13 +145,11 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
   const closeLapConfig = useCallback(() => setLapConfigSessionId(null), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
-  const [mathChannels, setMathChannelsState] = useState<MathChannel[]>(() => loadMathChannels());
-  const mathChannelsRef = useRef(mathChannels);
-  mathChannelsRef.current = mathChannels;
-  const [mathErrors, setMathErrors] = useState<Map<string, Map<string, string>>>(new Map());
-  const mathErrorsRef = useRef(mathErrors);
-  mathErrorsRef.current = mathErrors;
-  useFileOpener({ onPending: handleFileOpenPending });
+  // Stable: an unstable callback re-subscribes on every render, and a drained
+  // list that lands after that was lost (the file never opened).
+  const onPendingRef = useRef(handleFileOpenPending);
+  onPendingRef.current = handleFileOpenPending;
+  useFileOpener({ onPending: useCallback((r: PerFileResult[]) => onPendingRef.current(r), []) });
   // Another module handing a data file over -- the Sim module's "Open in
   // Logs" on a recorded run. It is the same ingest as a drag-and-drop, which
   // is the point: a simulator run is an ordinary Helios-canonical CSV, and
@@ -191,12 +179,13 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
       if (selection.workspace && workspacesRef.current.some((w) => w.id === selection.workspace)) {
         setWorkspaceId(selection.workspace);
       }
+      // Before the run changes, as in v6.7.2: the view a run was left with is put back over it.
+      if (r.zoom) viewState.setZoom(r.zoom);
       if (r.primaryId) setPrimaryId(r.primaryId);
       if (r.main || r.ref) {
         const cur = lapSelectionEmitter.get();
         lapSelectionEmitter.set({ ...cur, main: r.main ?? cur.main, ref: r.ref ?? cur.ref });
       }
-      if (r.zoom) viewState.setZoom(r.zoom);
     });
     // Empty deps on purpose, and it is load-bearing: `handleAddSessionFiles`
     // is re-created every render but reads everything it needs through refs
@@ -240,214 +229,16 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
   // empty-deps closure is safe.
   const onOverrideChange = useCallback((canonicalId: string, sourceHeader: string | null) => {
     const id = primaryIdRef.current;
-    if (id) handleChannelOverrideChange(id, canonicalId, sourceHeader);
+    if (id) logs.setOverride(id, canonicalId, sourceHeader);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [loadProgress, setLoadProgress] = useState<LoadProgress>({
-    label: "Starting…", loaded: 0, total: 1,
-  });
   // Highest progress fraction shown so far — keeps the loading bar monotonic
   // across boot stages whose denominators differ (see lib/load-progress).
   const progressFloorRef = useRef(0);
 
   useEffect(() => {
-    loadAllSessions((p) => setLoadProgress(p))
-      .then(async (bundled) => {
-        // PAINT-FIRST BOOT. Silently re-load recent user sessions. Files that
-        // no longer exist (deleted, moved off a removable drive) are dropped
-        // from the recents list and never bother the user with a popup — they
-        // came from days-ago activity, not the current intent.
-        //
-        // Only ONE of them is loaded before the first paint: the one that will
-        // become primary. Reopening the whole history first meant a user with
-        // a dozen remembered logs watched the loading screen parse every last
-        // one before seeing anything. The rest stream in behind the first
-        // frame and merge into the session list as they arrive.
-        const plan = planRecentsBoot(
-          loadRecentSessions(),
-          (p) => loadSessionMeta(userSessionIdFor(p))?.visible === false,
-        );
-        // One monotonic total for every post-load stage: the single pre-paint
-        // recent is a step, plus a "compute math" step and a final "ready"
-        // step. The bar's monotonic floor (progressFraction) guards the
-        // boundary against the bundled-only denominator used during the
-        // loadAllSessions phase.
-        const total = bundled.length + 1 + 2;
-        const userLoaded: LoadedSession[] = [];
-        if (plan.first !== null) {
-          const path = plan.first;
-          setLoadProgress({
-            label: `Re-opening ${path.split(/[\\/]/).pop() ?? path}`,
-            loaded: bundled.length,
-            total,
-          });
-          try {
-            userLoaded.push(await loadUserSession(path, colorForIndex(bundled.length)));
-          } catch {
-            removeRecentSession(path);
-          }
-        }
-
-        /** Load the remaining recents AFTER the first paint and fold them into
-         *  the committed session list. Never touches the loading screen: by the
-         *  time this runs the user is already looking at their primary session.
-         *  `recovering` is true when boot ended with nothing loaded at all — a
-         *  session that arrives here can still rescue that state. */
-        async function loadRest(paths: string[], recovering: boolean): Promise<void> {
-          try {
-            await loadRestInner(paths, recovering);
-          } catch (e) {
-            // Nothing here may strand the user: the app is already usable.
-            console.error("Background re-open of recent sessions failed:", e);
-          }
-        }
-        async function loadRestInner(paths: string[], recovering: boolean): Promise<void> {
-          if (paths.length === 0) return;
-          const settled = await Promise.allSettled(
-            paths.map((p) => loadUserSession(p, colorForIndex(0))),
-          );
-          const arrived: LoadedSession[] = [];
-          for (let i = 0; i < settled.length; i++) {
-            const r = settled[i]!;
-            if (r.status === "fulfilled") arrived.push(r.value);
-            else removeRecentSession(paths[i]!);
-          }
-          if (arrived.length === 0) return;
-          // Math channels for the newcomers only; merge their error maps into
-          // whatever the pre-paint phase already recorded.
-          const errors = new Map<string, Map<string, string>>();
-          for (const session of arrived) {
-            try {
-              errors.set(session.id, applyMathChannels(session.store, mathChannelsRef.current, session.laps).errors);
-            } catch (mathErr) {
-              errors.set(session.id, new Map([["*", String(mathErr)]]));
-            }
-          }
-          setMathErrors((prev) => {
-            const next = new Map(prev);
-            for (const [id, e] of errors) next.set(id, e);
-            return next;
-          });
-          // applySessionMeta AFTER the merge so a pinned color wins over the
-          // positional one the merge just assigned — same order as the
-          // explicit file-open path.
-          const merged = applySessionMeta(
-            mergeSessionsWithColors(sessionsRef.current ?? [], arrived),
-          );
-          setSessions(() => merged);
-          if (recovering) {
-            // Boot had nothing to show; adopt a primary and clear the notice.
-            setPrimaryId((cur) =>
-              cur && merged.some((s) => s.id === cur)
-                ? cur
-                : merged.find((s) => s.visible)?.id ?? merged[0]?.id ?? null,
-            );
-            setError(null);
-          }
-        }
-        // Apply the user's saved per-session overrides (custom label, pinned
-        // color, last visibility) BEFORE anything downstream reads the list.
-        // Order matters: `firstVisible` below picks the primary, and a session
-        // the user hid must not be chosen — so the meta pass has to run first.
-        // Without this, every recent came back visible on each boot and
-        // flooded every multi-session widget.
-        const loaded = applySessionMeta([...bundled, ...userLoaded]);
-        setLoadProgress({
-          label: "Computing math channels",
-          loaded: bundled.length + 1,
-          total,
-        });
-        // Everything from here through the lap-restore is best-effort: a single
-        // bad bundled math formula or a malformed saved lap selection must NOT
-        // strand the user on a blank loading screen. We commit whatever
-        // sessions loaded no matter what, then attempt the niceties.
-        // The `?? loaded[0]` fallback is load-bearing now that saved meta can
-        // hide sessions: if the user hid EVERY session, there is no visible
-        // candidate, and leaving primaryId null would strand boot on the
-        // LoadingScreen forever (the render guard below waits on it). Falling
-        // back to a hidden session matches what toggleVisibility already
-        // leaves behind when the last visible session is switched off.
-        const firstVisible = loaded.find((s) => s.visible) ?? loaded[0];
-        // ZERO-SESSION boot strand: if NOTHING loaded (loadAllSessions resolved
-        // empty AND no recent user sessions survived), don't leave the
-        // LoadingScreen spinning forever — the render guard waits on a
-        // primaryId that would never arrive. Surface an explicit error so the
-        // LoadingScreen shows its error state. (SAMPLES is non-empty today, so
-        // this is defensive against a future build that ships no samples.)
-        if (loaded.length === 0) {
-          setError(`No data loaded yet — open a CSV (${shortcut("O")}), or switch to Vault / CFD in the sidebar.`);
-          setLoadProgress({ label: "No sessions", loaded: total, total });
-          // A later recent may still load and rescue the empty state.
-          void loadRest(plan.rest, true);
-          return;
-        }
-        try {
-          const initialMath = loadMathChannels();
-          const errors = new Map<string, Map<string, string>>();
-          for (const session of loaded) {
-            try {
-              const r = applyMathChannels(session.store, initialMath, session.laps);
-              errors.set(session.id, r.errors);
-            } catch (mathErr) {
-              // Surface as a per-session compile error rather than aborting boot.
-              errors.set(session.id, new Map([["*", String(mathErr)]]));
-            }
-          }
-          setMathErrors(errors);
-        } catch (mathErr) {
-          // loadMathChannels itself failed (corrupt blob) — boot without math.
-          console.error("Math channel init failed during boot:", mathErr);
-        }
-        // Commit the loaded sessions BEFORE the lap-restore so any throw below
-        // can't prevent the app from leaving the loading screen.
-        setSessions(loaded);
-        setPrimaryId(firstVisible?.id ?? null);
-        try {
-          // Restore the user's last manual lap selection if any of its refs
-          // still point at a valid (loaded session, in-range lap). Falls back
-          // to the auto-pick (best/2nd-best on the primary) only when there's
-          // nothing to restore — i.e. the user never explicitly picked, or
-          // every saved ref points at a session that's no longer loaded.
-          const saved = loadLapSelection();
-          const validRef = (r: { sessionId: string; lapIndex: number } | null) => {
-            if (!r) return null;
-            const s = loaded.find((x) => x.id === r.sessionId);
-            if (!s?.laps) return null;
-            if (r.lapIndex < 0 || r.lapIndex >= s.laps.laps.length) return null;
-            return r;
-          };
-          const restoredMain = saved ? validRef(saved.main) : null;
-          const restoredRef  = saved ? validRef(saved.ref)  : null;
-          const restoredOverlays = saved
-            ? saved.overlays.map(validRef).filter((r): r is { sessionId: string; lapIndex: number } => r !== null)
-            : [];
-          if (restoredMain || restoredRef || restoredOverlays.length > 0) {
-            lapSelectionEmitter.set({
-              main: restoredMain,
-              ref: restoredRef,
-              overlays: restoredOverlays,
-            });
-          } else if (firstVisible?.laps && firstVisible.laps.bestLapIndex >= 0) {
-            const set = firstVisible.laps;
-            lapSelectionEmitter.setMain({ sessionId: firstVisible.id, lapIndex: set.bestLapIndex });
-            const trusted = set.laps
-              .map((l, i) => ({ l, i }))
-              .filter((x) => x.l.trusted && x.i !== set.bestLapIndex)
-              .sort((a, b) => a.l.durationS - b.l.durationS);
-            if (trusted.length > 0) {
-              lapSelectionEmitter.setRef({ sessionId: firstVisible.id, lapIndex: trusted[0]!.i });
-            }
-          }
-        } catch (lapErr) {
-          console.error("Lap-selection restore failed during boot:", lapErr);
-        }
-        setLoadProgress({ label: "Ready", loaded: total, total });
-        // First paint is unblocked from here — the remaining recents load
-        // behind it. Deliberately NOT awaited.
-        void loadRest(plan.rest, false);
-      })
-      .catch((e) => setError(String(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void logs.boot();
+    return () => logs.flush();
   }, []);
 
   // Global keyboard shortcuts. Universal hotkeys (⌘K) fire from anywhere;
@@ -475,7 +266,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
       if (e.repeat && !isArrowNudge) return;
 
       // ⌘K — toggle command palette (works from anywhere).
-      if (mod && e.key.toLowerCase() === "k") {
+      if (mod && e.key.toLowerCase() === "k" && keyboardShortcutsEnabledRef.current) {
         e.preventDefault();
         setPaletteOpen((open) => !open);
         return;
@@ -483,7 +274,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
       // F1 — open the in-app Help & Wiki. Universal (works from form fields
       // too) since it never interferes with text input. Kept above the modal
       // guard so Help stays reachable from anywhere.
-      if (e.key === "F1") {
+      if (e.key === "F1" && keyboardShortcutsEnabledRef.current) {
         e.preventDefault();
         openHelp();
         return;
@@ -635,88 +426,6 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
     paletteOpen, channelsOpen, addTileOpen, mathChannelsOpen,
     lapConfigSessionId, confirmState, shortcutsOpen, helpState.open,
   ]);
-
-  // Restore cursor + zoom whenever the primary session changes (including on
-  // first boot). Cursor is clamped to the current session's extent so a saved
-  // value that no longer fits the data is silently dropped to the closest edge.
-  // We guard with a ref to ensure we only restore once per *real* primary
-  // transition — React can call this effect with the same primaryId during
-  // unrelated state churn, and re-emitting cursor on every churn would yank
-  // the user out of wherever they're currently scrubbing.
-  const lastRestoredPrimaryRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!sessions || !primaryId) return;
-    if (lastRestoredPrimaryRef.current === primaryId) return;
-    lastRestoredPrimaryRef.current = primaryId;
-    const snap = loadViewStateFor(primaryId);
-    if (!snap) return;
-    const primary = sessions.find((s) => s.id === primaryId);
-    if (!primary) return;
-    const ext = primary.store.extentUs();
-    const cur = Math.max(ext.startUs, Math.min(ext.endUs, snap.cursorUs));
-    emitter.emit(cur);
-    if (snap.zoomRange) {
-      const a = Math.max(ext.startUs, snap.zoomRange.startUs);
-      const b = Math.min(ext.endUs, snap.zoomRange.endUs);
-      if (b > a) viewState.setZoom({ startUs: a, endUs: b });
-    }
-    // Restore datums (vertical markers). Clamped to the session's extent so
-    // a marker dropped at a moment that no longer exists silently drops.
-    if (snap.datums && snap.datums.length > 0) {
-      viewState.clearDatums();
-      for (const d of snap.datums) {
-        if (d >= ext.startUs && d <= ext.endUs) viewState.addDatum(d);
-      }
-    }
-  }, [primaryId, sessions, emitter, viewState]);
-
-  // Save cursor + zoom + datums under the current primary id whenever they
-  // change, debounced 500ms so a 60Hz scrub doesn't write localStorage 60
-  // times a second. Each new primary gets its own debounce window. Switching
-  // primary (or unmounting) FLUSHES any pending write first, so unsaved datums
-  // / zoom / cursor for the outgoing primary aren't dropped on the floor —
-  // this effect's `primaryId` closure still points at the OLD id during its
-  // cleanup, so the flush lands under the correct key.
-  useEffect(() => {
-    if (!primaryId) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pending = false;
-    const write = () => {
-      const vs = viewState.get();
-      saveViewStateFor(primaryId, {
-        cursorUs: emitter.get(),
-        zoomRange: vs.zoomRange,
-        datums: vs.datums.length > 0 ? vs.datums.slice() : undefined,
-      });
-      pending = false;
-    };
-    const schedule = () => {
-      pending = true;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(write, 500);
-    };
-    const offCursor = emitter.subscribe(schedule);
-    const offView = viewState.subscribe(schedule);
-    return () => {
-      offCursor(); offView();
-      if (timer !== null) clearTimeout(timer);
-      // Flush a pending debounced write synchronously so a primary switch
-      // mid-debounce persists the outgoing view-state instead of losing it.
-      if (pending) write();
-    };
-  }, [primaryId, emitter, viewState]);
-
-  // Persist the global lap selection on every change so user-driven Main/Ref
-  // overrides survive restart. Debounced so rapid clicks through laps don't
-  // hammer localStorage. The restore happens in the boot useEffect above.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = lapSelectionEmitter.subscribe((s) => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => saveLapSelection(s), 400);
-    });
-    return () => { off(); if (timer !== null) clearTimeout(timer); };
-  }, [lapSelectionEmitter]);
 
   // STABILIZE MODAL CALLBACKS / CommandPalette churn: the palette's keydown +
   // filter effects are keyed on the `actions` array identity, so rebuilding it
@@ -931,7 +640,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
   /** Stable tile-selection callback — the Tile passes its own id back. */
   const onSelectTile = useCallback((id: string) => setSelectedTileId(id), []);
 
-  if (error || !sessions || !primaryId) {
+  if (!sessions || !primaryId) {
     // Clamp to [0,1] and never let the bar slide backward as the denominator
     // changes between boot stages.
     const fraction = progressFraction(loadProgress, progressFloorRef.current);
@@ -939,7 +648,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
     return (
       <LoadingScreen
         progress={fraction}
-        stage={loadProgress.label}
+        stage={phase === "idle" ? "Starting…" : loadProgress.label}
         error={error}
         version={appVersion}
         onOpenFile={() => void handleAddSessionDialog()}
@@ -958,53 +667,13 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
     ? sessions.find((s) => s.id === lapConfigSessionId) ?? null
     : null;
 
-  /** Toggle one session's visibility and PERSIST the choice, so hidden
-   *  sessions stay hidden across restarts instead of every recent flooding
-   *  back on the next boot.
-   *  IMPURE-UPDATERS: this used to compute the next list, call setPrimaryId
-   *  and prune the lap selection all INSIDE a `setSessions(prev => …)`
-   *  updater, which StrictMode can double-invoke. Everything now runs off the
-   *  latest committed state via sessionsRef, leaving a pure
-   *  `setSessions(() => next)` — the same shape as handleRemoveSession. */
+  /** Persisted, so hidden sessions stay hidden across restarts. */
   function toggleVisibility(id: string) {
-    const current = sessionsRef.current;
-    if (!current) return;
-    const next = current.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s));
-    const target = next.find((s) => s.id === id);
-    if (!target) return;
-    saveSessionMeta(id, { visible: target.visible });
-    setSessions(() => next);
-    const stillVisible = next.find((s) => s.id === primaryIdRef.current)?.visible;
-    if (!stillVisible) {
-      const fallback = next.find((s) => s.visible);
-      if (fallback) setPrimaryId(fallback.id);
-    }
-    // Drop any lap selection pointing at sessions that just went invisible.
-    const visibleIds = new Set(next.filter((s) => s.visible).map((s) => s.id));
-    lapSelectionEmitter.prune(visibleIds);
+    const s = logs.get().sessions.find((x) => x.id === id);
+    if (s) logs.setVisible(id, !s.visible);
   }
-
-  /** Set (or clear, with `label === null`) a custom label for one session.
-   *  Persist first, then re-run the pure meta pass over the LATEST committed
-   *  list so the new label — or the restored filename-derived one — lands in
-   *  state. applySessionMeta reads `defaultLabel`, which is why clearing can
-   *  recover the original without the caller having to know it. */
-  function handleRenameSession(id: string, label: string | null) {
-    const current = sessionsRef.current;
-    if (!current) return;
-    saveSessionMeta(id, { label: label ?? undefined });
-    setSessions(() => applySessionMeta(current));
-  }
-
-  /** Pin (or clear, with `color === null`) one session's trace color. Clearing
-   *  returns it to the positional palette color, which applySessionMeta
-   *  re-derives from array position — no stored "auto" value to go stale. */
-  function handleRecolorSession(id: string, color: string | null) {
-    const current = sessionsRef.current;
-    if (!current) return;
-    saveSessionMeta(id, { color: color ?? undefined });
-    setSessions(() => applySessionMeta(current));
-  }
+  const handleRenameSession = logs.rename;
+  const handleRecolorSession = logs.recolor;
 
   /** Apply a workspaces update via functional setState, then persist. Using
    *  the functional form here is critical: every workspace mutation reads
@@ -1247,65 +916,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
    *  math channels applied. Failures surface in a single ConfirmDialog
    *  rather than per-file dialogs so a 5-file drop doesn't queue 5 modals. */
   async function handleAddSessionFiles(paths: string[]): Promise<LoadedSession[]> {
-    // NB: do NOT bail when sessionsRef.current is null — that's the zero-session
-    // boot state (no bundled samples + no recents), and opening a file is the
-    // ONLY way out of the empty Logs tab. Treat null as an empty list below.
-    const { accepted, rejected } = classifyPaths(paths);
-    const failures: { path: string; reason: string }[] = rejected.slice();
-    const newSessions: LoadedSession[] = [];
-    // COLOR-DESYNC: don't pre-assign colors by a running index here. The commit
-    // dedups by id (a re-load REPLACES, doesn't append), so a per-file index
-    // would drift past the real array position and overlaid sessions could
-    // share/skew trace colors. mergeSessionsWithColors derives each session's
-    // color from its FINAL position in the deduped array, so we load with a
-    // placeholder color (overwritten on merge).
-    for (const a of accepted) {
-      try {
-        const session = await loadUserSession(a.path, colorForIndex(0));
-        // Apply the math channels as of now (ref), not as captured at call time.
-        const r = applyMathChannels(session.store, mathChannelsRef.current, session.laps);
-        const errorsForSession = r.errors;
-        // Replace any pre-existing session with the same id (re-loading the
-        // same file should refresh, not duplicate).
-        newSessions.push(session);
-        // Promote this path to the head of the recent-sessions list so it
-        // silently re-opens on next launch.
-        addRecentSession(a.path);
-        // Stash math errors for the new session id.
-        setMathErrors((prev) => {
-          const next = new Map(prev);
-          next.set(session.id, errorsForSession);
-          return next;
-        });
-      } catch (e) {
-        failures.push({ path: a.path, reason: e instanceof Error ? e.message : String(e) });
-      }
-    }
-    if (newSessions.length > 0) {
-      // Opening a file IS the intent to see it, so an explicit add clears any
-      // stale `visible: false` the user left on that id weeks ago — and
-      // persists the flip, so what's on screen matches what's stored. Saved
-      // label/color overrides are deliberately NOT touched: re-adding
-      // "Kaden's run" should still come back renamed and red.
-      for (const s of newSessions) saveSessionMeta(s.id, { visible: true });
-      // Compute the merged+recolored list from the LATEST committed state via
-      // the ref, OUTSIDE the updater, so the setSessions updater stays pure.
-      // applySessionMeta runs AFTER the merge so a pinned color wins over the
-      // positional one the merge just assigned.
-      const merged = applySessionMeta(mergeSessionsWithColors(sessionsRef.current ?? [], newSessions));
-      setSessions(() => merged);
-      // Recover from the zero-session boot state: adopt a primary if the
-      // current one is gone/never set, and clear the "No sessions could be
-      // loaded" notice so the Logs tab leaves the empty splash and shows the
-      // file just opened. No-op in the normal case (primary already valid,
-      // error already null).
-      setPrimaryId((cur) =>
-        cur && merged.some((s) => s.id === cur)
-          ? cur
-          : merged.find((s) => s.visible)?.id ?? merged[0]?.id ?? null,
-      );
-      setError(null);
-    }
+    const { opened, failures } = await logs.add(paths);
     if (failures.length > 0) {
       const lines = failures.map((f) => `${basenameOf(f.path)}: ${f.reason}`).join("\n");
       setConfirmState({
@@ -1316,7 +927,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
         onConfirm: () => setConfirmState(null),
       });
     }
-    return newSessions;
+    return opened;
   }
 
   function handleRemoveSession(sessionId: string) {
@@ -1331,34 +942,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
       confirmTone: "danger",
       cancelLabel: "Cancel",
       onConfirm: () => {
-        // Compute the post-removal session list and the primary fallback from
-        // the LATEST committed state (ref), OUTSIDE the updater — so the
-        // setSessions updater stays pure (no nested setState, no stale reads).
-        const current = sessionsRef.current ?? [];
-        const remaining = current.filter((s) => s.id !== sessionId);
-        setSessions(() => remaining);
-        // Promote the first remaining visible session as primary if we just
-        // dropped the current primary.
-        if (sessionId === primaryIdRef.current) {
-          const fallback = remaining.find((s) => s.visible) ?? remaining[0];
-          setPrimaryId(fallback?.id ?? null);
-        }
-        // Drop math errors and lap selections that point at the removed session.
-        setMathErrors((prev) => {
-          const next = new Map(prev);
-          next.delete(sessionId);
-          return next;
-        });
-        const validIds = new Set(remaining.map((s) => s.id));
-        lapSelectionEmitter.prune(validIds);
-        // If this was a user-opened file, take it off the silent re-load list
-        // so removal feels durable across restarts. Drop the session's saved
-        // label/color/visibility with it — otherwise a removed session's
-        // overrides would linger in the blob forever, and (worse) a much later
-        // re-add would silently resurrect a hidden flag the user has long
-        // forgotten about.
-        if (target.sourcePath) removeRecentSession(target.sourcePath);
-        removeSessionMeta(sessionId);
+        logs.remove(sessionId);
         setConfirmState(null);
       },
     });
@@ -1374,91 +958,8 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
     void handleAddSessionFiles(paths);
   }
 
-  /** Update the lap detection config for one session, recompute its laps,
-   *  re-apply math channels (lap_* depends on the LapSet), and persist. */
-  function handleLapConfigSave(sessionId: string, cfg: LapDetectionConfig) {
-    const current = sessionsRef.current;
-    if (!current) return;
-    const math = mathChannelsRef.current;
-    // Compute everything (laps + store mutation + math errors) OUTSIDE the
-    // setState updaters so each updater stays pure and the store mutation runs
-    // exactly once (a setState updater can be invoked twice under StrictMode).
-    const next = current.map((s) => {
-      if (s.id !== sessionId) return s;
-      const laps = cfg.mode === "none" ? null : detectLaps(cfg, lapInputsFor(s.store));
-      return { ...s, lapConfig: cfg, laps };
-    });
-    const target = next.find((s) => s.id === sessionId)!;
-    // Math channels live as columns inside the rate group; remove the math
-    // ids first so a stale lap_* output doesn't survive.
-    for (const m of math) target.store.removeChannel(m.id);
-    const r = applyMathChannels(target.store, math, target.laps);
-    setSessions(() => next);
-    setMathErrors((prev) => {
-      const updated = new Map(prev);
-      updated.set(sessionId, r.errors);
-      return updated;
-    });
-    saveLapConfig(sessionId, cfg);
-    // Drop any current lap selection pointing into the session whose laps
-    // just changed — the indices may no longer be valid.
-    if (lapSelection.main?.sessionId === sessionId) lapSelectionEmitter.setMain(null);
-    if (lapSelection.ref?.sessionId === sessionId) lapSelectionEmitter.setRef(null);
-    if (lapSelection.overlays.some((r) => r.sessionId === sessionId)) {
-      lapSelectionEmitter.set({
-        ...lapSelection,
-        overlays: lapSelection.overlays.filter((r) => r.sessionId !== sessionId),
-      });
-    }
-  }
-
-  /** Bind a canonical channel id to a different source CSV column for a single
-   *  session (or pass `null` for sourceHeader to reset to auto). Mutates the
-   *  session's ChannelStore directly so existing widgets pick up the new
-   *  routing on next paint, and persists to localStorage so the override
-   *  survives app restart. */
-  function handleChannelOverrideChange(
-    sessionId: string,
-    canonicalId: string,
-    sourceHeader: string | null,
-  ) {
-    // Compute the next sessions + the map to persist OUTSIDE the updater, from
-    // the LATEST committed state (ref). The store mutation + localStorage write
-    // happen here, not inside a setSessions updater (which StrictMode can
-    // double-invoke) — keeping the updater pure: setSessions(() => next).
-    const current = sessionsRef.current;
-    if (!current) return;
-    const { next, saved } = computeOverrideChange(current, sessionId, canonicalId, sourceHeader);
-    setSessions(() => next);
-    saveChannelOverrides(sessionId, saved);
-  }
-
-  /** Replace the math-channel set, persist, and re-apply against every loaded
-   *  session. Old math-channel ids are removed from each store first so a
-   *  rename/delete doesn't leave stale columns behind. */
-  function handleMathChannelsChange(next: MathChannel[]) {
-    // Read the LATEST committed math set + sessions via refs (not the stale
-    // closure values) and do all store mutation + error computation OUTSIDE
-    // any setSessions updater, so each setState call is a pure assignment.
-    const oldChannels = mathChannelsRef.current;
-    // Advance the refs synchronously so a second change arriving before the
-    // re-render (e.g. the editor's debounce flush on close) diffs against
-    // what the stores actually hold now.
-    mathChannelsRef.current = next;
-    setMathChannelsState(next);
-    saveMathChannels(next);
-    const current = sessionsRef.current;
-    if (!current) return;
-    const { errors } = computeMathChannelsUpdate(current, oldChannels, next, mathErrorsRef.current);
-    mathErrorsRef.current = errors;
-    // Merge rather than replace: a lap-config or session-load update queued in
-    // the same batch writes through the functional form and must not be lost.
-    setMathErrors((prev) => {
-      const merged = new Map(prev);
-      for (const [sessionId, sessionErrors] of errors) merged.set(sessionId, sessionErrors);
-      return merged;
-    });
-  }
+  const handleLapConfigSave = (sessionId: string, cfg: LapDetectionConfig) => logs.setLapConfig(sessionId, cfg);
+  const handleMathChannelsChange = logs.setMath;
 
   function handleToggleEditMode() {
     setEditMode((prev) => {
@@ -1576,7 +1077,7 @@ export default function App({ appVersion, playing, onPlayingChange, keyboardShor
           )}
           {!editMode && (
             <>
-              <PlaybackControls emitter={emitter} viewState={viewState} ext={ext} playing={playing} onPlayingChange={onPlayingChange} keyboardShortcutsEnabled={keyboardShortcutsEnabled} />
+              <PlaybackControls playing={playing} onPlayingChange={onPlayingChange} keyboardShortcutsEnabled={keyboardShortcutsEnabled} />
               <span className="font-mono-num"><CursorClock emitter={emitter} /></span>
             </>
           )}
@@ -1918,14 +1419,9 @@ function EditMoreMenu({ onSnapToGrid, onResetAll }: {
   );
 }
 
-const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4, 8] as const;
-
 function PlaybackControls({
-  emitter, viewState, ext, playing, onPlayingChange, keyboardShortcutsEnabled,
+  playing, onPlayingChange, keyboardShortcutsEnabled,
 }: {
-  emitter: CursorEmitter;
-  viewState: ViewStateEmitter;
-  ext: { startUs: number; endUs: number };
   playing: boolean;
   onPlayingChange: (p: boolean) => void;
   /** Forwarded from LogsAppProps — suppresses the Space shortcut when Logs is
@@ -1933,72 +1429,24 @@ function PlaybackControls({
   keyboardShortcutsEnabled: boolean;
 }) {
   const setPlaying = onPlayingChange;
-  const [speed, setSpeed] = useState<number>(1);
-  const speedRef = useRef(speed); speedRef.current = speed;
-  const extRef = useRef(ext); extRef.current = ext;
-  const viewStateRef = useRef(viewState); viewStateRef.current = viewState;
-
-  const effectiveBounds = (): { startUs: number; endUs: number } => {
-    const z = viewStateRef.current.get().zoomRange;
-    return z ?? extRef.current;
-  };
-
+  const playback = logs.playback;
+  const speed = useSyncExternalStore(playback.subscribe, () => playback.speed);
+  // The Shell owns the flag (it holds the auto update on it); the store runs the cursor.
+  const onPlayingRef = useRef(onPlayingChange);
+  onPlayingRef.current = onPlayingChange;
   useEffect(() => {
-    if (!playing) return;
-    let rafId: number;
-    let wallStartMs = performance.now();
-    let cursorStartUs = emitter.get();
-    let lastWrittenUs = cursorStartUs;
-    const inBounds = (us: number, b: { startUs: number; endUs: number }) =>
-      us >= b.startUs && us < b.endUs;
-    const b0 = effectiveBounds();
-    // Whether the cursor was inside the active bounds on the previous frame.
-    // We only wrap-to-start when playback runs OFF the end from *inside* the
-    // window. If the cursor is currently outside (e.g. the user just zoomed to
-    // a window that doesn't contain the cursor), we don't yank it to the start;
-    // we let it advance and start looping once it has entered the window.
-    let wasInBounds = inBounds(cursorStartUs, b0);
-    if (cursorStartUs >= b0.endUs - 1000 || cursorStartUs < b0.startUs) {
-      // Starting play at (or past) the end, or before the start, begins from
-      // the window start — the natural "press play, watch from the top" case.
-      cursorStartUs = b0.startUs;
-      emitter.emit(cursorStartUs);
-      lastWrittenUs = cursorStartUs;
-      wasInBounds = true;
-    }
-
-    const tick = () => {
-      const b = effectiveBounds();
-      const currentUs = emitter.get();
-      if (currentUs !== lastWrittenUs) {
-        // Cursor moved out from under us (user scrubbed); re-base from there.
-        wallStartMs = performance.now();
-        cursorStartUs = currentUs;
-        wasInBounds = inBounds(currentUs, b);
-      }
-      const wallElapsedMs = performance.now() - wallStartMs;
-      let next = Math.round(cursorStartUs + wallElapsedMs * 1000 * speedRef.current);
-      const nextInBounds = inBounds(next, b);
-      // Loop to the window start only when we were inside the window and have
-      // now run off its end (or under its start). Intentional behavior: at the
-      // end of the range, playback LOOPS back to the start rather than stopping
-      // — keeps a session under continuous review without re-pressing play. If
-      // the cursor was already outside the window (a fresh zoom moved it out of
-      // view), we leave `next` alone so we don't snap the user to the start.
-      if (!nextInBounds && wasInBounds) {
-        next = b.startUs;
-        wallStartMs = performance.now();
-        cursorStartUs = next;
-      }
-      wasInBounds = inBounds(next, b);
-      emitter.emit(next);
-      lastWrittenUs = next;
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, emitter]);
+    if (playing) playback.play(); else playback.pause();
+    if (playing && !playback.playing) onPlayingRef.current(false);
+    return playback.subscribe(() => {
+      if (playback.playing !== playing) onPlayingRef.current(playback.playing);
+    });
+  }, [playing, playback]);
+  // This control goes away in edit mode and when the last run is removed: the
+  // flag must not outlive the thing it describes.
+  useEffect(() => () => {
+    if (playback.playing) { playback.pause(); onPlayingRef.current(false); }
+    playback.setSpeed(1);
+  }, [playback]);
 
   // Read the latest `playing` through a ref so the Space listener can be
   // attached exactly once instead of being torn down and re-added on every
@@ -2023,6 +1471,9 @@ function PlaybackControls({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
+      // Space presses a button, and belongs to an open dialog.
+      if ((e.target as HTMLElement | null)?.closest?.("button,a,[role=dialog],[role=menuitem],[role=tab]")) return;
+      if (document.querySelector("[aria-modal=true]")) return;
       e.preventDefault();
       setPlaying(!playingRef.current);
     }
@@ -2048,7 +1499,7 @@ function PlaybackControls({
       </button>
       <select
         value={speed}
-        onChange={(e) => setSpeed(Number(e.target.value))}
+        onChange={(e) => playback.setSpeed(Number(e.target.value))}
         className="bg-helios-panel text-helios-text border border-helios-line hover:border-asu-gold rounded-sm px-1 h-6 text-xs cursor-pointer"
         title="Playback speed"
       >
@@ -2063,67 +1514,6 @@ function PlaybackControls({
 function basenameOf(path: string): string {
   const segs = path.split(/[\\/]/).filter(Boolean);
   return segs[segs.length - 1] ?? path;
-}
-
-/** Merge freshly-loaded sessions into the existing list, deduping by id
- *  (a re-loaded file REPLACES the existing session in place rather than
- *  appending a duplicate), then re-derive every session's overlay color from
- *  its FINAL position in the deduped array.
- *
- *  COLOR-DESYNC: the previous code pre-assigned each accepted file a color
- *  from `nextIndex = sessions.length + k`, but because the commit dedups by id
- *  the array doesn't always grow — a re-load keeps the same length — so the
- *  pre-assigned index drifted past the real array position and overlaid
- *  sessions could share or skew trace colors. Deriving color from the final
- *  position (the same convention loadAllSessions/boot uses) keeps colors in
- *  lockstep with array order for both appends and in-place replacements.
- *  Pure: returns a new array, mutates nothing. */
-export function mergeSessionsWithColors(
-  prev: LoadedSession[],
-  incoming: LoadedSession[],
-): LoadedSession[] {
-  // Preserve order: existing ids keep their slot (replaced in place), genuinely
-  // new ids append in arrival order. A Map keyed by id gives us last-wins
-  // dedup while Array.from preserves first-insertion order.
-  const byId = new Map<string, LoadedSession>();
-  for (const s of prev) byId.set(s.id, s);
-  for (const ns of incoming) byId.set(ns.id, ns);
-  return Array.from(byId.values()).map((s, i) => {
-    const color = colorForIndex(i);
-    return s.color === color ? s : { ...s, color };
-  });
-}
-
-/** Compute the result of binding (or clearing) a channel override for one
- *  session, as a PURE function of the input list: returns the next sessions
- *  array and the overrides map the caller must persist. The target session's
- *  ChannelStore is mutated here (that's intrinsic to the override taking
- *  effect, not a React side effect) but no React state is touched and no
- *  unrelated closure is read — so the caller can do `setSessions(() => next)`
- *  with a pure updater and `saveChannelOverrides(...)` outside it.
- *  IMPURE-UPDATERS: previously this mutated the store + persisted INSIDE a
- *  `setSessions(prev => …)` updater, which StrictMode can double-invoke. */
-export function computeOverrideChange(
-  sessions: LoadedSession[],
-  sessionId: string,
-  canonicalId: string,
-  sourceHeader: string | null,
-): { next: LoadedSession[]; saved: Record<string, string> } {
-  let saved: Record<string, string> = {};
-  const next = sessions.map((s) => {
-    if (s.id !== sessionId) return s;
-    const overrides = { ...s.channelOverrides };
-    if (sourceHeader === null) {
-      delete overrides[canonicalId];
-      s.store.clearChannelOverride(canonicalId);
-    } else {
-      overrides[canonicalId] = sourceHeader;
-      s.store.setChannelOverride(canonicalId, sourceHeader);
-    }
-    saved = overrides;
-    return { ...s, channelOverrides: overrides };
-  });
-  return { next, saved };
 }
 
 /** Format a µs span as a footer "range" string in seconds. Guards a non-finite

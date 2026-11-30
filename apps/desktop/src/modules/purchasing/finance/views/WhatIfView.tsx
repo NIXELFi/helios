@@ -1,60 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
 import { centsToInput, fmtCents, parseCents } from "../../lib/money";
 import { Button, Card } from "../../components/ui";
-import { dashboard } from "../compute";
-import { remaining } from "../../views/ApprovalsView";
-import { today } from "../../lib/dates";
-import { runWhatIf, whatIfText, type PaidFrom, type WhatIfLine, type WhatIfStart } from "../whatif";
-import { Badge, Money, Tile, accountLabel, input, type FinanceProps } from "./shared";
-
-// Scenarios are a scratchpad: kept in this computer's browser storage, never
-// in the books, so trying ideas can't change anything.
-const KEY = "helios:agora:whatif";
-interface Saved { lines: WhatIfLine[]; cushion: number }
-function load(): Saved {
-  try { const s = JSON.parse(localStorage.getItem(KEY) ?? "") as Saved; if (Array.isArray(s.lines)) return s; } catch { /* nothing saved */ }
-  return { lines: [], cushion: 0 };
-}
-const blank = (): WhatIfLine => ({ id: Math.random().toString(36).slice(2), label: "", cents: 0, direction: "out", paidFrom: "checking", budgetLine: null, on: true });
+import { whatIfText, type PaidFrom } from "../whatif";
+import { blankWhatIf, useWhatIf } from "../useWhatIf";
+import { Badge, Money, Tile, input, type FinanceProps } from "./shared";
 
 /** Execs: what Available, the card and the budgets would look like after each big possible expense. */
 export function WhatIfView({ fin, pur, flash }: FinanceProps) {
-  const [saved, setSaved] = useState<Saved>(load);
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* private mode */ } }, [saved]);
-  const { lines, cushion } = saved;
-  const setLines = (f: (ls: WhatIfLine[]) => WhatIfLine[]) => setSaved((s) => ({ ...s, lines: f(s.lines) }));
-  const patch = (id: string, p: Partial<WhatIfLine>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...p } : l)));
-
-  const asOf = today();
-  const d = useMemo(() => dashboard(fin, asOf), [fin, asOf]);
-  const start: WhatIfStart = useMemo(() => ({
-    available: d.summary?.available_cents ?? null,
-    cards: Object.fromEntries(d.cards.filter((c) => c.account.active && c.account.credit_limit_cents).map((c) => [c.account.id, { name: accountLabel(c.account), remaining: c.headroom.remaining_cents }])),
-    accounts: Object.fromEntries(fin.accounts.filter((a) => a.active && a.kind !== "checking" && a.kind !== "credit_card")
-      .map((a) => [a.id, { name: a.name, balance: d.funds.others.find((o) => o.account.id === a.id)?.balance_cents ?? null }])),
-    budgets: Object.fromEntries(pur.budgets.filter((b) => b.budget_line_id).map((b) => [b.budget_line_id!, { name: `${b.project_code} ${b.name}`, remaining: remaining(b) }])),
-  }), [d, fin, pur.budgets, asOf]);
-  const steps = useMemo(() => runWhatIf(start, lines, cushion), [start, lines, cushion]);
-  const stepOf = (id: string) => steps.find((s) => s.line.id === id);
-  const last = [...steps].reverse().find((s) => !s.account);
-  // every account together, as the Overview's Available to spend: each ticked line moves it by its amount
-  const totalNow = d.funds.total_cents;
-  const totalAfter = totalNow === null ? null : totalNow + steps.reduce((t, s) => t + (s.line.direction === "out" ? -1 : 1) * s.line.cents, 0);
-  const sources: [PaidFrom, string][] = [
-    ["checking", `${d.checking?.name ?? "Checking"} (cash or check)`],
-    ...Object.entries(start.cards).map(([id, c]) => [`card:${id}`, c.name] as [PaidFrom, string]),
-    ...Object.entries(start.accounts).map(([id, a]) => [`account:${id}`, a.name] as [PaidFrom, string]),
-  ];
+  const { lines, cushion, setCushion, setLines, patch, move, d, start, steps, stepOf, last, totalNow, totalAfter, sources } = useWhatIf({ fin, pur });
   const firstCard = Object.values(start.cards)[0];
   const scale = Math.max(start.available ?? 0, ...steps.map((s) => s.available ?? 0), 1);
-
-  function move(id: string, by: number) {
-    setLines((ls) => {
-      const i = ls.findIndex((l) => l.id === id), j = i + by;
-      if (j < 0 || j >= ls.length) return ls;
-      const out = [...ls]; [out[i], out[j]] = [out[j]!, out[i]!]; return out;
-    });
-  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -72,7 +26,7 @@ export function WhatIfView({ fin, pur, flash }: FinanceProps) {
         <div className="rounded-lg border border-helios-line bg-helios-panel p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-helios-dim">Cushion to keep</div>
           <input className={`${input} mt-2 w-32 text-right`} defaultValue={cushion ? centsToInput(cushion) : ""} placeholder="$0.00"
-            onChange={(e) => { const c = e.target.value.trim() ? parseCents(e.target.value) : 0; if (c !== null) setSaved((s) => ({ ...s, cushion: Math.abs(c) })); }}
+            onChange={(e) => { const c = e.target.value.trim() ? parseCents(e.target.value) : 0; if (c !== null) setCushion(c); }}
             onBlur={(e) => { if (e.target.value.trim() && parseCents(e.target.value) === null) flash(`"${e.target.value}" isn't an amount.`, true); }} />
           <div className="mt-1 text-xs text-helios-dim">Warns when Available would drop below it</div>
         </div>
@@ -134,7 +88,7 @@ export function WhatIfView({ fin, pur, flash }: FinanceProps) {
           {!lines.length && <div className="p-6 text-center text-sm text-helios-dim">No scenarios yet. Add the big things you're weighing up.</div>}
         </div>
         <div className="flex flex-wrap gap-2 border-t border-helios-line p-3">
-          <Button onClick={() => setLines((ls) => [...ls, blank()])}>+ Add a line</Button>
+          <Button onClick={() => setLines((ls) => [...ls, blankWhatIf()])}>+ Add a line</Button>
           {lines.length > 0 && <>
             <Button kind="ghost" onClick={() => { void navigator.clipboard.writeText(whatIfText(start, steps)); flash("Copied: paste it into the meeting notes."); }}>Copy as text</Button>
             <Button kind="ghost" onClick={() => setLines(() => [])}>Clear all</Button>

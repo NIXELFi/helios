@@ -17,12 +17,18 @@ export class ChannelStore {
    *  default mapping changes. Empty when no override is active. */
   #overrides = new Map<string, string>();
 
+  #revision = 0;
+  /** Bumped by every change to what a read can return (a channel added or
+   *  removed, a remap set or cleared, a unit corrected). Key caches on it. */
+  get revision(): number { return this.#revision; }
+
   list(): ChannelMeta[] { return Array.from(this.#metas.values()); }
   get(id: string): ChannelMeta | undefined { return this.#metas.get(id); }
   groups(): RateGroup[] { return Array.from(this.#groups.values()); }
 
   addRateGroup(rg: RateGroup, metas: ChannelMeta[]): void {
     if (this.#groups.has(rg.id)) throw new Error(`duplicate rate group ${rg.id}`);
+    this.#revision++;
     this.#groups.set(rg.id, rg);
     for (const m of metas) {
       this.#metas.set(m.id, m);
@@ -48,6 +54,33 @@ export class ChannelStore {
     const eff = this.effectiveChannelId(channelId);
     const id = this.#channelToGroup.get(eff);
     return id ? this.#groups.get(id) : undefined;
+  }
+
+  /** The stored column behind `channelId`, following an active remap, with its
+   *  own clock. No copy: callers must not write to it. `meta` is the requested
+   *  channel's own (its name), `source` the one the data really comes from
+   *  (its unit and limits). Null when there is no such data. */
+  column(channelId: string): {
+    time: BigInt64Array;
+    values: Float64Array;
+    meta: ChannelMeta;
+    source: ChannelMeta;
+    group: RateGroup;
+  } | null {
+    const eff = this.effectiveChannelId(channelId);
+    const group = this.groupOf(channelId);
+    const values = group?.columns.get(eff);
+    const source = this.#metas.get(eff);
+    if (!group || !values || !source) return null;
+    return { time: group.time, values, meta: this.#metas.get(channelId) ?? source, source, group };
+  }
+
+  /** Correct a channel's metadata (its unit, its limits). The id stays. */
+  patchMeta(channelId: string, patch: Partial<Omit<ChannelMeta, "id" | "source_header">>): void {
+    const m = this.#metas.get(channelId);
+    if (!m) return;
+    this.#metas.set(channelId, { ...m, ...patch });
+    this.#revision++;
   }
 
   /** Add a derived channel to an existing rate group. The values array must
@@ -76,6 +109,7 @@ export class ChannelStore {
         }
       }
     }
+    this.#revision++;
     rg.columns.set(meta.id, values);
     this.#metas.set(meta.id, meta);
     this.#channelToGroup.set(meta.id, groupId);
@@ -91,6 +125,7 @@ export class ChannelStore {
   removeChannel(channelId: string): void {
     const groupId = this.#channelToGroup.get(channelId);
     if (!groupId) return;
+    this.#revision++;
     const rg = this.#groups.get(groupId);
     rg?.columns.delete(channelId);
     const removed = this.#metas.get(channelId);
@@ -128,10 +163,12 @@ export class ChannelStore {
         `cannot override ${canonicalId}: no channel has source_header "${sourceHeader}"`,
       );
     }
+    this.#revision++;
     this.#overrides.set(canonicalId, sourceHeader);
   }
 
   clearChannelOverride(canonicalId: string): void {
+    this.#revision++;
     this.#overrides.delete(canonicalId);
   }
 

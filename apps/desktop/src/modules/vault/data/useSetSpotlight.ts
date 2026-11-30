@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FileId, VaultId } from "./types";
 
@@ -12,17 +12,21 @@ export function useSetSpotlight() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
     async (vaultId: VaultId, fileId: FileId | null): Promise<boolean> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       const { error: err } = await (client.from("vaults") as any)
         .update({ spotlight_file_id: fileId })
         .eq("id", vaultId);
       setLoading(false);
       if (err) {
-        setError(err instanceof Error ? err : new Error(String(err.message ?? err)));
+        errorRef.current = err instanceof Error ? err : new Error(String(err.message ?? err));
+        setError(errorRef.current);
         return false;
       }
       return true;
@@ -30,5 +34,5 @@ export function useSetSpotlight() {
     [client],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

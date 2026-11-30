@@ -11,53 +11,9 @@ import { useEffect, useMemo, useState } from "react";
 import { ChartCard, StatCard, EmptyChart } from "./charts/ChartCard";
 import { HBars } from "./charts/HBars";
 import { aggregateMass, formatMass } from "../lib/massStats";
+import { loadTargetGrams, saveTargetGrams, topAreaNames } from "../lib/massTarget";
 import type { FileMassRecord } from "../data/useVaultMass";
 import type { Folder } from "../data/types";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Walk a file's folder chain to the top-level folder name.
- *  Mirrors the logic in vaultStats.ts topAreaOf() but uses pre-built folder map. */
-function topAreaOf(folderId: string | null, byId: Map<string, Folder>): string {
-  if (!folderId) return "(root)";
-  let cur = byId.get(folderId);
-  if (!cur) return "(unknown)";
-  const seen = new Set<string>();
-  while (cur.parent_id && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    const parent = byId.get(cur.parent_id);
-    if (!parent) break;
-    cur = parent;
-  }
-  return cur.name;
-}
-
-const STORAGE_KEY = (vaultId: string) => `helios.mass-target.${vaultId}`;
-
-function loadTargetGrams(vaultId: string): number | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY(vaultId));
-    if (!raw) return null;
-    const n = parseFloat(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveTargetGrams(vaultId: string, grams: number | null) {
-  try {
-    if (grams === null) {
-      localStorage.removeItem(STORAGE_KEY(vaultId));
-    } else {
-      localStorage.setItem(STORAGE_KEY(vaultId), String(grams));
-    }
-  } catch {
-    // localStorage unavailable (e.g. private browsing with quota 0) — silently ignore
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -90,14 +46,7 @@ export function MassPanel({
   }, [vaultId]);
 
   // Build folder id → top-level folder name map (walk hierarchy once)
-  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
-  const folderNames = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const f of folders) {
-      m.set(f.id, topAreaOf(f.id, folderById));
-    }
-    return m;
-  }, [folders, folderById]);
+  const folderNames = useMemo(() => topAreaNames(folders), [folders]);
 
   const agg = useMemo(() => {
     if (!massRows) return null;

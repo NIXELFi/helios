@@ -2,18 +2,22 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, ty
 import { IconArrowsSort, IconChevronDown, IconColumns3, IconLayoutRows, IconPlus, IconSearch, IconUpload, IconX } from "@tabler/icons-react";
 import type { SupabaseClient } from "@helios/auth";
 import {
-  ORDERED_STATUSES, REQUESTER_MOVES, STATUSES, addItems, addTracking, can, decide, deleteView, detectCarrier, importItems, itemCost, recordOrder,
+  addItems, addTracking, can, decide, deleteView, detectCarrier, importItems, itemCost, recordOrder,
   deleteItems, moveItems, saveView, setCarSubteam, setStatus, subteamsOfCar, undoOrder, updateItem, type Item, type Priority, type Status, type Subteam,
 } from "../lib/api";
+import { MONEY, NUMERIC, PART_COLUMNS, cellInput, cellText, cellValue, fillPatch, toPatch, type PartColumn } from "../lib/partCells";
+import { canEditPart, statusOptions as statusOptionsFor, whyNotEdit } from "../lib/partRules";
+import { groupNewRows, planPaste, sendPatches } from "../lib/partPaste";
+import { partsAsRows } from "../lib/orders";
 import { today } from "../lib/dates";
-import { centsToInput, fmtCents, parseCents, requireCents } from "../lib/money";
+import { centsToInput, fmtCents, requireCents } from "../lib/money";
 import { parseCsv, parseTsv, type NewRow, type PasteField } from "../lib/paste";
 import { normalizeVendor } from "../finance/importers";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { PasteDialog } from "../components/PasteDialog";
 import { OrderDialog } from "../components/OrderDialog";
 import { linkHref } from "../lib/links";
-import { inRange, rangeBounds, rangeSize, summarize, type CellRange, type CellValue } from "../lib/cellRange";
+import { inRange, rangeBounds, rangeSize, summarize, type CellRange } from "../lib/cellRange";
 import { Button, Empty, PrioritySelect, StatusPill, StatusSelect, SubteamChip, useConfirm } from "../components/ui";
 import { ViewBar, ViewEditor } from "../components/ViewBar";
 import { BUILTIN_VIEWS, GROUP_LABEL, SORT_LABEL, applyView, type GroupBy, type SavedView, type SortBy, type ViewConfig } from "../lib/views";
@@ -25,29 +29,18 @@ function loadPrefs(): Prefs {
   try { return (JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Prefs) ?? {}; } catch { return {}; }
 }
 
-/** Sheet columns, in order. `field` is what a pasted column maps to. */
-interface Col { key: string; label: string; field: PasteField | null; className: string }
-const COLS: Col[] = [
-  { key: "title", label: "Item", field: "title", className: "min-w-[260px]" },
-  { key: "quantity", label: "Qty", field: "quantity", className: "min-w-[72px]" },
-  { key: "unit_price_cents", label: "Unit $", field: "unit_price", className: "min-w-[90px]" },
-  { key: "tax_shipping_cents", label: "Tax/ship $", field: "tax_shipping", className: "min-w-[90px]" },
-  { key: "total", label: "Total", field: "total", className: "min-w-[96px]" },
-  { key: "vendor", label: "Vendor", field: "vendor", className: "min-w-[130px]" },
-  { key: "funding_source", label: "Funding", field: "funding_source", className: "min-w-[130px]" },
-  { key: "part_number", label: "Part #", field: "part_number", className: "min-w-[150px]" },
-  { key: "product_url", label: "Link", field: "product_url", className: "min-w-[160px]" },
-  { key: "status", label: "Status", field: null, className: "min-w-[150px]" },
-  { key: "priority", label: "Priority", field: "priority", className: "min-w-[96px]" },
-  { key: "needed_by", label: "Needed by", field: "needed_by", className: "min-w-[140px]" },
-  { key: "notes", label: "Notes", field: "notes", className: "min-w-[200px]" },
-  { key: "justification", label: "Why", field: "justification", className: "min-w-[200px]" },
-];
+/** The sheet's columns with their widths. */
+interface Col extends PartColumn { className: string }
+const WIDTH: Record<string, string> = {
+  title: "min-w-[260px]", quantity: "min-w-[72px]", unit_price_cents: "min-w-[90px]", tax_shipping_cents: "min-w-[90px]", total: "min-w-[96px]",
+  vendor: "min-w-[130px]", funding_source: "min-w-[130px]", part_number: "min-w-[150px]", product_url: "min-w-[160px]", status: "min-w-[150px]",
+  priority: "min-w-[96px]", needed_by: "min-w-[140px]", notes: "min-w-[200px]", justification: "min-w-[200px]",
+};
+const COLS: Col[] = PART_COLUMNS.map((c) => ({ ...c, className: WIDTH[c.key] ?? "" }));
 /** Empty cells worth filling in while a part is still being planned. */
 const HINTS: Record<string, string> = { unit_price_cents: "price?", vendor: "vendor?", product_url: "link?" };
 /** The checkbox, # and Item columns stay put while the sheet scrolls sideways. */
 const STICK = { check: "sticky left-0 min-w-[2rem] max-w-[2rem]", code: "sticky left-8 min-w-[4rem] max-w-[4rem]", title: "sticky left-24" };
-const MONEY = new Set(["unit_price_cents", "tax_shipping_cents"]);
 /** Grid lines: rows read across, columns stay faint. */
 const ROW = "border-b border-helios-line/70";
 const COLUMN = "border-l border-helios-line/40";
@@ -55,54 +48,8 @@ const COLUMN = "border-l border-helios-line/40";
 const HOVER = "group-hover:shadow-[inset_0_0_0_9999px_rgb(var(--helios-grid)/0.45)]";
 /** The header row: a shade off the sheet, opaque so rows scroll under it. */
 const HEAD = "border-b border-helios-line bg-helios-panel shadow-[inset_0_0_0_9999px_rgb(var(--helios-grid)/0.6)]";
-/** Columns lined up on the right: numbers and money. */
-const NUMERIC = new Set(["quantity", "unit_price_cents", "tax_shipping_cents", "total"]);
 /** The checkbox and code columns come before COLS. */
 const FIRST_COL = 2;
-
-/** What a cell holds, for the status bar's sum, average and count. */
-function cellValue(i: Item, key: string): CellValue {
-  // an unpriced part shows a blank Total, so it isn't a $0.00 in the sum, count and average
-  if (key === "total") return i.actual_total_cents === null && i.total_estimate_cents === null && (i.quantity === null || i.unit_price_cents === null)
-    ? null : { money: itemCost(i) };
-  if (MONEY.has(key)) { const v = i[key as "unit_price_cents" | "tax_shipping_cents"]; return v === null ? null : { money: v }; }
-  if (key === "quantity") return i.quantity === null ? null : { number: Number(i.quantity) };
-  return { text: String((i as unknown as Record<string, unknown>)[key] ?? "") };
-}
-/** The same cell as text, for copying a range (tab-separated, like Excel). */
-function cellText(i: Item, key: string): string {
-  const v = cellValue(i, key);
-  return !v ? "" : "money" in v ? centsToInput(v.money) : "number" in v ? String(v.number) : v.text.replace(/[\t\n]/g, " ");
-}
-/** The update_item patch that copies one cell's value onto another part (the fill handle). null = can't be filled. */
-function fillPatch(from: Item, key: string): Record<string, unknown> | null {
-  if (key === "status" || key === "total") return null;
-  if (key === "quantity" || MONEY.has(key) || key === "priority" || key === "needed_by") {
-    return { [key]: (from as unknown as Record<string, unknown>)[key] ?? null };
-  }
-  return { [key]: String((from as unknown as Record<string, unknown>)[key] ?? "") };
-}
-
-/** A typed cell value -> the update_item patch for it. null = not a valid value. */
-function toPatch(key: string, raw: string): Record<string, unknown> | null {
-  if (key === "total" || MONEY.has(key)) {
-    const field = key === "total" ? "total_estimate_cents" : key;
-    if (raw.trim() === "") return { [field]: null };   // a cleared cell clears the price
-    const cents = parseCents(raw);
-    return cents === null ? null : { [field]: cents };   // a typo is refused, never saved as "no price"
-  }
-  if (key === "quantity") {
-    if (raw.trim() === "") return { quantity: null };
-    const q = Number(raw.replace(/,/g, ""));
-    return Number.isFinite(q) ? { quantity: q } : null;
-  }
-  if (key === "priority") {
-    const p = ({ high: "HIGH", medium: "Medium", low: "Low" } as Record<string, string>)[raw.trim().toLowerCase()];
-    return p ? { priority: p } : null;
-  }
-  if (key === "needed_by") return { needed_by: raw.trim() || null };
-  return { [key]: raw };
-}
 
 export function PartsView({
   client, data, projectId, reload, flash, focus, userId = null,
@@ -201,19 +148,8 @@ export function PartsView({
     try { localStorage.setItem(PREFS_KEY, JSON.stringify({ view: viewId, tab, addCar: addCarPick, addTeam: addTeamPick } satisfies Prefs)); } catch { /* private mode */ }
   }, [viewId, tab, addCarPick, addTeamPick]);
 
-  const canEdit = (i: Item) =>
-    exec || ((i.status === "PLANNED" || i.status === "READY") && i.item_allocations.some((a) => can(caps, "purchasing.request", a.subteam_id)));
-  const statusOptions = (i: Item): Status[] => {
-    if (override) return STATUSES;
-    // Execs may set any status the server allows: APPROVED only comes from two
-    // approvals, and nothing unapproved can jump to ordered/shipped/received.
-    if (exec) {
-      const approved = ORDERED_STATUSES.has(i.status) || i.status === "APPROVED";
-      return STATUSES.filter((s) => s === i.status || (s !== "APPROVED" && (approved || !ORDERED_STATUSES.has(s))));
-    }
-    if (!i.item_allocations.some((a) => can(caps, "purchasing.request", a.subteam_id))) return [i.status];
-    return [i.status, ...(REQUESTER_MOVES[i.status] ?? [])];
-  };
+  const canEdit = (i: Item) => canEditPart(caps, i);
+  const statusOptions = (i: Item): Status[] => statusOptionsFor(caps, i);
 
   async function run(label: string, fn: () => Promise<unknown>) {
     try { await fn(); await reload(); if (label) flash(label); } catch (e) { flash(e instanceof Error ? e.message : String(e), true); }
@@ -400,26 +336,19 @@ export function PartsView({
     if (tr.dataset.new !== undefined) { setPaste({ matrix, start: cell.cellIndex }); return; }
     // Excel-style: overwrite cells right and down; extra rows become new items.
     const start = rows.findIndex((r) => r.id === tr.dataset.id);
-    const patches: Array<{ item: Item; patch: Record<string, unknown> }> = [];
-    const leftover: string[][] = [];
-    matrix.forEach((values, n) => {
-      const item = rows[start + n];
-      if (!item) { leftover.push(values); return; }
-      if (!canEdit(item)) return;
-      const patch: Record<string, unknown> = {};
-      values.forEach((v, k) => {
-        const col = COLS[cell.cellIndex - FIRST_COL + k];
-        if (!col || col.key === "status") return;
-        const p = toPatch(col.key, v);
-        if (p) Object.assign(patch, p);
-      });
-      if (Object.keys(patch).length) patches.push({ item, patch });
-    });
+    // mapped against the columns on screen: a hidden one takes no value
+    const startCol = cols[cell.cellIndex - FIRST_COL];
+    if (!startCol) return;
+    const { patches, misses, leftover } = planPaste(matrix, startCol.key, cols, rows, start, (i) => whyNotEdit(caps, i));
+    const missed = misses.length ? `${misses.length} value${misses.length === 1 ? "" : "s"} left out (${misses.slice(0, 3).map((m) => `${m.item?.code ?? ""}${m.column ? ` ${m.column}` : ""}: ${m.why.toLowerCase()}`).join("; ")}${misses.length > 3 ? "; ..." : ""}).` : "";
     if (patches.length) {
-      void run(`Updated ${patches.length} row${patches.length === 1 ? "" : "s"}`, async () => {
-        for (const { item, patch } of patches) await updateItem(client, item.id, patch);
-      });
-    }
+      void (async () => {
+        const { done, error } = await sendPatches(client, patches);
+        await reload();
+        if (error) flash(`Updated ${done} of ${patches.length} rows, then ${error}`, true);
+        else flash(`Updated ${done} row${done === 1 ? "" : "s"}.${missed ? ` ${missed}` : ""}`, !!missed);
+      })();
+    } else if (missed) flash(`Nothing was changed. ${missed}`, true);
     if (leftover.length) {
       if (canAdd) setPaste({ matrix: leftover, start: cell.cellIndex });
       else flash(`${leftover.length} extra row(s) not added: pick the car and subteam they're for first`, true);
@@ -479,10 +408,7 @@ export function PartsView({
       return;
     } else if (bulk === "copy") {
       const pick = rows.filter((r) => selected.has(r.id));
-      const lines = [["Item", "Qty", "Unit $", "Tax/ship $", "Vendor", "Funding", "Part #", "Link", "Needed by", "Notes"].join("\t")].concat(
-        pick.map((r) => [r.title, r.quantity ?? "", centsToInput(r.unit_price_cents), centsToInput(r.tax_shipping_cents), r.vendor ?? "",
-          r.funding_source ?? "", r.part_number, r.product_url, r.needed_by ?? "", r.notes].map((v) => String(v).replace(/[\t\n]/g, " ")).join("\t")));
-      await navigator.clipboard.writeText(lines.join("\n"));
+      await navigator.clipboard.writeText(partsAsRows(pick, centsToInput));
       flash(`Copied ${pick.length} row(s). Paste them into another tab's blank row, or into Excel.`);
       return;
     }
@@ -829,15 +755,18 @@ export function PartsView({
           onAdd={async (newRows, ready) => {
             const fixed = newRows.map((r) => (r.vendor ? { ...r, vendor: normalizeVendor(r.vendor, data.vendors) } : r));
             // plain rows follow the "send for approval" box; Airtable statuses carry over
-            const groups = new Map<string, NewRow[]>();
-            for (const r of fixed) {
-              const s = r.status ?? (ready ? "READY" : "PLANNED");
-              groups.set(s, [...(groups.get(s) ?? []), r]);
-            }
-            for (const [s, rs] of groups) {
-              // rows Airtable already had as Ordered / Received come in as they were (execs only)
-              if (s === "READY" || s === "PLANNED") await addItems(client, addCar, addTeam, rs, s === "READY");
-              else if (exec) await importItems(client, addCar, addTeam, rs.map((r) => ({ ...r, status: s })));
+            let added = 0;
+            try {
+              for (const [st, rs] of groupNewRows(fixed, ready)) {
+                // rows Airtable already had as Ordered / Received come in as they were (execs only)
+                if (st === "READY" || st === "PLANNED") await addItems(client, addCar, addTeam, rs, st === "READY");
+                else if (exec) await importItems(client, addCar, addTeam, rs.map((r) => ({ ...r, status: st })));
+                added += rs.length;
+              }
+            } catch (e) {
+              // the rows already in are on the sheet after this, so another try skips them
+              if (added) await reload();
+              throw added ? new Error(`Added ${added} of ${fixed.length}, then: ${e instanceof Error ? e.message : String(e)}`) : e;
             }
             setPaste(null);
             await reload();
@@ -928,11 +857,7 @@ const DATE_EMPTY = "[&:invalid:not(:focus)]:text-transparent [&:not(:focus)::-we
 
 /** One editable cell. Saves on blur (or when paste dispatches a change) if the value changed. */
 function Cell({ item, col, edit, hint, onSave }: { item: Item; col: string; edit: boolean; hint?: string; onSave: (v: string) => void }) {
-  const initial =
-    col === "quantity" ? (item.quantity ?? "").toString()
-      : MONEY.has(col) ? centsToInput(item[col as "unit_price_cents" | "tax_shipping_cents"])
-        : col === "needed_by" ? item.needed_by ?? ""
-          : String((item as unknown as Record<string, unknown>)[col] ?? "");
+  const initial = cellInput(item, col);
   const [value, setValue] = useState(initial);
   const [shown, setShown] = useState(initial);
   if (initial !== shown) { setShown(initial); setValue(initial); }   // server refreshed

@@ -20,10 +20,11 @@ import { useRecordRefs } from "./useRecordRefs";
 import { useRecordProperties } from "./useRecordProperties";
 import { matchLocal, normalizePathForCompare, vaultRelativePath } from "./local-match";
 import { localDestPathStrict } from "./folder-paths";
-import { ledgerRecord, loadLedger } from "./sync-ledger";
+import { ledgerRecord, ledgerRemove, loadLedger } from "./sync-ledger";
 import { setReadonly, flipSwReadonly, type SwFlipOptions } from "./fs-readonly";
-import { activeLockMap, classifyCheckIn, classifyCheckOut, lockKind, type ClassifyCtx } from "./batch-classify";
+import { activeLockMap, classifyCheckIn, classifyCheckOut, isUntouchedCopy, lockKind, type ClassifyCtx, baseOf, isUnproven } from "./batch-classify";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "./ansys-solver-output";
+import { UNREADABLE_HERE } from "./useCheckOutFile";
 import { runPool } from "../lib/pool";
 import { toast } from "./toast";
 import type { FileId, Folder, Lock, UserId, VaultFile, Version } from "./types";
@@ -79,6 +80,17 @@ export interface BatchResult {
   /** Every row that didn't succeed, with a human reason. */
   outcomes: BatchOutcome[];
   failedCount: number;
+  /** Exactly the rows that went through, also when the run was stopped. */
+  done?: FileId[];
+  /** Check-in: the ones of `done` the server answered without a new version. */
+  unchanged?: FileId[];
+}
+
+/** Asks the disk itself, right before bytes are written over it (disk-guard). */
+export interface DiskGuard {
+  onDisk: (path: string) => Promise<boolean>;
+  bytesAre: (path: string, sha: string) => Promise<boolean>;
+  holdStill: (path: string) => Promise<(() => Promise<boolean>) | null>;
 }
 
 export interface BatchRunOptions {
@@ -88,6 +100,19 @@ export interface BatchRunOptions {
    *  unchanged (the server just releases the checkout, no new version). The
    *  folder check-in does this, SolidWorks PDM style. */
   includeUnchangedMine?: boolean;
+  /** Check-in: rows that were promised to make no version. Bytes that differ
+   *  from the latest by the time they are read are left alone. */
+  expectUnchanged?: ReadonlySet<FileId>;
+  /** A changed file goes only when it is known which version it was made from. */
+  needBase?: boolean;
+}
+
+export const SAVED_A_MOMENT_AGO = "It was saved here a moment ago, so it was left as it is.";
+export const OPEN_HERE = "It is open here and may hold changes that are not saved. Save and close it first.";
+
+async function hexOf(bytes: Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export interface BatchCtx {
@@ -105,7 +130,18 @@ export interface BatchCtx {
    *  only those files get the in-session read-only flip (each flip is a
    *  helper process); omitted = flip every file. */
   openInSw?: Set<string>;
+  /** With it a Get refuses what the scan could not read and looks again before
+   *  it writes. With `known` too, a writable copy that is an older version is
+   *  refreshed; without `known` a writable differing copy is always kept. */
+  disk?: DiskGuard;
+  /** Files this window has asked to check out and the lock list does not show yet. */
+  asked?: ReadonlySet<FileId>;
+  /** Which version these bytes are, see ClassifyCtx.known. */
+  known?: ClassifyCtx["known"];
 }
+
+export const UNPROVEN = "Its bytes are no version Helios knows, so they were kept.";
+export const NO_BASE = "Helios does not know which version yours was made from. Check it in on its own.";
 
 const PAST: Record<BatchOp, string> = {
   checkout: "checked out",
@@ -159,12 +195,20 @@ export function useVaultBatchOps(ctx: BatchCtx) {
 
   const filesById = useMemo(() => new Map(ctx.files.map((f) => [f.id, f])), [ctx.files]);
   const lockByFile = useMemo(() => activeLockMap(ctx.locks), [ctx.locks]);
+  // What is true NOW, for rows a long run reaches minutes after it started.
+  const liveCtx = useRef(ctx);
+  liveCtx.current = ctx;
+  const mineNow = (id: FileId): boolean =>
+    !!liveCtx.current.asked?.has(id) ||
+    liveCtx.current.locks.some((l) => l.file_id === id && l.released_at === null && l.user_id === liveCtx.current.currentUserId);
+
   const classifyCtx: ClassifyCtx = {
     localFiles: ctx.localFiles ?? null,
     versionsByFileId: ctx.versionsByFileId,
     folders: ctx.folders,
     lockByFile,
     currentUserId: ctx.currentUserId,
+    known: ctx.known,
   };
 
   /** Tell an open SOLIDWORKS session about a read-only change. The flip
@@ -175,6 +219,16 @@ export function useVaultBatchOps(ctx: BatchCtx) {
   function flipIfOpen(_file: VaultFile, path: string, readonly: boolean, opts?: SwFlipOptions) {
     flipSwReadonly(path, readonly, opts);
   }
+
+  /** Open in SolidWorks: what it holds is not on the disk, so bytes put under it
+   *  would be built over later. Only where the disk is asked anyway (`disk`). */
+  const openNow = (file: VaultFile): boolean => {
+    const set = liveCtx.current.openInSw;
+    if (!ctx.disk || !set?.size) return false;
+    const key = normalizePathForCompare(vaultRelativePath(file, ctx.folders));
+    for (const p of set) if (normalizePathForCompare(p) === key) return true;
+    return false;
+  };
 
   function holderName(lock: Lock | undefined): string {
     if (!lock) return "someone else";
@@ -203,6 +257,8 @@ export function useVaultBatchOps(ctx: BatchCtx) {
     const signal = ctrl.signal;
     const total = ids.length;
     const outcomes: BatchOutcome[] = [];
+    const done: FileId[] = [];
+    const unchanged: FileId[] = [];
     const nameOf = (id: FileId) => filesById.get(id)?.name ?? String(id);
     const fail = (id: FileId, reason: string) => outcomes.push({ id, name: nameOf(id), kind: "failed", reason });
     const skip = (id: FileId, reason: string) => outcomes.push({ id, name: nameOf(id), kind: "skipped", reason });
@@ -213,7 +269,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
     // (see batch-classify). Best-effort: without it the classifier is just
     // more conservative.
     let runCtx: ClassifyCtx = classifyCtx;
-    if (ctx.vaultId && (op === "checkout" || op === "checkin")) {
+    if (ctx.vaultId && (op === "checkout" || op === "checkin" || op === "getLatest")) {
       try {
         runCtx = { ...classifyCtx, ledger: (await loadLedger(ctx.vaultId)).entries };
       } catch {
@@ -267,7 +323,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
     }
 
     const failedCount = outcomes.filter((o) => o.kind === "failed").length;
-    return { op, total, ok, aborted, stopped, status: summary(), outcomes, failedCount };
+    return { op, total, ok, aborted, stopped, status: summary(), outcomes, failedCount, done, ...(op === "checkin" ? { unchanged } : {}) };
 
     function summary(): string {
       if (op === "delete") {
@@ -335,6 +391,33 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         skip(id, "Your local copy has changes that aren't in the vault. Check it out on its own to decide what to keep.");
         return;
       }
+      const scan = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
+      const target = ctx.vaultRoot ? localDestPathStrict(ctx.vaultRoot, file.folder_id, file.name, ctx.folders) : null;
+      if (ctx.disk && target) {
+        const newest = ctx.versionsByFileId.get(id)?.[0];
+        if (scan.local && newest && scan.local.sha256?.toLowerCase() !== newest.sha256.toLowerCase() && openNow(file)) { c.kept++; skip(id, OPEN_HERE); return; }
+        if (scan.local && scan.status === "modified" && scan.local.readonly === true && isUnproven(file, scan.local.sha256, runCtx)) { c.kept++; skip(id, UNPROVEN); return; }
+        // Not in the scan is not the same as not on disk.
+        if (!scan.local && (await ctx.disk.onDisk(target))) { c.fail++; fail(id, UNREADABLE_HERE); return; }
+        // A writable copy counts as untouched only while its bytes still are.
+        if (scan.local && scan.status === "modified" && scan.local.readonly !== true && ctx.versionsByFileId.get(id)?.[0] && !(await ctx.disk.bytesAre(scan.local.absolutePath, scan.local.sha256))) {
+          c.kept++;
+          skip(id, "It was saved here a moment ago. Check it out on its own to decide what to keep.");
+          return;
+        }
+        if (signal.aborted) return;
+      }
+      // A copy this computer once had and no longer has: forget it BEFORE the
+      // lock is ours, or auto-sync reads "mine, in the ledger, not on disk" as
+      // a delete (see useCheckOutFile).
+      if (ctx.vaultId && ctx.vaultRoot && ctx.localFiles != null && !matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders).local) {
+        try {
+          await ledgerRemove(ctx.vaultId, vaultRelativePath(file, ctx.folders));
+        } catch {
+          // best-effort
+        }
+        if (signal.aborted) return;
+      }
       const r = await acquireLock.run(id);
       // Aborting between acquire and use strands the lock (the abort scope
       // fires on any selection change), so release before bailing. Only a lock
@@ -365,7 +448,9 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         const stale = !m.local || (!!ver && m.local.sha256?.toLowerCase() !== ver.sha256.toLowerCase());
         let downloaded = false;
         if (ver && stale) {
-          const got = await download.run(ver.sha256, dest, signal);
+          const hold = ctx.disk ? await ctx.disk.holdStill(dest) : undefined;
+          const got = hold === undefined ? await download.run(ver.sha256, dest, signal)
+            : hold !== null && (await download.run(ver.sha256, dest, signal, hold));
           if (signal.aborted) { await releaseLock.run(id); return; }
           if (!got) {
             const released = await releaseLock.run(id);
@@ -389,6 +474,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         flipIfOpen(file, dest, false, { reload: downloaded });
       }
       ok++;
+      done.push(id);
     }
 
     async function checkInOne(id: FileId) {
@@ -416,7 +502,12 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       }
       if (cls.kind === "nothing") { c.skipped++; skip(id, "Nothing to check in"); return; }
       if (cls.kind === "solver-output") { c.skipped++; skip(id, ANSYS_SOLVER_OUTPUT_NOTE); return; }
+      // It was promised to be given back with no new version.
+      const promised = opts.expectUnchanged?.has(id) === true;
+      if (promised && cls.changed) { c.skipped++; skip(id, SAVED_A_MOMENT_AGO); return; }
       const m = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
+      // Without a base the server cannot refuse it: somebody's newer version would be replaced unseen.
+      if (opts.needBase && cls.changed && file.published_at !== null && ctx.versionsByFileId.get(id)?.[0] && baseOf(file, runCtx) === null) { c.skipped++; skip(id, NO_BASE); return; }
       const local = m.local!;
       const prevVersionId = ctx.versionsByFileId.get(id)?.[0]?.id ?? null;
       // `acquiredHere` records that THIS pass took the lock, so every exit
@@ -433,6 +524,14 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       try {
         const mtimeBefore = await mtimeOf(local.absolutePath);
         const fileBytes = await readFile(local.absolutePath);
+        if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
+        const newest = ctx.versionsByFileId.get(id)?.[0];
+        if (promised && (!newest || (await hexOf(fileBytes)) !== newest.sha256.toLowerCase())) {
+          if (acquiredHere) await releaseLock.run(id);
+          c.skipped++;
+          skip(id, SAVED_A_MOMENT_AGO);
+          return;
+        }
         if (signal.aborted) { if (acquiredHere) await releaseLock.run(id); return; }
         const ab = fileBytes.buffer.slice(
           fileBytes.byteOffset,
@@ -453,6 +552,8 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         if (signal.aborted && !r) { if (acquiredHere) await releaseLock.run(id); return; }
         if (r) {
           ok++;
+          done.push(id);
+          if (r.id === prevVersionId) unchanged.push(id);
           // pdm_check_in released the lock server-side; a later throw in this
           // block must NOT try to release it again.
           acquiredHere = false;
@@ -503,22 +604,64 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       if (!file) { c.skipped++; skip(id, "Not in the file list anymore"); return; }
       const ver = ctx.versionsByFileId.get(id)?.[0];
       if (!ver) { c.skipped++; skip(id, "No checked-in version yet"); return; }
-      // Never overwrite a WRITABLE copy that differs from the vault: it may be
-      // unsaved work. A read-only differing copy is just stale and is refreshed.
-      const m = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
-      if (m.status === "modified" && m.local && m.local.readonly !== true) {
-        c.kept++;
-        skip(id, "Kept your local changes");
+      if (ctx.vaultRoot && ctx.disk && ctx.localFiles == null) {
+        c.skipped++;
+        skip(id, "Still reading the folder on this computer. Try again in a moment.");
         return;
       }
+      // Checked out while this run was on its way: the copy is being worked on.
+      const wasMine = lockKind(classifyCtx, id) === "me";
+      const taken = () => !wasMine && mineNow(id);
+      const TAKEN = "Checked out meanwhile, so it was left as it is";
+      if (taken()) { c.kept++; skip(id, TAKEN); return; }
       const dest = localDestPathStrict(ctx.vaultRoot!, file.folder_id, file.name, ctx.folders);
       if (!dest) { c.skipped++; skip(id, "Couldn't resolve its local folder"); return; }
-      const r = await download.run(ver.sha256, dest, signal);
+      const m = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
+      if (m.local && m.local.sha256?.toLowerCase() !== ver.sha256.toLowerCase() && openNow(file)) { c.kept++; skip(id, OPEN_HERE); return; }
+      // Not in the scan is not the same as not on disk.
+      if (!m.local && ctx.disk && (await ctx.disk.onDisk(dest))) { c.kept++; skip(id, UNREADABLE_HERE); return; }
+      const hold = ctx.disk ? await ctx.disk.holdStill(dest) : undefined;
+      if (hold === null) { c.kept++; skip(id, UNREADABLE_HERE); return; }
+      if (ctx.disk && m.status === "modified" && m.local?.readonly === true && isUnproven(file, m.local.sha256, runCtx)) { c.kept++; skip(id, UNPROVEN); return; }
+      // Never overwrite a WRITABLE copy that differs from the vault: it may be
+      // unsaved work. A read-only differing copy is just stale and is refreshed,
+      // and so is a writable one that is byte for byte what this computer last
+      // got (the check-out and auto-sync rule), looked at again right now.
+      if (m.status === "modified" && m.local && m.local.readonly !== true) {
+        // Only where the server says which bytes are a version: the ledger alone
+        // may hold an entry an older build wrote for something else.
+        const old = !!ctx.disk && !!ctx.known && isUntouchedCopy(file, m.local.sha256, runCtx) && (await ctx.disk.bytesAre(m.local.absolutePath, m.local.sha256));
+        if (!old) {
+          c.kept++;
+          skip(id, "Kept your local changes");
+          return;
+        }
+      }
+      // Drawn as current and writable: saved since the scan is an edit nobody saw yet.
+      if (ctx.disk && m.local && m.status !== "modified" && m.local.readonly !== true && !(await ctx.disk.bytesAre(m.local.absolutePath, m.local.sha256))) {
+        c.kept++;
+        skip(id, "It was saved here meanwhile, so it was left as it is");
+        return;
+      }
       if (signal.aborted) return;
+      let left: string | null = null;
+      const stillOk = hold && (async () => {
+        if (taken()) left = TAKEN;
+        else if (!(await hold())) left = "It was saved here meanwhile, so it was left as it is";
+        return left === null;
+      });
+      const r = stillOk ? await download.run(ver.sha256, dest, signal, stillOk) : await download.run(ver.sha256, dest, signal);
       if (r) {
         ok++;
+        done.push(id);
+        // A copy that isn't checked out is read-only, like the single Get
+        // Latest. Auto mode healed this on its next pass; manual mode never did.
+        if (!mineNow(id)) await setReadonly(dest, true);
         if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file, ctx.folders), ver.sha256);
-      } else {
+      } else if (left !== null) {
+        c.kept++;
+        skip(id, left);
+      } else if (!signal.aborted) {
         c.fail++;
         fail(id, "Download failed");
       }
@@ -538,7 +681,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       // that as a draft would delete a real file.
       if (file && file.latest_version_id == null) {
         const del = await deleteFile.run(id);
-        if (del) c.discarded++;
+        if (del) { c.discarded++; done.push(id); }
         else { c.fail++; fail(id, "Couldn't discard the draft"); }
         return;
       }
@@ -549,6 +692,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       // writable with no lock). A failed restore is tracked separately; the
       // vault row is already correct and the next sync self-heals the copy.
       ok++;
+      done.push(id);
       if (file && ver && ctx.vaultRoot) {
         const dest = localDestPathStrict(ctx.vaultRoot, file.folder_id, file.name, ctx.folders);
         if (!dest) { c.restoreFailed++; skip(id, "Released, but the local copy couldn't be restored"); return; }
@@ -576,10 +720,12 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       } catch (e) {
         console.error("[vault] bulk delete threw", e);
       }
+      // What went is named even after a Stop: it left everyone's vault.
+      if (r) done.push(id);
       if (signal.aborted) return;
-      if (r) ok++;
+      if (r) { ok++; return; }
       // deleteFile.error is React state, stale inside this closure.
-      else fail(id, "Delete failed. You need the checkout or vault admin rights.");
+      fail(id, "Delete failed. You need the checkout or vault admin rights.");
     }
   }
 

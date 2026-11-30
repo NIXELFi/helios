@@ -5,6 +5,7 @@ import { EVENT_RECURRENCES } from "@helios/pm-ui";
 import { IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { FloatingWindow } from "@pm/components/ui/FloatingWindow";
+import { askBefore } from "@pm/lib/ask";
 import { MAX_PLAUSIBLE_YEAR, MIN_PLAUSIBLE_YEAR, isPlausibleIsoDate } from "@pm/lib/plausibleDate";
 
 import { tc } from "@helios/ui";
@@ -126,10 +127,10 @@ export function EventDialog({
             {event && onDelete ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (
                     event &&
-                    confirm(`Delete event "${event.title}"? This cannot be undone.`)
+                    (await askBefore(`Delete event "${event.title}"? This cannot be undone.`))
                   ) {
                     onDelete(event);
                   }

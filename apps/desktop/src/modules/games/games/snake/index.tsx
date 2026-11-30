@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
+import { ignoreGameKey } from "../../lib/gameKeys";
+import { gameContext, hudFont, hudWord } from "../../lib/skin";
 import type { GameProps } from "../types";
 import { GRID, createInitialState, step, type Dir, type SnakeState } from "./logic";
 
@@ -21,6 +23,7 @@ export function SnakeGame({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       const dir = KEY_DIR[e.key];
       if (!dir || paused) return;
       e.preventDefault();
@@ -85,7 +88,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 }
 
 function draw(canvas: HTMLCanvasElement | null, s: SnakeState) {
-  const ctx = canvas?.getContext("2d");
+  const ctx = gameContext(canvas, SIZE, SIZE);
   if (!ctx) return;
 
   // Flat dark surface.
@@ -157,10 +160,10 @@ function draw(canvas: HTMLCanvasElement | null, s: SnakeState) {
 
   // HUD: SCORE microlabel + tabular number, top-left.
   ctx.textBaseline = "alphabetic";
-  ctx.font = "700 9px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 700, 9);
   ctx.fillStyle = tcDark("dim");
-  ctx.fillText("SCORE", 10, 18);
-  ctx.font = "700 18px Orbitron, sans-serif";
+  ctx.fillText(hudWord(ctx.canvas, "SCORE"), 10, 18);
+  ctx.font = hudFont(ctx.canvas, 700, 18);
   ctx.fillStyle = tcDark("text");
   ctx.fillText(String(s.score), 10, 38);
 

@@ -14,7 +14,7 @@
 // Pure: no Supabase or React (tests in __tests__/looseEnds.test.ts).
 
 import { fmtCents } from "../lib/money";
-import { INVOICE_REQUIRED_CENTS, REQUEST_CATEGORIES, REQUEST_KINDS, type Evidence } from "./discrepancies";
+import { INVOICE_REQUIRED_CENTS, REQUEST_CATEGORIES, REQUEST_KINDS, claimsACharge, type Evidence } from "./discrepancies";
 import { isSpend, type Txn } from "./ledger";
 
 export type Gap = "category" | "split" | "receipt" | "part" | "amount" | "review" | "reason";
@@ -120,3 +120,11 @@ export function gapCounts(ends: LooseEnd[]): Record<Gap, number> {
 export const waivableKeys = (e: LooseEnd): string[] => e.gaps.flatMap((g) => g.keys);
 /** True if the only gaps left can be waived (no category or split still to fix). */
 export const canWaiveAll = (e: LooseEnd): boolean => e.gaps.every((g) => g.keys.length > 0);
+
+/** Unmatched invoices or parts with the same vendor or amount: exact amounts first, then nearest in date. */
+export function candidatesFor(t: Txn, evidence: readonly Evidence[], kinds: (e: Evidence) => boolean, max = 6): Evidence[] {
+  const abs = Math.abs(t.amount_cents);
+  const days = (e: Evidence) => (e.date ? Math.abs(new Date(e.date).getTime() - new Date(t.date).getTime()) : Infinity);
+  return evidence.filter((e) => e.txn_id === null && kinds(e) && claimsACharge(e) && ((t.vendor && e.vendor === t.vendor) || e.total_cents === abs))
+    .sort((a, b) => Number(b.total_cents === abs) - Number(a.total_cents === abs) || days(a) - days(b)).slice(0, max);
+}

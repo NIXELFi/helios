@@ -2,7 +2,7 @@
 // type freely (e.g. "67.0e1" → "670") without per-keystroke validation
 // flicker. Stored value is always SI (m, K, Pa, ...).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FieldMeta } from "../../lib/sdm26Schema";
 
 interface Props {
@@ -13,16 +13,25 @@ interface Props {
 }
 
 export function NumberField({ meta, value, error, onChange }: Props) {
-  const display = meta.format ? meta.format(value) : value == null ? "" : String(value);
+  const done = useRef(false);
+  // Absent shows empty, never the word undefined.
+  const display = value == null ? "" : meta.format ? meta.format(value) : value == null ? "" : String(value);
   const [draft, setDraft] = useState<string>(display);
   useEffect(() => { setDraft(display); }, [display]);
 
   function commit() {
+    // Looking is not editing: what is shown is rounded, so committing it would
+    // rewrite the stored value.
+    if (draft === display) return;
     if (draft.trim() === "" || draft.trim() === "—") {
       onChange(null);
       return;
     }
     const next = meta.formatInverse ? meta.formatInverse(draft) : Number(draft);
+    if (typeof next === "number" && Number.isNaN(next)) {
+      setDraft(display);
+      return;
+    }
     onChange(next);
   }
 
@@ -48,10 +57,14 @@ export function NumberField({ meta, value, error, onChange }: Props) {
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
+          onBlur={() => {
+            if (!done.current) commit();
+            done.current = false;
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               commit();
+              done.current = document.activeElement === e.target; // the blur that follows must not commit again
               (e.target as HTMLInputElement).blur();
             }
           }}

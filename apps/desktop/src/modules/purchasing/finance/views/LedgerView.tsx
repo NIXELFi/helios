@@ -2,19 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import { centsToInput, fmtCents, parseCents } from "../../lib/money";
 import { Button, Card, Empty, useConfirm } from "../../components/ui";
 import {
-  attachDocument, deleteTxn, documentUrl, fetchEvents, insertTxn, linkEvidence, linkItem, openExternal, saveCsv, setAllocations, toCsv, updateTxn,
+  attachDocument, deleteTxn, documentUrl, fetchEvents, linkEvidence, linkItem, openExternal, saveCsv, setAllocations, toCsv, updateTxn,
   RECEIPT_TYPES, type FinanceEvent, type TxnFields,
 } from "../api";
 import { allEvidence } from "../compute";
 import { claimsACharge, type Evidence } from "../discrepancies";
 import { ALL_KINDS, anchoredRunning, isSpend, splitEvenly, type Txn, type TxnAllocation, type TxnKind } from "../ledger";
+import { NO_LEDGER_FILTERS, addTxn, changedTxnFields, filterLedger, formOfTxn, ledgerRows, splitOfTxn, type LedgerFilters } from "../txnForm";
 import { today } from "../../lib/dates";
 import { Badge, Money, WherePicker, accountLabel, attempt, input, shortDate, whereLabel, type FinanceProps } from "./shared";
 
-interface Filters { account: string; car: string; subteam: string; category: string; start: string; end: string; attention: boolean; q: string }
-const NO_FILTERS: Filters = { account: "", car: "", subteam: "", category: "", start: "", end: "", attention: false, q: "" };
-
-const needsAttention = (t: Txn) => t.needs_review || t.category === "Needs category" || (isSpend(t) && t.status === "posted" && !t.txn_allocations.length);
+type Filters = LedgerFilters;
+const NO_FILTERS = NO_LEDGER_FILTERS;
 
 /** The ledger: every statement line and hand-entered transaction, newest first. */
 export function LedgerView(props: FinanceProps & { selected: number | null; select: (id: number | null) => void }) {
@@ -30,15 +29,7 @@ export function LedgerView(props: FinanceProps & { selected: number | null; sele
     return m;
   }, [evidence]);
 
-  const rows = fin.txns.filter((t) =>
-    (!f.account || String(t.account_id) === f.account)
-    && (!f.car || (f.car === "unassigned" ? !t.txn_allocations.length : t.txn_allocations.some((a) => (a.project_id ?? "team") === f.car)))
-    && (!f.subteam || t.txn_allocations.some((a) => a.subteam_id === f.subteam))
-    && (!f.category || t.category === f.category)
-    && (!f.start || t.date >= f.start) && (!f.end || t.date <= f.end)
-    && (!f.attention || needsAttention(t))
-    && (!f.q || `${t.description} ${t.vendor ?? ""} ${t.notes} ${t.reference ?? ""}`.toLowerCase().includes(f.q.toLowerCase())),
-  ).sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1));
+  const rows = filterLedger(fin.txns, f);
   const spend = rows.filter((t) => isSpend(t) || t.kind === "credit").reduce((s, t) => s - t.amount_cents, 0);
   const income = rows.filter((t) => t.kind === "deposit").reduce((s, t) => s + t.amount_cents, 0);
   const open = selected !== null ? fin.txns.find((t) => t.id === selected) ?? null : null;
@@ -46,13 +37,7 @@ export function LedgerView(props: FinanceProps & { selected: number | null; sele
 
   async function exportCsv() {
     const acct = new Map(fin.accounts.map((a) => [a.id, a]));
-    const csv = toCsv([...rows].reverse().map((t) => ({
-      id: t.id, date: t.date, account: acct.get(t.account_id)?.name ?? "", kind: t.kind, status: t.status,
-      description: t.description, vendor: t.vendor ?? "", category: t.category, reference: t.reference ?? "",
-      amount: (t.amount_cents / 100).toFixed(2), running_balance: ((running.get(t.id) ?? 0) / 100).toFixed(2),
-      split: t.txn_allocations.map((a) => `${where(a.project_id, a.subteam_id)} ${(a.amount_cents / 100).toFixed(2)}`).join("; "),
-      cleared: t.cleared_date ?? "", needs_review: t.needs_review ? "yes" : "", notes: t.notes,
-    })));
+    const csv = toCsv(ledgerRows(rows, (id) => acct.get(id)?.name ?? "", running, where));
     try { if (await saveCsv(`sdm-ledger-${today()}.csv`, csv)) flash("Ledger exported."); }
     catch (e) { flash(`Couldn't save the file: ${e instanceof Error ? e.message : String(e)}`, true); }
   }
@@ -146,12 +131,7 @@ function ShareAmount({ cents, onChange }: { cents: number; onChange: (cents: num
 }
 
 function TxnPanel({ client, fin, pur, reload, flash, t, evidence, close }: FinanceProps & { t: Txn; evidence: Evidence[]; close: () => void }) {
-  const formOf = (x: Txn) => ({
-    date: x.date, amount: centsToInput(Math.abs(x.amount_cents)), kind: x.kind, account_id: x.account_id, description: x.description,
-    vendor: x.vendor ?? "", category: x.category, reference: x.reference ?? "", cleared_date: x.cleared_date ?? "", status: x.status,
-    notes: x.notes, needs_review: x.needs_review, review_note: x.review_note,
-  });
-  const splitOf = (x: Txn): TxnAllocation[] => x.txn_allocations.map((a) => ({ project_id: a.project_id, subteam_id: a.subteam_id, amount_cents: a.amount_cents }));
+  const formOf = formOfTxn, splitOf = splitOfTxn;
   // What the line looked like when the form was filled. Save sends only what
   // changed since, so an import that cleared a check or confirmed an autopay
   // meanwhile isn't undone; while nothing is typed, the form follows the server.
@@ -173,29 +153,9 @@ function TxnPanel({ client, fin, pur, reload, flash, t, evidence, close }: Finan
 
   useEffect(() => { setHistory(null); }, [t.id]);
 
-  function signed(kind: TxnKind, cents: number) {
-    return kind === "transfer" ? cents : kind === "deposit" || kind === "credit" ? Math.abs(cents) : -Math.abs(cents);
-  }
   async function save() {
-    const cents = parseCents(form.amount);
-    if (cents === null) { flash("Amount not understood.", true); return; }
-    // Keep the line's sign unless its type changed: a fee reversal or a
-    // returned charge is positive and must stay that way on an unrelated edit.
-    const amount = form.kind === t.kind && t.amount_cents !== 0
-      ? Math.sign(t.amount_cents) * Math.abs(cents)
-      : signed(form.kind, form.kind === "transfer" && t.amount_cents < 0 ? -Math.abs(cents) : cents);
-    const all: TxnFields = {
-      date: form.date, amount_cents: amount,
-      kind: form.kind, account_id: Number(form.account_id), description: form.description, vendor: form.vendor || null,
-      category: form.category, reference: form.reference || null, cleared_date: form.cleared_date || null, status: form.status,
-      notes: form.notes, needs_review: form.needs_review, review_note: form.review_note,
-    };
-    const changed = (k: keyof typeof form) => String(form[k]) !== String(base[k]);
-    const fields: TxnFields = {};
-    if (changed("amount") || changed("kind")) { fields.amount_cents = all.amount_cents; fields.kind = all.kind; }
-    for (const [k, v] of [["date", "date"], ["account_id", "account_id"], ["description", "description"], ["vendor", "vendor"], ["category", "category"],
-      ["reference", "reference"], ["cleared_date", "cleared_date"], ["status", "status"], ["notes", "notes"], ["needs_review", "needs_review"],
-      ["review_note", "review_note"]] as const) if (changed(k)) Object.assign(fields, { [v]: all[v] });
+    let fields: TxnFields;
+    try { fields = changedTxnFields(t, base, form); } catch (e) { flash(e instanceof Error ? e.message : String(e), true); return; }
     if (!Object.keys(fields).length) { flash("Nothing changed."); return; }
     const oldSplit = t.txn_allocations.reduce((n, a) => n + a.amount_cents, 0);
     const ok = await attempt(flash, reload, "Saved.", () => updateTxn(client, t.id, fields));
@@ -339,24 +299,8 @@ function NewTxn({ client, fin, pur, reload, flash, done }: FinanceProps & { done
   });
   const f = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   async function add() {
-    const cents = parseCents(form.amount);
-    if (!cents) { flash("Enter the amount.", true); return; }
-    const abs = Math.abs(cents);
     let id: number | null = null;
-    const ok = await attempt(flash, reload, "Transaction added.", async () => {
-      id = await insertTxn(client, {
-        account_id: Number(form.account_id), kind: form.kind, date: form.date,
-        post_date: form.kind === "check" ? null : form.date,
-        cleared_date: form.cleared_date || (form.kind === "check" ? null : form.date),
-        amount_cents: form.kind === "deposit" || form.kind === "credit" ? abs : -abs,
-        description: form.description, vendor: form.vendor || null, category: form.category, reference: form.reference || null, status: "posted",
-      });
-      if (form.subteam_id) {
-        // all or nothing: a line without its split would be added again on the next try
-        try { await setAllocations(client, id, [{ project_id: form.project_id || null, subteam_id: form.subteam_id, amount_cents: abs }]); }
-        catch (e) { await deleteTxn(client, id).catch(() => {}); id = null; throw e; }
-      }
-    });
+    const ok = await attempt(flash, reload, "Transaction added.", async () => { id = await addTxn(client, form); });
     if (ok) done(id);
   }
   return (

@@ -1,7 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { appLocalDataDir } from "@tauri-apps/api/path";
-import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import {
   IconAdjustments,
   IconBell,
@@ -11,10 +9,12 @@ import {
   type TablerIcon,
 } from "@tabler/icons-react";
 import { useModalA11y } from "../lib/use-modal-a11y";
-import { usePrefs, type LandingPref, type ThemePref } from "../lib/prefs";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { usePrefs, type LandingPref, type ThemePref, type UiPref } from "../lib/prefs";
+import { useBusyReasons } from "../shell/busy";
 import { osNotify } from "../lib/os-notify";
-import { IS_MAC, IS_WINDOWS, MOD_KEY } from "../lib/platform";
-import { getBreadcrumbs, getLastError } from "../lib/breadcrumbs";
+import { IS_MAC, MOD_KEY } from "../lib/platform";
+import { PLATFORM, RELEASES_URL, diagnosticsText, pushCloseToTray, revealAppData as showAppData, useAutostart, useCfdDir, usePmSnapshots } from "../lib/app-settings";
 import type { UpdaterApi } from "../lib/use-updater";
 import type { ReportKind } from "../shell/report/types";
 import { KeyChip, SHORTCUT_GROUPS } from "./ShortcutsOverlay";
@@ -28,10 +28,6 @@ const TABS: { id: SettingsTab; label: string; Icon: TablerIcon }[] = [
   { id: "shortcuts", label: "Shortcuts", Icon: IconKeyboard },
   { id: "about", label: "About", Icon: IconInfoCircle },
 ];
-
-const CFD_DIR_KEY = "helios.cfd.teamDataDir";
-const PM_SNAPSHOT_PREFIX = "helios:pm:workspaceSnapshot:";
-const RELEASES_URL = "https://github.com/NIXELFi/helios/releases";
 
 interface Props {
   open: boolean;
@@ -222,27 +218,57 @@ function SmallButton({ onClick, children, disabled, tone = "default" }: { onClic
 
 /* ───────────────────────── General ───────────────────────── */
 
+/** Classic or the new interface. The frame swaps at once and every module you
+ *  have open reloads in it, so it asks first. */
+function LookRow() {
+  const ui = usePrefs((s) => s.prefs.ui);
+  const update = usePrefs((s) => s.update);
+  const busy = useBusyReasons();
+  const [wanted, setWanted] = useState<UiPref | null>(null);
+  return (
+    <Row
+      label="Interface"
+      hint={ui === "next" ? "The new look. Modules that have not moved yet open as they are." : "Classic. The new look can be switched back here at any time."}
+    >
+      <Segmented<UiPref>
+        label="Interface"
+        value={ui}
+        onChange={(v) => v !== ui && setWanted(v)}
+        options={[
+          { value: "classic", label: "Classic" },
+          { value: "next", label: "New look" },
+        ]}
+      />
+      {wanted !== null && (
+        <ConfirmDialog
+          title={wanted === "next" ? "Switch to the new look?" : "Switch to classic?"}
+          body={
+            <>
+              The modules you have open reload. Edits you have not saved in them are lost. Files, check outs and settings stay as they are.
+              {busy.length > 0 && <ul className="mt-2 list-disc pl-4">{busy.map((b) => <li key={b}>{b}</li>)}</ul>}
+            </>
+          }
+          confirmLabel="Switch"
+          confirmTone="default"
+          cancelLabel="Cancel"
+          onConfirm={() => update({ ui: wanted })}
+          onClose={() => setWanted(null)}
+        />
+      )}
+    </Row>
+  );
+}
+
 function GeneralTab() {
   const prefs = usePrefs((s) => s.prefs);
   const update = usePrefs((s) => s.update);
 
   // Launch-at-login lives in the OS (autostart plugin) — read on open.
   // null = unknown / not in a Tauri context (control is disabled).
-  const [autostart, setAutostart] = useState<boolean | null>(null);
-  useEffect(() => {
-    void invoke<boolean>("get_autostart").then(setAutostart).catch(() => setAutostart(null));
-  }, []);
-  async function setAutostartEnabled(enabled: boolean) {
-    try {
-      await invoke("set_autostart", { enabled });
-      setAutostart(enabled);
-    } catch {
-      /* non-Tauri context / denied — leave as-is */
-    }
-  }
+  const { on: autostart, set: setAutostartEnabled } = useAutostart();
   function setCloseToTray(v: boolean) {
     update({ closeToTray: v });
-    void invoke("set_close_to_tray", { enabled: v }).catch(() => {});
+    void pushCloseToTray(v).catch(() => {});
   }
 
   return (
@@ -260,6 +286,7 @@ function GeneralTab() {
             ]}
           />
         </Row>
+        <LookRow />
       </Section>
       <Section title="Startup">
         <Row label="Open Helios on" hint="Which module a signed-in launch shows first. Signed out, Helios always opens on Logs.">
@@ -371,64 +398,22 @@ function NotificationsTab() {
 
 /* ───────────────────────── Data ───────────────────────── */
 
-function readLocal(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function countPmSnapshots(): number {
-  try {
-    let n = 0;
-    for (let i = 0; i < localStorage.length; i++) {
-      if (localStorage.key(i)?.startsWith(PM_SNAPSHOT_PREFIX)) n++;
-    }
-    return n;
-  } catch {
-    return 0;
-  }
-}
-
 function DataTab({ onGoToVaultSettings, onClose }: { onGoToVaultSettings: () => void; onClose: () => void }) {
-  const [cfdDir, setCfdDir] = useState<string | null>(() => readLocal(CFD_DIR_KEY));
-  const [snapshots, setSnapshots] = useState(countPmSnapshots);
+  const { dir: cfdDir, pick, clear: clearCfdDir } = useCfdDir();
+  const { count: snapshots, clear } = usePmSnapshots();
   const [msg, setMsg] = useState<string | null>(null);
 
   async function pickCfdDir() {
-    try {
-      const r = await openDirDialog({ directory: true, multiple: false });
-      if (typeof r === "string") {
-        localStorage.setItem(CFD_DIR_KEY, r);
-        setCfdDir(r);
-      }
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    }
-  }
-  function clearCfdDir() {
-    try { localStorage.removeItem(CFD_DIR_KEY); } catch { /* ignore */ }
-    setCfdDir(null);
+    const failed = await pick();
+    if (failed) setMsg(failed);
   }
   function clearPmSnapshots() {
-    try {
-      const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k?.startsWith(PM_SNAPSHOT_PREFIX)) keys.push(k);
-      }
-      keys.forEach((k) => localStorage.removeItem(k));
-      setSnapshots(0);
-      setMsg(`Cleared ${keys.length} cached workspace${keys.length === 1 ? "" : "s"}. PM re-pulls from the server on its next open.`);
-    } catch {
-      setMsg("Couldn't clear the cache.");
-    }
+    const n = clear();
+    setMsg(n === null ? "Couldn't clear the cache." : `Cleared ${n} cached workspace${n === 1 ? "" : "s"}. PM re-pulls from the server on its next open.`);
   }
   async function revealAppData() {
     try {
-      const dir = await appLocalDataDir();
-      await invoke("reveal_in_explorer", { path: dir });
+      await showAppData();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -499,26 +484,13 @@ function updaterLine(u: UpdaterApi["state"]): string {
 
 function AboutTab({ appVersion, updater, onOpenUpdate, onOpenReport, account, onClose }: Props) {
   const [copied, setCopied] = useState(false);
-  const platform = IS_WINDOWS ? "Windows" : IS_MAC ? "macOS" : "Linux";
+  const platform = PLATFORM;
   const u = updater.state;
   const actionable = u.kind === "available" || u.kind === "downloading" || u.kind === "installing" || u.kind === "installed";
 
   async function copyDiagnostics() {
-    const lines = [
-      `Helios v${appVersion} · ${platform}`,
-      `UA: ${navigator.userAgent}`,
-      `User: ${account?.email ?? "(signed out)"} ${account?.id ?? ""} ${account?.role ? `· ${account.role}` : ""}`,
-      `Updater: ${updaterLine(u)}`,
-      `Time: ${new Date().toISOString()}`,
-      "",
-      "Last error:",
-      JSON.stringify(getLastError(), null, 1),
-      "",
-      "Recent breadcrumbs:",
-      ...getBreadcrumbs().slice(-20).map((b) => `  ${b.category}: ${b.message}`),
-    ];
     try {
-      await navigator.clipboard.writeText(lines.join("\n"));
+      await navigator.clipboard.writeText(diagnosticsText({ appVersion, updaterLine: updaterLine(u), account }));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {

@@ -12,11 +12,14 @@ extern crate alloc;
 
 pub mod cfb_reader;
 pub mod error;
+pub mod preview;
+pub mod preview_image;
 pub mod ref_hint;
 pub mod sldasm;
 pub mod sw_properties;
 
 pub use error::ParseError;
+pub use preview::{extract_preview_png, extract_preview_png_with, PreviewLimits};
 pub use ref_hint::RefHint;
 pub use sw_properties::{parse_properties, SwProperty};
 

@@ -88,7 +88,7 @@ export async function addBalance(c: SupabaseClient, e: { account_id: number; as_
 }
 export async function saveAccount(c: SupabaseClient, a: Partial<Account> & { id?: number }): Promise<void> {
   const { id, ...fields } = a;
-  if (id) unwrap(await F(c).from("accounts").update(fields).eq("id", id));
+  if (id) wrote(unwrap(await F(c).from("accounts").update(fields).eq("id", id).select("id")), "The account");
   else unwrap(await F(c).from("accounts").insert(fields));
 }
 /** Delete an account added by mistake (refused once anything is recorded against it). */
@@ -99,7 +99,7 @@ export async function resolveDiscrepancy(c: SupabaseClient, key: string, note: s
   unwrap(await F(c).from("discrepancy_resolutions").upsert({ key, note, resolved_by_name: name, resolved_at: new Date().toISOString() }));
 }
 export async function reopenDiscrepancy(c: SupabaseClient, key: string): Promise<void> {
-  unwrap(await F(c).from("discrepancy_resolutions").delete().eq("key", key));
+  wrote(unwrap(await F(c).from("discrepancy_resolutions").delete().eq("key", key).select("key")), "That");
 }
 /** Attach an invoice/email to a statement line (null detaches; the matcher won't re-attach it). */
 export async function linkEvidence(c: SupabaseClient, evidenceId: number, txnId: number | null): Promise<void> {
@@ -137,7 +137,7 @@ export async function addReimbursement(c: SupabaseClient, r: Partial<Reimburseme
   return (unwrap(await F(c).from("reimbursements").insert({ status: "owed", ...r }).select("id").single()) as { id: number }).id;
 }
 export async function updateReimbursement(c: SupabaseClient, id: number, fields: Partial<Reimbursement>): Promise<void> {
-  unwrap(await F(c).from("reimbursements").update(fields).eq("id", id));
+  wrote(unwrap(await F(c).from("reimbursements").update(fields).eq("id", id).select("id")), "The reimbursement");
 }
 /**
  * Execs: delete a reimbursement entered by mistake, with its receipts. A check

@@ -10,6 +10,8 @@ import { ChannelStore, loadCsvIntoStore } from "@helios/store";
 import { detectLaps } from "@helios/lib";
 import type { LoadedSession } from "./session";
 import { defaultLapConfig, lapInputsFor, loadLapConfig } from "./lap-config";
+import { readFileHead, runFacts } from "./logs/file-head";
+import { applySourceUnits } from "./logs/source-units";
 import {
   applyOverridesToStore, loadChannelOverrides, saveChannelOverrides,
 } from "./channel-overrides";
@@ -39,7 +41,12 @@ export function labelFromPath(absPath: string): string {
 export async function loadUserSession(absPath: string, color: string): Promise<LoadedSession> {
   const store = new ChannelStore();
   const yaml = await resolveResource("channels.yaml");
-  await loadCsvIntoStore(store, absPath, yaml);
+  const [loaded, head] = await Promise.all([
+    loadCsvIntoStore(store, absPath, yaml),
+    readFileHead(absPath),
+  ]);
+  // The file's own units, before anything integrates a speed or checks a limit.
+  const unitNotes = applySourceUnits(store, head);
   const id = userSessionIdFor(absPath);
   // Apply any saved channel overrides BEFORE building lap config /
   // computing laps — lapConfig's defaults pick speed/gps channels by id,
@@ -65,6 +72,8 @@ export async function loadUserSession(absPath: string, color: string): Promise<L
     laps,
     channelOverrides,
     sourcePath: absPath,
+    warnings: [...(loaded?.warnings ?? []), ...unitNotes],
+    facts: runFacts(head),
   };
 }
 

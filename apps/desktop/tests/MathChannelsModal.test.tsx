@@ -159,3 +159,10 @@ describe("MathChannelsModal — X3 in-app delete confirm", () => {
     confirmSpy.mockRestore();
   });
 });
+
+describe("MathChannelsModal - words", () => {
+  it("says of every lap function what v6.7.2 said", () => {
+    renderModal([mc()]);
+    expect(screen.getAllByText("needs lap detection (future)")).toHaveLength(5);
+  });
+});

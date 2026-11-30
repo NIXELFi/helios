@@ -26,6 +26,9 @@ export function useOrgAccess(): {
    *  server-side grants already authorize. */
   canManageOrg: boolean;
   recheck: () => void;
+  /** A probe is in flight. `member` keeps its last known answer meanwhile: a
+   *  recheck must never read as "allowed" (it mounted modules for a moment). */
+  checking: boolean;
 } {
   const client = useSupabaseClientOrNull();
   const user = useUser();
@@ -33,26 +36,38 @@ export function useOrgAccess(): {
   const [member, setMember] = useState<boolean | null>(null);
   const [canManageOrg, setCanManageOrg] = useState(false);
   const [tick, setTick] = useState(0);
+  const [checking, setChecking] = useState(false);
 
   const recheck = useCallback(() => setTick((t) => t + 1), []);
 
+  // A different account (or none) starts from unknown. A recheck does not.
   useEffect(() => {
     setMember(null);
     setCanManageOrg(false);
-    if (!client || !userId) return;
+  }, [client, userId]);
+
+  useEffect(() => {
+    if (!client || !userId) {
+      setChecking(false);
+      return;
+    }
     let on = true;
+    setChecking(true);
     (async () => {
       try {
         const { data, error } = await client.schema("pm").rpc("is_org_member");
         if (!on) return;
         if (error) {
-          // Degrade to "unknown" (no gate) — RLS still protects the data.
+          // Keep what we knew (unknown on a first probe: no gate, RLS still
+          // protects the data).
           console.error("useOrgAccess: is_org_member probe failed", error);
-          setMember(null);
           return;
         }
         setMember(data === true);
-        if (data !== true) return;
+        if (data !== true) {
+          setCanManageOrg(false);
+          return;
+        }
         const { data: caps } = await client.schema("pm").rpc("my_capabilities");
         if (!on) return;
         const keys = new Set(
@@ -64,10 +79,11 @@ export function useOrgAccess(): {
             keys.has("org.manage_roles") ||
             keys.has("org.manage_structure"),
         );
-      } catch (e) {
-        // Same degrade path for a thrown probe (offline, stub client in
-        // tests): unknown ≠ locked out.
-        if (on) setMember(null);
+      } catch {
+        // A thrown probe (offline, stub client in tests) changes nothing:
+        // unknown ≠ locked out, and locked out stays locked out.
+      } finally {
+        if (on) setChecking(false);
       }
     })();
     return () => { on = false; };
@@ -83,5 +99,5 @@ export function useOrgAccess(): {
     return () => window.removeEventListener("focus", onFocus);
   }, [member, recheck]);
 
-  return { member, canManageOrg, recheck };
+  return { member, canManageOrg, recheck, checking };
 }

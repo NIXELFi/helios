@@ -34,6 +34,7 @@ import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { FloatingWindow } from "@pm/components/ui/FloatingWindow";
 import { AutoGrowTextarea } from "@pm/components/ui/AutoGrowTextarea";
+import { recallLastSubteam, rememberLastSubteam } from "@pm/lib/newTask";
 import { ownerOptions } from "@pm/lib/ownerScope";
 import { Select, type SelectOption } from "@pm/components/ui/Select";
 import { TaskLookup } from "@pm/components/TaskLookup";
@@ -108,26 +109,6 @@ const TYPE_OPTIONS: SelectOption<TaskType>[] = TASK_TYPES.map((t) => ({
   label: TYPE_LABEL[t],
   node: <TypeBadge type={t} />,
 }));
-
-// Persisted last-used subteam for the create-task form (PM team request:
-// "the new task page should remember the previous subteam selection").
-const LAST_SUBTEAM_KEY = "helios:pm:lastSubteamId";
-
-function recallLastSubteam(): string | null {
-  try {
-    return window.localStorage.getItem(LAST_SUBTEAM_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function rememberLastSubteam(id: string): void {
-  try {
-    window.localStorage.setItem(LAST_SUBTEAM_KEY, id);
-  } catch {
-    // private mode / quota — non-fatal
-  }
-}
 
 // Additional inserts the dialog stages alongside the task itself. They are
 // handed to the store's addTask so they persist SEQUENTIALLY after the task

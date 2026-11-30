@@ -1,0 +1,34 @@
+// Projects: 340 invented tasks across 14 subteams, two cars. Unowned, undated, blocked and late ones included.
+import FX from "./fx.js";
+import { uid, iso, day, people, person, subteams, st, projects, rnd } from "./org.js";
+const SS = { AED: ["Front wing", "Rear wing", "Undertray"], AEM: ["Molds", "Layups"], BAT: ["Segments", "Enclosure"], BRK: ["Calipers", "Rotors"], CHA: ["Tube frame", "Roll hoops", "Mounts"], DAQ: ["Loggers", "Sensors"], DRI: ["Pedal box", "Seat", "Steering"], DRV: ["Differential", "Halfshafts"], ENG: ["Intake", "Exhaust", "Cooling"], HV: ["Precharge", "Shutdown"], LV: ["Harness", "Dash"], OPS: ["Sponsors", "Cost report"], PER: ["Lap sim"], SUS: ["Uprights", "Control arms", "Dampers"] };
+export const subsystems = []; for (const [code, l] of Object.entries(SS)) l.forEach((name, j) => subsystems.push({ id: uid("d", subsystems.length + 1), subteam_id: st(code).id, parent_subsystem_id: null, name, code: name.slice(0, 3).toUpperCase(), color: null, display_order: j, created_at: iso(-200) }));
+const STATUS = { "Not started": "not_started", "In progress": "in_progress", "Needs review": "needs_review", Blocked: "blocked", Done: "done" };
+const TYPE = { Part: "part", Drawing: "drawing", Simulation: "simulation", Assembly: "assembly", Analysis: "analysis", Test: "test", General: "general", "Laser cut": "mfg_laser", Machining: "mfg_machine", Welding: "mfg_weld" };
+const ID = new Map(FX.tasks.map((t, i) => [t.id, uid("e", i + 1)]));
+export const taskId = (fx) => ID.get(fx);
+export const tasks = [], task_owners = [], task_subteams = [], task_dependencies = [], build_records = [], task_comments = [], task_links = [];
+FX.tasks.forEach((t, i) => {
+  const s = st(t.team), id = ID.get(t.id), own = t.owner && person(t.owner), ss = subsystems.filter((x) => x.subteam_id === s.id);
+  const ev = ["BAT", "HV"].includes(t.team) || (t.team === "LV" && i % 2 === 0) || i % 11 === 10;
+  const type = TYPE[t.type];
+  tasks.push({ id, project_id: projects[ev && i > 8 ? 1 : 0].id, subteam_id: s.id, subsystem_id: /pright|front hub/.test(t.title) ? ss[0].id : ss[i % ss.length].id, parent_task_id: null, title: i === 57 ? "Undertray mold, harness clearance, and the thing about the diffuser strakes that Rae asked for twice in the Tuesday meeting" : t.title, description: t.reason ? t.reason : i % 4 ? null : "Interfaces and acceptance checks are in the linked sheet.", type, status: STATUS[t.status], priority: t.priority.toLowerCase(), owner_id: own?.id ?? null, start_date: t.start, due_date: t.due, estimate_days: t.start && t.due ? Math.max(1, Math.round((new Date(t.due) - new Date(t.start)) / 864e5)) : null, mrl: 3 + (i % 5), on_critical_path: i < 5, created_by: people[2].id, created_at: iso(-60 + (i % 50)), updated_at: iso(-0.2 - (i % 40) * 0.7) });
+  task_subteams.push({ task_id: id, subteam_id: s.id, is_primary: true, created_at: iso(-40) });
+  if (i % 17 === 6) task_subteams.push({ task_id: id, subteam_id: st("CHA").id === s.id ? st("SUS").id : st("CHA").id, is_primary: false, created_at: iso(-40) });
+  if (own) task_owners.push({ task_id: id, owner_id: own.id, is_primary: true, created_at: iso(-40) });
+  if (own && i % 13 === 4) task_owners.push({ task_id: id, owner_id: people[(i * 3) % 24].id === own.id ? people[1].id : people[(i * 3) % 24].id, is_primary: false, created_at: iso(-39) });
+  for (const a of t.after) if (ID.get(a)) task_dependencies.push({ predecessor_id: ID.get(a), successor_id: id, dep_type: "FS", lag_days: 0 });
+  if (["part", "drawing", "mfg_machine"].includes(type) && i < 60) build_records.push({ task_id: id, part_file: { name: t.file ? t.file.split("/").pop() : "27-" + t.team + "-" + (300 + i) + ".SLDPRT", present: i % 3 !== 1 }, drawing_file: { name: "27-" + t.team + "-" + (300 + i) + ".SLDDRW", present: i % 3 === 0 }, drawing_review: ["pass", "not_submitted", "pending", "fail"][i % 4] });
+});
+const say = (fx, who, d, body, kind = "general") => task_comments.push({ id: uid("92", task_comments.length + 1).slice(1), task_id: ID.get(fx), author_id: person(who).id, body, kind, created_at: iso(d) });
+say("t2", "Hana Ishikawa", -2.1, "Blank is on the shelf, faced one side."); say("t2", "Maya Okafor", -1.2, "Cannot start until the drawing is released. Luca has it."); say("t1", "Luca Ferrante", -0.9, "Two GD&T callouts left on sheet 2.", "drawing_review"); say("t9", "Jonas Abara", -0.4, "Caliper clears by 1.8 mm at full steer. Checking bump next.");
+say("t7", "Wren Adeyemi", -0.2, "FOS 1.6 at the rib root, 1.9 everywhere else.");
+task_links.push({ id: uid("93", 1).slice(1), task_id: ID.get("t7"), url: "https://example.com/rocker-fea", label: "Load cases sheet", created_at: iso(-3), created_by: people[0].id });
+const MT = ["gate", "integration", "design_review", "integration", "validation", "comp_event"];
+export const milestones = FX.milestones.flatMap((m, i) => projects.map((p, j) => ({ id: uid("f", i * 2 + j + 1), project_id: p.id, name: j && i === 1 ? "Accumulator first charge" : m.name, target_date: m.date, type: MT[i], description: null, created_at: iso(-90) })));
+export const calendar_events = [["All hands", 1, "weekly"], ["Composites training", 3, "none"], ["Machine shop closed", 5, "none"], ["Sponsor visit", 8, "none"], ["Design review dry run", 13, "none"], ["Dyno day", 18, "none"]].map(([title, d, recurrence], i) => ({ id: uid("9", i + 1), project_id: projects[0].id, title, date: day(d), all_subteams: true, subteam_ids: [], type_tags: ["team"], description: null, recurrence, recurrence_end: null, created_at: iso(-30) }));
+const ACT = ["status_changed", "updated", "created", "completed", "status_changed"], FLOW = [["not_started", "in_progress"], ["in_progress", "needs_review"], ["needs_review", "done"], ["in_progress", "blocked"]];
+export const activity = Array.from({ length: 180 }, (_, i) => { const t = tasks[(i * 37) % tasks.length], [from, to] = FLOW[i % 4]; const a = ACT[i % 5]; return { id: uid("8", i + 1), project_id: t.project_id, actor_id: t.owner_id ?? people[(i * 7) % 24].id, action: a, target_type: "task", target_id: t.id, target_name: t.title, subteam_ids: [t.subteam_id], payload: a === "status_changed" ? { from, to } : {}, created_at: iso(-i * 0.21 - 0.05) }; });
+export const vendors = [["Nickel and Dime Machining", "machining", 14], ["Copper State Waterjet", "cutting", 5], ["Ridge Composites", "composites", 21]].map(([name, category, lead], i) => ({ id: uid("96", i + 1).slice(1), project_id: projects[0].id, name, category, contact_name: ["Ray", "Jo", "Pat"][i], email: "shop@example.com", phone: "555-0100", website: "https://example.com", location: "Tempe", processes: [], machining: null, lead_time_days: lead, status: "active", notes: null }));
+export const project_subteams = projects.flatMap((p, i) => subteams.filter((x) => (i ? x.code !== "ENG" : !["BAT", "HV"].includes(x.code))).map((x) => ({ project_id: p.id, subteam_id: x.id })));
+export const gcal_events = [];

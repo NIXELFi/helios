@@ -21,6 +21,16 @@ type SupabaseClient = ReturnType<typeof useSupabaseClient>;
 
 const BUCKET = "vault-objects";
 
+export interface DownloadOptions {
+  signal?: AbortSignal;
+  /** Asked right before the finished bytes replace what is at the destination.
+   *  False = leave it: somebody saved there meanwhile. */
+  stillOk?: () => Promise<boolean>;
+}
+
+/** The answer when `stillOk` said no. Never retried. */
+export const CHANGED_ON_DISK = "the copy on this computer changed meanwhile";
+
 /** Compute storage path from a sha256 string. */
 function storagePath(sha: string): string {
   return `${sha.slice(0, 2)}/${sha}`;
@@ -68,7 +78,7 @@ export async function downloadVersionOnceInWebview(
   client: SupabaseClient,
   sha: string,
   destPath: string,
-  opts?: { signal?: AbortSignal },
+  opts?: DownloadOptions,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const signal = opts?.signal;
   if (signal?.aborted) return { ok: false, error: "aborted" };
@@ -171,6 +181,10 @@ export async function downloadVersionOnceInWebview(
         if (signal?.aborted) {
           try { await remove(tmpPath); } catch { /* best-effort */ }
           return { ok: false, error: "aborted" };
+        }
+        if (opts?.stillOk && !(await opts.stillOk())) {
+          try { await remove(tmpPath); } catch { /* best-effort */ }
+          return { ok: false, error: CHANGED_ON_DISK };
         }
         // The real-vault model leaves non-checked-out files read-only. Renaming
         // onto a read-only destination fails on Windows (MoveFileExW →
@@ -392,7 +406,7 @@ export async function downloadVersionOnce(
   client: SupabaseClient,
   sha: string,
   destPath: string,
-  opts?: { signal?: AbortSignal },
+  opts?: DownloadOptions,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const signal = opts?.signal;
   if (signal?.aborted) return { ok: false, error: "aborted" };
@@ -438,6 +452,10 @@ export async function downloadVersionOnce(
             try { await remove(native.tempPath); } catch { /* best-effort */ }
             return { ok: false, error: "aborted" };
           }
+          if (opts?.stillOk && !(await opts.stillOk())) {
+            try { await remove(native.tempPath); } catch { /* best-effort */ }
+            return { ok: false, error: CHANGED_ON_DISK };
+          }
           // The real-vault model leaves non-checked-out files read-only, and
           // renaming onto a read-only destination fails on Windows.
           await setReadonly(destPath, false);
@@ -482,11 +500,11 @@ export function useDownloadVersion() {
    * the bytes are never written to disk and the call returns `false`.
    */
   const run = useCallback(
-    async (sha: string, destPath: string, signal?: AbortSignal): Promise<boolean> => {
+    async (sha: string, destPath: string, signal?: AbortSignal, stillOk?: () => Promise<boolean>): Promise<boolean> => {
       setLoading(true);
       setError(null);
       errorRef.current = null;
-      const result = await downloadVersionOnce(client, sha, destPath, { signal });
+      const result = await downloadVersionOnce(client, sha, destPath, stillOk ? { signal, stillOk } : { signal });
       if (result.ok) {
         setLoading(false);
         return true;

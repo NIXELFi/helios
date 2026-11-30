@@ -10,6 +10,7 @@ import { PerformanceScreen } from "./screens/PerformanceScreen";
 import { CompareScreen } from "./screens/CompareScreen";
 import { ConfirmModal } from "./components/ConfirmModal";
 import type { NavId } from "./state/types";
+import { useModuleActive } from "../../shell/module-activity";
 
 import "./cfd.css";
 
@@ -70,7 +71,10 @@ function CfdShell() {
   }
 
   // Ctrl/Cmd+S → Save, Ctrl/Cmd+Shift+S → Save-As, both editor-scoped.
+  const onScreen = useModuleActive();
   useEffect(() => {
+    // Hidden modules stay mounted: without this, Save anywhere wrote the config.
+    if (!onScreen) return;
     function onKeyDown(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key.toLowerCase() !== "s") return;
@@ -85,7 +89,7 @@ function CfdShell() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state.activeScreen, editor]);
+  }, [state.activeScreen, editor, onScreen]);
 
   function attemptNavigate(id: NavId) {
     if (id === state.activeScreen) return;

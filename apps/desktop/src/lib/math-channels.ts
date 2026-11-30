@@ -266,7 +266,7 @@ function compileAndApplyOne(store: ChannelStore, mc: MathChannel, laps: LapSet |
   for (const ref of refs) {
     const g = refGroups.get(ref)!;
     const actualId = refToActualId.get(ref)!;
-    const col = g.columns.get(actualId);
+    const col = g.columns.get(store.effectiveChannelId(actualId));
     if (!col) throw new Error(`channel "${ref}" missing data`);
     if (g.id === base.id) sameGroupCols.set(ref, col);
     else crossGroupCols.push({ name: ref, times: g.time, values: col });

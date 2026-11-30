@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ignoreGameKey } from "../../lib/gameKeys";
 import type { GameProps } from "../types";
 import type { BjTable } from "../../api";
 import {
@@ -50,7 +51,7 @@ import {
 // history. The EV machinery below survives because it still drives the
 // coaching line ("the chart wanted X") and LUCK — not a ladder.
 
-const CHIP_VALUES = [5, 25, 100] as const;
+export const CHIP_VALUES = [5, 25, 100] as const;
 /** The table minimum — the unit every stake is measured in. */
 const TABLE_MIN = CHIP_VALUES[0];
 const DEALER_DRAW_MS = 450;
@@ -163,13 +164,13 @@ function PlayingCard({ card, hidden }: { card?: Card; hidden?: boolean }) {
 }
 
 /** Hand label total: "17", "soft 17", or "BUST". */
-function totalLabel(cards: Card[]): string {
+export function totalLabel(cards: Card[]): string {
   const { total, soft } = handValue(cards);
   if (total > 21) return "BUST";
   return soft ? `soft ${total}` : String(total);
 }
 
-function signed(n: number, digits = 2): string {
+export function signed(n: number, digits = 2): string {
   const magnitude = Math.abs(n).toFixed(digits);
   // A value too small to show mustn't render as "−0.00" — a bet a shade over
   // the safe fraction costs a rounding error, and printing it as a loss reads
@@ -184,7 +185,8 @@ function asCards(cards: BjTable["player"]): Card[] {
   return cards as Card[];
 }
 
-export function BlackjackGame({ onGameOver, paused, money }: GameProps) {
+/** The whole table apart from how it looks: both looks draw what this says. */
+export function useBlackjack({ onGameOver, paused, money }: GameProps) {
 
   // Hi-Lo running count over every card the player has SEEN. The shoe itself
   // lives on the server AND SURVIVES between sessions — so a freshly mounted
@@ -608,6 +610,7 @@ export function BlackjackGame({ onGameOver, paused, money }: GameProps) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       if (paused || ended.current) return;
       const t = tableRef.current;
       const k = e.key.toLowerCase();
@@ -631,6 +634,18 @@ export function BlackjackGame({ onGameOver, paused, money }: GameProps) {
   // legal bet, and nothing this player does at this table will change that.
   const broke = phase === "settled" && maxBet <= 0;
 
+  /** Puts a whole stake on the table. An unanswered deal keeps ITS stake, so nothing moves while one is out. */
+  function setBet(n: number) {
+    if (intentRef.current) return;
+    setTable({ ...tableRef.current, bet: n });
+  }
+
+  return { table, phase, bankroll, bet, player, dealer, holeShown, outcome, session, live, maxBet, broke, busy, tableError, addChip, setBet, deal, hit, stand, doubleDown, nextHand, cashOut };
+}
+
+export function BlackjackGame(props: GameProps) {
+  const { paused, money } = props;
+  const { table, phase, bankroll, bet, player, dealer, holeShown, outcome, session, live, maxBet, broke, busy, tableError, addChip, setBet, deal, hit, stand, doubleDown, nextHand, cashOut } = useBlackjack(props);
 
   const outcomeLine =
     outcome === "blackjack" ? { text: "BLACKJACK — PAYS 3:2", cls: "text-asu-gold" }
@@ -786,12 +801,7 @@ export function BlackjackGame({ onGameOver, paused, money }: GameProps) {
               <button
                 type="button"
                 disabled={paused || busy || maxBet <= 0 || bet === maxBet}
-                onClick={() => {
-                  // Same pending-intent guard as addChip: an unanswered deal
-                  // retries with ITS stake, so the rail must not drift.
-                  if (intentRef.current) return;
-                  setTable({ ...tableRef.current, bet: maxBet });
-                }}
+                onClick={() => setBet(maxBet)}
                 className={lineBtn}
                 title="5% of the subteam budget — the most one bet is allowed to be"
               >
@@ -800,10 +810,7 @@ export function BlackjackGame({ onGameOver, paused, money }: GameProps) {
               <button
                 type="button"
                 disabled={paused || busy || bet === 0}
-                onClick={() => {
-                  if (intentRef.current) return;
-                  setTable({ ...tableRef.current, bet: 0 });
-                }}
+                onClick={() => setBet(0)}
                 className={lineBtn}
               >
                 CLEAR

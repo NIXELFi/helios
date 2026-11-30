@@ -3,8 +3,8 @@ import { fmtCents } from "../../lib/money";
 import { Button, Empty } from "../../components/ui";
 import { RECEIPT_TYPES, attachDocument, linkEvidence, linkItem, resolveDiscrepancy, setAllocations, updateTxn } from "../api";
 import { allEvidence } from "../compute";
-import { REQUEST_KINDS, claimsACharge, type Evidence } from "../discrepancies";
-import { GAPS, GAP_LABEL, canWaiveAll, gapCounts, looseEnds, waivableKeys, type Gap, type GapInfo, type LooseEnd } from "../looseEnds";
+import { REQUEST_KINDS, type Evidence } from "../discrepancies";
+import { GAPS, GAP_LABEL, canWaiveAll, candidatesFor, gapCounts, looseEnds, waivableKeys, type Gap, type GapInfo, type LooseEnd } from "../looseEnds";
 import { Badge, Money, WherePicker, accountLabel, attempt, input, shortDate, whereLabel, type FinanceProps } from "./shared";
 
 type Sort = "newest" | "oldest" | "biggest";
@@ -113,11 +113,7 @@ function Fixes({ end, evidence, ...p }: FinanceProps & { end: LooseEnd; evidence
   const [why, setWhy] = useState("");
   const run = (label: string, fn: () => Promise<unknown>) => void attempt(flash, reload, label, fn);
   const waive = (keys: string[], note: string) => run("Marked as fine.", async () => { for (const k of keys) await resolveDiscrepancy(client, k, note, me); });
-  // unmatched invoices and parts with the same vendor or amount: exact amounts first, then nearest in date
-  const days = (e: Evidence) => (e.date ? Math.abs(new Date(e.date).getTime() - new Date(t.date).getTime()) : Infinity);
-  const candidates = (kinds: (e: Evidence) => boolean) => evidence.filter((e) => e.txn_id === null && kinds(e) && claimsACharge(e)
-    && ((t.vendor && e.vendor === t.vendor) || e.total_cents === abs))
-    .sort((a, b) => Number(b.total_cents === abs) - Number(a.total_cents === abs) || days(a) - days(b)).slice(0, 6);
+  const candidates = (kinds: (e: Evidence) => boolean) => candidatesFor(t, evidence, kinds);
 
   const section = (g: GapInfo, body: React.ReactNode) => (
     <div key={g.gap} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">

@@ -1,24 +1,16 @@
 import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@helios/auth";
-import { can, decide, fetchSetting, itemCost, setStatus, type BudgetRow, type Item } from "../lib/api";
+import { can, decide, fetchSetting, itemCost, setStatus, type Item } from "../lib/api";
+import { countingVotes, lineFor, remaining, waitingQueue } from "../lib/queue";
 import { fmtCents } from "../lib/money";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { Button, Card, Empty, PrioritySelect, SubteamChip } from "../components/ui";
-import { partPrice } from "../components/OrderDialog";
+import { partPrice } from "../lib/orderSplit";
 import { NO_FILTER, WAITING_LABEL, filterApprovals, isFiltered, sanitizeFilter, type ApprovalFilter } from "../lib/approvalFilter";
 
 const FILTER_KEY = "helios:agora:approvals-filter";
 function loadFilter(): ApprovalFilter {
   try { return sanitizeFilter(JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}")); } catch { return NO_FILTER; }
-}
-
-/** The budget line covering an item's (car, subteam). */
-export function lineFor(budgets: BudgetRow[], projectId: string, subteamId: string): BudgetRow | undefined {
-  return budgets.find((b) => b.project_id === projectId && b.subteam_ids.includes(subteamId));
-}
-
-export function remaining(b: BudgetRow): number {
-  return b.budget_cents - b.spent_cents - b.committed_cents;
 }
 
 export function ApprovalsView({
@@ -52,14 +44,7 @@ export function ApprovalsView({
   // the CFO approves alone when the approvals were given in person
   const override = can(data.caps, "purchasing.override");
 
-  const all = items
-    .filter((i) => i.status === "READY")
-    .map((i) => {
-      const mine = approvals.find((a) => a.item_id === i.id && a.user_id === userId);
-      const hours = i.ready_at ? (now - new Date(i.ready_at).getTime()) / 3_600_000 : 0;
-      const flag = hours > 14 * 24 ? "stale" : (i.priority === "HIGH" && hours > 24) || hours > 72 ? "nudge" : "";
-      return { i, mine, voted: !!mine, hours, flag };
-    });
+  const all = waitingQueue(items, approvals, userId, now);
   const waiting = filterApprovals(all, filter);
 
   async function act(i: Item, decision: "approve" | "deny") {
@@ -86,7 +71,7 @@ export function ApprovalsView({
       <FilterBar all={all.map((x) => x.i)} shown={waiting.length} filter={filter} setFilter={setFilter} data={data} />
       {!waiting.length && <Empty>No requests match these filters. <button className="text-asu-gold hover:underline" onClick={() => setFilter(NO_FILTER)}>Clear them</button></Empty>}
       {waiting.map(({ i, mine, hours, flag }) => {
-        const count = approvals.filter((a) => a.item_id === i.id && a.decision === "approve" && (rule.selfCounts || a.user_id !== i.requester_id)).length;
+        const count = countingVotes(i, approvals, rule).length;
         const border = flag === "stale" ? "border-helios-danger/60" : flag === "nudge" ? "border-helios-warn/60" : "";
         return (
           <Card key={i.id} className={border}>
@@ -214,3 +199,5 @@ function FilterBar({ all, shown, filter: f, setFilter, data }: {
     </div>
   );
 }
+
+export { lineFor, remaining } from "../lib/queue";

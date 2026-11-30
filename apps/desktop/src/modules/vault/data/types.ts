@@ -40,6 +40,10 @@ export interface VaultFile {
   name: string;
   latest_version_id: VersionId | null;
   created_at: string;
+  /** Null until the first check-in: a private draft only its creator can see.
+   *  Missing on rows from a server without the column. */
+  published_at?: string | null;
+  created_by?: UserId | null;
   /** Latest version embedded directly on the file row (PostgREST
    *  `versions!files_latest_version_fk(...)`) so the file list carries the sha
    *  needed to download/check out WITHOUT a separate per-vault version fetch.

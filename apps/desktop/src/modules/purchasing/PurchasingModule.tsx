@@ -73,7 +73,7 @@ export function AgoraModule() {
   const { client, user } = useHeliosAuth();
   // On screen in a visible window? Like PM, a backgrounded Agora stops polling.
   const active = useModuleLive();
-  const { data, loading, error, reload } = usePurchasing(client, active);
+  const { data, loading, error, reload, loadedAt } = usePurchasing(client, active);
   const financeExec = can(data.caps, "finance.view");
   // Update with Claude writes to the books, so it needs edit rights, not just view
   const financeEdit = can(data.caps, "finance.edit");
@@ -209,7 +209,10 @@ export function AgoraModule() {
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-6">
           <Flash message={error ?? fin.error} error />
           <Flash message={flashMsg?.text ?? null} error={flashMsg?.error} />
-          {loading || (isFinance && financeExec && fin.loading) ? <div className="text-sm text-helios-dim">Loading...</div>
+          {loading || (isFinance && financeExec && (fin.loading || (fin.loadedAt === null && !fin.error))) ? <div className="text-sm text-helios-dim">Loading...</div>
+            // nothing has loaded yet: an empty list here would read as a fact
+            : loadedAt === null || (isFinance && financeExec && fin.loadedAt === null)
+              ? <div className="text-sm text-helios-dim">Agora couldn't be read. <button className="text-asu-gold hover:underline" onClick={() => void reloadAll()}>Try again</button></div>
             : shown === "parts" ? <PartsView client={client} data={data} projectId={projectId} reload={reloadAll} flash={flash} focus={partFocus} userId={user?.id ?? null} />
             : shown === "approvals" ? <ApprovalsView client={client} data={data} userId={user?.id ?? null} reload={reloadAll} flash={flash} />
             : shown === "orders" ? <OrdersView client={client} data={data} reload={reloadAll} flash={flash} />

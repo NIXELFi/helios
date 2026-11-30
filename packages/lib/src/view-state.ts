@@ -58,6 +58,13 @@ export class ViewStateEmitter {
     for (const cb of [...this.#listeners]) cb(state);
   }
 
+  /** Replace everything AND forget the zoom history: another run came on
+   *  screen, and its zoom and markers are its own. */
+  replace(state: ViewState): void {
+    this.#zoomStack = [];
+    this.set(state);
+  }
+
   setZoom(range: ZoomRange | null): void {
     // Treat zero/negative-width ranges as "no zoom" — guards drag-zoom
     // interactions where the user accidentally clicks without dragging.

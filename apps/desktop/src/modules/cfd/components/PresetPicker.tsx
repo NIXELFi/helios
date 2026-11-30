@@ -21,14 +21,9 @@ export function PresetPicker({ selectedId, onChange }: Props) {
         <div className="text-[10px] uppercase tracking-wider text-asu-gold">
           Physics preset
         </div>
-        <a
-          className="text-[10px] uppercase tracking-wider text-helios-muted hover:text-asu-gold"
-          href="https://github.com/anthropics/claude-code"
-          onClick={(e) => e.preventDefault()}
-          title="See physics_findings/SESSION_HANDOFF.md §2 in the repo"
-        >
+        <span className="text-[10px] uppercase tracking-wider text-helios-muted">
           Documented in physics_findings/
-        </a>
+        </span>
       </div>
 
       <div className="px-3 py-2">
