@@ -38,8 +38,8 @@ revoke all on pdm.ref_reads from public, anon, authenticated;
 grant select on pdm.ref_reads to authenticated;
 grant all on pdm.ref_reads to service_role;
 
--- The next versions to read: newest of each live SolidWorks file, open vaults
--- first. A read that failed is tried three times in all.
+-- The next versions to read: newest of each live SolidWorks file. Archived vaults
+-- are left alone. A read that failed is tried three times in all.
 create or replace function pdm.next_ref_reads(p_limit int default 10)
 returns table (version_id uuid, file_id uuid, vault_id uuid, name text, sha256 text, size_bytes bigint)
 language sql stable security definer set search_path = pdm as $$
@@ -49,9 +49,10 @@ language sql stable security definer set search_path = pdm as $$
   join pdm.versions v on v.id = f.latest_version_id
   left join pdm.ref_reads r on r.version_id = v.id
   where f.deleted_at is null
+    and not x.archived
     and f.name ~* '\.sld(prt|asm|drw)$'
     and (r.version_id is null or (r.status = 'failed' and r.tries < 3))
-  order by x.archived, (f.name ~* '\.sldprt$'), v.created_at desc
+  order by (f.name ~* '\.sldprt$'), v.created_at desc
   limit least(greatest(p_limit, 1), 50);
 $$;
 
@@ -84,3 +85,5 @@ revoke all on function pdm.next_ref_reads(int) from public, anon, authenticated;
 revoke all on function pdm.store_refs(uuid, text, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function pdm.next_ref_reads(int) to service_role;
 grant execute on function pdm.store_refs(uuid, text, jsonb, jsonb) to service_role;
+
+notify pgrst, 'reload schema';

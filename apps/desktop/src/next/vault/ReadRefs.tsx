@@ -28,7 +28,7 @@ export function ReadRefs() {
   };
   return (
     <Section title="Part references">
-      <p className="nx-q">The server looks inside every SolidWorks file it has not read yet, in all vaults, newest first, and records which parts and assemblies belong together. Nothing is downloaded here. It can be stopped and started again.</p>
+      <p className="nx-q">The server looks inside every SolidWorks file it has not read yet, in every vault that is not archived, newest first, and records which parts and assemblies belong together. Nothing is downloaded here. It can be stopped and started again.</p>
       <div className="nx-actions">
         {st.busy ? <Button onClick={() => { stop.current = true; }}>Stop</Button> : <Button onClick={() => void run()}>Read references</Button>}
         {st.busy && <span className="nx-q" role="status">{plural(st.n, "file")} so far</span>}
