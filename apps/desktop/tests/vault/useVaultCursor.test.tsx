@@ -48,6 +48,23 @@ describe("useVaultCursor", () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
   afterEach(() => vi.useRealTimers());
 
+  it("after a probe that failed the next good one reconciles, also when nothing changed", async () => {
+    const { client, setFail } = cursorClient({ v1: cur({ liveFiles: 5 }) });
+    const onChange = vi.fn();
+    renderHook(() => useVaultCursor("v1", { intervalMs: 1000, onChange }), { wrapper: wrap(client) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    setFail(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(onChange).toHaveBeenLastCalledWith(null, null);
+    onChange.mockClear();
+    setFail(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0]).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
   it("hands onChange BOTH the previous and the next cursor so the caller can target the refresh", async () => {
     const { client, set } = cursorClient({ v1: cur({ liveFiles: 5, versions: 3 }) });
     const onChange = vi.fn();

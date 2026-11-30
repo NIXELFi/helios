@@ -32,6 +32,8 @@ export function swOpenText(r: SwOpened, name: string): string | null {
       return `SolidWorks already has another ${name} open${r.detail ? `, from ${r.detail}` : ""}. It can only have one of a name: close that one first.`;
     case "wait":
       return "SolidWorks is still starting. Open it again in a moment.";
+    case "busy":
+      return "SolidWorks is still opening another file, or is asking something. Look in SolidWorks, then try again.";
     case "slow":
       return `SolidWorks is still opening ${name}, or is asking something. Look in SolidWorks.`;
     case "unreachable":

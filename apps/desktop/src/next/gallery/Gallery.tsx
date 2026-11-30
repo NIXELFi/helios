@@ -130,7 +130,7 @@ function Parts() {
 interface F { id: string; name: string; state: string; who: string; days: number; changed: string; note: string }
 function useFiles(n: number): F[] {
   return useMemo(() => {
-    const names = ["27-SU-0310 Upright LF.SLDPRT", "SDM27 EV Motor Controller Mount Extrude Bracket Left Rear V7 FINAL.SLDPRT", "hub_front.SLDPRT", "Part1^Upright Mount.SLDPRT", "bearing_preload_calc.xlsx", "Rear_Rocker27_V9.SLDPRT"];
+    const names = ["27-SU-0310 Upright LF.SLDPRT", "SDM99 QV Motor Simulator Mount Extrude Bracket Left Rear V7 FINAL.SLDPRT", "hub_front.SLDPRT", "Part1^Upright Mount.SLDPRT", "bearing_preload_calc.xlsx", "Rear_Rocker99_V9.SLDPRT"];
     const st = ["", "Edited", "Not checked out", "11 / 13", "", "Two versions"];
     return Array.from({ length: n }, (_, i) => ({ id: `f${i}`, name: i < 6 ? names[i]! : `27-SU-${String(i).padStart(5, "0")} ${["Shim", "Boss", "Clevis", "Insert", "Plate"][i % 5]}.${["SLDPRT", "SLDASM", "SLDDRW"][i % 3]}`, state: i < 6 ? st[i]! : "", who: i % 9 === 1 ? "You" : i % 7 === 3 ? "Diego Salcedo" : "", days: (i * 7) % 50, changed: "Nov 12", note: i % 4 ? "bulk check-in" : "check with lead before cutting" }));
   }, [n]);

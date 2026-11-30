@@ -58,7 +58,7 @@ follow [semver](https://semver.org/).
 - Vault: a checked-out file whose copy you removed to save space is no longer deleted for everyone when a leave-out rule goes away or you switch looks.
 - Vault: read-only marks stay right without the SolidWorks add-in, in manual mode too: after an admin takes a lock away, when a file open in SolidWorks cannot be replaced, and when Windows refuses the change (Helios now says so).
 - Vault: Helios says when SolidWorks is running but could not be reached, instead of taking its files for closed.
-- Vault: going offline no longer empties the Vault page, and it recovers by itself when the network is back.
+- Vault: it recovers by itself when the network is back. In the new look, going offline no longer empties the page.
 - Vault: a refused check-out no longer forgets which version your copy came from; Get during auto sync no longer blames another program; classic moves say what really happened.
 - Agora: a cell you are typing in stays on its part when the list changes, and the sheet, ledger lines, splits, budget lines and seasons no longer write over somebody else's change without asking.
 - Projects: leaving a task's title or notes no longer writes over what somebody else saved meanwhile.

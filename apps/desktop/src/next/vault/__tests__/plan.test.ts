@@ -59,8 +59,8 @@ describe("two lines under a picture", () => {
     expect(nameLines("toe_link_clevis_outer.SLDDRW", 12)).toMatchObject({ cut: false, bare: true });
     expect(nameLines("hub.SLDPRT", 15)).toEqual({ lines: ["hub"], bare: false, cut: false });
     // A third line before anything is cut, and never through a word when one is.
-    expect(nameLines("26-07-MS-ARB-Bearing Cup 1.SLDPRT", 11)).toMatchObject({ cut: false });
-    const long = nameLines("SDM27 EV Motor Controller Mount Extrude Left Hand Side Rear.STEP", 15);
+    expect(nameLines("99-07-XX-ARB-Bearing Cup 1.SLDPRT", 11)).toMatchObject({ cut: false });
+    const long = nameLines("SDM99 QV Motor Simulator Mount Extrude Left Hand Side Rear.STEP", 15);
     expect(long.lines).toHaveLength(3);
     expect(long.cut).toBe(true);
     expect(long.lines[2]).toMatch(/Rear\.STEP$/);

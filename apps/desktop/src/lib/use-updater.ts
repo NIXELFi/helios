@@ -173,22 +173,21 @@ export function useUpdater(): UpdaterApi {
     try {
       if (free) {
         await handle.download(onEvent);
-        if (!free()) {
-          setState({ kind: "downloading", update: state.update, downloaded, total, waiting: true });
-          await new Promise<void>((done) => {
-            let freeFor = 0;
-            const end = () => {
-              clearInterval(tick);
-              goNowRef.current = null;
-              done();
-            };
-            const tick = setInterval(() => {
-              freeFor = free() ? freeFor + 1 : 0;
-              if (freeFor >= FREE_FOR_S) end();
-            }, 1000);
-            goNowRef.current = end;
-          });
-        }
+        // Always the whole wait: between two files of one check-in nothing is busy for an instant.
+        setState({ kind: "downloading", update: state.update, downloaded, total, waiting: true });
+        await new Promise<void>((done) => {
+          let freeFor = 0;
+          const end = () => {
+            clearInterval(tick);
+            goNowRef.current = null;
+            done();
+          };
+          const tick = setInterval(() => {
+            freeFor = free() ? freeFor + 1 : 0;
+            if (freeFor >= FREE_FOR_S) end();
+          }, 1000);
+          goNowRef.current = end;
+        });
         setState({ kind: "installing", update: state.update });
         record();
         await handle.install();

@@ -84,9 +84,9 @@ if (mine) disk.push({ vault: VAULT, path: FX.UP + "/Upright_V4_ansys.wbpz", size
 // what assemblies contain
 const byName = new Map(files.filter((f) => f.vault_id === VAULT && !f.deleted_at).map((f) => [f.name, f]));
 const refOf = (asm, kids) => { const a = byName.get(asm); if (a) for (const k of kids) { const c = byName.get(k); refs.push({ parent_version_id: a.latest_version_id, child_path_hint: "C:\\Vault\\" + k, child_file_id: c?.id ?? null, child_version_id: c?.latest_version_id ?? null }); } };
-refOf("27-SU-A031 Front Left Corner.SLDASM", ["27-SU-0310 Upright LF.SLDPRT", "hub_front.SLDPRT", "caliper_bracket_front.SLDPRT", "camber_shim_0p5mm.SLDPRT", "toe_link_clevis.SLDPRT", "BC-Tab-L-FrontLower.SLDPRT", "26-07-MS-ARB-Bearing Cup 1.SLDPRT", "M6x20 socket head.SLDPRT"]);
+refOf("27-SU-A031 Front Left Corner.SLDASM", ["27-SU-0310 Upright LF.SLDPRT", "hub_front.SLDPRT", "caliper_bracket_front.SLDPRT", "camber_shim_0p5mm.SLDPRT", "toe_link_clevis.SLDPRT", "QX-Tab-L-FrontLower.SLDPRT", "99-07-XX-ARB-Bearing Cup 1.SLDPRT", "M6x20 socket head.SLDPRT"]);
 refOf("27-SU-A001 Front Suspension.SLDASM", ["27-SU-A031 Front Left Corner.SLDASM", "27-SU-0311 Upright RF.SLDPRT", "hub_front.SLDPRT", "27-SU-0310 Upright LF.SLDPRT"]);
-refOf("27-SU-A002 Rear Suspension.SLDASM", ["Rear_Rocker27_V9.SLDPRT", "hub_rear.SLDPRT"]);
+refOf("27-SU-A002 Rear Suspension.SLDASM", ["Rear_Rocker99_V9.SLDPRT", "hub_rear.SLDPRT"]);
 refOf("SDM27 Master Assembly.SLDASM", ["27-SU-A001 Front Suspension.SLDASM", "27-SU-A002 Rear Suspension.SLDASM", "27-SU-0310 Upright LF.SLDPRT"]);
 refOf("27-SU-0310 Upright LF.SLDDRW", ["27-SU-0310 Upright LF.SLDPRT"]);
 const hero = new Set(FX.files.slice(0, 19).map((f) => f.name));

@@ -117,6 +117,22 @@ export type ViewName = keyof typeof VIEWS;
 export const VIEW_ORDER: ViewName[] = ["front", "back", "left", "right", "top", "bottom", "iso"];
 
 /** Box of points on screen for a rotation: min x, min y, max x, max y, min z, max z. */
+/** The points at every angle of one turn about `up` through `pivot`: what the whole turn needs room for. */
+export function turned(points: Float32Array, up: Vec3, pivot: Vec3, steps = 16): Float32Array {
+  const out = new Float32Array(points.length * steps);
+  for (let k = 0; k < steps; k++) {
+    const r = rotation(qaxis(up, (k / steps) * Math.PI * 2));
+    for (let i = 0; i < points.length; i += 3) {
+      const x = points[i]! - pivot[0], y = points[i + 1]! - pivot[1], z = points[i + 2]! - pivot[2];
+      const o = k * points.length + i;
+      out[o] = pivot[0] + r[0]! * x + r[1]! * y + r[2]! * z;
+      out[o + 1] = pivot[1] + r[3]! * x + r[4]! * y + r[5]! * z;
+      out[o + 2] = pivot[2] + r[6]! * x + r[7]! * y + r[8]! * z;
+    }
+  }
+  return out;
+}
+
 export function screenBox(points: Float32Array, q: Quat): [number, number, number, number, number, number] {
   const r = rotation(q);
   const lo = [Infinity, Infinity, Infinity];

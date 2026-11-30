@@ -94,6 +94,9 @@ export function useVaultCursor(
     }
     const gate = probeStateRef.current;
     let disposed = false;
+    // What was asked for while the network was down failed with it, and an unchanged
+    // cursor afterwards would leave it so: the lock list empty, and sync waiting for it.
+    let missed = false;
 
     const probe = async () => {
       if (gate.inFlight) return; // the running probe answers for this tick too
@@ -106,8 +109,12 @@ export function useVaultCursor(
         if (disposed) return;
         const prev = lastSeenRef.current.cursor;
         lastSeenRef.current = { vaultId, cursor: next };
-        if (cursorChanged(prev, next)) onChangeRef.current(prev, next);
+        if (missed) {
+          missed = false;
+          onChangeRef.current(null, next);
+        } else if (cursorChanged(prev, next)) onChangeRef.current(prev, next);
       } catch {
+        missed = true;
         // Probe failed (offline / transient). Don't lose the safety net: run a
         // full reconcile and leave the baseline untouched so the next good
         // probe compares against the last state we really saw.

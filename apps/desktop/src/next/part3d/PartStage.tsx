@@ -173,6 +173,7 @@ export const PartView = forwardRef(function PartView(
     const s = scene.current;
     if (!s || !model) return;
     s.pad = pad;
+    s.turns = spins;
     const same = shownKey.current === key;
     shownKey.current = key;
     if (!same) setUp(false);

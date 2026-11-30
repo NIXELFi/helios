@@ -160,7 +160,7 @@ describe("deleted, several rows", () => {
 describe("names and notes", () => {
   it("a long name is cut in front of a whole word", () => {
     expect(nameTail("27-SU-A031 Front Left Corner")).toBe("Corner");
-    expect(nameTail("26-07-MS-ARB-Bearing Cup 1")).toBe("Cup 1");
+    expect(nameTail("99-07-XX-ARB-Bearing Cup 1")).toBe("Cup 1");
     expect(nameTail("SDM27_2026-11-21_AX_R4")).toBe("AX_R4");
     expect(nameTail("27-SU-0311 Upright RF")).toBe("Upright RF");
     expect(nameTail("EVMotorControllerMount")).toBe("Mount");

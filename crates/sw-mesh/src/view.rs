@@ -347,12 +347,16 @@ pub fn choose(m: &Model, picture: Option<&Mask<'_>>) -> Choice {
     if tris.is_empty() {
         return plain;
     }
+    let assembly = m.instances.len() > 1;
     // In order of how likely they are. A later one has to be clearly better,
     // because a symmetric part looks the same from several.
     let (overlap, mut top) = compare(&draw(&tris, &ISO), &target);
+    let plain_score = top;
     let mut best = Choice { view: ISO, from: "default", overlap: Some(overlap) };
+    let mut scores = vec![top];
     let mut take = |view: View, from: &'static str, margin: f64| {
         let (overlap, s) = compare(&draw(&tris, &view), &target);
+        scores.push(s);
         if s > top + margin {
             top = s;
             best = Choice { view, from, overlap: Some(overlap) };
@@ -365,8 +369,18 @@ pub fn choose(m: &Model, picture: Option<&Mask<'_>>) -> Choice {
         take(view, "picture", if upside_down { 0.10 } else { 0.06 });
     }
     // A picture that fits no view (cropped, zoomed, a bare sketch) says nothing.
-    if best.overlap.unwrap_or(0.0) < 0.7 {
+    let overlap = best.overlap.unwrap_or(0.0);
+    if overlap < 0.7 && !(assembly && ahead(overlap, top, plain_score, &scores)) {
         return Choice { overlap: best.overlap, ..plain };
     }
     best
+}
+
+/// An assembly's picture often shows what is hidden or not loaded here (a car with
+/// its bounding boxes), so the right view fits it only half. It is still the right
+/// one when it stands alone: a third better than every other, and far better than
+/// the isometric it would be turned to instead, which lays a car on its side.
+fn ahead(overlap: f64, top: f64, plain: f64, scores: &[f64]) -> bool {
+    let next = scores.iter().copied().filter(|s| *s < top).fold(0.0, f64::max);
+    overlap >= 0.45 && top > next * 1.25 && top > plain * 1.5
 }

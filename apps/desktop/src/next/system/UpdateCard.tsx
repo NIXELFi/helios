@@ -90,7 +90,7 @@ function Card({ s, onClose }: SlotProps) {
       data-pane
       tabIndex={-1}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || moving) return;
+        if (e.key !== "Escape" || (moving && !waiting)) return;
         e.preventDefault();
         e.stopPropagation();
         hide();
@@ -102,7 +102,7 @@ function Card({ s, onClose }: SlotProps) {
           <div className="nx-b6">{title}</div>
           <div className="nx-q nx-s12 nx-num" role={counting ? undefined : "status"}>{fact}</div>
         </div>
-        {!moving && (!counting || canLater) && <button type="button" className="nx-tb nx-notex" aria-label="Hide" data-tip={counting ? "Hide, and wait 30 minutes" : "Hide. It stays in the account menu"} onClick={hide}><Icon as={IconX} size={14} /></button>}
+        {(!moving || waiting) && (!counting || canLater) && <button type="button" className="nx-tb nx-notex" aria-label="Hide" data-tip={counting ? "Hide, and wait 30 minutes" : "Hide. It stays in the account menu"} onClick={hide}><Icon as={IconX} size={14} /></button>}
       </div>
       {counting && <div className="nx-sys-upbar" aria-hidden><i style={{ transform: `scaleX(${(s.autoInstallIn ?? 0) / COUNT})` }} /></div>}
       {u.kind === "downloading" && !waiting && u.total !== null && <div className="nx-sys-upbar" aria-hidden><i style={{ transform: `scaleX(${Math.min(1, u.downloaded / u.total)})` }} /></div>}

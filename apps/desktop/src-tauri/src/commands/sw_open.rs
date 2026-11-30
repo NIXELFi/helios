@@ -9,7 +9,7 @@ use tauri::AppHandle;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwOpened {
-    /// opened | active | starting | wait | same-name | error | none | unreachable | slow | failed
+    /// opened | active | starting | wait | busy | same-name | error | none | unreachable | slow | failed
     pub status: String,
     /// same-name: the path that is open. error: SOLIDWORKS's number (swFileLoadError_e).
     pub detail: Option<String>,
@@ -67,7 +67,13 @@ fn open(app: &AppHandle, path: &str) -> SwOpened {
     // One at a time, and a SOLIDWORKS just started is not started again: two presses
     // before its process shows would start two, both holding the file.
     static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    // One is being opened: a large assembly, or a question SOLIDWORKS asks. Saying so
+    // now is better than a press that does nothing for minutes.
+    let mut started = match STARTED.try_lock() {
+        Ok(s) => s,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return SwOpened::new("busy"),
+    };
     let running = sw_detect::sldworks_running();
     if running != Some(false) {
         match ask_running(app, path, Duration::from_secs(300)) {

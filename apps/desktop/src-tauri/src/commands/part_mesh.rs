@@ -303,7 +303,7 @@ fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     // v1: bump when the decoder, the decimation or the buffer changes.
     app.path()
         .app_cache_dir()
-        .map(|d| d.join("part-meshes").join("v1"))
+        .map(|d| d.join("part-meshes").join("v2"))
         .map_err(|e| format!("app_cache_dir: {e}"))
 }
 

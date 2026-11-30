@@ -42,13 +42,13 @@ const FX = (() => {
       props:{Material:'7075-T6',Mass:'0.482 kg','Part Number':'27-SU-0310'}}),
     mk(UP,'27-SU-0310 Upright LF.SLDDRW',{v:6,status:'current'}), mk(UP,'27-SU-0311 Upright RF.SLDPRT',{v:13,status:'behind',local:11}),
     mk(UP,'27-SU-A031 Front Left Corner.SLDASM',{v:22,status:'mineEdited',sw:true}), mk(UP,'27-SU-A001 Front Suspension.SLDASM',{v:31,status:'current'}),
-    mk(UP,'Rear_Rocker27_V9.SLDPRT',{v:9,status:'other',holder:'Diego Salcedo',heldDays:19,heldOn:'his desktop',usedIn:['27-SU-A002 Rear Suspension.SLDASM']}),
-    mk(UP,'BC-Tab-L-FrontLower.SLDPRT',{v:5,status:'current',race:'Lena Fischer'}), mk(UP,'camber_shim_0p5mm.SLDPRT',{v:3,status:'loose'}),
+    mk(UP,'Rear_Rocker99_V9.SLDPRT',{v:9,status:'other',holder:'Diego Salcedo',heldDays:19,heldOn:'his desktop',usedIn:['27-SU-A002 Rear Suspension.SLDASM']}),
+    mk(UP,'QX-Tab-L-FrontLower.SLDPRT',{v:5,status:'current',race:'Lena Fischer'}), mk(UP,'camber_shim_0p5mm.SLDPRT',{v:3,status:'loose'}),
     mk(UP,'hub_rear.SLDPRT',{v:7,local:6,status:'fork'}), mk(UP,'hub_front.SLDPRT',{v:8,status:'mine'}),
-    mk(UP,'27e Rear DUMMY Spindle.SLDPRT',{v:0,status:'draft'}), mk(UP,'Upright_V4_ansys.wbpz',{v:0,status:'refused',mb:1126.4,local:0}),
+    mk(UP,'99e Rear DUMMY Spacer.SLDPRT',{v:0,status:'draft'}), mk(UP,'Upright_V4_ansys.wbpz',{v:0,status:'refused',mb:1126.4,local:0}),
     mk(UP,'toe_link_clevis.SLDPRT',{v:4,local:3,status:'behind'}), mk(UP,'bearing_preload_calc.xlsx',{v:7,local:6,status:'behind'}),
-    mk(UP,'26-07-MS-ARB-Bearing Cup 1.SLDPRT',{v:2,local:1,status:'behind'}), mk(UP,'caliper_bracket_front.SLDPRT',{v:6,status:'mineEdited'}),
-    mk(UP,'SDM27 EV Motor Controller Mount Extrude for Fixture Assembly 4.2.SLDPRT',{v:3,status:'notlocal'}),
+    mk(UP,'99-07-XX-ARB-Bearing Cup 1.SLDPRT',{v:2,local:1,status:'behind'}), mk(UP,'caliper_bracket_front.SLDPRT',{v:6,status:'mineEdited'}),
+    mk(UP,'SDM99 QV Motor Simulator Mount Extrude for Fixture Assembly 4.2.SLDPRT',{v:3,status:'notlocal'}),
     mk(UP,'Part1^Upright Mount.SLDPRT',{v:1,status:'notlocal'}), mk(UP,'Part1.SLDPRT',{v:1,status:'current'}) ];
   const files = hero.slice(), gen = (folder, n, code) => { for (let i = 0; i < n; i++) {
     const s = pick(stems), e = pick(['SLDPRT','SLDPRT','SLDPRT','SLDASM','SLDDRW','STEP']);
@@ -145,7 +145,7 @@ const FX = (() => {
     'mirror was wrong','fea says no, added the rib back','rebuild errors gone','moved to 3/16 stock','for laser quote','changed nothing, just rebuilt'];
   const hero = new Set(FX.files.slice(0, 19).map(f => f.path)), used = new Set(FX.files.map(f => f.path));
   FX.files.forEach((f, i) => { const t = f.path.split('/')[0], c = crew(t), x = h(f.path);
-    if (f.holder && f.name !== 'Rear_Rocker27_V9.SLDPRT' && !c.includes(f.holder)) f.holder = c[x % c.length];
+    if (f.holder && f.name !== 'Rear_Rocker99_V9.SLDPRT' && !c.includes(f.holder)) f.holder = c[x % c.length];
     if (f.holder) f.days = Math.max(f.days, f.heldDays + 1);
     if (hero.has(f.path)) return;
     f.by = c[(x >>> 5) % c.length]; f.note = notes[(x >>> 9) % notes.length];
@@ -155,7 +155,7 @@ const FX = (() => {
   const set = (n, o) => Object.assign(FX.files.find(f => f.name === n), o), by = (n, d, w, s) => set(n, { heldDays: d, heldSince: w, savedAt: s });
   by('27-SU-A031 Front Left Corner.SLDASM', 2, '2026-11-27T17:05', '2026-11-29T13:52'); by('caliper_bracket_front.SLDPRT', 2, '2026-11-27T17:20', '2026-11-27T18:11'); by('hub_front.SLDPRT', 1, '2026-11-28T15:40', null);
   set('27-SU-A031 Front Left Corner.SLDASM', { days: 5, by: 'Wren Adeyemi', note: 'Rebuilt mates after hub change' }); set('hub_rear.SLDPRT', { days: 6, by: 'Hana Ishikawa' });
-  set('camber_shim_0p5mm.SLDPRT', { savedAt: '2026-11-27T16:48' }); set('27e Rear DUMMY Spindle.SLDPRT', { days: null, by: null, note: '' }); set('Upright_V4_ansys.wbpz', { days: null, by: null, note: '' });
+  set('camber_shim_0p5mm.SLDPRT', { savedAt: '2026-11-27T16:48' }); set('99e Rear DUMMY Spacer.SLDPRT', { days: null, by: null, note: '' }); set('Upright_V4_ansys.wbpz', { days: null, by: null, note: '' });
   // ---- Telemetry: same course, same corners, same lap times; power and drag instead of a clipped ceiling, feet instead of switches.
   const N = FX.track.length, P = FX.track, T6 = FX.turns[5].d, at = i => P[(i + N) % N];
   const k = P.map((p, i) => { const a = at(i - 6), b = at(i + 6), c = Math.atan2(b[1] - p[1], b[0] - p[0]) - Math.atan2(p[1] - a[1], p[0] - a[0]); return Math.atan2(Math.sin(c), Math.cos(c)) / 6; });

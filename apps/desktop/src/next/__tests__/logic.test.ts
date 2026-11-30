@@ -113,7 +113,7 @@ describe("format", () => {
     expect(gapText(0.049)).toBe("+0.049");
     expect(splitName("a.b.SLDPRT")).toEqual(["a.b", ".SLDPRT"]);
     expect(splitName("Part1^Upright Mount")).toEqual(["Part1^Upright Mount", ""]);
-    const cut = middle("SDM27 EV Motor Controller Mount Extrude.SLDPRT", (t) => t.length <= 24);
+    const cut = middle("SDM99 QV Motor Simulator Mount Extrude.SLDPRT", (t) => t.length <= 24);
     expect(cut.endsWith(".SLDPRT")).toBe(true);
     expect(cut.length).toBeLessThanOrEqual(24);
   });

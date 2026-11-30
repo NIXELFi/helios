@@ -1,4 +1,4 @@
-import { fit, easeOut, mix, screenBox, turn, turnAbout, upAxis, fromView, zoomAt, VIEWS, type Camera, type Pad, type Quat, type Vec3, type ViewName } from "./math";
+import { fit, easeOut, mix, screenBox, turn, turned, turnAbout, upAxis, fromView, zoomAt, VIEWS, type Camera, type Pad, type Quat, type Vec3, type ViewName } from "./math";
 import { createContext, PartRenderer, samplePoints, type Quality } from "./renderer";
 import type { PartModel } from "./mesh";
 
@@ -37,6 +37,12 @@ export class Scene {
   private coarse: PartModel | null = null;
   private noFine = false;
   private points: Float32Array = new Float32Array(0);
+  /** Framed so that all of it stays in the picture while it turns. Set before the model. */
+  turns = false;
+  private round: Float32Array | null = null;
+  private get framed(): Float32Array {
+    return this.turns ? (this.round ??= turned(this.points, this.up, this.pivot)) : this.points;
+  }
   private cam: Camera = { q: [0, 0, 0, 1], x: 0, y: 0, scale: 1 };
   private home: Camera = this.cam;
   private up: Vec3 = [0, 1, 0];
@@ -138,13 +144,14 @@ export class Scene {
     }
     if (!keep || !this.points.length) {
       this.points = samplePoints(m);
+      this.round = null;
       const b = m.focus;
       this.pivot = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
       const q = fromView(m.view);
       this.up = upAxis(q);
       this.anim = null;
       this.painted = false;
-      this.home = fit(this.points, q, this.w || 1, this.h || 1, this.pad);
+      this.home = fit(this.framed, q, this.w || 1, this.h || 1, this.pad);
       this.cam = this.home;
       this.fitted = true;
     }
@@ -172,9 +179,9 @@ export class Scene {
     this.h = h;
     if (!this.model || !w || !h) return;
     const ratio = this.cam.scale / this.home.scale;
-    this.home = fit(this.points, this.home.q, w, h, this.pad);
+    this.home = fit(this.framed, this.home.q, w, h, this.pad);
     // A fitted view stays fitted; a chosen one keeps its zoom relative to it.
-    this.cam = this.fitted ? fit(this.points, this.cam.q, w, h, this.pad) : { ...this.cam, scale: this.home.scale * ratio };
+    this.cam = this.fitted ? fit(this.framed, this.cam.q, w, h, this.pad) : { ...this.cam, scale: this.home.scale * ratio };
     this.draw();
   }
 
