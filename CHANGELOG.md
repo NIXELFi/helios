@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-11-30
+
 ### Added
 - **A new look for Helios, in beta.** Classic stays the default. Try it under Settings, General, Interface: New look (beta), and switch back there at any time.
 - Vault: Open in SolidWorks, on the file and in its right-click menu. It says why when SolidWorks does not open it.
@@ -34,7 +36,7 @@ follow [semver](https://semver.org/).
 - Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
 - New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
 - Vault: says when SolidWorks has unsaved changes in files you have not checked out. Restart SolidWorks once after updating, for the new add-in.
-- New look, Vault: pictures of older versions, cut out of the stored file by the server. Needs the vault-preview function on the server.
+- New look, Vault: pictures of older versions, cut out of the stored file by the server.
 - Vault: part references are read from today's SolidWorks files (before, only from files older than 2015), at check-in and on the server, so Used in and Contains fill in. New look: a part says which assemblies it is linked to and who has them.
 - New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
 
@@ -43,6 +45,8 @@ follow [semver](https://semver.org/).
 - Vault: checking out a part that assemblies use says so instead of asking first.
 - Logs: speeds, distances and limits follow the units written in the file. A log whose speed is in km/h shows km/h, and its lap distances are right; math channels follow remapped channels.
 - New look, Today: the car turns slowly in 3D.
+- New look: the games are redrawn in light and dark. Rules, scores and bets are unchanged.
+- New look, Vault: checking in or giving back many unchanged files takes seconds, and the version compare slider drags anywhere on the picture.
 
 ### Fixed
 - Vault: a moment without the server no longer makes your checked-out files read-only, on the disk or in SolidWorks.

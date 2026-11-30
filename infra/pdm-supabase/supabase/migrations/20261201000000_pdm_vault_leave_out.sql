@@ -8,7 +8,7 @@
 -- downloading; builds with it work without this column (the setting for
 -- everyone is then off, and says so).
 --
--- NOT APPLIED. Apply with the Management API query endpoint (never `supabase db
+-- Applied 2026-11-30, with the Management API query endpoint (never `supabase db
 -- push`; hosted migration history has drifted), then record the version.
 alter table pdm.vaults
   add column if not exists leave_out jsonb not null default '{}'::jsonb
