@@ -4,12 +4,13 @@ import type { LocalFile } from "./useLocalFolderScan";
 import { matchLocal, shouldHoldBack, vaultRelativePath, normalizePathForCompare } from "./local-match";
 import { localDestPath, resolvableFolderIds } from "./folder-paths";
 import { useDownloadVersion } from "./useDownloadVersion";
-import { setReadonly } from "./fs-readonly";
+import { flipSwReadonly, setReadonly } from "./fs-readonly";
 import { ensureLocalFolderTree } from "./ensureLocalFolderTree";
 import {
   classifyMissing,
   emptyLedger,
   flushLedger,
+  ledgerMarkAway,
   ledgerRecord,
   ledgerTombstone,
   loadLedger,
@@ -21,6 +22,7 @@ import {
 import { useSupabaseClient } from "@helios/auth";
 import { exists } from "@tauri-apps/plugin-fs";
 import { isAnsysSolverOutput } from "./ansys-solver-output";
+import type { LeaveOutTest } from "./leave-out";
 import { continueSyncingToday, isOverBudget, isRepeatBlocked, loadGuard, recordSuccessfulFetch, REPEAT_LIMIT } from "./auto-sync-guard";
 import { toast } from "./toast";
 
@@ -158,12 +160,31 @@ export function useAutoSync(input: {
    *  EVERY ledgered file "locally deleted" and soft-deleted the checked-out
    *  ones vault-wide. Downloads still run (that's how bootstrap works). */
   rootMissing?: boolean;
+  /** False: a checked-out copy that is gone from this disk is left for the
+   *  person to decide (get it back, or delete it from the vault). The default
+   *  deletes it for everyone, which also fires when the copy was removed
+   *  before the checkout, or the checkout was made on another computer. */
+  propagateDeletes?: boolean;
+  /** Left out of downloads (leave-out.ts): never fetched here, and a copy that
+   *  is gone from disk is never read as a deletion. Null: nothing is. */
+  leaveOut?: LeaveOutTest | null;
   onComplete?: () => void;
+  /** With it the disk is asked again right before bytes land: what is there must
+   *  still be what the scan saw. Without it the scan alone decides (as before). */
+  disk?: { onDisk: (path: string) => Promise<boolean>; bytesAre: (path: string, sha: string) => Promise<boolean>; holdStill: (path: string) => Promise<(() => Promise<boolean>) | null> };
+  /** Which version these bytes are, or null. With it read-only bytes that are
+   *  neither what this computer got nor a known version are left alone. */
+  known?: ((fileId: string, sha: string) => number | null) | null;
 }): AutoSyncStatus & { resume: () => void } {
   const {
     enabled, files, localFiles, versionsByFileId, locks,
-    currentUserId, vaultRoot, folders, vaultId, rootMissing, onComplete,
+    currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes = true, leaveOut = null, onComplete, disk, known: knownNow,
   } = input;
+  // Through a ref: an answer about versions must not restart a running pass.
+  const knownRef = useRef(knownNow);
+  knownRef.current = knownNow;
+  /** What the last pass asked when it left something alone for want of an answer. */
+  const unproven = useRef<typeof knownNow>(null);
   const download = useDownloadVersion();
   // Used to propagate local deletions of checked-out files (pdm_delete_file).
   const client = useSupabaseClient();
@@ -241,6 +262,8 @@ export function useAutoSync(input: {
   // as the second line of defense).
   const myLocksLiveRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    // A lock list that did not answer is not "nothing is mine": the last one stands.
+    if (!locks && currentUserId) return;
     myLocksLiveRef.current = new Set(
       currentUserId
         ? (locks ?? []).filter((l) => l.user_id === currentUserId).map((l) => l.file_id)
@@ -249,7 +272,9 @@ export function useAutoSync(input: {
   }, [locks, currentUserId]);
 
   const run = useCallback(async () => {
-    if (!enabled || !vaultRoot || !files || !localFiles) return;
+    // Without the lock list my own check-outs read as nobody's and would be frozen,
+    // on the disk and in SOLIDWORKS.
+    if (!enabled || !vaultRoot || !files || !localFiles || !locks) return;
     // Vault-switch race guard: on an active-vault change, vaultRoot updates
     // synchronously (derived from the vault name) while files/folders keep the
     // PREVIOUS vault's rows until their refetches land. A pass in that window
@@ -303,7 +328,7 @@ export function useAutoSync(input: {
     const ledger = vaultId ? await loadLedger(vaultId) : emptyLedger();
     // Live (non-tombstone) ledger entries = files THIS machine has materialized
     // and not intentionally deleted. Used by the two absence-sanity guards below.
-    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt).length;
+    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt && !e.away).length;
     // CIRCUIT BREAKER for deletion inference. Two triggers:
     //  - rootMissing: the scan couldn't even see the root — its emptiness is
     //    an observation failure, not a deletion (unplugged drive, renamed
@@ -354,8 +379,23 @@ export function useAutoSync(input: {
     type Task = {
       id: number; fileId: string; sha: string; dest: string; name: string; size: number;
       relPath: string; vaultId: string | null;
+      was: { path: string; sha: string; readonly: boolean } | null;
     };
     const tasks: Task[] = [];
+    // This computer had it, it is gone, and that is no deletion: remembered, or the
+    // next pass of a Helios with another rule reads it as one and deletes it for everyone.
+    const markAway = async (file: VaultFile) => {
+      if (!vaultId || !vaultRoot || suppressDeletions) return;
+      const rel = vaultRelativePath(file, folders);
+      if (matchLocal(file, localFiles, versionsByFileId, folders).local || classifyMissing(ledger, rel, false) !== "locally-deleted") return;
+      let there = true;
+      try {
+        there = await exists(localDestPath(vaultRoot, file.folder_id, file.name, folders));
+      } catch {
+        there = true;
+      }
+      if (!there && isCurrent()) await ledgerMarkAway(vaultId, rel);
+    };
     for (const file of files) {
       // No computable path this pass (folder row not fetched yet) → skip the
       // file entirely: matching, deletion classification, download, chmod all
@@ -371,7 +411,8 @@ export function useAutoSync(input: {
       // which means the user deleted their checked-out copy: propagate it as a
       // soft-delete (spec 2c). Either way the file is skipped from downloading.
       if (myLocks.has(file.id)) {
-        if (vaultId && !suppressDeletions) {
+        if (!propagateDeletes || leaveOut?.(file)) await markAway(file);
+        else if (vaultId && !suppressDeletions) {
           const m0 = matchLocal(file, localFiles, versionsByFileId, folders);
           const rel = vaultRelativePath(file, folders);
           if (!m0.local && classifyMissing(ledger, rel, false) === "locally-deleted") {
@@ -386,6 +427,9 @@ export function useAutoSync(input: {
         skipped++;
         continue;
       }
+      // Left out, for everyone or on this computer. Before every look at what is
+      // missing here: clearing these copies is the point, not a deletion.
+      if (leaveOut?.(file)) { await markAway(file); skipped++; continue; }
       // ANSYS solver output that reached the vault before it was blocked is
       // left in the cloud: each result file is hundreds of MB, regenerated on
       // every solve, and pulling it to every teammate is what stalled sync.
@@ -455,6 +499,11 @@ export function useAutoSync(input: {
           continue;
         }
       }
+      const known = knownRef.current;
+      // The ledger is no proof by itself (see isUntouchedCopy): these bytes must be a version.
+      if (known && m.local?.sha256) {
+        if (known(file.id, m.local.sha256) === null) { unproven.current = known; skipped++; continue; }
+      }
       // Recently failed and still backing off: count it as failed (it is) but
       // don't fetch it again yet. The retry timer below comes back for it.
       const dest = localDestPath(vaultRoot, file.folder_id, file.name, folders);
@@ -487,6 +536,7 @@ export function useAutoSync(input: {
         size: ver.size_bytes,
         relPath: vaultRelativePath(file, folders),
         vaultId,
+        was: m.local ? { path: m.local.absolutePath, sha: m.local.sha256, readonly: m.local.readonly === true } : null,
       });
     }
 
@@ -545,9 +595,22 @@ export function useAutoSync(input: {
         // (possibly stale) idea of latest, then freeze it. Skip it; the lock
         // change has already re-triggered a pass that will reconcile.
         if (myLocksLiveRef.current.has(t.fileId)) { skipped++; continue; }
+        let still: (() => Promise<boolean>) | undefined;
+        let refused = false;
+        if (disk) {
+          // The pass may be minutes old. Saved here since, or there after all: left for the next one.
+          const hold = await disk.holdStill(t.dest);
+          const same = hold !== null && (t.was === null ? !(await disk.onDisk(t.dest)) : t.was.readonly || (await disk.bytesAre(t.was.path, t.was.sha)));
+          if (!same) { skipped++; continue; }
+          still = async () => {
+            const fine = !myLocksLiveRef.current.has(t.fileId) && (await hold!());
+            if (!fine) refused = true;
+            return fine;
+          };
+        }
         activeTaskIds.set(t.id, t.name);
         guardedSet((s) => ({ ...s, activeFiles: [...s.activeFiles, t.name] }));
-        const ok = await downloadRunRef.current(t.sha, t.dest, myAbort.signal);
+        const ok = await (still ? downloadRunRef.current(t.sha, t.dest, myAbort.signal, still) : downloadRunRef.current(t.sha, t.dest, myAbort.signal));
         // Freeze the just-downloaded file read-only immediately. Auto-sync only
         // ever downloads clean vault copies — files the user has locked/edited
         // are held back earlier in this same pass — so freezing here is always
@@ -570,9 +633,13 @@ export function useAutoSync(input: {
         }
         // Count outcomes locally even if we're superseded, so the run's local
         // totals stay consistent — they just won't reach state.
-        if (ok) downloaded++; else failed++;
+        // Refused because the copy changed here meanwhile (a Get landed it, or it was
+        // saved): not a failed download. The next pass looks at what is there.
+        if (ok) downloaded++;
+        else if (refused) skipped++;
+        else failed++;
         // A superseded pass's "failure" is just the abort, not a bad file.
-        if (ok || !myAbort.signal.aborted) {
+        if (ok || (!myAbort.signal.aborted && !refused)) {
           const key = failedDownloadKey(t.sha, t.dest);
           recordDownloadOutcome(failedDownloadsRef.current, key, ok, Date.now());
           // Only bytes that actually landed count toward the breaker (a 429
@@ -623,15 +690,19 @@ export function useAutoSync(input: {
           const currentlyReadonly = m.local.readonly === true;
           if (lockedByMe) {
             // Checked out by me → must be writable so I can edit.
-            if (currentlyReadonly) await setReadonly(m.local.absolutePath, false);
+            // An open document keeps its own state: told as well.
+            if (currentlyReadonly && (await setReadonly(m.local.absolutePath, false)) !== false) flipSwReadonly(m.local.absolutePath, false);
           } else if (m.status === "synced" && !currentlyReadonly) {
+            // Saved since the scan: freezing it would make that edit look like a clean copy.
+            if (disk && !(await disk.bytesAre(m.local.absolutePath, m.local.sha256))) continue;
             // Unlocked AND clean (matches latest) → enforce read-only. We
             // deliberately do NOT touch an unlocked file that DIFFERS from
             // latest: a writable one is a possible unsaved edit (left writable
             // + held back, never frozen or clobbered); a read-only one is a
             // clean stale copy (the download path will refresh it). This keeps
             // the read-only bit a reliable "clean copy" marker.
-            await setReadonly(m.local.absolutePath, true);
+            // A mark that did not take is not told to SOLIDWORKS, pass after pass.
+            if ((await setReadonly(m.local.absolutePath, true)) !== false) flipSwReadonly(m.local.absolutePath, true, { reason: "released" });
           }
         }
       }
@@ -747,7 +818,7 @@ export function useAutoSync(input: {
       if (activeAbortRef.current === myAbort) activeAbortRef.current = null;
       lastFinishedAt.current = Date.now();
     }
-  }, [enabled, files, localFiles, versionsByFileId, locks, currentUserId, vaultRoot, folders, vaultId, rootMissing, client]);
+  }, [enabled, files, localFiles, versionsByFileId, locks, currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes, leaveOut, client, disk]);
 
   // Unmount cleanup: abort any in-flight pass so its writeFile doesn't fire
   // after the consumer is gone.
@@ -784,7 +855,6 @@ export function useAutoSync(input: {
   // start returning false, dropping its remaining writes — and schedule a
   // fresh pass that captures the new dep snapshot.
   useEffect(() => {
-    if (!enabled) return;
     // Supersede any in-flight generation: the closure inside that run holds
     // stale deps, so its writes from this point on must not land. Also abort
     // its AbortController so any pending downloadVersionOnce drops its bytes
@@ -794,7 +864,11 @@ export function useAutoSync(input: {
       activeGenRef.current = 0;
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
+      // Nothing follows it: it must not read as still busy (the folder scan waits for that).
+      if (!enabled || !locks) setStatus((s) => (s.busy ? { ...s, busy: false, activeFiles: [] } : s));
     }
+    // Off, or nobody knows who holds what: a pass that runs now is stopped as well.
+    if (!enabled || !locks) return;
     if (pending.current) return; // already scheduled
     // QUIET_MS: one add or check-in lands as 3–4 realtime events (file
     // insert, version insert, file update, lock) a few ms apart; each used to
@@ -819,7 +893,15 @@ export function useAutoSync(input: {
         pending.current = null;
       }
     };
-  }, [enabled, run, retryTick]);
+  }, [enabled, run, retryTick, !locks]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The server has said more about what is here: what a finished pass left
+  // alone for want of that is looked at again. Never while a pass runs.
+  useEffect(() => {
+    if (status.busy || !unproven.current || unproven.current === knownNow) return;
+    unproven.current = null;
+    setRetryTick((t) => t + 1);
+  }, [knownNow, status.busy]);
 
   /** "Continue syncing" after a budget pause: lift today's pause for this
    *  vault and run a pass now. */

@@ -9,6 +9,15 @@ using System.Web.Script.Serialization;
 
 namespace HeliosVault
 {
+    /// <summary>One document in SOLIDWORKS memory.</summary>
+    public sealed class SwDocState
+    {
+        public string Path;
+        public bool Dirty;
+        public bool ReadOnly;
+        public bool Visible;
+    }
+
     /// <summary>
     /// Client for the Helios desktop app's localhost "bridge" API (see
     /// apps/desktop/src-tauri/src/bridge/). The add-in is a thin client: it asks
@@ -163,6 +172,15 @@ namespace HeliosVault
         {
             var arr = string.Join(",", paths.Select(Ser));
             return SendAsync(HttpMethod.Post, "/status-batch", "{\"paths\":[" + arr + "]}");
+        }
+
+        /// <summary>Tell Helios which documents SOLIDWORKS holds with unsaved
+        /// changes, including assemblies it loaded behind the open part. The reply
+        /// lists those the user has not checked out. An older Helios answers 404.</summary>
+        public Task<BridgeResult> SwDocsAsync(IEnumerable<SwDocState> docs)
+        {
+            var body = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new { docs = docs.Select(d => new { path = d.Path, dirty = d.Dirty, readOnly = d.ReadOnly, visible = d.Visible }).ToArray() });
+            return SendAsync(HttpMethod.Post, "/sw-docs", body);
         }
 
         /// <summary>The full vault file list (path/name/vault/lock state) so the

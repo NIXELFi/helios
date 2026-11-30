@@ -224,3 +224,14 @@ describe("swFlipMessage", () => {
     expect(swFlipMessage("/v/a.sldprt", "ro", "flipped-dirty", "cancel")?.message).toMatch(/Undo check-out/);
   });
 });
+
+describe("what SOLIDWORKS would not say", () => {
+  it("is said, not taken for closed", () => {
+    expect(swFlipMessage("C:/v/a.sldprt", "rw", "unknown")?.message).toContain("couldn't check");
+    expect(swFlipMessage("C:/v/a.sldprt", "ro", "unknown")?.tone).toBe("error");
+    expect(swFlipMessage("C:/v/a.sldprt", "rw", "not-open")).toBeNull();
+  });
+  it("a check-out that went away on its own has words of its own", () => {
+    expect(swFlipMessage("C:/v/a.sldprt", "ro", "flipped-dirty", "released")?.message).toContain("no longer checked out to you");
+  });
+});

@@ -29,11 +29,16 @@ namespace HeliosVault
         private readonly Action _makeActiveWritable;
         // Restore the open document to read-only after a check-in.
         private readonly Action _makeActiveReadonly;
+        // Documents SOLIDWORKS holds with unsaved changes (main thread only).
+        private readonly Func<List<SwDocState>> _getUnsavedDocs;
         private readonly HeliosBridge _bridge = new HeliosBridge();
 
         private HeliosHeaderPanel _header;
         private FlowLayoutPanel _flow;
         private HeliosStatusCard _statusCard;
+        private Label _swNote;
+        private int _tick;
+        private bool _reporting;
         private System.Windows.Forms.Timer _pollTimer;
         private HeliosButton _checkOut, _checkIn, _cancelCheckout, _getLatest, _addToVault, _refresh;
         private VaultTreePanel _treePanel;
@@ -46,13 +51,14 @@ namespace HeliosVault
         private string _syncedPath;
         private bool _syncedCheckedOutByMe;
 
-        public HeliosVaultControl(Func<string> getActivePath, Action saveActiveDoc, Func<string[]> getComponents, Action makeActiveWritable = null, Action makeActiveReadonly = null)
+        public HeliosVaultControl(Func<string> getActivePath, Action saveActiveDoc, Func<string[]> getComponents, Action makeActiveWritable = null, Action makeActiveReadonly = null, Func<List<SwDocState>> getUnsavedDocs = null)
         {
             _getActivePath = getActivePath;
             _saveActiveDoc = saveActiveDoc;
             _getComponents = getComponents;
             _makeActiveWritable = makeActiveWritable;
             _makeActiveReadonly = makeActiveReadonly;
+            _getUnsavedDocs = getUnsavedDocs;
             BuildUi();
 
             // Live connection/identity indicator — polls the bridge /health. Also
@@ -62,7 +68,15 @@ namespace HeliosVault
             _pollTimer = new System.Windows.Forms.Timer { Interval = 4000 };
             _pollTimer.Tick += async (s, e) =>
             {
+                // Read on the SOLIDWORKS thread, before the first await. Every other
+                // tick (8 s): a large assembly holds hundreds of documents.
+                List<SwDocState> unsaved = null;
+                if (_getUnsavedDocs != null && _tick++ % 2 == 0)
+                {
+                    try { unsaved = _getUnsavedDocs(); } catch { unsaved = null; }
+                }
                 await RefreshConnection();
+                if (unsaved != null) await ReportUnsaved(unsaved);
                 await RefreshStatus(quiet: true);
             };
             _pollTimer.Start();
@@ -77,6 +91,45 @@ namespace HeliosVault
                 _pollTimer?.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        /// <summary>Report what SOLIDWORKS holds unsaved, and say which of it is not
+        /// checked out: it changes assemblies that use an edited part, also ones
+        /// nobody opened.</summary>
+        private async Task ReportUnsaved(List<SwDocState> docs)
+        {
+            if (_reporting) return;
+            _reporting = true;
+            try
+            {
+                var res = await _bridge.SwDocsAsync(docs);
+                if (_swNote == null || IsDisposed) return;
+                var names = new List<string>();
+                int taken = 0;
+                if (res.Ok && res.Json != null && res.Json.TryGetValue("items", out var v) && v is System.Collections.IEnumerable items)
+                {
+                    foreach (var o in items)
+                    {
+                        if (!(o is Dictionary<string, object> d)) continue;
+                        var n = GetStr(d, "name");
+                        if (string.IsNullOrEmpty(n)) continue;
+                        bool theirs = GetBool(d, "checkedOut");
+                        if (theirs) taken++;
+                        names.Add(theirs ? n + " (with another member)" : n);
+                    }
+                }
+                if (names.Count == 0) { _swNote.Visible = false; return; }
+                var shown = names.Count > 5 ? names.GetRange(0, 5) : names;
+                var text = "SOLIDWORKS has unsaved changes in files you have not checked out:\n" + string.Join("\n", shown)
+                    + (names.Count > shown.Count ? "\nand " + (names.Count - shown.Count) + " more" : "")
+                    + "\nCheck them out in Helios to keep the changes, or close them without saving.";
+                _swNote.Text = text;
+                _swNote.ForeColor = taken > 0 ? HeliosTheme.Red : HeliosTheme.Gold;
+                _swNote.Height = TextRenderer.MeasureText(text, _swNote.Font, new Size(Math.Max(80, _swNote.Width), int.MaxValue), TextFormatFlags.WordBreak).Height + 6;
+                _swNote.Visible = true;
+            }
+            catch { /* next time */ }
+            finally { _reporting = false; }
         }
 
         private async Task RefreshConnection()
@@ -121,6 +174,17 @@ namespace HeliosVault
             _statusCard = new HeliosStatusCard { Margin = new Padding(0, 0, 0, 12) };
             _fullWidth.Add(_statusCard);
             _flow.Controls.Add(_statusCard);
+
+            _swNote = new Label
+            {
+                AutoSize = false,
+                Visible = false,
+                Font = HeliosTheme.Body,
+                BackColor = HeliosTheme.Base0,
+                Margin = new Padding(0, 0, 0, 12),
+            };
+            _fullWidth.Add(_swNote);
+            _flow.Controls.Add(_swNote);
 
             _checkOut = MakeButton("Check Out", HeliosButtonVariant.Primary, HeliosTheme.GlyphUnlock, 0);
             _checkIn = MakeButton("Check In", HeliosButtonVariant.Primary, HeliosTheme.GlyphSave);

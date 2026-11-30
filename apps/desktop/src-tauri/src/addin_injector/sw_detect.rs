@@ -24,6 +24,52 @@ pub fn solidworks_install_dir() -> Option<PathBuf> {
     None
 }
 
+/// "SOLIDWORKS 2025" with its SLDWORKS.exe still there, oldest first.
+fn installed() -> Vec<(u32, PathBuf)> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+    let Ok(sw) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey("SOFTWARE\\SolidWorks") else {
+        return Vec::new();
+    };
+    let mut out: Vec<(u32, PathBuf)> = sw
+        .enum_keys()
+        .flatten()
+        .filter_map(|name| {
+            let year: u32 = name.to_ascii_uppercase().strip_prefix("SOLIDWORKS ")?.trim().parse().ok()?;
+            let folder: String = sw.open_subkey(format!("{name}\\Setup")).ok()?.get_value("SolidWorks Folder").ok()?;
+            let exe = PathBuf::from(folder).join("SLDWORKS.exe");
+            (year > 2000 && exe.exists()).then_some((year, exe))
+        })
+        .collect();
+    out.sort();
+    out.dedup_by_key(|x| x.0);
+    out
+}
+
+/// The years installed.
+pub fn solidworks_years() -> Vec<u32> {
+    installed().into_iter().map(|x| x.0).collect()
+}
+
+/// The newest one's SLDWORKS.exe.
+pub fn newest_sldworks() -> Option<PathBuf> {
+    installed().pop().map(|x| x.1)
+}
+
+/// Whether SOLIDWORKS runs, or None when that could not be found out.
+pub fn sldworks_running() -> Option<bool> {
+    let o = super::hidden_command("tasklist")
+        .args(["/FI", "IMAGENAME eq SLDWORKS.exe", "/NH"])
+        .output()
+        .ok()?;
+    let said = String::from_utf8_lossy(&o.stdout).to_ascii_uppercase();
+    if said.contains("SLDWORKS.EXE") {
+        return Some(true);
+    }
+    // It always says something when it worked, also when there is none.
+    (o.status.success() && !said.trim().is_empty()).then_some(false)
+}
+
 /// True if a SLDWORKS.exe process is currently running.
 pub fn is_sldworks_running() -> bool {
     super::hidden_command("tasklist")

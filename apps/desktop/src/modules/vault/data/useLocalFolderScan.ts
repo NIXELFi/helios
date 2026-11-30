@@ -111,6 +111,9 @@ export function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): b
 // hang the UI thread indefinitely.
 const MAX_DEPTH = 64;
 
+/** What macOS scatters. The native walk skips the same. */
+const isDotJunk = (name: string): boolean => name === ".DS_Store" || name.startsWith("._");
+
 async function walk(
   dir: string,
   relPrefix: string,
@@ -122,8 +125,9 @@ async function walk(
   if (depth > MAX_DEPTH) return;
   const entries = await readDir(dir);
   for (const e of entries) {
-    // Skip hidden + common cruft.
-    if (e.name.startsWith(".")) continue;
+    // Skip hidden folders + common cruft. A dot FILE can be in the vault (ANSYS keeps
+    // `.project_cache`); those it does not know are left out in find-unmatched.
+    if (e.name.startsWith(".") && (!e.isFile || isDotJunk(e.name))) continue;
     // In-flight download temps (`<dest>.<uuid>.part`, see useDownloadVersion).
     // They used to be scanned as new local files and auto-added to the vault.
     if (isDownloadTemp(e.name)) continue;
@@ -262,7 +266,7 @@ async function listPathsJs(
   const entries = await readDir(dir);
   for (const e of entries) {
     // Same skip rules as `walk`, in the same order.
-    if (e.name.startsWith(".")) continue;
+    if (e.name.startsWith(".") && (!e.isFile || isDotJunk(e.name))) continue;
     if (isDownloadTemp(e.name)) continue;
     if (e.name.startsWith("~$")) {
       const realName = e.name.slice(2);
@@ -278,6 +282,20 @@ async function listPathsJs(
     } else if (e.isFile) {
       paths.add(rel);
     }
+  }
+}
+
+const CAD_FILE = /\.(sldprt|sldasm|slddrw)$/i;
+/** A crash leaves SolidWorks's `~$` markers behind, and the files read as open for
+ *  good. Dropped only when it is certain that no SolidWorks has them. Office's are
+ *  not SolidWorks's and stay. */
+export async function dropStaleMarkers(root: string, open: Set<string>): Promise<void> {
+  const cad = [...open].filter((x) => CAD_FILE.test(x));
+  if (!cad.length) return;
+  try {
+    if ((await invoke<unknown>("sw_markers_stale", { root })) === true) for (const x of cad) open.delete(x);
+  } catch {
+    /* not known: they count */
   }
 }
 
@@ -345,6 +363,13 @@ export interface UseLocalFolderScanOptions {
   paused?: boolean;
 }
 
+/** How one numbered scan ended. Only `committed` means the lists above are its answer. */
+export interface ScanEnd {
+  /** The number `refetch` gave. A later request may have been folded into it, never the other way. */
+  id: number;
+  outcome: "committed" | "dropped" | "failed";
+}
+
 export function useLocalFolderScan(
   rootPath: string | null,
   options: UseLocalFolderScanOptions = {},
@@ -370,6 +395,9 @@ export function useLocalFolderScan(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
+  const asked = useRef(0);
+  // Set in the same commit as what it describes.
+  const [lastScan, setLastScan] = useState<ScanEnd | null>(null);
 
   // Track paused via ref so the watcher / interval callbacks always observe
   // the latest value without needing to re-subscribe.
@@ -386,7 +414,12 @@ export function useLocalFolderScan(
   // sha cache lives for the hook's lifetime; clears on unmount (e.g. logout).
   const shaCacheRef = useRef<ShaCache>(new Map());
 
-  const refetch = useCallback(() => setTick((t) => t + 1), []);
+  /** Asks for a scan and says its number: the scan that ends with this number, or a higher one, began after the call. */
+  const refetch = useCallback((): number => {
+    asked.current += 1;
+    setTick(asked.current);
+    return asked.current;
+  }, []);
 
   // Clear the sha cache whenever rootPath changes — entries are keyed by
   // absolute path and would silently leak across folder/account switches.
@@ -419,6 +452,7 @@ export function useLocalFolderScan(
       setOpenInSw(EMPTY_OPEN_IN_SW);
       setError(null);
       setLoading(false);
+      setLastScan({ id: tick, outcome: "failed" });
       return;
     }
     let mounted = true;
@@ -483,12 +517,14 @@ export function useLocalFolderScan(
               `vault folder is unreachable (${rootPath}) — keeping the last known local state; reconnect the drive or fix the path`,
             ));
             setLoading(false);
+            setLastScan({ id: tick, outcome: "failed" });
           }
           return;
         }
         if (!native && rootExists) {
           await walk(rootPath, "", collected, openSw, shaCacheRef.current);
         }
+        await dropStaleMarkers(rootPath, openSw);
         // Skip the commit if paused flipped true while we were walking (and it
         // wasn't already paused at start — that case never publishes anyway).
         const pausedNow = pausedRef.current && !startedPaused;
@@ -511,16 +547,19 @@ export function useLocalFolderScan(
             openSw.size === 0 ? EMPTY_OPEN_IN_SW : sameStringSet(prev, openSw) ? prev : openSw,
           );
           setLoading(false);
+          setLastScan({ id: tick, outcome: "committed" });
         } else if (mounted) {
           // Clear the loading flag but leave `files` untouched — the rescan
           // queued here runs as soon as the pause lifts.
           pendingRef.current = true;
           setLoading(false);
+          setLastScan({ id: tick, outcome: "dropped" });
         }
       } catch (e) {
         if (mounted) {
           setError(e instanceof Error ? e : new Error(String(e)));
           setLoading(false);
+          setLastScan({ id: tick, outcome: "failed" });
         }
       }
     })();
@@ -562,8 +601,20 @@ export function useLocalFolderScan(
   // Native filesystem watcher (Tauri/notify), debounced in Rust; see
   // WATCH_DEBOUNCE_MS for why this must never be `watchImmediate`. A second,
   // longer JS debounce coalesces the per-file events into one rescan.
+  //
+  // A root that is not on disk yet cannot be watched, and watching it was tried
+  // once: a vault folder made later (first run, a drive that came back) then only
+  // had the 30 s interval. After a scan that found the root it is tried again.
+  const [watchTry, setWatchTry] = useState(0);
+  const watchFailed = useRef(false);
+  useEffect(() => {
+    if (!lastScan || lastScan.outcome !== "committed" || rootMissing || !watchFailed.current) return;
+    watchFailed.current = false;
+    setWatchTry((n) => n + 1);
+  }, [lastScan, rootMissing]);
   useEffect(() => {
     if (!rootPath || !watchFs) return;
+    watchFailed.current = false;
     let unwatch: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
@@ -591,7 +642,9 @@ export function useLocalFolderScan(
           unwatch = stop;
         }
       } catch {
-        // Permission or platform issue — periodic + focus rescans still work.
+        // Not there yet, permission or platform issue: periodic + focus rescans
+        // still work, and the next good scan tries once more.
+        if (!cancelled) watchFailed.current = true;
       }
     })();
     return () => {
@@ -599,7 +652,7 @@ export function useLocalFolderScan(
       if (timer) clearTimeout(timer);
       if (unwatch) unwatch();
     };
-  }, [rootPath, watchFs, refetch]);
+  }, [rootPath, watchFs, refetch, watchTry]);
 
-  return { files, scanRoot, rootMissing, openInSw, loading, error, refetch };
+  return { files, scanRoot, rootMissing, openInSw, loading, error, lastScan, refetch };
 }

@@ -102,6 +102,39 @@ pub struct Snapshot {
     pub files: Vec<SnapshotFile>,
 }
 
+/// A document SOLIDWORKS holds in memory.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwDoc {
+    pub path: String,
+    /// It has changes that are not on disk.
+    #[serde(default)]
+    pub dirty: bool,
+    #[serde(default)]
+    pub read_only: bool,
+    /// False: loaded behind another document, with no window of its own.
+    #[serde(default)]
+    pub visible: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SwDocsBody {
+    pub docs: Vec<SwDoc>,
+}
+
+/// The add-in reports every 8 s; three missed reports and it is gone.
+const SW_DOCS_STALE_MS: u64 = 25_000;
+const SW_DOCS_MAX: usize = 1000;
+
+/// Bounded, and in an order of its own, so the same set compares equal.
+pub(crate) fn clean_sw_docs(mut docs: Vec<SwDoc>) -> Vec<SwDoc> {
+    docs.retain(|d| !d.path.is_empty() && d.path.len() < 4096);
+    docs.sort_by(|a, b| a.path.cmp(&b.path));
+    docs.dedup_by(|a, b| a.path == b.path);
+    docs.truncate(SW_DOCS_MAX);
+    docs
+}
+
 /// An optimistic, bridge-originated change to a file that the frontend's pushed
 /// snapshot hasn't caught up to yet. Held per file_id so a concurrent
 /// `bridge_set_snapshot` (the UI's periodic full-snapshot push) can't revert a
@@ -194,6 +227,8 @@ pub struct BridgeState {
     /// yet. Updated by the request guard; read by the frontend (via
     /// `bridge_addin_active`) to gate the expensive vault-structure refresh.
     last_activity: AtomicU64,
+    /// What SOLIDWORKS last said it holds, and when (wall-clock millis).
+    sw_docs: Mutex<(Vec<SwDoc>, u64)>,
     inner: RwLock<Inner>,
 }
 
@@ -205,8 +240,24 @@ impl BridgeState {
             app: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             last_activity: AtomicU64::new(0),
+            sw_docs: Mutex::new((Vec::new(), 0)),
             inner: RwLock::new(Inner::default()),
         }
+    }
+
+    /// Keep the latest report. True when it says something else than before, or when
+    /// the last one was too old to count: the same again is news then.
+    pub(crate) fn set_sw_docs(&self, docs: Vec<SwDoc>) -> bool {
+        let mut cur = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = cur.0 != docs || now_ms().saturating_sub(cur.1) > SW_DOCS_STALE_MS;
+        *cur = (docs, now_ms());
+        changed
+    }
+
+    /// The latest report, or nothing once SOLIDWORKS has gone quiet.
+    pub(crate) fn sw_docs(&self) -> Vec<SwDoc> {
+        let cur = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner());
+        if now_ms().saturating_sub(cur.1) > SW_DOCS_STALE_MS { Vec::new() } else { cur.0.clone() }
     }
 
     /// Record an authenticated add-in request and report whether it's a fresh
@@ -693,9 +744,35 @@ pub fn bridge_addin_active(state: State<'_, Arc<BridgeState>>) -> bool {
     state.addin_active()
 }
 
+/// What SOLIDWORKS holds unsaved, from the add-in. Empty without one.
+#[tauri::command]
+pub fn bridge_sw_docs(state: State<'_, Arc<BridgeState>>) -> Vec<SwDoc> {
+    state.sw_docs()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_report_is_news_after_a_silence() {
+        let s = BridgeState::new();
+        let d = || vec![SwDoc { path: "C:/a".into(), dirty: true, ..Default::default() }];
+        assert!(s.set_sw_docs(d()));
+        assert!(!s.set_sw_docs(d()));
+        s.sw_docs.lock().unwrap().1 -= SW_DOCS_STALE_MS + 1;
+        assert!(s.sw_docs().is_empty());
+        assert!(s.set_sw_docs(d()));
+        assert_eq!(s.sw_docs().len(), 1);
+    }
+
+    #[test]
+    fn sw_docs_are_bounded_ordered_and_unique() {
+        let d = |p: &str| SwDoc { path: p.into(), dirty: true, ..Default::default() };
+        let a = clean_sw_docs(vec![d("C:/b"), d(""), d("C:/a"), d("C:/b")]);
+        assert_eq!(a, vec![d("C:/a"), d("C:/b")]);
+        assert_eq!(clean_sw_docs((0..5000).map(|i| d(&format!("C:/{i:05}"))).collect()).len(), SW_DOCS_MAX);
+    }
 
     fn sf(id: &str, path: &str, lock: Option<LockInfo>) -> SnapshotFile {
         SnapshotFile {

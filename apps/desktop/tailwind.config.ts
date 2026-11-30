@@ -30,6 +30,14 @@ export default {
         "helios-warn":    "#F5A623",
         "helios-danger":  "#EF5350",
         "helios-info":    "#42A5F5",
+        // The new look (src/next). Values exist only inside its token scope,
+        // `.nx`; see src/next/styles/tokens.css. Solid colors, no opacity forms.
+        nx: {
+          content: "var(--nx-content)", side: "var(--nx-side)", insp: "var(--nx-insp)", well: "var(--nx-well)", well2: "var(--nx-well2)", well3: "var(--nx-well3)",
+          hover: "var(--nx-hover)", off: "var(--nx-off)", float: "var(--nx-float)", line: "var(--nx-line)", line2: "var(--nx-line2)", edge: "var(--nx-edge)",
+          ink: "var(--nx-ink)", ink2: "var(--nx-ink2)", ext: "var(--nx-ext)", glyph: "var(--nx-glyph)", red: "var(--nx-red)", gain: "var(--nx-gain)", loss: "var(--nx-loss)",
+          best: "var(--nx-best)", ok: "var(--nx-ok)", thumb: "var(--nx-thumb)",
+        },
       },
       fontFamily: {
         // Match the self-hosted faces loaded in main.tsx. `font-sans` is the

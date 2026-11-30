@@ -48,3 +48,7 @@ are the real ones:
 `tailwind.config.ts` here re-exports the app's theme with **absolute** content
 globs — with Vite's root set to this directory, the app config's relative globs
 match nothing and every screenshot comes out as black text on a black page.
+
+## Full app
+
+`app/` is a second harness that boots the whole app (real Shell, every module, both UIs) against an in-memory backend. See `app/README.md`.

@@ -86,7 +86,7 @@ ${body}
 }
 
 function readChannel(session: LoadedSession, id: string): Float64Array | undefined {
-  return session.store.groupOf(id)?.columns.get(id);
+  return session.store.column(id)?.values;
 }
 
 function baseTime(session: LoadedSession): BigInt64Array | undefined {

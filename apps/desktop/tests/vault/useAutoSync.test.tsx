@@ -62,6 +62,7 @@ vi.mock("../../src/modules/vault/data/fs-readonly", () => ({
 const seededRels = new Set<string>();
 const ledgerRecordCalls: Array<{ vaultId: string; rel: string; sha: string }> = [];
 const ledgerRemoveCalls: Array<{ vaultId: string; rel: string }> = [];
+const ledgerAwayCalls = vi.hoisted(() => [] as Array<{ vaultId: string; rel: string }>);
 // H1: propagation now writes a tombstone (ledgerTombstone) instead of removing
 // the ledger entry, so a reappearing copy of a deleted file isn't auto-re-added.
 const ledgerTombstoneCalls: Array<{ vaultId: string; rel: string }> = [];
@@ -86,6 +87,10 @@ vi.mock("../../src/modules/vault/data/sync-ledger", () => ({
   },
   ledgerRecord: vi.fn((vaultId: string, rel: string, sha: string) => {
     ledgerRecordCalls.push({ vaultId, rel, sha });
+    return Promise.resolve();
+  }),
+  ledgerMarkAway: vi.fn((vaultId: string, rel: string) => {
+    ledgerAwayCalls.push({ vaultId, rel });
     return Promise.resolve();
   }),
   ledgerRemove: vi.fn((vaultId: string, rel: string) => {
@@ -166,9 +171,40 @@ describe("useAutoSync", () => {
     onDiskPaths.clear();
     ledgerRecordCalls.length = 0;
     ledgerRemoveCalls.length = 0;
+    ledgerAwayCalls.length = 0;
     ledgerTombstoneCalls.length = 0;
     localStorage.clear(); // reset the per-vault read-only migration flag
   });
+
+  it("with the disk asked: bytes nobody knows, a save since the scan and an unseen file are left alone, an answer lets it on", async () => {
+    const files = [makeFile("f1", "x.bin")];
+    const versionsByFileId = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-new")]]]);
+    const ro = [{ relativePath: "x.bin", absolutePath: "/v/x.bin", sha256: "strange", sizeBytes: 1, basename: "x.bin", readonly: true }] as LocalFile[];
+    const locks: Lock[] = [];
+    const disk = { onDisk: async () => false, bytesAre: vi.fn(async () => true), holdStill: vi.fn(async () => async () => true) };
+    const unknown = () => null;
+    const base = { enabled: true, files, versionsByFileId, locks, currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: null, disk };
+    const wait = () => act(async () => { await new Promise((r) => setTimeout(r, AUTO_SYNC_QUIET_MS + 60)); });
+    const a = renderHook((o: { localFiles: LocalFile[]; known: (id: string, sha: string) => number | null }) => useAutoSync({ ...base, ...o }), { wrapper, initialProps: { localFiles: ro, known: unknown } });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    a.rerender({ localFiles: ro, known: () => 3 });
+    await waitFor(() => expect(downloadCalls).toHaveLength(1), { timeout: 15_000 });
+    await act(async () => { downloadResolvers.get("sha-new")!(true); });
+    a.unmount();
+    downloadCalls.length = 0;
+    disk.holdStill.mockResolvedValue(null as never);
+    const b = renderHook(() => useAutoSync({ ...base, localFiles: ro, known: () => 3 }), { wrapper });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    b.unmount();
+    disk.holdStill.mockResolvedValue(async () => true);
+    const none: LocalFile[] = [];
+    const c = renderHook(() => useAutoSync({ ...base, disk: { ...disk, onDisk: async () => true }, localFiles: none, known: unknown }), { wrapper });
+    await wait();
+    expect(downloadCalls).toHaveLength(0);
+    c.unmount();
+  }, 25_000);
 
   it("reconciles read-only bits to lock state (writable iff checked out by ME)", async () => {
     // All present files are synced (no downloads); the pass runs to reconcile.
@@ -295,6 +331,63 @@ describe("useAutoSync", () => {
     await waitFor(() => { expect(result.current.busy).toBe(false); });
     expect(downloadCalls.map((c) => c.sha)).toEqual(["sha-part"]);
     expect(result.current.lastDownloaded).toBe(1);
+  });
+
+  it("downloads nothing that is left out", async () => {
+    const files = [makeFile("f1", "a.csv"), makeFile("f2", "b.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-csv")]], ["f2", [makeVersion("f2", "sha-prt")]]]);
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "team" as const, kind: "ext" as const, value: "csv" } : null);
+    renderHook(() => useAutoSync({ enabled: true, files, localFiles: EMPTY_LOCAL, versionsByFileId: versions, locks: EMPTY_LOCKS, currentUserId: "u1", vaultRoot: "/v", vaultId: null, folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("sha-prt")).toBe(true));
+    await act(async () => { resolveDownload("sha-prt", true); });
+    expect(downloadCalls.map((c) => c.sha)).toEqual(["sha-prt"]);
+  });
+
+  it("a left-out copy that is gone from disk is neither deleted from the vault nor fetched back", async () => {
+    // f1 is checked out by me and gone: without the rule this is the vault-wide delete.
+    // f2 is free and gone: without the rule it is fetched back with a warning.
+    seedLedger("a.csv", "b.csv");
+    const files = [makeFile("f1", "a.csv"), makeFile("f2", "b.csv"), makeFile("f3", "c.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]], ["f2", [makeVersion("f2", "s2")]], ["f3", [makeVersion("f3", "s3")]]]);
+    const locks: Lock[] = [{ id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null }];
+    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", size: 1, mtimeMs: 0, sha256: "z" } as LocalFile];
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "mine" as const, kind: "ext" as const, value: "csv" } : null);
+    const { result } = renderHook(() => useAutoSync({ enabled: true, files, localFiles: local, versionsByFileId: versions, locks, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("s3")).toBe(true));
+    await act(async () => { resolveDownload("s3", true); });
+    await waitFor(() => expect(result.current.lastRunAt).not.toBeNull());
+    expect(rpcCalls.filter((c) => c.name === "pdm_delete_file")).toEqual([]);
+    expect(ledgerTombstoneCalls).toEqual([]);
+    expect(downloadCalls.map((c) => c.sha)).toEqual(["s3"]);
+    // Remembered, so taking the rule away later does not read it as a deletion.
+    expect(ledgerAwayCalls.map((c) => c.rel).sort()).toEqual(["a.csv", "b.csv"]);
+  });
+
+  it("runs nothing while the lock list has not answered, and stops a pass that runs", async () => {
+    const files = [makeFile("f1", "a.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]]]);
+    const base = { enabled: true, files, localFiles: [] as LocalFile[], versionsByFileId: versions, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS };
+    const { result, rerender } = renderHook(({ locks }: { locks: Lock[] | null }) => useAutoSync({ ...base, locks }), { wrapper, initialProps: { locks: null as Lock[] | null } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+    expect(downloadCalls).toEqual([]);
+    rerender({ locks: EMPTY_LOCKS });
+    await waitFor(() => expect(result.current.busy).toBe(true));
+    rerender({ locks: null });
+    await waitFor(() => expect(result.current.busy).toBe(false));
+  });
+
+  it("a left-out copy the scan missed but that IS on disk is not marked as gone", async () => {
+    seedLedger("a.csv");
+    seedOnDisk("/v/a.csv");
+    const files = [makeFile("f1", "a.csv"), makeFile("f3", "c.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]], ["f3", [makeVersion("f3", "s3")]]]);
+    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", size: 1, mtimeMs: 0, sha256: "z" } as unknown as LocalFile];
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "mine" as const, kind: "ext" as const, value: "csv" } : null);
+    const { result } = renderHook(() => useAutoSync({ enabled: true, files, localFiles: local, versionsByFileId: versions, locks: EMPTY_LOCKS, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("s3")).toBe(true));
+    await act(async () => { resolveDownload("s3", true); });
+    await waitFor(() => expect(result.current.lastRunAt).not.toBeNull());
+    expect(ledgerAwayCalls).toEqual([]);
   });
 
   it("does not freeze a file whose download FAILED", async () => {
@@ -732,6 +825,26 @@ describe("useAutoSync", () => {
     // Event fired with the file name.
     expect(propagated).toEqual(["frame.sldprt"]);
     unsub();
+  });
+
+  it("propagateDeletes: false leaves a checked-out file that is gone from disk alone", async () => {
+    const files: VaultFile[] = [makeFile("f1", "frame.sldprt")];
+    const versionsByFileId = new Map<string, Version[]>([["f1", [makeVersion("f1", "sha-1")]]]);
+    const locks: Lock[] = [
+      { id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null },
+    ];
+    seedLedger("frame.sldprt");
+    const { result } = renderHook(() =>
+      useAutoSync({
+        enabled: true, files, localFiles: EMPTY_LOCAL, versionsByFileId, locks, propagateDeletes: false,
+        currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: "v1", onComplete: () => {},
+      }),
+      { wrapper },
+    );
+    await waitFor(() => { expect(result.current.lastRunAt).not.toBeNull(); });
+    expect(downloadCalls).toHaveLength(0);
+    expect(rpcCalls.filter((c: { name: string }) => c.name === "pdm_delete_file")).toEqual([]);
+    expect(ledgerTombstoneCalls).toEqual([]);
   });
 
   it("does NOT propagate when the lock is held by ANOTHER user (propagation needs MY lock)", async () => {

@@ -14,10 +14,10 @@ import {
 // component learned the ball existed. Nothing on this screen can change where
 // a ball lands, which is the whole point of it spending shared money.
 
-const W = 400;
-const BOARD_H = 300;
+export const W = 400;
+export const BOARD_H = 300;
 const ROWS_PER_SEC = 11; // ~1.5s for a 16-row drop
-const CHIPS = [5, 25, 100] as const;
+export const CHIPS = [5, 25, 100] as const;
 
 interface Ball {
   id: number;
@@ -64,16 +64,30 @@ function bucketText(cents: number): string {
 }
 
 /** Multipliers read as "0.21x" / "1.7x" / "50x" — trailing zeros are noise. */
-function xLabel(cents: number): string {
+export function xLabel(cents: number): string {
   const v = cents / 100;
   return `${v >= 10 ? v.toFixed(0) : v >= 1 ? String(v) : v.toFixed(2)}x`;
 }
 
-function signed(n: number): string {
+export function signed(n: number): string {
   return n > 0 ? `+${n}` : String(n);
 }
 
-export function PlinkoGame({ paused, money }: GameProps) {
+/** How the board is painted. The fall and the money are the same in both looks. */
+export interface PlinkoLook {
+  peg: string;
+  ball: string;
+  bucket: (cents: number) => string;
+  text: (cents: number) => string;
+  font: (px: number) => string;
+  glow: boolean;
+  /** Pixels a unit: the board is drawn at its size times this. */
+  k: number;
+}
+const CLASSIC = (): PlinkoLook => ({ peg: tcDark("muted"), ball: tcDark("gold"), bucket: bucketColor, text: bucketText, font: (px) => `${px}px ui-monospace, monospace`, glow: true, k: 1 });
+
+/** The whole board apart from how it looks. */
+export function usePlinko({ paused, money }: GameProps, look: PlinkoLook | null = null) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rows, setRows] = useState<Rows>(12);
   const [risk, setRisk] = useState<Risk>("med");
@@ -197,19 +211,21 @@ export function PlinkoGame({ paused, money }: GameProps) {
   useEffect(() => {
     draw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, risk]);
+  }, [rows, risk, look]);
 
   function draw() {
+    const L = look ?? CLASSIC();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    ctx.setTransform(L.k, 0, 0, L.k, 0, 0);
     ctx.clearRect(0, 0, W, BOARD_H + 34);
 
     const px = (u: number) => (u + 0.5) * bucketW;
 
     // Pegs
-    ctx.fillStyle = tcDark("muted");
+    ctx.fillStyle = L.peg;
     for (const [i, row] of pegRows(rows).entries()) {
       const y = rowH * (i + 1);
       for (const u of row) {
@@ -227,16 +243,16 @@ export function PlinkoGame({ paused, money }: GameProps) {
       const flash = landed.current.find((l) => l.bucket === k);
       const x = k * bucketW + 1;
       const w = bucketW - 2;
-      ctx.fillStyle = bucketColor(cents);
+      ctx.fillStyle = L.bucket(cents);
       if (flash) {
         ctx.globalAlpha = 1;
-        ctx.shadowColor = bucketColor(cents);
-        ctx.shadowBlur = 14 * flash.flash;
+        ctx.shadowColor = L.bucket(cents);
+        ctx.shadowBlur = L.glow ? 14 * flash.flash : 0;
       }
-      ctx.fillRect(x, by - (flash ? 2 * flash.flash : 0), w, bh);
+      ctx.fillRect(x, by - (flash ? (L.glow ? 2 : 6) * flash.flash : 0), w, bh);
       ctx.shadowBlur = 0;
-      ctx.fillStyle = bucketText(cents);
-      ctx.font = `${rows > 12 ? 7 : 9}px ui-monospace, monospace`;
+      ctx.fillStyle = L.text(cents);
+      ctx.font = L.font(rows > 12 ? (L.glow ? 7 : 8) : rows > 8 ? 9 : L.glow ? 9 : 11);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(xLabel(cents), x + w / 2, by + bh / 2);
@@ -249,20 +265,27 @@ export function PlinkoGame({ paused, money }: GameProps) {
       const u = b.track[i]! + (b.track[i + 1]! - b.track[i]!) * f;
       const y = rowH * (i + f) + rowH * 0.5 - Math.sin(f * Math.PI) * rowH * 0.28;
       ctx.beginPath();
-      ctx.fillStyle = tcDark("gold");
-      ctx.shadowColor = tcDark("gold");
-      ctx.shadowBlur = 8;
+      ctx.fillStyle = L.ball;
+      ctx.shadowColor = L.ball;
+      ctx.shadowBlur = L.glow ? 8 : 0;
       ctx.arc(px(u), y, rows > 12 ? 3.4 : 4.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
     }
   }
 
+  const centreChance = bucketChance(rows, rows / 2);
+  return { canvasRef, rows, setRows, risk, setRisk, stake, setStake, balance, maxBet, error, history, inFlight, centreChance, drop };
+}
+
+export function PlinkoGame(props: GameProps) {
+  const { paused, money } = props;
+  const { canvasRef, rows, setRows, risk, setRisk, stake, setStake, balance, maxBet, error, history, inFlight, centreChance, drop } = usePlinko(props);
+
   const chipBtn =
     "games-num h-8 rounded-sm border px-2 text-[10px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-35";
   const tabBtn =
     "games-display rounded-sm border px-2 py-1 text-[9px] tracking-wider transition-colors";
-  const centreChance = bucketChance(rows, rows / 2);
 
   if (!money) {
     return (

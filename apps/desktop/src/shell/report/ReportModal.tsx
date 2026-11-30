@@ -1,26 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getBreadcrumbs, getLastError } from "../../lib/breadcrumbs";
 import { useSubmitReport } from "./useSubmitReport";
+import { DEFAULT_SEVERITY, SEVERITIES, shotProblem, snapshotDiagnostics } from "./reportForm";
 import type { ReportDiagnostics, ReportKind } from "./types";
-
-const SEVERITIES: Record<ReportKind, string[]> = {
-  bug: ["blocker", "annoying", "minor"],
-  feature: ["important", "nice-to-have"],
-};
-const DEFAULT_SEVERITY: Record<ReportKind, string> = { bug: "annoying", feature: "important" };
-
-// Screenshot caps — mirrored server-side on the report-attachments bucket
-// (20260721000500_report_bucket_limits.sql), so keep the two in sync.
-const MAX_SHOT_BYTES = 10 * 1024 * 1024; // 10 MB
-const SHOT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-
-function currentOs(): string {
-  try {
-    return (navigator.platform || navigator.userAgent || "unknown").slice(0, 80);
-  } catch {
-    return "unknown";
-  }
-}
 
 export function ReportModal({
   kind: initialKind,
@@ -46,13 +27,7 @@ export function ReportModal({
   // Snapshot diagnostics ONCE when the modal opens so the read-only preview the
   // user reviews is exactly what gets submitted (a late console.error or module
   // switch while the modal is open won't change it).
-  const [diag] = useState<ReportDiagnostics>(() => ({
-    module,
-    app_version: appVersion,
-    os: currentOs(),
-    breadcrumbs: getBreadcrumbs(),
-    last_error: getLastError(),
-  }));
+  const [diag] = useState<ReportDiagnostics>(() => snapshotDiagnostics(module, appVersion));
 
   const { submit, submitting, error } = useSubmitReport();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -93,9 +68,10 @@ export function ReportModal({
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (f) {
-      if (!SHOT_TYPES.includes(f.type)) {
+      const bad = shotProblem(f);
+      if (bad === "type") {
         setShotError("Screenshot must be an image (PNG, JPEG, WebP, or GIF).");
-      } else if (f.size > MAX_SHOT_BYTES) {
+      } else if (bad === "size") {
         setShotError("Screenshot is too large — 10 MB max.");
       } else {
         setShotError(null);

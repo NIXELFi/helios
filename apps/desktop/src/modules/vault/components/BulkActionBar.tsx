@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useIsVaultAdmin } from "../data/useVaultRole";
 import { matchLocal } from "../data/local-match";
 import { activeLockMap } from "../data/batch-classify";
-import { useVaultBatchOps, type BatchOp } from "../data/useVaultBatchOps";
+import { useVaultBatchOps, type BatchOp, type DiskGuard } from "../data/useVaultBatchOps";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import type { FileId, Folder, Lock, UserId, VaultFile, Version } from "../data/types";
 import type { LocalFile } from "../data/useLocalFolderScan";
@@ -34,6 +34,8 @@ interface Props {
    *  Cancel Checkout and Check In Changes (every row would fail at RLS); Get
    *  Latest and Delete (separately admin-gated) are unaffected. Default true. */
   canEdit?: boolean;
+  /** Asks the disk before bytes are written over it. */
+  disk?: DiskGuard;
 }
 
 const EMPTY_VERSIONS = new Map<FileId, Version[]>();
@@ -53,13 +55,14 @@ export function BulkActionBar({
   holderLabelById,
   openInSw,
   canEdit = true,
+  disk,
 }: Props) {
   // Per-vault admin (global admin rows count everywhere): matches what the
   // pdm_delete_file / pdm_force_unlock RPCs actually authorize, so the bar
   // never shows actions the DB would reject for a vault-scoped member.
   const isAdmin = useIsVaultAdmin(vaultId);
   const batch = useVaultBatchOps({
-    files, localFiles, versionsByFileId, vaultRoot, folders, vaultId, locks, currentUserId, holderLabelById, openInSw,
+    files, localFiles, versionsByFileId, vaultRoot, folders, vaultId, locks, currentUserId, holderLabelById, openInSw, disk,
   });
   const busy = batch.busy;
   const progress = batch.progress;

@@ -17,11 +17,13 @@ const writeFile = vi.fn().mockResolvedValue(undefined);
 const mkdir = vi.fn().mockResolvedValue(undefined);
 const rename = vi.fn().mockResolvedValue(undefined);
 const remove = vi.fn().mockResolvedValue(undefined);
+const stat = vi.fn().mockRejectedValue(new Error("not there"));
 vi.mock("@tauri-apps/plugin-fs", () => ({
   writeFile: (...args: unknown[]) => writeFile(...args),
   mkdir: (...args: unknown[]) => mkdir(...args),
   rename: (...args: unknown[]) => rename(...args),
   remove: (...args: unknown[]) => remove(...args),
+  stat: (...args: unknown[]) => stat(...args),
 }));
 
 const setReadonly = vi.fn().mockResolvedValue(undefined);
@@ -164,5 +166,27 @@ describe("downloadVersionOnce native path", () => {
     expect(result).toEqual({ ok: true });
     expect(storageDownload).toHaveBeenCalledWith(`2c/${SHA}`);
     expect(writeFile).toHaveBeenCalled();
+  });
+});
+
+describe("a copy that cannot be replaced (SOLIDWORKS holds it)", () => {
+  const land = (readonly: boolean) => {
+    stat.mockResolvedValue({ readonly });
+    rename.mockRejectedValue(new Error("sharing violation (os error 32)"));
+    invoke.mockResolvedValue({ tempPath: TEMP, tempBytes: 5 });
+    setReadonly.mockClear();
+    return downloadVersionOnce(client, SHA, DEST);
+  };
+  afterEach(() => {
+    rename.mockResolvedValue(undefined);
+    stat.mockRejectedValue(new Error("not there"));
+  });
+  it("keeps the read-only mark it had", async () => {
+    expect((await land(true)).ok).toBe(false);
+    expect(setReadonly.mock.calls.at(-1)).toEqual([DEST, true]);
+  });
+  it("and a writable one stays writable", async () => {
+    expect((await land(false)).ok).toBe(false);
+    expect(setReadonly.mock.calls.every((c) => c[1] === false)).toBe(true);
   });
 });

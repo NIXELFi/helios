@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useEffect, useRef } from "react";
 import type { SupabaseClient } from "@helios/auth";
+import { MIN_PASSWORD_LEN as MIN_LEN, useChangePasswordForm } from "./useAuthForms";
 
 /** Shared modal a11y: Escape-to-close, focus-trap, and focus-restore.
  *  Mirrors the recipe in components/ConfirmDialog.tsx. Returns a ref to
@@ -72,67 +72,18 @@ interface Props {
   onClose: () => void;
 }
 
-// Minimum that matches the Supabase project's `minimum_password_length`.
-// Server still enforces it; this is just an early, friendly guard.
-const MIN_LEN = 12;
-
 /** Self-service "change my password" for the signed-in user. Reached from the
  *  sidebar user-pill dropdown. */
 export function ChangePasswordModal({ open, client, onClose }: Props) {
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { password, setPassword, confirm, setConfirm, error, done, busy, submit: onSubmit, reset } = useChangePasswordForm(client);
 
   const dialogRef = useModalA11y(open, close);
 
   if (!open) return null;
 
-  function reset() {
-    setPassword("");
-    setConfirm("");
-    setError(null);
-    setDone(false);
-    setBusy(false);
-  }
-
   function close() {
     reset();
     onClose();
-  }
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    // Guard against re-entry (e.g. Enter pressed again while the request is
-    // in flight) — the disabled button alone doesn't block keyboard submits.
-    if (busy) return;
-    setError(null);
-    if (password.length < MIN_LEN) {
-      setError(`Password must be at least ${MIN_LEN} characters.`);
-      return;
-    }
-    if (password !== confirm) {
-      setError("Passwords don't match.");
-      return;
-    }
-    if (!client) {
-      setError("Not connected.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const { error: err } = await client.auth.updateUser({ password });
-      if (err) {
-        setError(err.message);
-        return;
-      }
-      setDone(true);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
   }
 
   return (
@@ -192,7 +143,7 @@ export function ChangePasswordModal({ open, client, onClose }: Props) {
                 />
               </label>
               <p className="text-[10px] text-helios-muted">At least {MIN_LEN} characters.</p>
-              {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
+              {error && <p className="text-xs text-red-300" role="alert">{error.text}</p>}
               <div className="flex justify-end">
                 <button
                   type="submit"

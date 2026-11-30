@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
+import { ignoreGameKey } from "../../lib/gameKeys";
+import { gameContext, hudFont, hudWord, skinOf } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   W, H, PADDLE_W, PADDLE_H, PADDLE_Y, BALL_R, COLS, ROWS, BRICK_W, BRICK_H, BRICK_TOP,
@@ -22,11 +24,13 @@ export function BreakoutGame({ onGameOver, paused }: GameProps) {
     function onMouseMove(e: MouseEvent) {
       if (paused) return;
       const rect = canvas!.getBoundingClientRect();
-      const cx = e.clientX - rect.left;
+      // The frame around the game may draw it larger than its own pixels.
+      const cx = (e.clientX - rect.left) * (rect.width > 0 ? W / rect.width : 1);
       paddleX.current = Math.max(0, Math.min(W - PADDLE_W, cx - PADDLE_W / 2));
     }
 
     function onKeyDown(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       if (paused) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
@@ -126,8 +130,10 @@ function draw(
   paddleX: number,
   trail: { x: number; y: number }[],
 ) {
-  const ctx = canvas?.getContext("2d");
+  const ctx = gameContext(canvas, W, H);
   if (!ctx) return;
+  const skin = skinOf(canvas, "breakout");
+  if (skin) return skin(ctx, s, paddleX, trail);
 
   // Flat dark surface (bezel supplies the vignette).
   ctx.fillStyle = tcDark("deep");
@@ -181,18 +187,18 @@ function draw(
   // HUD: SCORE (top-left) + LVL (top-right), Orbitron microlabels.
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  ctx.font = "700 9px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 700, 9);
   ctx.fillStyle = tcDark("dim");
-  ctx.fillText("SCORE", 10, 18);
-  ctx.font = "700 16px Orbitron, sans-serif";
+  ctx.fillText(hudWord(ctx.canvas, "SCORE"), 10, 18);
+  ctx.font = hudFont(ctx.canvas, 700, 16);
   ctx.fillStyle = tcDark("text");
   ctx.fillText(String(s.score), 10, 34);
 
   ctx.textAlign = "right";
-  ctx.font = "700 9px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 700, 9);
   ctx.fillStyle = tcDark("dim");
-  ctx.fillText("LVL", W - 10, 18);
-  ctx.font = "700 16px Orbitron, sans-serif";
+  ctx.fillText(hudWord(ctx.canvas, "LVL"), W - 10, 18);
+  ctx.font = hudFont(ctx.canvas, 700, 16);
   ctx.fillStyle = tcDark("text");
   ctx.fillText(String(s.level), W - 10, 34);
   ctx.textAlign = "left";

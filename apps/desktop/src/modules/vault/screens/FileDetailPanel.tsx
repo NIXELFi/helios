@@ -7,6 +7,7 @@ import { ReferencesPanel } from "../components/ReferencesPanel";
 import { PropertiesPanel } from "../components/PropertiesPanel";
 import { BomPanel } from "../components/BomPanel";
 import { WatchToggleButton } from "../components/WatchToggleButton";
+import { SwFileFacts } from "../components/SwFileFacts";
 import { useSetRevision } from "../data/useSetRevision";
 import { useVaultBom } from "../data/useVaultBom";
 import { toast } from "../data/toast";
@@ -41,9 +42,11 @@ interface Props {
    *  header shows a star toggle button. */
   isWatched?: boolean;
   onToggleWatch?: (fileId: FileId) => void;
+  /** The copy on this computer, when the scan found one. */
+  localFile?: { absolutePath: string; sha256: string } | null;
 }
 
-export function FileDetailPanel({ fileId, files, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch }: Props) {
+export function FileDetailPanel({ localFile, fileId, files, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch }: Props) {
   if (!fileId) {
     // The placeholder is hidden on narrow windows (it carries no content and
     // the space matters more — SQUEEZE). BrowseScreen's DetailPane does that,
@@ -85,6 +88,8 @@ export function FileDetailPanel({ fileId, files, vaultRoot, folders, canEdit, he
       vaultId={vaultId ?? null}
       isWatched={isWatched}
       onToggleWatch={onToggleWatch}
+      localFile={localFile ?? null}
+      latestSha={selected?.latest?.sha256 ?? null}
     />
   );
 }
@@ -95,7 +100,7 @@ function isAssembly(name: string | null): boolean {
 }
 
 function FileDetailLoader({
-  fileId, fileName, folderId, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch,
+  fileId, fileName, folderId, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch, localFile, latestSha,
 }: {
   fileId: FileId;
   fileName: string | null;
@@ -107,6 +112,8 @@ function FileDetailLoader({
   vaultId: VaultId | null;
   isWatched?: boolean;
   onToggleWatch?: (fileId: FileId) => void;
+  localFile: { absolutePath: string; sha256: string } | null;
+  latestSha: string | null;
 }) {
   const [showBom, setShowBom] = useState(false);
   // Reset the BOM panel whenever the selected file changes so opening the BOM
@@ -157,6 +164,7 @@ function FileDetailLoader({
             folderId={folderId}
             vaultRoot={vaultRoot}
             folders={folders}
+            vaultId={vaultId}
           />
         </span>
       )
@@ -230,6 +238,7 @@ function FileDetailLoader({
           )}
         </div>
       </header>
+      {fileName && <SwFileFacts key={fileId} name={fileName} path={localFile?.absolutePath ?? null} sha={localFile?.sha256 ?? latestSha} />}
       {/* Set Revision (SW-PDM): stamp the next numeric revision onto the latest
           version. Editor+ only; the RPC enforces perms regardless. */}
       {canEdit && data && data.length > 0 && (

@@ -1,0 +1,124 @@
+import { useEffect, useMemo, useState } from "react";
+import type { Subteam, TaskRow, User } from "@helios/pm-ui";
+import { computeCriticalPath } from "@helios/pm-ui";
+import { usePmStore } from "@pm/lib/pmStore";
+import { usePrimaryOnly } from "@pm/lib/primaryOnly";
+import { usersInSubteam } from "@pm/lib/ownerScope";
+import { findCycle } from "@pm/lib/taskGraph";
+import { useMyCapabilities } from "../../modules/org/data/useOrgData";
+import { setRights } from "./actions";
+import { countTasks, crossings, groupTasks, inScope, isOpen, isFiltering, loadByPerson, passesFilter, taskOrder, type Crossing, type GroupBy, type Load, type TaskGroup } from "./model/tasks";
+import type { Rights } from "./model/rules";
+import type { Scope } from "./place";
+import { useUi } from "./state";
+import { dayOf, shortDay } from "./text";
+
+/** Today, again at midnight and whenever the window comes back. */
+export function useToday(): string {
+  const [day, set] = useState(() => dayOf());
+  useEffect(() => {
+    const read = () => set(dayOf());
+    const t = setInterval(read, 60_000);
+    window.addEventListener("focus", read);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", read);
+    };
+  }, []);
+  return day;
+}
+
+/** One capability read for the whole module, and the gates built from it. */
+export function useRights(): Rights {
+  const { can, canAnywhere, loading, error } = useMyCapabilities();
+  const me = usePmStore((s) => s.currentUserId);
+  const role = usePmStore((s) => s.projectRoles[s.activeProjectId] ?? null);
+  const rights = useMemo<Rights>(() => ({ me, role, can, canAnywhere, checking: loading || !!error }), [me, role, can, canAnywhere, loading, error]);
+  useEffect(() => setRights(rights), [rights]);
+  return rights;
+}
+
+/** The subteams I am in, in the sidebar's order. May be empty: most of the directory carries no membership. */
+export function useMySubteams(): Subteam[] {
+  const me = usePmStore((s) => s.currentUserId);
+  const users = usePmStore((s) => s.users);
+  const subteams = usePmStore((s) => s.subteams);
+  return useMemo(() => {
+    const ids = new Set(users.find((u) => u.id === me)?.subteam_ids ?? []);
+    return subteams.filter((s) => ids.has(s.id));
+  }, [me, users, subteams]);
+}
+
+export interface Work {
+  today: string;
+  scope: Scope;
+  subteam: Subteam | null;
+  byId: ReadonlyMap<string, TaskRow>;
+  /** In scope, open (or just ticked, or done when asked for), before the filter. */
+  base: TaskRow[];
+  /** Base after the filter. */
+  shown: TaskRow[];
+  outside: Crossing[];
+  groups: TaskGroup[];
+  /** Every id in the order the eye meets it, shut groups left out. */
+  order: string[];
+  load: Load[];
+  filtering: boolean;
+  counts: ReturnType<typeof countTasks>;
+  users: User[];
+  /** Tasks whose waiting runs in a circle, if any. */
+  loop: string[] | null;
+  longest: ReadonlySet<string>;
+}
+
+export function useWork(scope: Scope, by: GroupBy): Work {
+  const tasks = usePmStore((s) => s.tasks);
+  const deps = usePmStore((s) => s.dependencies);
+  const milestones = usePmStore((s) => s.milestones);
+  const subteams = usePmStore((s) => s.subteams);
+  const users = usePmStore((s) => s.users);
+  const uid = usePmStore((s) => s.currentUserId);
+  const filter = useUi((s) => s.filter);
+  const keep = useUi((s) => s.keepDone);
+  const sort = useUi((s) => s.prefs.sort);
+  const dir = useUi((s) => s.prefs.dir);
+  const shut = useUi((s) => s.prefs.shut);
+  const [primaryOnly] = usePrimaryOnly();
+  const today = useToday();
+
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const counts = useMemo(() => countTasks(tasks, subteams, uid, today), [tasks, subteams, uid, today]);
+  const loop = useMemo(() => findCycle(deps), [deps]);
+  // Off until it is asked for: it walks the whole season.
+  const wantsLongest = filter.only === "longest";
+  const longest = useMemo<ReadonlySet<string>>(() => (wantsLongest ? computeCriticalPath(tasks, deps) : new Set()), [wantsLongest, tasks, deps]);
+
+  const showDone = filter.done || filter.status.includes("done") || by === "status";
+  const base = useMemo(
+    () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && (isOpen(t) || keep.has(t.id) || showDone)),
+    [tasks, scope, uid, today, primaryOnly, keep, showDone],
+  );
+  const shown = useMemo(() => base.filter((t) => passesFilter(t, filter, today, longest)), [base, filter, today, longest]);
+  const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest]);
+  const subteam = scope.kind === "subteam" ? (subteams.find((s) => s.id === scope.id) ?? null) : null;
+  const groups = useMemo(
+    () => groupTasks({ shown, outside, by, order: taskOrder(sort, dir), milestones, today, uid, keepDone: keep, dayText: shortDay, usName: scope.kind === "mine" ? "you" : (subteam?.name ?? "us") }),
+    [shown, outside, by, sort, dir, milestones, today, uid, keep, scope, subteam],
+  );
+  const order = useMemo(() => groups.flatMap((g) => (shut[g.id] ? [] : g.tasks.map((t) => t.id))), [groups, shut]);
+  const load = useMemo(() => {
+    if (!subteam) return [];
+    const members = new Set(users.filter((u) => u.subteam_ids?.includes(subteam.id)).map((u) => u.id));
+    return loadByPerson(base, users, members, today);
+  }, [subteam, users, base, today]);
+
+  return { today, scope, subteam, byId, base, shown, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
+}
+
+/** People for an owner field: this subteam's first, then everyone. Ranked, never filtered. */
+export function rankedPeople(subteamId: string | null): { user: User; near: boolean }[] {
+  const { users, tasks } = usePmStore.getState();
+  const near = usersInSubteam(users, tasks, subteamId);
+  const list = users.map((user) => ({ user, near: near.has(user.id) }));
+  return list.sort((a, b) => Number(b.near) - Number(a.near) || a.user.name.localeCompare(b.user.name));
+}

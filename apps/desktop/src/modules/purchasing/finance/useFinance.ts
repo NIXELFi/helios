@@ -27,6 +27,9 @@ export function useFinance(client: SupabaseClient | null, active: boolean, exec:
   const [data, setData] = useState<FinanceData>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // null until one load of this kind succeeded (a member's load is not an exec's)
+  const [loaded, setLoaded] = useState<{ at: number; exec: boolean } | null>(null);
+  const loadedAt = loaded && loaded.exec === exec ? loaded.at : null;
 
   const reload = useCallback(async () => {
     if (!client) return;
@@ -40,6 +43,7 @@ export function useFinance(client: SupabaseClient | null, active: boolean, exec:
       } else {
         setData({ ...EMPTY, reimbursements: await fetchReimbursements(client) });
       }
+      setLoaded({ at: Date.now(), exec });
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -55,5 +59,5 @@ export function useFinance(client: SupabaseClient | null, active: boolean, exec:
     return () => window.clearInterval(t);
   }, [active, reload]);
 
-  return useMemo(() => ({ data, loading, error, reload }), [data, loading, error, reload]);
+  return useMemo(() => ({ data, loading, error, reload, loadedAt }), [data, loading, error, reload, loadedAt]);
 }

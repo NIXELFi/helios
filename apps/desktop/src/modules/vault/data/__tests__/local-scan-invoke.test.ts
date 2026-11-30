@@ -196,12 +196,13 @@ describe("useLocalFolderScan shadow check", () => {
 
     // Root + Chassis: the shadow listing, once.
     expect(readDir).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    const scans = () => invoke.mock.calls.filter((x) => x[0] === "scan_vault_folder").length;
+    expect(scans()).toBe(1);
 
     await act(async () => {
       result.current.refetch();
     });
-    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(scans()).toBe(2));
 
     // The second scan is native-only — no shadow listing.
     expect(readDir).toHaveBeenCalledTimes(2);

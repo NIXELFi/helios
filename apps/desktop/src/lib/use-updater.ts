@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { forgetSettledAttempts, recordInstallAttempt, retractInstallAttempt } from "./update-attempts";
@@ -10,7 +10,8 @@ export type UpdaterState =
   | { kind: "checking" }
   | { kind: "up_to_date";  current: string }
   | { kind: "available";   update: UpdaterAvailable }
-  | { kind: "downloading"; update: UpdaterAvailable; downloaded: number; total: number | null }
+  /** `waiting`: all of it is here, and it installs once nothing is busy. */
+  | { kind: "downloading"; update: UpdaterAvailable; downloaded: number; total: number | null; waiting?: boolean }
   | { kind: "installing";  update: UpdaterAvailable }
   /** New bundle is on disk but we couldn't restart the app for the user; they
    *  must relaunch Helios by hand. NOT an error — the update did land. */
@@ -38,8 +39,13 @@ export interface UpdaterApi {
    * answer was "up to date" or "offline" -- never in the middle of an update.
    */
   backgroundCheck: () => void;
-  /** Download + install + relaunch. Only valid when state.kind === 'available'. */
-  installAndRelaunch: () => Promise<void>;
+  /**
+   * Download + install + relaunch. Only valid when state.kind === 'available'.
+   * With `free`, it downloads first and installs once `free()` says nothing
+   * would be lost: a download takes long enough to start something new.
+   * Called again while it waits for that, it stops waiting.
+   */
+  installAndRelaunch: (free?: () => boolean) => Promise<void>;
 }
 
 /**
@@ -57,6 +63,9 @@ export const BACKGROUND_CHECK_MS = 5 * 60 * 1000;
 
 /** At most ~4 download-progress renders a second. */
 const PROGRESS_THROTTLE_MS = 250;
+
+/** Busy work has gaps (one upload ends, the next begins): free for this many seconds. */
+const FREE_FOR_S = 3;
 
 export function useUpdater(): UpdaterApi {
   const [state, setState] = useState<UpdaterState>({ kind: "checking" });
@@ -123,39 +132,70 @@ export function useUpdater(): UpdaterApi {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const installAndRelaunch = async () => {
+  // Set while a downloaded update waits: ends the wait.
+  const goNowRef = useRef<(() => void) | null>(null);
+  const installAndRelaunch = async (free?: () => boolean) => {
+    if (goNowRef.current) return goNowRef.current();
     if (state.kind !== "available") return;
     const handle = state.update._handle;
     let downloaded = 0;
     let total: number | null = null;
     let lastProgressAt = 0;
     setState({ kind: "downloading", update: state.update, downloaded, total });
+    const onEvent = (event: DownloadEvent) => {
+      // Tauri emits "Started" → many "Progress" → "Finished".
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? null;
+        setState({ kind: "downloading", update: state.update, downloaded, total });
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        // Tauri reports every network chunk -- hundreds a second on a fast
+        // link -- and each setState re-rendered the Shell. The bar only
+        // needs a few frames a second.
+        const now = Date.now();
+        if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
+        lastProgressAt = now;
+        setState({ kind: "downloading", update: state.update, downloaded, total });
+      } else if (event.event === "Finished" && !free) {
+        setState({ kind: "installing", update: state.update });
+      }
+    };
     // Record the hand-off BEFORE it happens: on Windows downloadAndInstall
     // launches the installer and exits Helios mid-call, so nothing after it
     // runs. If Helios comes back still on this version, the install didn't
     // land, and auto-update stops retrying it (update-attempts.ts).
     const { version: target, currentVersion: from } = state.update;
-    recordInstallAttempt(target, from);
+    let recorded = false;
+    const record = () => {
+      recorded = true;
+      recordInstallAttempt(target, from);
+    };
     try {
-      await handle.downloadAndInstall((event) => {
-        // Tauri emits "Started" → many "Progress" → "Finished".
-        if (event.event === "Started") {
-          total = event.data.contentLength ?? null;
-          setState({ kind: "downloading", update: state.update, downloaded, total });
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          // Tauri reports every network chunk -- hundreds a second on a fast
-          // link -- and each setState re-rendered the Shell. The bar only
-          // needs a few frames a second.
-          const now = Date.now();
-          if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
-          lastProgressAt = now;
-          setState({ kind: "downloading", update: state.update, downloaded, total });
-        } else if (event.event === "Finished") {
-          setState({ kind: "installing", update: state.update });
-        }
-      });
-      // Once downloadAndInstall resolves the new bundle is in place. Use
+      if (free) {
+        await handle.download(onEvent);
+        // Always the whole wait: between two files of one check-in nothing is busy for an instant.
+        setState({ kind: "downloading", update: state.update, downloaded, total, waiting: true });
+        await new Promise<void>((done) => {
+          let freeFor = 0;
+          const end = () => {
+            clearInterval(tick);
+            goNowRef.current = null;
+            done();
+          };
+          const tick = setInterval(() => {
+            freeFor = free() ? freeFor + 1 : 0;
+            if (freeFor >= FREE_FOR_S) end();
+          }, 1000);
+          goNowRef.current = end;
+        });
+        setState({ kind: "installing", update: state.update });
+        record();
+        await handle.install();
+      } else {
+        record();
+        await handle.downloadAndInstall(onEvent);
+      }
+      // Once the install resolves the new bundle is in place. Use
       // our custom restart command on macOS — it strips quarantine, uses
       // `open -na` for proper LaunchServices registration, and sleeps
       // before exiting so the new app actually appears in the foreground.
@@ -175,7 +215,7 @@ export function useUpdater(): UpdaterApi {
     } catch (e) {
       // The download or signature check failed, so Helios never quit and
       // nothing was installed: that wasn't an install that didn't land.
-      retractInstallAttempt(target, from);
+      if (recorded) retractInstallAttempt(target, from);
       setState({ kind: "offline", error: String(e) });
     }
   };

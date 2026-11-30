@@ -251,6 +251,19 @@ interface StudyBase {
   finishedAt?: number;
   error?: string;
   errorReason?: ErrorReason;
+  /** The config exactly as the file held it when the run started. The file may
+   *  change afterwards; this is what the numbers came from. Absent on studies
+   *  started before it was kept, and on imported ones. */
+  config?: Record<string, unknown>;
+  /** Which run of its config file this was, counted when it started. */
+  runNo?: number;
+}
+
+/** What a start call may add to the study it creates. */
+export interface StartOpts {
+  name?: string;
+  config?: Record<string, unknown>;
+  runNo?: number;
 }
 
 export interface SingleRpmStudy extends StudyBase {

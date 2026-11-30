@@ -113,6 +113,25 @@ export async function fetchTaskRowsByIds(
   return unwrap<Array<Record<string, unknown>>>(res, "tasks by id");
 }
 
+/**
+ * Every row of a read. The server answers at most 1000 rows and drops the rest
+ * without an error, so a read that can grow is asked for page by page. `build`
+ * makes a fresh query with a total order each time. One request below 1000 rows.
+ */
+const PAGE = 1000;
+async function every(
+  build: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }> },
+): Promise<{ data: unknown[] | null; error: { message: string } | null }> {
+  const out: unknown[] = [];
+  for (;;) {
+    const res = await build().range(out.length, out.length + PAGE - 1);
+    if (res.error) return { data: null, error: res.error };
+    const rows = res.data ?? [];
+    out.push(...rows);
+    if (rows.length < PAGE) return { data: out, error: null };
+  }
+}
+
 /** Every workspace read, unwrapped but not transformed. */
 export async function fetchWorkspaceRaw(client: SupabaseClient): Promise<RawWorkspace> {
   const sb = client.schema("pm");
@@ -141,8 +160,8 @@ export async function fetchWorkspaceRaw(client: SupabaseClient): Promise<RawWork
       .select("id,subteam_id,parent_subsystem_id,name,code,color")
       .order("display_order"),
     sb.rpc("list_directory"),
-    sb.from("tasks").select(TASK_SELECT),
-    sb.from("task_dependencies").select("predecessor_id,successor_id,dep_type,lag_days"),
+    every(() => sb.from("tasks").select(TASK_SELECT).order("created_at").order("id")),
+    every(() => sb.from("task_dependencies").select("predecessor_id,successor_id,dep_type,lag_days").order("predecessor_id").order("successor_id")),
     sb
       .from("milestones")
       .select("id,project_id,name,target_date,type,description")
@@ -150,18 +169,22 @@ export async function fetchWorkspaceRaw(client: SupabaseClient): Promise<RawWork
     sb
       .from("pages")
       .select("id,project_id,subteam_id,title,icon,type,parent_page_id,order_key"),
-    sb.from("blocks").select("id,page_id,parent_block_id,order_key,type,props"),
+    every(() => sb.from("blocks").select("id,page_id,parent_block_id,order_key,type,props").order("created_at").order("id")),
     sb
       .from("vendors")
       .select(
         "id,project_id,name,category,contact_name,email,phone,website,location,processes,machining,lead_time_days,status,notes",
       ),
-    sb.from("task_comments").select("id,task_id,author_id,body,kind,created_at"),
-    sb.from("task_links").select("id,task_id,url,label,created_at,created_by"),
-    sb.from("build_records").select("task_id,part_file,drawing_file,drawing_review"),
-    sb
-      .from("calendar_events")
-      .select("id,project_id,title,date,all_subteams,subteam_ids,type_tags,description,recurrence,recurrence_end"),
+    every(() => sb.from("task_comments").select("id,task_id,author_id,body,kind,created_at").order("created_at").order("id")),
+    every(() => sb.from("task_links").select("id,task_id,url,label,created_at,created_by").order("created_at").order("id")),
+    every(() => sb.from("build_records").select("task_id,part_file,drawing_file,drawing_review").order("task_id")),
+    every(() =>
+      sb
+        .from("calendar_events")
+        .select("id,project_id,title,date,all_subteams,subteam_ids,type_tags,description,recurrence,recurrence_end")
+        .order("created_at")
+        .order("id"),
+    ),
     sb
       .from("activity")
       .select(

@@ -23,6 +23,10 @@ export interface LedgerEntry {
    *  Used to suppress auto-re-add during the cool-off window so a reappearing copy
    *  of a just-deleted file is never silently re-vaulted (which would undo the deletion). */
   deletedAt?: string;
+  /** The copy was seen to be gone from here and that is no deletion: it is left
+   *  out of downloads, or the person is asked. The sha stays, as the base a
+   *  later check-in sends. Recording the path again clears it. */
+  away?: true;
 }
 
 /** How long (ms) a tombstone suppresses auto-add after a propagated deletion. 7 days. */
@@ -88,13 +92,21 @@ export function parseLedger(text: string): SyncLedger {
     const entries = (obj as { entries?: unknown }).entries;
     if (!entries || typeof entries !== "object" || Array.isArray(entries)) return emptyLedger();
     const out: Record<string, LedgerEntry> = {};
+    const away = (obj as { away?: unknown }).away;
+    if (away && typeof away === "object" && !Array.isArray(away)) {
+      for (const [k, v] of Object.entries(away as Record<string, unknown>)) {
+        const e = v as { sha256?: unknown; recordedAt?: unknown } | null;
+        if (e && typeof e.sha256 === "string" && typeof e.recordedAt === "string") out[k] = { sha256: e.sha256, recordedAt: e.recordedAt, away: true };
+      }
+    }
     for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
       if (v && typeof v === "object") {
-        const e = v as { sha256?: unknown; recordedAt?: unknown; deletedAt?: unknown };
+        const e = v as { sha256?: unknown; recordedAt?: unknown; deletedAt?: unknown; away?: unknown };
         if (typeof e.sha256 === "string" && typeof e.recordedAt === "string") {
           const entry: LedgerEntry = { sha256: e.sha256, recordedAt: e.recordedAt };
           // Only carry deletedAt through if it's a string (tombstone marker).
           if (typeof e.deletedAt === "string") entry.deletedAt = e.deletedAt;
+          if (e.away === true) entry.away = true;
           out[k] = entry;
         }
       }
@@ -118,7 +130,7 @@ export function classifyMissing(
   // A tombstone means the file was already propagated as an intentional vault-wide
   // deletion. Never re-classify it as "locally-deleted" (which would re-propagate
   // or re-download it); treat it as never-downloaded so the auto-sync pass ignores it.
-  if (e.deletedAt) return "never-downloaded";
+  if (e.deletedAt || e.away) return "never-downloaded";
   return "locally-deleted";
 }
 
@@ -178,13 +190,26 @@ async function readLedgerFromDisk(vaultId: string): Promise<SyncLedger> {
   return emptyLedger();
 }
 
+/** Copies that are away stand beside the entries. An older Helios on this computer
+ *  (v6.7.2, the same ledger) does not know `away`: among the entries it would read
+ *  one as "the person deleted it" and delete the file for everyone. */
+export function ledgerText(ledger: SyncLedger): string {
+  const entries: Record<string, LedgerEntry> = {};
+  const away: Record<string, { sha256: string; recordedAt: string }> = {};
+  for (const [k, e] of Object.entries(ledger.entries)) {
+    if (e.away && !e.deletedAt) away[k] = { sha256: e.sha256, recordedAt: e.recordedAt };
+    else entries[k] = e;
+  }
+  return JSON.stringify(Object.keys(away).length ? { entries, away } : { entries });
+}
+
 export async function saveLedger(vaultId: string, ledger: SyncLedger): Promise<void> {
   try {
     // Ensure the directory exists first — recursive creates AppLocalData itself
     // if missing, and is a no-op when it's already there. Without this the write
     // intermittently fails with ENOENT (os error 2) on the not-yet-created dir.
     await mkdir(LEDGER_DIR, { baseDir: BaseDirectory.AppLocalData, recursive: true });
-    await writeTextFile(ledgerFile(vaultId), JSON.stringify(ledger), {
+    await writeTextFile(ledgerFile(vaultId), ledgerText(ledger), {
       baseDir: BaseDirectory.AppLocalData,
     });
   } catch (e) {
@@ -285,6 +310,19 @@ function markDirty(vaultId: string): void {
   }, delay);
 }
 
+type LedgerListener = (vaultId: string) => void;
+const listeners = new Set<LedgerListener>();
+
+/** Told after any entry of a vault's ledger changed in memory. A view that
+ *  shows what is here re-reads with loadLedger (a burst fires per entry, so
+ *  debounce). Returns an unsubscribe function. */
+export function subscribeLedger(cb: LedgerListener): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
 function enqueue(vaultId: string, mutate: (l: SyncLedger) => void): Promise<void> {
   const prev = chains.get(vaultId) ?? Promise.resolve();
   const next = prev
@@ -293,6 +331,7 @@ function enqueue(vaultId: string, mutate: (l: SyncLedger) => void): Promise<void
       const ledger = await ownedLedger(vaultId);
       mutate(ledger);
       markDirty(vaultId);
+      for (const cb of listeners) cb(vaultId);
     });
   chains.set(vaultId, next);
   return next;
@@ -354,6 +393,16 @@ export function ledgerRecord(vaultId: string, relPath: string, sha256: string): 
       sha256,
       recordedAt: new Date().toISOString(),
     };
+  });
+}
+
+/** The copy is gone from here and nothing may take that for a deletion. Keeps the
+ *  sha (the base of a later check-in). No-op without a live entry. */
+export function ledgerMarkAway(vaultId: string, relPath: string): Promise<void> {
+  return enqueue(vaultId, (l) => {
+    const key = normalizePathForCompare(relPath);
+    const e = l.entries[key];
+    if (e && !e.deletedAt && !e.away) l.entries[key] = { ...e, away: true };
   });
 }
 

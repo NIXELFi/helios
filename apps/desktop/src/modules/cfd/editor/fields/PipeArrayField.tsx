@@ -3,7 +3,7 @@
 // Ø in (mm), Ø out (mm, optional), N cells (int), T wall (K).
 // Actions per row: duplicate, remove. Footer: "Add pipe".
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface PipeRow {
   name?: string;
@@ -98,25 +98,35 @@ function Row({
   const [dOut, setDOut] = useState(row.diameter_out == null ? "" : formatMm(row.diameter_out));
   const [nPts, setNPts] = useState(String(row.n_points));
   const [tw, setTw] = useState(String(row.wall_temperature));
-  useEffect(() => {
+  // Cells typed in since the last commit.
+  const touched = useRef(new Set<keyof PipeRow>());
+  function showRow() {
+    touched.current.clear();
     setName(row.name ?? "");
     setLengthMm(formatMm(row.length));
     setDIn(formatMm(row.diameter));
     setDOut(row.diameter_out == null ? "" : formatMm(row.diameter_out));
     setNPts(String(row.n_points));
     setTw(String(row.wall_temperature));
-  }, [row]);
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(showRow, [row]);
 
+  // Only the cells that were typed in change. Every cell shows a rounded value,
+  // so committing the whole row on blur used to rewrite the ones beside it.
   function commit() {
-    const next: PipeRow = {
-      ...row,
-      name,
-      length: parseMm(lengthMm) ?? row.length,
-      diameter: parseMm(dIn) ?? row.diameter,
-      diameter_out: dOut.trim() === "" ? null : parseMm(dOut),
-      n_points: Number.isFinite(Number(nPts)) ? Math.round(Number(nPts)) : row.n_points,
-      wall_temperature: Number.isFinite(Number(tw)) ? Number(tw) : row.wall_temperature,
-    };
+    const t = touched.current;
+    if (t.size === 0) return;
+    const next: PipeRow = { ...row };
+    if (t.has("name") && name !== (row.name ?? "")) next.name = name;
+    if (t.has("length")) next.length = parseMm(lengthMm) ?? row.length;
+    if (t.has("diameter")) next.diameter = parseMm(dIn) ?? row.diameter;
+    if (t.has("diameter_out")) next.diameter_out = isNone(dOut) ? null : (parseMm(dOut) ?? row.diameter_out);
+    if (t.has("n_points") && nPts.trim() !== "" && Number.isFinite(Number(nPts))) next.n_points = Math.round(Number(nPts));
+    if (t.has("wall_temperature") && tw.trim() !== "" && Number.isFinite(Number(tw))) next.wall_temperature = Number(tw);
+    // Nothing changed, or what was typed is not a number: show what is stored.
+    if ((Object.keys(next) as (keyof PipeRow)[]).every((k) => same(next[k], row[k]))) return showRow();
+    t.clear();
     onCommit(next);
   }
 
@@ -129,7 +139,7 @@ function Row({
           aria-label={`Pipe ${index + 1} name`}
           className={cellInputLeft}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { touched.current.add("name"); setName(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -140,7 +150,7 @@ function Row({
           aria-label={`Pipe ${index + 1} length`}
           className={cellInput}
           value={lengthMm}
-          onChange={(e) => setLengthMm(e.target.value)}
+          onChange={(e) => { touched.current.add("length"); setLengthMm(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -151,7 +161,7 @@ function Row({
           aria-label={`Pipe ${index + 1} diameter`}
           className={cellInput}
           value={dIn}
-          onChange={(e) => setDIn(e.target.value)}
+          onChange={(e) => { touched.current.add("diameter"); setDIn(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -163,7 +173,7 @@ function Row({
           className={cellInput}
           placeholder="—"
           value={dOut}
-          onChange={(e) => setDOut(e.target.value)}
+          onChange={(e) => { touched.current.add("diameter_out"); setDOut(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -174,7 +184,7 @@ function Row({
           aria-label={`Pipe ${index + 1} n_points`}
           className={cellInput}
           value={nPts}
-          onChange={(e) => setNPts(e.target.value)}
+          onChange={(e) => { touched.current.add("n_points"); setNPts(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -185,7 +195,7 @@ function Row({
           aria-label={`Pipe ${index + 1} wall_temperature`}
           className={cellInput}
           value={tw}
-          onChange={(e) => setTw(e.target.value)}
+          onChange={(e) => { touched.current.add("wall_temperature"); setTw(e.target.value); }}
           onBlur={commit}
         />
       </td>
@@ -213,6 +223,14 @@ function Row({
   );
 }
 
+/** Equal, but for rounding in the unit conversion. Absent is null. */
+function same(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= Math.abs(b) * 1e-12;
+  return (a ?? null) === (b ?? null);
+}
+function isNone(s: string): boolean {
+  return s.trim() === "" || s.trim() === "—";
+}
 function formatMm(siMeters: number): string {
   if (!Number.isFinite(siMeters)) return "";
   return (siMeters * 1000).toFixed(1);

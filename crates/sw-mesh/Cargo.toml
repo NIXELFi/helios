@@ -1,0 +1,21 @@
+[package]
+name = "sw-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Builders for invented files. Tests only, never on in the app.
+synth = []
+
+[dependencies]
+flate2 = "1"
+memchr = "2"
+quick-xml = { version = "0.39", default-features = false }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sw-mesh = { path = ".", features = ["synth"] }
+png = "0.18"

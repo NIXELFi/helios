@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readFile } from "@tauri-apps/plugin-fs";
 import type { KbVault } from "../types";
+import { fileName } from "./parse";
 
 function mimeFor(name: string): string {
   const ext = name.toLowerCase().split(".").pop() ?? "";
@@ -37,14 +38,15 @@ export function useAttachments(vault: KbVault | null) {
   }, [vault?.root]);
 
   const resolve = useCallback((name: string): string | null => {
-    return cache.current.get(name.toLowerCase()) ?? null;
+    return cache.current.get(name.toLowerCase()) ?? cache.current.get(fileName(name).toLowerCase()) ?? null;
   }, []);
 
   const ensure = useCallback(
     (names: string[]) => {
       if (!vault) return;
       for (const raw of names) {
-        const key = raw.toLowerCase();
+        // `![[figures/a.png]]` names a folder too; the figure is found by its file name.
+        const key = vault.attachments.has(raw.toLowerCase()) ? raw.toLowerCase() : fileName(raw).toLowerCase();
         if (cache.current.has(key) || inflight.current.has(key)) continue;
         const abs = vault.attachments.get(key);
         if (!abs) continue;

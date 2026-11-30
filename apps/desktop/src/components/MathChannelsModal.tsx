@@ -7,6 +7,9 @@ import {
 } from "../lib/math-channels";
 import { VECTOR_OPS, LAP_OPS } from "../lib/vector-ops";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { formatRefForExpr, useMathDraft } from "../lib/logs/math-draft";
+
+export { MATH_COMMIT_DEBOUNCE_MS } from "../lib/logs/math-draft";
 
 interface Props {
   channels: MathChannel[];
@@ -33,50 +36,10 @@ function useStableKeys() {
   };
 }
 
-/** Field edits are committed to the parent this long after the last change
- *  (or immediately on blur / close). Every commit re-evaluates math channels
- *  across all loaded sessions, so committing per keystroke froze the app on
- *  big logs. */
-export const MATH_COMMIT_DEBOUNCE_MS = 400;
-
 export function MathChannelsModal({
   channels: committedChannels, errors, availableChannels, onChange: commit, onClose,
 }: Props) {
-  // Local draft so typing stays instant; commits to the parent are debounced.
-  // An external change to the committed prop (anything other than our own
-  // last commit) replaces the draft.
-  const [channels, setDraft] = useState<MathChannel[]>(committedChannels);
-  const draftRef = useRef(channels);
-  const lastCommittedRef = useRef(committedChannels);
-  const commitRef = useRef(commit);
-  commitRef.current = commit;
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (committedChannels !== lastCommittedRef.current) {
-      lastCommittedRef.current = committedChannels;
-      draftRef.current = committedChannels;
-      setDraft(committedChannels);
-    }
-  }, [committedChannels]);
-  function flush() {
-    if (timerRef.current === null) return;
-    clearTimeout(timerRef.current);
-    timerRef.current = null;
-    lastCommittedRef.current = draftRef.current;
-    commitRef.current(draftRef.current);
-  }
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
-  // Unmount (close) commits any pending edit so "edits save automatically".
-  useEffect(() => () => flushRef.current(), []);
-  /** `immediate` for structural changes (add/delete); field edits debounce. */
-  function onChange(next: MathChannel[], immediate = false) {
-    draftRef.current = next;
-    setDraft(next);
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => flushRef.current(), MATH_COMMIT_DEBOUNCE_MS);
-    if (immediate) flush();
-  }
+  const { channels, change: onChange, flush } = useMathDraft(committedChannels, commit);
 
   // Selection is tracked by the channel's array index rather than its editable
   // id: ids can change as the user types and can transiently collide, so an
@@ -526,12 +489,6 @@ function vectorOpSig(name: string): string {
     case "lowpass":    return "x, fc";
     default:           return "…";
   }
-}
-
-/** Channel ids that aren't valid bare identifiers (e.g. contain spaces or
- *  punctuation) must be wrapped in `[...]` for the math parser. */
-function formatRefForExpr(id: string): string {
-  return /^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(id) ? id : `[${id}]`;
 }
 
 function vectorOpHint(name: string): string {

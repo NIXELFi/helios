@@ -59,9 +59,15 @@ function stripQuotes(s: string): string {
 // ---- links / tags / title --------------------------------------------------
 const WIKILINK_RE = /(!?)\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
 
+/** Code is not linked: fences and inline code, as the reader shows them. Inline code ends with its paragraph. */
+export function stripCode(body: string): string {
+  return body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))/gm, "").replace(/(`+)(?!`)(?:(?!\n[ \t]*\r?\n)[\s\S])*?[^`]\1(?!`)/g, "");
+}
+
 /** Raw wikilink targets in a body (non-embed), original form (may be a full
  *  path or a bare basename). */
-export function extractWikiTargets(body: string): string[] {
+export function extractWikiTargets(source: string): string[] {
+  const body = stripCode(source);
   const out: string[] = [];
   let m: RegExpExecArray | null;
   WIKILINK_RE.lastIndex = 0;
@@ -160,4 +166,25 @@ export function resolveTarget(
   if (byPath) return byPath;
   const base = clean.split("/").pop() ?? clean;
   return resolve.get(base.toLowerCase()) ?? null;
+}
+
+/** Figures a note shows: `![[file]]`, and `![alt](folder/file.png)` by its file name. */
+export function embedNames(body: string): string[] {
+  const out = new Set<string>();
+  for (const m of body.matchAll(/!\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/g)) if (m[1]) out.add(m[1].trim());
+  for (const m of body.matchAll(/!\[[^\]]*\]\(<?([^)>\s]+)>?[^)]*\)/g)) {
+    const src = m[1];
+    if (src && !/^[a-z]+:/i.test(src)) out.add(fileName(src));
+  }
+  return [...out];
+}
+
+/** The last part of a path, as it is on disk. */
+export function fileName(path: string): string {
+  const last = path.split(/[\\/]/).pop() ?? path;
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
 }

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { fmtCents } from "../../lib/money";
 import { Button, Card, Empty } from "../../components/ui";
 import { reopenDiscrepancy, resolveDiscrepancy, saveCsv, toCsv } from "../api";
-import { allEvidence, discrepancies } from "../compute";
+import { allEvidence, discrepancies, discrepancyRows } from "../compute";
 import type { Discrepancy, Evidence } from "../discrepancies";
 import { today } from "../../lib/dates";
 import { Badge, attempt, input, shortDate, whereLabel, type FinanceProps } from "./shared";
@@ -21,11 +21,7 @@ export function DiscrepanciesView({ client, fin, pur, reload, flash, me, openTxn
   for (const d of open) groups.set(`${d.severity}|${d.kind}`, [...(groups.get(`${d.severity}|${d.kind}`) ?? []), d]);
 
   async function exportCsv() {
-    const rows = [...open.map((d) => ({ d, status: "open", note: "" })), ...resolved.map((r) => ({ d: r.d, status: "resolved", note: r.note }))];
-    const csv = toCsv(rows.map(({ d, status, note }) => ({
-      severity: d.severity, kind: d.kind, message: d.message, amount: d.amount_cents === null ? "" : (d.amount_cents / 100).toFixed(2),
-      transactions: d.txn_ids.join(" "), status, note, key: d.key,
-    })));
+    const csv = toCsv(discrepancyRows({ open, resolved }));
     try { if (await saveCsv(`sdm-discrepancies-${today()}.csv`, csv)) flash("Exported."); }
     catch (e) { flash(`Couldn't save the file: ${e instanceof Error ? e.message : String(e)}`, true); }
   }

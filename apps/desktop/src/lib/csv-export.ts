@@ -37,6 +37,7 @@ export async function exportSessionCsv(
   // Per-id index into its rate group, advanced as we walk the union timeline.
   const cursors = new Map<string, number>();
   for (const id of ids) cursors.set(id, 0);
+  const columns = new Map(ids.map((id) => [id, session.store.column(id)] as const));
 
   const headerNames = ["time_s", ...ids];
   const headerUnits = ["s", ...metas.map((m) => m.units || "")];
@@ -47,10 +48,9 @@ export async function exportSessionCsv(
   for (const tUs of times) {
     const row: string[] = [(tUs / 1_000_000).toFixed(6)];
     for (const meta of metas) {
-      const g = session.store.groupOf(meta.id);
-      if (!g) { row.push(""); continue; }
-      const col = g.columns.get(meta.id);
-      if (!col) { row.push(""); continue; }
+      const c = columns.get(meta.id);
+      if (!c) { row.push(""); continue; }
+      const { group: g, values: col } = c;
       // Find the largest index in g.time with time <= tUs. Cursor never
       // rewinds since `times` is sorted.
       let i = cursors.get(meta.id) ?? 0;

@@ -24,10 +24,9 @@ export function TextField({ meta, value, error, onChange }: Props) {
         }
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => onChange(draft)}
+        onBlur={() => { if (draft !== (value == null ? "" : String(value))) onChange(draft); }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            onChange(draft);
             (e.target as HTMLInputElement).blur();
           }
         }}

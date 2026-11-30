@@ -33,6 +33,9 @@ import { CreateTaskDialog } from "@pm/components/CreateTaskDialog";
 import { AutoGrowTextarea } from "@pm/components/ui/AutoGrowTextarea";
 import { TaskLookup } from "@pm/components/TaskLookup";
 import { TaskOwnerChips } from "@pm/components/TaskOwnerChips";
+import { askBefore } from "@pm/lib/ask";
+import { linkDisplay, normalizeUrl } from "@pm/lib/taskLinks";
+import { taskSubtree } from "@pm/lib/taskGraph";
 import { ownerOptions } from "@pm/lib/ownerScope";
 import { TaskSubteamChips } from "@pm/components/TaskSubteamChips";
 import { Select, type SelectOption } from "@pm/components/ui/Select";
@@ -921,8 +924,13 @@ export function TaskDetailSheet() {
           </span>
           <button
             type="button"
-            onClick={() => {
-              if (confirm(`Delete task "${task.title}"? This cannot be undone.`)) {
+            onClick={async () => {
+              const subtaskCount = taskSubtree(tasks, task.id).length - 1;
+              const also =
+                subtaskCount > 0
+                  ? ` Its ${subtaskCount === 1 ? "subtask is" : `${subtaskCount} subtasks are`} deleted with it, and so are comments and links.`
+                  : "";
+              if (await askBefore(`Delete task "${task.title}"?${also} This cannot be undone.`)) {
                 deleteTask(task.id);
                 selectTask(null);
               }
@@ -1044,33 +1052,6 @@ function CountdownPill({
 const selectStyle =
   "rounded border border-helios-line bg-helios-base px-2 py-1.5 text-sm text-helios-text " +
   "focus:border-asu-gold focus:outline-none disabled:opacity-60";
-
-// Normalize a user-entered URL: add an https:// scheme if missing, and accept
-// only http/https (the DB CHECK and the Rust opener enforce the same). Returns
-// null when the value can't be made into a valid http(s) URL.
-function normalizeUrl(raw: string): string | null {
-  const t = raw.trim();
-  if (!t) return null;
-  const withScheme = /^https?:\/\//i.test(t) ? t : `https://${t}`;
-  try {
-    const u = new URL(withScheme);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
-// A compact display string for a bare URL (host + path, no scheme/query).
-function linkDisplay(url: string): string {
-  try {
-    const u = new URL(url);
-    const path = u.pathname === "/" ? "" : u.pathname;
-    return `${u.host}${path}`;
-  } catch {
-    return url;
-  }
-}
 
 // Open an external link in the system browser via the Tauri command. Best-effort:
 // swallow errors (e.g. when running outside the desktop shell, as in tests).

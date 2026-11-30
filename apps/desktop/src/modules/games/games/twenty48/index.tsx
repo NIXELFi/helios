@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ignoreGameKey } from "../../lib/gameKeys";
+import { publishHud } from "../../lib/skin";
 import type { GameProps } from "../types";
 import { canMove, moveTiles, spawnTile, tilesToBoard, type Dir, type Tile } from "./logic";
 
@@ -95,6 +97,7 @@ export function Twenty48Game({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       const dir = KEY_DIR[e.key];
       if (!dir || paused || gameRef.current.over) return;
       e.preventDefault();
@@ -130,11 +133,13 @@ export function Twenty48Game({ onGameOver, paused }: GameProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [paused, onGameOver]);
 
+  useEffect(() => publishHud([{ label: "Score", value: game.score }]), [game.score]);
+
   return (
     <div className="games-crt">
       <div className="flex flex-col items-stretch gap-3">
         {/* Score line — micro-label + tabular value, right-aligned over grid */}
-        <div className="flex items-baseline justify-end gap-2 px-1">
+        <div className="games-scoreline flex items-baseline justify-end gap-2 px-1">
           <span className="games-display text-[10px] text-helios-dim">SCORE</span>
           <span className="games-num text-lg font-bold text-asu-gold">{game.score}</span>
         </div>
@@ -151,7 +156,7 @@ export function Twenty48Game({ onGameOver, paused }: GameProps) {
               so a cell's own box never remounts as tiles slide across it. */}
           <div className="grid grid-cols-4 gap-2">
             {Array.from({ length: 16 }, (_, i) => (
-              <div key={i} className="h-16 w-16 rounded-sm bg-helios-base shadow-inner" />
+              <div key={i} data-empty="" className="h-16 w-16 rounded-sm bg-helios-base shadow-inner" />
             ))}
           </div>
 
@@ -167,6 +172,7 @@ export function Twenty48Game({ onGameOver, paused }: GameProps) {
               >
                 <div
                   key={game.mergedIds.has(tile.id) ? `m${game.moveSeq}` : "t"}
+                  data-tile={tile.value}
                   className={`flex h-16 w-16 items-center justify-center rounded-sm font-bold ${tileTextSize(
                     tile.value,
                   )} ${tileClass(tile.value)} ${

@@ -98,4 +98,20 @@ describe("PipeArrayField", () => {
     const last = onChange.mock.calls.at(-1)?.[0] as PipeRow[];
     expect(last[0]?.length).toBeCloseTo(0.260, 6);
   });
+
+  it("puts back text that is not a number, and commits the shown value when it was typed", () => {
+    const onChange = vi.fn();
+    render(
+      <PipeArrayField title="Intake" rows={[{ ...samplePipe, length: 0.24504 }]} onChange={onChange} onAdd={() => {}} onDuplicate={() => {}} onRemove={() => {}} />,
+    );
+    const input = screen.getByLabelText(/Pipe 1 length/);
+    fireEvent.change(input, { target: { value: "abc" } });
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue("245.0");
+    fireEvent.change(input, { target: { value: "245" } });
+    fireEvent.change(input, { target: { value: "245.0" } });
+    fireEvent.blur(input);
+    expect((onChange.mock.calls[0]![0] as PipeRow[])[0]!.length).toBeCloseTo(0.245, 9);
+  });
 });

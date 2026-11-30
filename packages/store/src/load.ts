@@ -38,6 +38,12 @@ export interface DecodedEnvelope {
   blob: Uint8Array;
 }
 
+function withoutNulls(m: ChannelMeta): ChannelMeta {
+  const out = { ...m } as Record<string, unknown>;
+  for (const k of Object.keys(out)) if (out[k] === null) delete out[k];
+  return out as unknown as ChannelMeta;
+}
+
 /** Parse the binary envelope. Pure — unit-testable without Tauri. */
 export function decodeEnvelope(buffer: ArrayBuffer): DecodedEnvelope {
   if (buffer.byteLength < 4) {
@@ -52,6 +58,9 @@ export function decodeEnvelope(buffer: ArrayBuffer): DecodedEnvelope {
   }
   const headerBytes = new Uint8Array(buffer, 4, headerLen);
   const header = JSON.parse(new TextDecoder().decode(headerBytes)) as EnvelopeHeader;
+  // The loader writes a limit a channel does not have as null. Here that is no
+  // field at all: code that asks `warn === undefined` took null for a limit.
+  for (const g of header.rate_groups) g.channel_metas = g.channel_metas.map(withoutNulls);
   return { header, blob: new Uint8Array(buffer, headerEnd) };
 }
 

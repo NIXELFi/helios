@@ -132,8 +132,12 @@ fn walk(
     };
     for entry in listing.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Hidden + common cruft.
-        if name.starts_with('.') {
+        // Hidden folders + common cruft. A dot FILE can be in the vault (ANSYS keeps
+        // `.project_cache`), and one that is not seen could be checked out but never
+        // in. Those the vault does not know are left out later (find-unmatched).
+        if name.starts_with('.')
+            && (name == ".DS_Store" || name.starts_with("._") || !entry.file_type().is_ok_and(|t| t.is_file()))
+        {
             continue;
         }
         // In-flight download temps (`<dest>.<uuid>.part`, see download.rs).
@@ -261,6 +265,15 @@ fn hash_file(path: &str) -> std::io::Result<String> {
     Ok(hex_of(&hasher.finalize()))
 }
 
+/// What the file at `path` hashes to right now, never from the cache. A check-in
+/// of an unchanged file only needs this, not its bytes in the webview.
+#[tauri::command]
+pub async fn file_sha256(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || hash_file(&path).map_err(|e| format!("read {path}: {e}")))
+        .await
+        .map_err(|e| format!("file_sha256: {e}"))?
+}
+
 fn hex_of(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -364,6 +377,20 @@ mod tests {
         "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
     #[test]
+    fn file_sha256_reads_what_is_there_now() {
+        let dir = scratch("sha");
+        let path = dir.join("a.txt");
+        write(&path, "abc");
+        let p = path.to_string_lossy().to_string();
+        let ask = |p: &str| tauri::async_runtime::block_on(file_sha256(p.to_string()));
+        assert_eq!(ask(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        write(&path, "abd");
+        assert_ne!(ask(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(ask(&dir.join("none").to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn walks_nested_files_and_hashes_them() {
         let root = scratch("walk");
         write(&root.join("hello.txt"), "hello");
@@ -415,7 +442,9 @@ mod tests {
     #[test]
     fn skips_hidden_names_and_captures_sw_sidecars() {
         let root = scratch("hidden");
-        write(&root.join(".secret"), "x");
+        write(&root.join(".DS_Store"), "x");
+        write(&root.join("._Part.SLDPRT"), "x");
+        write(&root.join(".git").join("config"), "x");
         write(&root.join("Part.SLDPRT"), "hello");
         write(&root.join("~$Part.SLDPRT"), "lock");
         write(&root.join("Sub").join("~$Deep.SLDASM"), "lock");
@@ -426,8 +455,10 @@ mod tests {
         let mut cache = ShaCache::new();
         let (res, _) = scan_dir(root.to_str().unwrap(), &mut cache);
 
-        let rels: Vec<&str> = res.entries.iter().map(|e| e.relative_path.as_str()).collect();
-        assert_eq!(rels, vec!["Part.SLDPRT"]);
+        // A dot file may be one of the vault's; a dot folder is not looked into.
+        let mut rels: Vec<&str> = res.entries.iter().map(|e| e.relative_path.as_str()).collect();
+        rels.sort_unstable();
+        assert_eq!(rels, vec!["Part.SLDPRT", "Sub/.dotfile"]);
         let mut open = res.open_in_sw.clone();
         open.sort();
         assert_eq!(open, vec!["Part.SLDPRT".to_string(), "Sub/Deep.SLDASM".to_string()]);

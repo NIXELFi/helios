@@ -37,6 +37,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ViewHeader } from "@pm/components/ViewHeader";
 import { PrimaryOnlyToggle } from "@pm/components/PrimaryOnlyToggle";
+import { askBefore } from "@pm/lib/ask";
 import { usePrimaryOnly } from "@pm/lib/primaryOnly";
 import { CreateTaskDialog } from "@pm/components/CreateTaskDialog";
 import { GanttLegend } from "@pm/components/GanttLegend";
@@ -626,8 +627,8 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
                 setMilestoneDialogOpen(true);
                 setCursorMenuOpen(false);
               }}
-              onDeleteMilestone={(m) => {
-                if (confirm(`Delete milestone "${m.name}"? This cannot be undone.`)) {
+              onDeleteMilestone={async (m) => {
+                if (await askBefore(`Delete milestone "${m.name}"? This cannot be undone.`)) {
                   deleteMilestone(m.id);
                 }
               }}

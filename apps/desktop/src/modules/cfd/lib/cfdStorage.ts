@@ -20,7 +20,15 @@ export interface Persisted {
   studies: Study[];
   vehicleConfig?: VehicleConfig | null;
   referenceBaseline?: ReferenceBaseline | null;
+  /** Tuning per car, by name (additive). */
+  vehicles?: Record<string, VehicleConfig> | null;
 }
+
+/** 0 everything, 1 no per cycle history, 2 and 3 only the best trial's curves
+ *  then none, 4 names only, 5 nothing could be written. */
+export type SaveLevel = 0 | 1 | 2 | 3 | 4 | 5;
+
+export { MAX_STUDIES };
 
 const EMPTY: Persisted = {
   lastConfigPath: null,
@@ -39,6 +47,7 @@ export function loadPersisted(): Persisted {
         studies: Array.isArray(parsed.studies) ? parsed.studies.slice(0, MAX_STUDIES) : [],
         vehicleConfig: parsed.vehicleConfig ?? null,
         referenceBaseline: parsed.referenceBaseline ?? null,
+        vehicles: parsed.vehicles ?? null,
       };
     }
     // Fall back to v1 (header-only) if it still exists. Migrate
@@ -67,7 +76,7 @@ export function loadPersisted(): Persisted {
   }
 }
 
-export function savePersisted(p: Persisted): void {
+export function savePersisted(p: Persisted): SaveLevel {
   const baseStudies = p.studies.slice(0, MAX_STUDIES).map((s) => {
     // Strip transient in-flight buffer fields so we don't restore
     // partial state on reload.
@@ -147,16 +156,17 @@ export function savePersisted(p: Persisted): void {
     }),
   ];
 
-  for (const strip of attempts) {
+  for (const [level, strip] of attempts.entries()) {
     try {
       const trimmed: Persisted = {
         lastConfigPath: p.lastConfigPath ?? null,
         studies: strip(baseStudies),
         vehicleConfig: p.vehicleConfig ?? null,
         referenceBaseline: p.referenceBaseline ?? null,
+        ...(p.vehicles ? { vehicles: p.vehicles } : {}),
       };
       window.localStorage.setItem(KEY_V2, JSON.stringify(trimmed));
-      return; // succeeded
+      return level as SaveLevel;
     } catch {
       // Try next degradation level.
     }
@@ -169,4 +179,5 @@ export function savePersisted(p: Persisted): void {
       lastConfigPath: p.lastConfigPath ?? null, studies: [],
     }));
   } catch { /* truly unavailable storage; ignore */ }
+  return 5;
 }

@@ -27,6 +27,50 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-11-30
+
+### Added
+- **A new look for Helios, in beta.** Classic stays the default. Try it under Settings, General, Interface: New look (beta), and switch back there at any time.
+- Vault: Open in SolidWorks, on the file and in its right-click menu. It says why when SolidWorks does not open it.
+- Vault: says which SolidWorks a file was saved in, warns when it is newer than the one on your computer, and warns before a check-in moves a file to a newer SolidWorks.
+- Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
+- New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
+- Vault: says when SolidWorks has unsaved changes in files you have not checked out. Restart SolidWorks once after updating, for the new add-in.
+- New look, Vault: pictures of older versions, cut out of the stored file by the server.
+- Vault: part references are read from today's SolidWorks files (before, only from files older than 2015), at check-in and on the server, so Used in and Contains fill in. New look: a part says which assemblies it is linked to and who has them.
+- New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
+
+### Changed
+- Vault: files are listed by type: assemblies, parts, drawings, other CAD, then the rest. In the new look, sort by name or anything else from the list menu.
+- Vault: checking out a part that assemblies use says so instead of asking first.
+- Logs: speeds, distances and limits follow the units written in the file. A log whose speed is in km/h shows km/h, and its lap distances are right; math channels follow remapped channels.
+- New look, Today: the car turns slowly in 3D.
+- New look: the games are redrawn in light and dark. Rules, scores and bets are unchanged.
+- New look, Vault: checking in or giving back many unchanged files takes seconds, and the version compare slider drags anywhere on the picture.
+
+### Fixed
+- Vault: a moment without the server no longer makes your checked-out files read-only, on the disk or in SolidWorks.
+- Vault: an older version you fetched over a checked-out file can no longer be checked in as if it were an edit.
+- CFD: retyping a value that looks the same is kept, and Compare adds up with each design's own fuel map.
+- Games: a score that arrives late no longer lands on the next game.
+- Amethyst: Back and Forward open a note at its top, and links inside quoted tables work.
+- New look, Logs: opening a CSV no longer fails when a channel has no limits.
+- Vault: a file no longer reads as open in SolidWorks after SolidWorks crashed.
+- Vault: a new file needs a file type in its name; a SolidWorks file without one is pointed out.
+- Vault: files whose names start with a dot (ANSYS keeps some) can be checked in again.
+- Vault: the first check-in of a new file records its references and properties.
+- Vault: a checked-out file whose copy you removed to save space is no longer deleted for everyone when a leave-out rule goes away or you switch looks.
+- Vault: read-only marks stay right without the SolidWorks add-in, in manual mode too: after an admin takes a lock away, when a file open in SolidWorks cannot be replaced, and when Windows refuses the change (Helios now says so).
+- Vault: Helios says when SolidWorks is running but could not be reached, instead of taking its files for closed.
+- Vault: it recovers by itself when the network is back. In the new look, going offline no longer empties the page.
+- Vault: a refused check-out no longer forgets which version your copy came from; Get during auto sync no longer blames another program; classic moves say what really happened.
+- Agora: a cell you are typing in stays on its part when the list changes, and the sheet, ledger lines, splits, budget lines and seasons no longer write over somebody else's change without asking.
+- Projects: leaving a task's title or notes no longer writes over what somebody else saved meanwhile.
+- New look: F5 in a cell or note no longer reloads Helios; the title drags the window; previews work with the Helios folder on a whole drive; CFD axis labels are no longer cut off on small screens; High Contrast keeps bars and chart lines visible.
+
+### Security
+- The member directory, calendar sync and revision functions can no longer be run without signing in.
+
 ## [6.7.2] - 2026-11-16
 
 ### Fixed

@@ -73,6 +73,15 @@ export interface Item {
   created_at: string;
   finance_txn_id?: number | null;   // the statement line that paid for it (finance)
   match_method?: string;
+  // already on the wire (select *), used by the new look
+  denied_reason?: string;
+  approved_at?: string | null;
+  shipped_at?: string | null;
+  delivered_at?: string | null;
+  received_at?: string | null;
+  reconciled_at?: string | null;
+  purchaser_id?: string | null;
+  helios_ref?: string;
   item_allocations: Allocation[];
 }
 
@@ -214,6 +223,16 @@ export function trackingUrl(carrier: string, n: string): string {
     Amazon: `https://track.amazon.com/tracking/${s}`,
   };
   return s && urls[c] ? urls[c] : "";
+}
+
+/** One line of a part's history (purchasing.events): who changed which field, from what, to what. */
+export interface ItemEvent { id: number; at: string; actor_id: string | null; field: string; old_value: string | null; new_value: string | null }
+export async function fetchItemEvents(c: SupabaseClient, itemId: string): Promise<ItemEvent[]> {
+  return unwrap(await P(c).from("events").select("id,at,actor_id,field,old_value,new_value").eq("item_id", itemId).order("id", { ascending: false }).limit(100));
+}
+/** Names for the ids on votes and events (pm.list_directory, members). */
+export async function fetchDirectory(c: SupabaseClient): Promise<{ id: string; name: string }[]> {
+  return (unwrap(await c.schema("pm").rpc("list_directory")) ?? []) as { id: string; name: string }[];
 }
 
 // ---- which subteams each car has: Helios's org structure (Admin > Org Structure)

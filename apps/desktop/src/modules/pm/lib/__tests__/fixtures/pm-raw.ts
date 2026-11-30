@@ -233,7 +233,7 @@ export const RAW_FIXTURE: RawFixture = {
  */
 function builder(data: unknown, calls: string[], error: { message: string } | null = null) {
   const self: Record<string, unknown> = {};
-  for (const m of ["select", "order", "limit", "eq", "is", "gt", "not"]) {
+  for (const m of ["select", "order", "limit", "range", "eq", "is", "gt", "not"]) {
     self[m] = () => self;
   }
   self.in = (col: string, vals: unknown[]) => {

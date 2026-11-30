@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient, useUser } from "@helios/auth";
 import type { FolderId, VaultFile, VaultId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -9,6 +9,8 @@ export function useCreateFile() {
   const user = useUser();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
     async (
@@ -17,6 +19,7 @@ export function useCreateFile() {
       name: string,
     ): Promise<VaultFile | null> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       const { data, error: err } = await (client.from("files") as any)
         .insert({ vault_id, folder_id, name })
@@ -24,7 +27,8 @@ export function useCreateFile() {
         .single();
       if (err) {
         setLoading(false);
-        setError(new Error(friendlyPgError(err, "file").message));
+        errorRef.current = new Error(friendlyPgError(err, "file").message);
+        setError(errorRef.current);
         return null;
       }
       const file = data as VaultFile;
@@ -44,7 +48,8 @@ export function useCreateFile() {
           console.warn(`[vault] auto-checkout of new file ${file.id} failed:`, lockErr.message);
           await (client.from("files") as any).delete().eq("id", file.id);
           setLoading(false);
-          setError(new Error("Couldn't check out the new file — please try again."));
+          errorRef.current = new Error("Couldn't check out the new file — please try again.");
+          setError(errorRef.current);
           return null;
         }
         notifyLockChange();
@@ -55,5 +60,5 @@ export function useCreateFile() {
     [client, user],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

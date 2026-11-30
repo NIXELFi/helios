@@ -7,8 +7,9 @@ import type { LocalFile } from "./useLocalFolderScan";
 import { gzipBytes } from "./compression";
 import { ANSYS_SOLVER_OUTPUT_NOTE, isAnsysSolverOutput } from "./ansys-solver-output";
 import { notifyLockChange } from "./lock-events";
-import { ledgerRecord } from "./sync-ledger";
+import { ledgerRecord, ledgerRemove, loadLedger } from "./sync-ledger";
 import { sanitizePathSegment } from "./folder-paths";
+import { normalizePathForCompare } from "./local-match";
 import { friendlyUploadError } from "./pg-errors";
 
 /**
@@ -26,7 +27,14 @@ import { friendlyUploadError } from "./pg-errors";
  */
 export type AddLocalFileResult =
   | { ok: false; error: string }
-  | { ok: true; lockAcquired: boolean; alreadyExisted: boolean };
+  | {
+      ok: true; lockAcquired: boolean; alreadyExisted: boolean;
+      /** With `alreadyExisted`: the newest version of that row, and whether the
+       *  bytes here are that version's. Null: it could not be asked. A row that
+       *  was in Deleted comes back for everyone with its old version, so `same`
+       *  is often false. */
+      existing?: { versionNum: number | null; same: boolean | null };
+    };
 
 const BUCKET = "vault-objects";
 
@@ -73,6 +81,17 @@ async function objectExists(
   if (first !== "unknown") return first;
   // Indeterminate — re-probe once before giving up.
   return probeObject(client, sha);
+}
+
+async function versionOf(client: ReturnType<typeof useSupabaseClient>, versionId: string | null, sha: string): Promise<{ versionNum: number | null; same: boolean | null }> {
+  try {
+    if (!versionId) throw new Error("no version");
+    const { data, error } = await (client.from("versions") as any).select("version_num,sha256").eq("id", versionId).maybeSingle();
+    if (error || !data) throw new Error("unknown");
+    return { versionNum: data.version_num, same: String(data.sha256).toLowerCase() === sha.toLowerCase() };
+  } catch {
+    return { versionNum: null, same: null };
+  }
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -287,7 +306,12 @@ export function useAddLocalFile() {
         //    only when we actually need to upload them.
         let bytes: Uint8Array | null = local.bytes ?? null;
         const readBytes = async (): Promise<Uint8Array> => {
-          if (bytes === null) bytes = await readFile(local.absolutePath);
+          if (bytes === null) {
+            bytes = await readFile(local.absolutePath);
+            // Saved since the scan: under the scan's sha these bytes could never be
+            // downloaded again. Added on the next look.
+            if (local.sha256 && (await sha256Hex(bytes)) !== local.sha256.toLowerCase()) throw new Error("It was saved a moment ago. It is added when the folder has been read again.");
+          }
           return bytes;
         };
         let sha: string;
@@ -344,6 +368,7 @@ export function useAddLocalFile() {
         const rpc = (data ?? {}) as {
           lock_id?: string | null;
           created?: boolean;
+          version_id?: string | null;
         };
         const lockAcquired = rpc.lock_id != null;
         const alreadyExisted = rpc.created === false;
@@ -358,7 +383,22 @@ export function useAddLocalFile() {
         // delete as "never-downloaded" instead of "locally-deleted".
         // Fire-and-forget; a ledger IO failure must not fail the user's add.
         const ledgerKey = effectiveRelPath.split("/").map(sanitizePathSegment).join("/");
-        void ledgerRecord(vaultId, ledgerKey, sha);
+        // ONLY when this add made the row. created:false is a row that was
+        // there, or one that came back out of Deleted with its OLD version: the
+        // bytes here are then not what the vault has. An entry would call them
+        // an untouched copy, and the next Get would download over them.
+        let existing: { versionNum: number | null; same: boolean | null } | undefined;
+        if (!alreadyExisted) void ledgerRecord(vaultId, ledgerKey, sha);
+        else {
+          existing = await versionOf(client, rpc.version_id ?? null, sha);
+          // An entry from before that names these very bytes says the same wrong thing.
+          try {
+            const e = (await loadLedger(vaultId)).entries[normalizePathForCompare(ledgerKey)];
+            if (existing.same !== true && e && !e.deletedAt && e.sha256.toLowerCase() === sha.toLowerCase()) await ledgerRemove(vaultId, ledgerKey);
+          } catch {
+            // best-effort, like every ledger write
+          }
+        }
 
         // Broadcast so useLocks() consumers (and the auto-sync reconciliation
         // pass) pick up the new checkout immediately rather than waiting on the
@@ -366,7 +406,7 @@ export function useAddLocalFile() {
         if (lockAcquired) notifyLockChange();
 
         setLoading(false);
-        return { ok: true, lockAcquired, alreadyExisted };
+        return { ok: true, lockAcquired, alreadyExisted, ...(existing ? { existing } : {}) };
       } catch (e) {
         // A cached folder may be the reason this failed (deleted meanwhile, or
         // removed by the cleanup just below) — the rest of the run re-queries.

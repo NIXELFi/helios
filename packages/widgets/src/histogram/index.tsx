@@ -14,3 +14,4 @@ export const histogramWidget: Widget<HistogramConfig> = {
 };
 
 export type { HistogramConfig } from "./render";
+export { histogramBins, lowerBoundUs, type HistogramBins } from "./bins";

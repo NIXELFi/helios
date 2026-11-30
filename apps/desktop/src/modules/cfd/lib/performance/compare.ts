@@ -16,6 +16,8 @@ export interface CompareDesign {
   label: string;
   curve: TorqueCurve;
   vehicle: VehicleConfig;
+  /** This engine's own fuel map. It moves with the torque curve. */
+  fuelMap?: EventOpts["fuelMap"];
 }
 
 export type GapStepKey = "baseline" | "engine" | "mass" | "gearing" | "chassis";
@@ -48,31 +50,31 @@ export function attributeGap(
   opts: EventOpts = {},
 ): GapStep[] {
   const steps: GapStep[] = [];
-  const score = (curve: TorqueCurve, vehicle: VehicleConfig): EventScores =>
-    computeEvents(curve, vehicle, baseline, opts);
+  const score = (engine: CompareDesign, vehicle: VehicleConfig): EventScores =>
+    computeEvents(engine.curve, vehicle, baseline, { ...opts, fuelMap: engine.fuelMap ?? opts.fuelMap });
 
-  steps.push({ key: "baseline", label: a.label, events: score(a.curve, a.vehicle) });
+  steps.push({ key: "baseline", label: a.label, events: score(a, a.vehicle) });
 
-  // 1. Engine: B's torque curve in A's car.
+  // 1. Engine: B's torque curve (and fuel map) in A's car.
   steps.push({
     key: "engine",
     label: "engine (torque curve)",
-    events: score(b.curve, a.vehicle),
+    events: score(b, a.vehicle),
   });
 
   // 2. Mass: B's mass too.
   const withMass: VehicleConfig = { ...a.vehicle, massKg: b.vehicle.massKg };
-  steps.push({ key: "mass", label: "mass", events: score(b.curve, withMass) });
+  steps.push({ key: "mass", label: "mass", events: score(b, withMass) });
 
   // 3. Gearing: B's drivetrain (final drive, box, tire radius, rev limit…).
   const withGearing = { ...withMass } as VehicleConfig;
   for (const k of GEARING_KEYS) {
     (withGearing as unknown as Record<string, unknown>)[k] = b.vehicle[k];
   }
-  steps.push({ key: "gearing", label: "gearing", events: score(b.curve, withGearing) });
+  steps.push({ key: "gearing", label: "gearing", events: score(b, withGearing) });
 
   // 4. Chassis: everything else (aero, grip, geometry, driveline η) → exactly B.
-  steps.push({ key: "chassis", label: "chassis (aero/grip/rest)", events: score(b.curve, b.vehicle) });
+  steps.push({ key: "chassis", label: "chassis (aero/grip/rest)", events: score(b, b.vehicle) });
 
   return steps;
 }

@@ -12,6 +12,7 @@ import {
 import "./amethyst.css";
 import { useVaultRoot } from "./data/useVaultRoot";
 import { useKbVault } from "./data/useVault";
+import { useModuleActive, useModuleLive } from "../../shell/module-activity";
 import { useAttachments } from "./data/useAttachments";
 import { buildIndex } from "./data/searchIndex";
 import { EmptyState } from "./components/EmptyState";
@@ -27,7 +28,8 @@ type LeftMode = "files" | "search";
 
 export function AmethystHome() {
   const { root, pick, clear } = useVaultRoot();
-  const { vault, loading, error, reload } = useKbVault(root);
+  const moduleActive = useModuleActive();
+  const { vault, loading, error, reload } = useKbVault(root, useModuleLive());
   const attachments = useAttachments(vault);
   const index = useMemo(() => (vault ? buildIndex(vault.notes) : null), [vault]);
 
@@ -57,7 +59,8 @@ export function AmethystHome() {
     [activeId, vault],
   );
 
-  const navigate = useCallback((id: string, hl?: string) => {
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const navigate = useCallback((id: string, hl?: string, hash?: string) => {
     setNav((prev) => {
       const trimmed = prev.stack.slice(0, prev.i + 1);
       if (trimmed[trimmed.length - 1] === id) return prev;
@@ -65,6 +68,7 @@ export function AmethystHome() {
       return { stack, i: stack.length - 1 };
     });
     setHighlight(hl ?? null);
+    setAnchor(hash ?? null);
     setShowGraph(false);
     setPaletteOpen(false);
   }, []);
@@ -74,11 +78,15 @@ export function AmethystHome() {
     setNav((p) => ({ ...p, i: -1 }));
   }, []);
 
-  const back = useCallback(() => setNav((p) => ({ ...p, i: Math.max(-1, p.i - 1) })), []);
-  const forward = useCallback(
-    () => setNav((p) => ({ ...p, i: Math.min(p.stack.length - 1, p.i + 1) })),
-    [],
-  );
+  // The heading belonged to the link that was followed, not to the note gone back to.
+  const back = useCallback(() => {
+    setAnchor(null);
+    setNav((p) => ({ ...p, i: Math.max(-1, p.i - 1) }));
+  }, []);
+  const forward = useCallback(() => {
+    setAnchor(null);
+    setNav((p) => ({ ...p, i: Math.min(p.stack.length - 1, p.i + 1) }));
+  }, []);
 
   const prevRoot = useRef<string | null>(null);
   useEffect(() => {
@@ -90,6 +98,7 @@ export function AmethystHome() {
   }, [root]);
 
   useEffect(() => {
+    if (!moduleActive) return;
     function onKey(e: KeyboardEvent) {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && (e.key === "o" || e.key === "O")) {
@@ -108,7 +117,7 @@ export function AmethystHome() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [back, forward]);
+  }, [back, forward, moduleActive]);
 
   if (!root) {
     return (
@@ -195,6 +204,7 @@ export function AmethystHome() {
               vault={vault}
               attachments={attachments}
               highlight={highlight}
+              anchor={anchor}
               onNavigate={navigate}
               onClearHighlight={() => setHighlight(null)}
               onFacet={applyFacet}

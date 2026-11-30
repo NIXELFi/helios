@@ -136,8 +136,9 @@ export function tcaDark(name: TokenName, alpha: number): string {
 }
 
 export function resolveTheme(pref: ThemePref): ThemeName {
-  if (pref !== "system") return pref;
-  if (typeof window === "undefined" || !window.matchMedia) return "dark";
+  if (typeof window === "undefined" || !window.matchMedia) return pref === "system" ? "dark" : pref;
+  // High Contrast has one background, the system's: what is drawn by hand must fit it.
+  if (pref !== "system" && !window.matchMedia("(forced-colors: active)").matches) return pref;
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
@@ -210,11 +211,12 @@ export function applyTheme(pref: ThemePref): void {
   mediaUnsub?.();
   mediaUnsub = null;
   setTheme(resolveTheme(pref));
-  if (pref === "system" && typeof window !== "undefined" && window.matchMedia) {
-    const mq = window.matchMedia("(prefers-color-scheme: light)");
-    const onChange = () => setTheme(mq.matches ? "light" : "dark");
-    mq.addEventListener("change", onChange);
-    mediaUnsub = () => mq.removeEventListener("change", onChange);
+  if (typeof window !== "undefined" && window.matchMedia) {
+    // High Contrast follows the system too, whatever is chosen here.
+    const mqs = pref === "system" ? [window.matchMedia("(prefers-color-scheme: light)")] : [window.matchMedia("(prefers-color-scheme: light)"), window.matchMedia("(forced-colors: active)")];
+    const onChange = () => setTheme(resolveTheme(pref));
+    for (const mq of mqs) mq?.addEventListener?.("change", onChange);
+    mediaUnsub = () => { for (const mq of mqs) mq?.removeEventListener?.("change", onChange); };
   }
 }
 

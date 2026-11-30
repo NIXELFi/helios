@@ -907,9 +907,13 @@ export function OptimizationResults({ study }: Props) {
           open
           defaultPath={study.configPath}
           seedLabel={`trial #${sweepSeedTrial.trialIdx}`}
-          seedOverrides={Object.entries(sweepSeedTrial.parameterValues).map(
-            ([path, value]): ParameterOverride => ({ path, value }),
-          )}
+          // The trial ran on its preset first, then its own values. So does this.
+          seedOverrides={[
+            ...(study.params.overrides ?? []).filter((o) => !(o.path in sweepSeedTrial.parameterValues)),
+            ...Object.entries(sweepSeedTrial.parameterValues).map(
+              ([path, value]): ParameterOverride => ({ path, value }),
+            ),
+          ]}
           onCancel={() => setSweepSeedTrial(null)}
           onStart={async (params) => {
             // Provenance name: "sdm26 — opt #12 recipe", not a third study

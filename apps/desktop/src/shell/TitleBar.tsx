@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { tca } from "@helios/ui";
 import heliosIcon from "../assets/helios-icon.png";
 import { handleWindowDragMouseDown, tauriWindow } from "./windowDrag";
@@ -46,7 +46,9 @@ export function TitleBar({ context }: { context: string | null }) {
   const [maximized, setMaximized] = useState(false);
 
   // Publish the bar height app-wide while mounted (see TITLEBAR_HEIGHT_PX).
-  useEffect(() => {
+  // Before paint, as the new look's frame does: a late clean-up here would drop
+  // the height that frame just set.
+  useLayoutEffect(() => {
     document.documentElement.style.setProperty(
       "--helios-titlebar-h",
       `${TITLEBAR_HEIGHT_PX}px`,

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { Folder, FolderId, VaultId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -23,6 +23,8 @@ export function useCreateFolder() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
     async (
@@ -31,6 +33,7 @@ export function useCreateFolder() {
       parent_id: FolderId | null = null,
     ): Promise<Folder | null> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       const { data, error: err } = await client.rpc("pdm_create_folder", {
         p_vault_id: vault_id,
@@ -39,7 +42,8 @@ export function useCreateFolder() {
       });
       setLoading(false);
       if (err) {
-        setError(new Error(friendlyPgError(err, "folder").message));
+        errorRef.current = new Error(friendlyPgError(err, "folder").message);
+        setError(errorRef.current);
         return null;
       }
       return (data as CreateFolderResult).folder;
@@ -47,5 +51,5 @@ export function useCreateFolder() {
     [client],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

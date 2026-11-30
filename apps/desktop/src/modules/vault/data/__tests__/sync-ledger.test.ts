@@ -27,8 +27,7 @@ import {
   saveLedger,
   tombstoneEntry,
   TOMBSTONE_COOLOFF_MS,
-  FLUSH_DEBOUNCE_MS,
-} from "../sync-ledger";
+  FLUSH_DEBOUNCE_MS, ledgerText } from "../sync-ledger";
 
 describe("sync-ledger core", () => {
   it("records and removes entries by normalized relpath", () => {
@@ -308,4 +307,23 @@ describe("pruneExpiredTombstones", () => {
     expect(pruneExpiredTombstones(ledger, now)).toBe(1);
     expect(Object.keys(ledger.entries).sort()).toEqual(["live", "nan", "within"]);
   });
+});
+
+describe("what an older Helios reads", () => {
+  it("finds nothing among the entries for a copy that is away: no entry is no deletion", () => {
+    const ledger = { entries: { "a.csv": { sha256: "x", recordedAt: "t", away: true as const }, "b.csv": { sha256: "y", recordedAt: "t" } } };
+    const text = ledgerText(ledger);
+    expect(Object.keys((JSON.parse(text) as { entries: object }).entries)).toEqual(["b.csv"]);
+    expect(parseLedger(text)).toEqual(ledger);
+    expect(JSON.parse(ledgerText({ entries: {} }))).toEqual({ entries: {} });
+  });
+});
+
+describe("a copy that is away", () => {
+  const away = { entries: { "a.csv": { sha256: "x", recordedAt: "t", away: true as const } } };
+  it("is never read as a deletion, and keeps which version it was", () => {
+    expect(classifyMissing(away, "a.csv", false)).toBe("never-downloaded");
+    expect(parseLedger(JSON.stringify(away)).entries["a.csv"]).toEqual({ sha256: "x", recordedAt: "t", away: true });
+  });
+  it("recording it again makes it an ordinary one", () => expect(classifyMissing(recordEntry(away, "a.csv", "y"), "a.csv", false)).toBe("locally-deleted"));
 });

@@ -120,3 +120,26 @@ function normalizeDay(d: OpsDay): OpsDay {
     vault_files: d.vault_files ?? {},
   };
 }
+
+/**
+ * Only the people half of Pulse (who was here, when they joined, what they did
+ * in 30 days), once. Same gate as Pulse: owner or admin. Null until it answered.
+ */
+export function useOpsPeople(enabled: boolean): { people: OpsPerson[] | null; refresh: () => void } {
+  const client = useSupabaseClient();
+  const [people, setPeople] = useState<OpsPerson[] | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let mounted = true;
+    (async () => {
+      const { data, error } = await client.rpc("pdm_admin_ops_people");
+      if (mounted && !error) setPeople((data as OpsPerson[]) ?? []);
+    })().catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [client, enabled, tick]);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  return { people: enabled ? people : null, refresh };
+}

@@ -18,10 +18,21 @@ export function parseCents(input: string | number | null | undefined): number | 
   return negative ? -cents : cents;
 }
 
+/**
+ * An amount a person typed. Stricter than parseCents, which reads statements and
+ * pasted sheets: here "1,5", "1e3" and "12abc" are not amounts, so they are asked
+ * about instead of being saved as $15, $13 and $12.
+ */
+export function typedCents(input: string | number | null | undefined): number | null {
+  if (typeof input !== "string") return parseCents(input);
+  const s = input.trim().replace(/[\u2212\u2012\u2013\u2014]/g, "-").replace(/\s+/g, "");
+  return /^\(?-?(usd|us)?\$?-?(\d+|\d{1,3}(,\d{3})+)?(\.\d*)?\)?-?(usd)?(\/?(ea|each))?(cr)?$/i.test(s) && /\d/.test(s) ? parseCents(s) : null;
+}
+
 /** A typed amount: blank is "none" (null), anything else must read as money or it throws. */
 export function requireCents(input: string | null | undefined, what = "amount"): number | null {
   if (!input?.trim()) return null;
-  const cents = parseCents(input);
+  const cents = typedCents(input);
   if (cents === null) throw new Error(`"${input.trim()}" isn't a valid ${what}.`);
   return cents;
 }

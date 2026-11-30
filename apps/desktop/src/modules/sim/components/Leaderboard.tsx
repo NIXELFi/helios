@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   IconChartLine, IconCloudOff, IconLoader2, IconLogin, IconMovie, IconStopwatch, IconTrendingUp, IconTrophy, IconX,
 } from "@tabler/icons-react";
+import { useModuleActive } from "../../../shell/module-activity";
 import { EmptyState } from "../../../components/EmptyState";
 import {
   fmtGap, fmtTime, fmtWhen, hasTelemetry, parseGeneratedId, physicsEraOf, setupItems, unrankedReason,
@@ -74,12 +75,13 @@ export function Leaderboard({
   const [scope, setScope] = useState<BoardScope>("competition");
   const [card, setCard] = useState<OpenCard>(null);
   // Escape closes the card, wherever focus is.
+  const onScreen = useModuleActive();
   useEffect(() => {
-    if (!card) return;
+    if (!card || !onScreen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setCard(null); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [card]);
+  }, [card, onScreen]);
   const generatedCount = useMemo(() => allRuns.filter(isGeneratedRun).length, [allRuns]);
   const runs = useMemo(
     () => allRuns.filter((r) => isGeneratedRun(r) === (scope === "generated")),

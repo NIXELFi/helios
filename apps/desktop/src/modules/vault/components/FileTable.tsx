@@ -313,11 +313,11 @@ export function FileTable({
   // actually changes, not on every render.
   const modifiedPairs = useMemo(() => {
     if (!localFiles || !localMatchById) return [];
-    const pairs: { fileId: FileId; sha256: string }[] = [];
+    const pairs: { fileId: FileId; sha256: string; at: string | null }[] = [];
     for (const f of files) {
       const m = localMatchById.get(f.id);
       if (m?.status === "modified" && m.local?.sha256) {
-        pairs.push({ fileId: f.id, sha256: m.local.sha256 });
+        pairs.push({ fileId: f.id, sha256: m.local.sha256, at: f.latest_version_id });
       }
     }
     return pairs;
@@ -622,6 +622,7 @@ Click to reveal in ${FILE_MANAGER}`}
                         fileName={f.name}
                         folders={folders}
                         vaultId={vaultId ?? null}
+                        latest={versionsMap.get(f.id)?.[0] ?? null}
                       />
                       <CancelButton
                         fileId={f.id}

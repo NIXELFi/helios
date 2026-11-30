@@ -45,6 +45,7 @@ pub fn router(state: Arc<BridgeState>) -> Router {
         // they answer even while Helios is minimized in the tray.
         .route("/status", get(status))
         .route("/status-batch", post(status_batch))
+        .route("/sw-docs", post(sw_docs))
         .route("/files", get(files))
         .route("/versions", get(versions))
         .route("/checkout", post(checkout))
@@ -175,6 +176,23 @@ async fn versions(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQue
     }
 }
 
+/// Set the copy's read-only mark and have the UI bring an open SOLIDWORKS session
+/// along (`bridge://sw-flip`, see BridgeOpHandler). `marked` false: the disk did
+/// not take it, which the user has to hear about.
+fn mark_and_flip(state: &Arc<BridgeState>, path: &str, readonly: bool, reason: &str) {
+    let marked = match crate::commands::set_readonly::set_path_readonly(path.to_string(), readonly) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("bridge: read-only={readonly} failed: {e}");
+            false
+        }
+    };
+    let _ = state.emit(
+        "bridge://sw-flip",
+        &json!({ "path": path, "readonly": readonly, "marked": marked, "reason": reason }),
+    );
+}
+
 /// `POST /checkout {path}` — acquire the lock for this file (check it out).
 async fn checkout(State(state): State<Arc<BridgeState>>, Json(body): Json<PathBody>) -> Response {
     let Some(file) = state.file_by_path(&body.path) else {
@@ -194,14 +212,9 @@ async fn checkout(State(state): State<Arc<BridgeState>>, Json(body): Json<PathBo
             // calls set_path_readonly(dest, false)). Best-effort: the DB lock is
             // the real guarantee, so a read-only-bit failure shouldn't fail the
             // checkout.
-            if let Err(e) = crate::commands::set_readonly::set_path_readonly(body.path.clone(), false) {
-                eprintln!("bridge: clear read-only on checkout failed: {e}");
-            }
-            // Also flip an already-open SOLIDWORKS doc writable — works without
-            // the in-process add-in (handles disabled/broken/uninstalled add-ins).
-            if let Some(app) = state.app_handle() {
-                crate::commands::set_readonly::flip_sw_readonly(app, &body.path, false);
-            }
+            // The UI flips an already-open SOLIDWORKS doc as well, in its one
+            // checked queue, and says so when either did not work.
+            mark_and_flip(&state, &body.path, false, "checkin");
             Json(json!({ "ok": true, "fileId": file.file_id, "lock": lock })).into_response()
         }
         Err(e) => supa_error(e),
@@ -257,12 +270,7 @@ async fn cancel_checkout(State(state): State<Arc<BridgeState>>, Json(body): Json
             // Re-protect the local copy: with the lock gone it must be read-only
             // again so nobody edits without checking out (mirrors check-in).
             // Best-effort — the DB lock release is the real change.
-            if let Err(e) = crate::commands::set_readonly::set_path_readonly(body.path.clone(), true) {
-                eprintln!("bridge: restore read-only on cancel-checkout failed: {e}");
-            }
-            if let Some(app) = state.app_handle() {
-                crate::commands::set_readonly::flip_sw_readonly(app, &body.path, true);
-            }
+            mark_and_flip(&state, &body.path, true, "cancel");
             Json(json!({ "ok": true, "fileId": file.file_id })).into_response()
         }
         Err(e) => supa_error(e),
@@ -350,6 +358,25 @@ async fn status_batch(State(state): State<Arc<BridgeState>>, Json(body): Json<Ba
     Json(json!({ "items": items })).into_response()
 }
 
+/// `POST /sw-docs {docs:[…]}` - what SOLIDWORKS holds in memory with unsaved
+/// changes, including assemblies it loaded behind the open part. Kept for the UI
+/// (see `bridge_sw_docs`) and announced. Replies with those that are vault files
+/// the user has NOT checked out, so the task pane can say so too.
+async fn sw_docs(State(state): State<Arc<BridgeState>>, Json(body): Json<super::SwDocsBody>) -> Response {
+    let docs = super::clean_sw_docs(body.docs);
+    let items: Vec<serde_json::Value> = docs
+        .iter()
+        .filter(|d| d.dirty)
+        .filter_map(|d| state.file_by_path(&d.path))
+        .filter(|f| !f.lock.as_ref().map(|l| l.by_me).unwrap_or(false))
+        .map(|f| json!({ "name": f.name, "path": f.local_path, "checkedOut": f.lock.is_some() }))
+        .collect();
+    if state.set_sw_docs(docs) {
+        let _ = state.emit("bridge://sw-docs", &json!({}));
+    }
+    Json(json!({ "items": items })).into_response()
+}
+
 /// `POST /add {path}` — add an untracked file to its vault (folder hierarchy +
 /// upload v1 + lock), forwarded to the UI's useAddLocalFile. The UI resolves
 /// which vault the path belongs to from the shared root + vault names.
@@ -411,12 +438,7 @@ async fn checkin(State(state): State<Arc<BridgeState>>, Json(body): Json<Checkin
             // Re-protect the local copy: with the lock released it must be
             // read-only again so nobody edits without checking out (mirrors the
             // in-app check-in). Best-effort.
-            if let Err(e) = crate::commands::set_readonly::set_path_readonly(body.path.clone(), true) {
-                eprintln!("bridge: restore read-only on checkin failed: {e}");
-            }
-            if let Some(app) = state.app_handle() {
-                crate::commands::set_readonly::flip_sw_readonly(app, &body.path, true);
-            }
+            mark_and_flip(&state, &body.path, true, "checkin");
             Json(json!({ "ok": true, "fileId": file.file_id, "result": v })).into_response()
         }
         Ok(v) => op_failed(&v, "check-in failed"),

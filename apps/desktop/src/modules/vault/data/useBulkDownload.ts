@@ -246,7 +246,10 @@ export function useBulkDownload(opts: {
               setStale((s) => s + 1);
               continue;
             }
-            // Unreadable local file → fall through and (re)download it.
+            // It is there and cannot be read (open in SOLIDWORKS, locked): not
+            // known to be a clean copy, so it is left like any other.
+            setStale((s) => s + 1);
+            continue;
           }
         } catch {
           // File doesn't exist — fall through to download.

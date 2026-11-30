@@ -78,6 +78,30 @@ describe("useDeletedFileReaper", () => {
     );
   });
 
+  it("with a disk guard: only bytes that are proven the vault's, looked at again right before", async () => {
+    const bytes = vi.fn(async () => true);
+    const disk = { bytesAre: bytes };
+    const go = async (o: { led?: string; latest?: string }) => {
+      removeMock.mockClear();
+      ledgerEntries.clear();
+      if (o.led) seedLedger("frame.sldprt", o.led);
+      const f = { ...delFile("f1", "frame.sldprt"), ...(o.latest ? { latest: { sha256: o.latest } } : {}) } as VaultFile;
+      const files = [f], localFiles = [local("frame.sldprt", "C:/vault/SDM25/frame.sldprt")], folders: Folder[] = [];
+      const r = renderHook(() => useDeletedFileReaper({ enabled: true, deletedFiles: files, localFiles, folders, vaultId: "v1", disk }));
+      await settle();
+      r.unmount();
+      return removeMock.mock.calls.length;
+    };
+    expect(await go({})).toBe(0);
+    expect(await go({ led: "other" })).toBe(0);
+    // The ledger alone is no proof.
+    expect(await go({ led: "DEADBEEF" })).toBe(0);
+    expect(await go({ led: "deadbeef", latest: "other" })).toBe(0);
+    expect(await go({ latest: "DEADBEEF" })).toBe(1);
+    bytes.mockResolvedValue(false);
+    expect(await go({ latest: "deadbeef" })).toBe(0);
+  });
+
   it("does nothing for a deleted file with no local copy on disk", async () => {
     renderHook(() =>
       useDeletedFileReaper({

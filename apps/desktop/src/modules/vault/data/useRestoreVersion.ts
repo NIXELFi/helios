@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FileId, Version, VersionId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -14,10 +14,13 @@ export function useRestoreVersion() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
     async (file_id: FileId, version_id: VersionId): Promise<Version | null> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       const { data, error: err } = await client.rpc("pdm_restore_version", {
         p_file_id: file_id,
@@ -25,7 +28,8 @@ export function useRestoreVersion() {
       });
       setLoading(false);
       if (err) {
-        setError(new Error(friendlyPgError(err, "version").message));
+        errorRef.current = new Error(friendlyPgError(err, "version").message);
+        setError(errorRef.current);
         return null;
       }
       // The RPC released the caller's lock — clear the pill this frame and
@@ -37,5 +41,5 @@ export function useRestoreVersion() {
     [client],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

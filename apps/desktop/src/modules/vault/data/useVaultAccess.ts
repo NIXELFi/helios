@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSupabaseClient, useUser } from "@helios/auth";
 
 export type VaultAccessStatus = "loading" | "member" | "no-role" | "error";
@@ -30,6 +30,8 @@ export function useVaultAccess(): VaultAccess {
   const client = useSupabaseClient();
   const user = useUser();
   const [access, setAccess] = useState<VaultAccess>({ status: "loading", error: null });
+  const [tick, setTick] = useState(0);
+  const askedFor = useRef<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -37,7 +39,10 @@ export function useVaultAccess(): VaultAccess {
       return;
     }
     let mounted = true;
-    setAccess({ status: "loading", error: null });
+    // Asking again after a failure is not starting over: what it said stays up.
+    const again = askedFor.current === user.id;
+    askedFor.current = user.id;
+    setAccess((a) => (again && a.status === "error" ? a : { status: "loading", error: null }));
     (async () => {
       try {
         const { data, error } = await (client as any).rpc("pdm_has_vault_access");
@@ -54,7 +59,20 @@ export function useVaultAccess(): VaultAccess {
     return () => {
       mounted = false;
     };
-  }, [client, user]);
+  }, [client, user, tick]);
+
+  // It could not be asked: again when the network is back, and every now and then.
+  const failing = access.status === "error";
+  useEffect(() => {
+    if (!failing) return;
+    const go = () => setTick((t) => t + 1);
+    const id = window.setInterval(go, 15_000);
+    window.addEventListener("online", go);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", go);
+    };
+  }, [failing]);
 
   return access;
 }

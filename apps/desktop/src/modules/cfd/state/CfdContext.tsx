@@ -2,9 +2,9 @@
 // activeStudyId, activeScreen. Reducer-based so state transitions are
 // testable in isolation. Subscribes to Tauri events at mount.
 
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
-import { loadPersisted, savePersisted } from "../lib/cfdStorage";
+import { loadPersisted, savePersisted, type SaveLevel } from "../lib/cfdStorage";
 import { type CfdBridge, realBridge } from "../lib/tauriBridge";
 import { REFERENCE_2026, SDM26_VEHICLE } from "../lib/performance/vehicle";
 import type { ReferenceBaseline, VehicleConfig } from "../lib/performance/types";
@@ -20,6 +20,7 @@ import type {
   OptimizationTrial,
   SingleRpmParams,
   SingleRpmStudy,
+  StartOpts,
   Study,
   StudyStatus,
   SweepParams,
@@ -36,6 +37,10 @@ export interface State {
   hydrated: boolean;
   vehicleConfig: VehicleConfig;
   referenceBaseline: ReferenceBaseline;
+  /** Tuning per car, by name. `vehicleConfig` is the one edited last. */
+  vehicles?: Record<string, VehicleConfig>;
+  /** The config open when this machine last had one open. */
+  lastConfigPath?: string | null;
 }
 
 export const initialState: State = {
@@ -71,6 +76,7 @@ export type Action =
       lastConfigPath: string | null;
       vehicleConfig?: VehicleConfig | null;
       referenceBaseline?: ReferenceBaseline | null;
+      vehicles?: Record<string, VehicleConfig> | null;
     }
   // Optimization (Phase 5):
   | {
@@ -101,9 +107,9 @@ export type Action =
 export function reducer(s: State, a: Action): State {
   switch (a.type) {
     case "setLoadedConfig":
-      return { ...s, loadedConfig: a.cfg };
+      return { ...s, loadedConfig: a.cfg, lastConfigPath: a.cfg?.path ?? null };
     case "setVehicleConfig":
-      return { ...s, vehicleConfig: a.config };
+      return { ...s, vehicleConfig: a.config, vehicles: { ...s.vehicles, [a.config.name]: a.config } };
     case "setReferenceBaseline":
       return { ...s, referenceBaseline: a.baseline };
     case "setActiveScreen":
@@ -310,6 +316,8 @@ export function reducer(s: State, a: Action): State {
         loadedConfig: s.loadedConfig,
         vehicleConfig: a.vehicleConfig ?? s.vehicleConfig,
         referenceBaseline: a.referenceBaseline ?? s.referenceBaseline,
+        lastConfigPath: s.loadedConfig?.path ?? a.lastConfigPath,
+        ...(a.vehicles ? { vehicles: a.vehicles } : {}),
       };
   }
 }
@@ -320,9 +328,9 @@ export interface CfdContextValue {
   setLoadedConfig: (cfg: LoadedConfig | null) => void;
   navigateTo: (screen: NavId) => void;
   setActiveStudy: (id: string | null) => void;
-  startSingleRpm: (configPath: string, params: SingleRpmParams) => Promise<string>;
-  startSweep: (configPath: string, params: SweepParams, opts?: { name?: string }) => Promise<string>;
-  startOptimization: (configPath: string, params: OptimizationParams, opts?: { name?: string }) => Promise<string>;
+  startSingleRpm: (configPath: string, params: SingleRpmParams, opts?: StartOpts) => Promise<string>;
+  startSweep: (configPath: string, params: SweepParams, opts?: StartOpts) => Promise<string>;
+  startOptimization: (configPath: string, params: OptimizationParams, opts?: StartOpts) => Promise<string>;
   cancelStudy: (id: string) => Promise<void>;
   deleteStudy: (id: string) => void;
   /** Set or clear (null/blank) a study's display name. */
@@ -337,6 +345,8 @@ export interface CfdContextValue {
   setSweepDynoRef: (id: string, dynoRef?: DynoRef) => void;
   setVehicleConfig: (config: VehicleConfig) => void;
   setReferenceBaseline: (baseline: ReferenceBaseline) => void;
+  /** How much of each study the last save could keep (0 is everything). */
+  saveLevel: SaveLevel;
   /** Test-only entry point. Dispatches actions as if a Tauri event fired. */
   __dispatchTestEvent?: (event: JobEvent) => void;
 }
@@ -349,6 +359,14 @@ export function useCfd(): CfdContextValue {
   return v;
 }
 
+function started(opts: StartOpts | undefined): StartOpts {
+  return {
+    ...(opts?.name ? { name: opts.name } : {}),
+    ...(opts?.config ? { config: opts.config } : {}),
+    ...(opts?.runNo ? { runNo: opts.runNo } : {}),
+  };
+}
+
 interface ProviderProps {
   children: ReactNode;
   bridge?: CfdBridge;
@@ -359,6 +377,32 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
   const [state, dispatch] = useReducer(reducer, initialState);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const [saveLevel, setSaveLevel] = useState<SaveLevel>(0);
+  // A job's first events can arrive before the call that started it has
+  // answered. Held by id and replayed once the study exists, instead of lost.
+  const known = useRef(new Set<string>());
+  const early = useRef(new Map<string, JobEvent[]>());
+
+  function addStudy(study: Study) {
+    known.current.add(study.id);
+    dispatch({ type: "addStudy", study });
+    const held = early.current.get(study.id);
+    if (!held) return;
+    early.current.delete(study.id);
+    for (const e of held) applyEventAction(e);
+  }
+
+  function receive(event: JobEvent) {
+    const id = event.payload.jobId;
+    if (known.current.has(id) || stateRef.current.studies[id]) {
+      applyEventAction(event);
+      return;
+    }
+    const held = early.current.get(id) ?? [];
+    if (held.length < 400) held.push(event);
+    early.current.set(id, held);
+    if (early.current.size > 8) early.current.delete(early.current.keys().next().value!);
+  }
 
   function applyEventAction(event: JobEvent) {
     switch (event.name) {
@@ -504,11 +548,13 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
         ? { ...SDM26_VEHICLE, ...persisted.vehicleConfig }
         : null,
       referenceBaseline: persisted.referenceBaseline ?? null,
+      vehicles: persisted.vehicles ?? null,
     });
+    for (const s of rehydratedStudies) known.current.add(s.id);
 
     unsubPromise = bridge.subscribe((event) => {
       if (cancelled) return;
-      applyEventAction(event);
+      receive(event);
     });
 
     if (!skipRehydrate) {
@@ -537,13 +583,14 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
     if (!state.hydrated) return;
     const studies = Object.values(state.studies)
       .sort((a, b) => b.startedAt - a.startedAt);
-    savePersisted({
-      lastConfigPath: state.loadedConfig?.path ?? null,
+    setSaveLevel(savePersisted({
+      lastConfigPath: state.loadedConfig?.path ?? state.lastConfigPath ?? null,
       studies,
       vehicleConfig: state.vehicleConfig,
       referenceBaseline: state.referenceBaseline,
-    });
-  }, [state.studies, state.loadedConfig, state.hydrated, state.vehicleConfig, state.referenceBaseline]);
+      vehicles: state.vehicles ?? null,
+    }));
+  }, [state.studies, state.loadedConfig, state.lastConfigPath, state.hydrated, state.vehicleConfig, state.vehicles, state.referenceBaseline]);
 
   const value: CfdContextValue = useMemo(
     () => ({
@@ -552,27 +599,22 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
       setLoadedConfig: (cfg) => dispatch({ type: "setLoadedConfig", cfg }),
       navigateTo: (screen) => dispatch({ type: "setActiveScreen", screen }),
       setActiveStudy: (id) => dispatch({ type: "setActiveStudy", id }),
-      startSingleRpm: async (configPath, params) => {
+      startSingleRpm: async (configPath, params, opts) => {
         const { jobId } = await bridge.startJob({ kind: "single-rpm", configPath, params });
-        dispatch({
-          type: "addStudy",
-          study: {
-            id: jobId, kind: "single-rpm", status: "running", configPath,
-            startedAt: Date.now(), params, cycles: [],
-          },
+        addStudy({
+          id: jobId, kind: "single-rpm", status: "running", configPath,
+          ...started(opts),
+          startedAt: Date.now(), params, cycles: [],
         });
         dispatch({ type: "setActiveScreen", screen: "results" });
         return jobId;
       },
       startSweep: async (configPath, params, opts) => {
         const { jobId } = await bridge.startJob({ kind: "sweep", configPath, params });
-        dispatch({
-          type: "addStudy",
-          study: {
-            id: jobId, kind: "sweep", status: "running", configPath,
-            ...(opts?.name ? { name: opts.name } : {}),
-            startedAt: Date.now(), params, points: [],
-          },
+        addStudy({
+          id: jobId, kind: "sweep", status: "running", configPath,
+          ...started(opts),
+          startedAt: Date.now(), params, points: [],
         });
         dispatch({ type: "setActiveScreen", screen: "results" });
         return jobId;
@@ -600,7 +642,7 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
           kind: "optimization",
           status: "running",
           configPath,
-          ...(opts?.name ? { name: opts.name } : {}),
+          ...started(opts),
           startedAt: Date.now(),
           params,
           trials,
@@ -609,7 +651,7 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
           parameterPaths: params.tunables.map((t) => t.path),
           objectiveDirection: params.objective.direction,
         };
-        dispatch({ type: "addStudy", study });
+        addStudy(study);
         dispatch({ type: "setActiveScreen", screen: "results" });
         return jobId;
       },
@@ -622,7 +664,7 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
       importStudies: (studies) => {
         let lastId: string | null = null;
         for (const study of studies) {
-          dispatch({ type: "addStudy", study });
+          addStudy(study);
           lastId = study.id;
         }
         return lastId;
@@ -632,10 +674,11 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
       setSweepDynoRef: (id, dynoRef) => dispatch({ type: "setSweepDynoRef", id, dynoRef }),
       setVehicleConfig: (config) => dispatch({ type: "setVehicleConfig", config }),
       setReferenceBaseline: (baseline) => dispatch({ type: "setReferenceBaseline", baseline }),
+      saveLevel,
       __dispatchTestEvent: (event: JobEvent) => applyEventAction(event),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, bridge]
+    [state, bridge, saveLevel]
   );
 
   return <CfdCtx.Provider value={value}>{children}</CfdCtx.Provider>;

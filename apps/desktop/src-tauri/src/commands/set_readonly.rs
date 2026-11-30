@@ -45,39 +45,22 @@ pub fn set_path_readonly(path: String, readonly: bool) -> Result<(), String> {
     perm.set_readonly(readonly);
     fs::set_permissions(&canonical, perm)
         .map_err(|e| format!("set_permissions {path}: {e}"))?;
+    // Some shares and filter drivers accept the call and keep the old attribute.
+    let now = fs::metadata(&canonical).map_err(|e| format!("stat {path}: {e}"))?;
+    if now.permissions().readonly() != readonly {
+        return Err(format!("{path}: the read-only mark did not change"));
+    }
     Ok(())
-}
-
-/// Flip an OPEN SOLIDWORKS document's in-session read-only state via the bundled
-/// out-of-process helper (`swhelper/HeliosSwReadonly.exe`). The on-disk read-only
-/// bit (set above) only governs how SOLIDWORKS opens a file NEXT time; if the
-/// file is already open, SOLIDWORKS keeps its session state until reloaded. The
-/// SOLIDWORKS add-in normally fixes that in-process — this helper does it
-/// WITHOUT the add-in (so a missing / broken / disabled add-in no longer breaks
-/// "check out -> editable" / "check in -> read-only").
-///
-/// Best-effort + fire-and-forget on a background thread + hidden window: it
-/// no-ops harmlessly when SOLIDWORKS isn't running, the file isn't open, or the
-/// helper is absent. Each call is a thread + a process, so bulk callers should
-/// go through the serial queue in `flipSwReadonly` (fs-readonly.ts) rather than
-/// fire this per file.
-pub fn flip_sw_readonly(app: &AppHandle, path: &str, readonly: bool) {
-    let Some(exe) = resolve_sw_helper(app) else { return };
-    let path = path.to_string();
-    let mode = helper_mode(readonly);
-    std::thread::Builder::new()
-        .name("helios-sw-readonly".into())
-        .spawn(move || {
-            run_helper(&exe, &path, mode, HELPER_TIMEOUT);
-        })
-        .ok();
 }
 
 /// Frontend-callable: flip an open SOLIDWORKS document's read-only state. Used
 /// by the desktop vault UI (RowActions) on check-out / check-in / cancel so the
 /// behavior matches the add-in even when the add-in isn't there.
 ///
-/// Unlike [`flip_sw_readonly`] this resolves only when the helper has EXITED
+/// The on-disk bit (set above) only governs how SOLIDWORKS opens a file NEXT time;
+/// this changes a document that is open now, without the add-in.
+///
+/// It resolves only when the helper has EXITED
 /// (or been killed after [`HELPER_TIMEOUT`]), which is what lets the frontend
 /// queue (`flipSwReadonly` in fs-readonly.ts) keep at most one helper process
 /// in flight during a bulk check-out / check-in instead of one per file. The
@@ -114,7 +97,7 @@ fn batch_mode(readonly: bool, reload: bool) -> &'static str {
 }
 
 /// The bundled helper, or None when it isn't shipped / resolvable.
-fn resolve_sw_helper(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_sw_helper(app: &AppHandle) -> Option<PathBuf> {
     match app
         .path()
         .resolve("swhelper/HeliosSwReadonly.exe", tauri::path::BaseDirectory::Resource)
@@ -129,7 +112,7 @@ fn resolve_sw_helper(app: &AppHandle) -> Option<PathBuf> {
 #[serde(rename_all = "camelCase")]
 pub struct SwFlipResult {
     pub path: String,
-    /// not-open | already | flipped | reloaded | failed | ambiguous |
+    /// not-open | already | flipped | reloaded | failed | ambiguous | unknown |
     /// failed-dirty (rw) | stale-dirty (rwr) | flipped-dirty (ro)
     pub status: String,
 }
@@ -140,12 +123,15 @@ pub struct SwFlipBatch {
     /// False when the helper is missing, couldn't run, or found no running
     /// SOLIDWORKS; `results` is then empty.
     pub sw_running: bool,
+    /// SOLIDWORKS runs, but the helper could not reach it (it runs elevated, the
+    /// helper was stopped, or is missing): nobody knows what it holds open.
+    pub unreachable: bool,
     pub results: Vec<SwFlipResult>,
 }
 
 impl SwFlipBatch {
     fn none() -> Self {
-        SwFlipBatch { sw_running: false, results: Vec::new() }
+        SwFlipBatch { sw_running: false, unreachable: false, results: Vec::new() }
     }
 }
 
@@ -170,7 +156,7 @@ pub fn parse_flip_results(text: &str, requested: &[String]) -> SwFlipBatch {
     }
     if !sw_running {
         results.clear();
-        return SwFlipBatch { sw_running, results };
+        return SwFlipBatch { sw_running, unreachable: false, results };
     }
     let mut seen: std::collections::HashSet<String> = results.iter().map(|r| r.path.clone()).collect();
     for p in requested {
@@ -178,7 +164,7 @@ pub fn parse_flip_results(text: &str, requested: &[String]) -> SwFlipBatch {
             results.push(SwFlipResult { path: p.clone(), status: "failed".to_string() });
         }
     }
-    SwFlipBatch { sw_running, results }
+    SwFlipBatch { sw_running, unreachable: false, results }
 }
 
 /// Frontend-callable batch form: flip every open document among `paths` in ONE
@@ -203,14 +189,15 @@ pub async fn sw_flip_readonly_batch(
     if paths.is_empty() {
         return SwFlipBatch::none();
     }
-    let Some(exe) = resolve_sw_helper(&app) else { return SwFlipBatch::none() };
+    let exe = resolve_sw_helper(&app);
     let mode = batch_mode(readonly, reload.unwrap_or(false));
     tauri::async_runtime::spawn_blocking(move || {
+        let Some(exe) = exe else { return or_unreachable(SwFlipBatch::none()) };
         let stem = format!("helios-swflip-{}", uuid::Uuid::new_v4());
         let list = std::env::temp_dir().join(format!("{stem}.txt"));
         let out = std::env::temp_dir().join(format!("{stem}.out"));
         if fs::write(&list, paths.join("\n")).is_err() {
-            return SwFlipBatch::none();
+            return or_unreachable(SwFlipBatch::none());
         }
         let timeout = batch_timeout(mode, paths.len());
         let args = [
@@ -225,10 +212,20 @@ pub async fn sw_flip_readonly_batch(
             .unwrap_or_else(|_| SwFlipBatch::none());
         let _ = fs::remove_file(&list);
         let _ = fs::remove_file(&out);
-        parsed
+        or_unreachable(parsed)
     })
     .await
     .unwrap_or_else(|_| SwFlipBatch::none())
+}
+
+/// "No SOLIDWORKS" from the helper is only true when none is running.
+fn or_unreachable(mut b: SwFlipBatch) -> SwFlipBatch {
+    #[cfg(windows)]
+    if !b.sw_running && crate::addin_injector::sw_detect::is_sldworks_running() {
+        b.unreachable = true;
+    }
+    let _ = &mut b;
+    b
 }
 
 /// How long a batch helper may run. A refused in-place flip retries for
@@ -251,7 +248,7 @@ fn run_helper(exe: &Path, path: &str, mode: &str, timeout: Duration) -> bool {
     run_helper_args(exe, &[path.to_string(), mode.to_string()], timeout)
 }
 
-fn run_helper_args(exe: &Path, args: &[String], timeout: Duration) -> bool {
+pub(crate) fn run_helper_args(exe: &Path, args: &[String], timeout: Duration) -> bool {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
     #[cfg(windows)]

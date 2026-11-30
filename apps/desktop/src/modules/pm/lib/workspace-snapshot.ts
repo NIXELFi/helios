@@ -52,6 +52,10 @@ export function serializeSnapshot(ws: Workspace, userId: string, savedAt: string
 /** Parse a snapshot, or null on corruption / version or user mismatch / missing
  *  required fields. Never throws. */
 export function deserializeSnapshot(raw: string | null, userId: string): Workspace | null {
+  return parseSnapshot(raw, userId)?.workspace ?? null;
+}
+
+function parseSnapshot(raw: string | null, userId: string): { workspace: Workspace; savedAt: string | null } | null {
   if (!raw) return null;
   let parsed: unknown;
   try {
@@ -67,13 +71,24 @@ export function deserializeSnapshot(raw: string | null, userId: string): Workspa
   if (!ws || !Array.isArray(ws.projects) || typeof ws.projectData !== "object" || ws.projectData === null) {
     return null;
   }
-  return ws as Workspace;
+  const at = p.savedAt;
+  return { workspace: ws as Workspace, savedAt: typeof at === "string" && !Number.isNaN(Date.parse(at)) ? at : null };
 }
 
 export function loadSnapshot(userId: string): Workspace | null {
   if (typeof localStorage === "undefined") return null;
   try {
     return deserializeSnapshot(localStorage.getItem(snapshotKey(userId)), userId);
+  } catch {
+    return null;
+  }
+}
+
+/** The snapshot and when it was saved, so a screen painted from it can say how old it is. */
+export function loadSnapshotWithMeta(userId: string): { workspace: Workspace; savedAt: string | null } | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    return parseSnapshot(localStorage.getItem(snapshotKey(userId)), userId);
   } catch {
     return null;
   }

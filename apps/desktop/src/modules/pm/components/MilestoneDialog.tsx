@@ -5,6 +5,7 @@ import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { FloatingWindow } from "@pm/components/ui/FloatingWindow";
 import { Select } from "@pm/components/ui/Select";
+import { askBefore } from "@pm/lib/ask";
 import { MAX_PLAUSIBLE_YEAR, MIN_PLAUSIBLE_YEAR, isPlausibleIsoDate } from "@pm/lib/plausibleDate";
 
 const inputClass =
@@ -90,10 +91,10 @@ export function MilestoneDialog({
             {milestone && onDelete ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (
                     milestone &&
-                    confirm(`Delete milestone "${milestone.name}"? This cannot be undone.`)
+                    (await askBefore(`Delete milestone "${milestone.name}"? This cannot be undone.`))
                   ) {
                     onDelete(milestone);
                   }

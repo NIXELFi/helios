@@ -80,7 +80,7 @@ namespace HeliosVault
             // Create the docked Task Pane and host our WinForms control in it.
             // (no custom icon yet — "" uses the default.)
             _taskpane = _sw.CreateTaskpaneView2("", "Helios Vault");
-            _control = new HeliosVaultControl(GetActivePath, SaveActiveDoc, GetActiveComponentPaths, MakeActiveDocWritable, MakeActiveDocReadOnly);
+            _control = new HeliosVaultControl(GetActivePath, SaveActiveDoc, GetActiveComponentPaths, MakeActiveDocWritable, MakeActiveDocReadOnly, GetUnsavedDocs);
             _taskpane.DisplayWindowFromHandlex64(_control.Handle.ToInt64());
 
             // Show the active doc + its vault status now...
@@ -269,6 +269,55 @@ namespace HeliosVault
             }
             catch { /* best effort */ }
         }
+
+        /// <summary>
+        /// Every document in memory with unsaved changes, visible or loaded behind
+        /// another one: editing a part makes SOLIDWORKS change the assemblies that
+        /// reference it, also ones nobody opened. Null: SOLIDWORKS would not say. Reads
+        /// only. Must be called on the SOLIDWORKS (main) thread.
+        /// </summary>
+        private List<SwDocState> GetUnsavedDocs()
+        {
+            var list = new List<SwDocState>();
+            var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var answered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool allNamed = true;
+            try
+            {
+                if (_sw == null) return null;
+                if (!(_sw.GetDocuments() is object[] docs)) { _lastUnsaved = list; return list; } // none open
+                foreach (var o in docs)
+                {
+                    if (!(o is IModelDoc2 doc)) continue;
+                    string path = null;
+                    try
+                    {
+                        path = doc.GetPathName();
+                        if (string.IsNullOrEmpty(path)) continue; // never saved
+                        open.Add(path);
+                        bool dirty = doc.GetSaveFlag();
+                        if (dirty) list.Add(new SwDocState { Path = path, Dirty = true, ReadOnly = doc.IsOpenedReadOnly(), Visible = doc.Visible });
+                        answered.Add(path);
+                    }
+                    // Busy or closing. One that does not answer must not silence the rest,
+                    // nor be taken for saved: what it last said stands (below).
+                    catch { if (path == null) allNamed = false; }
+                }
+            }
+            catch { return null; } // SOLIDWORKS is busy: next time
+            foreach (var was in _lastUnsaved)
+            {
+                if (answered.Contains(was.Path)) continue;
+                // Not among the open ones, and all of those gave their names: it was closed.
+                if (allNamed && !open.Contains(was.Path)) continue;
+                if (!list.Exists(x => string.Equals(x.Path, was.Path, StringComparison.OrdinalIgnoreCase))) list.Add(was);
+            }
+            _lastUnsaved = list;
+            return list;
+        }
+
+        /// <summary>The last report, for documents that do not answer this time.</summary>
+        private List<SwDocState> _lastUnsaved = new List<SwDocState>();
 
         /// <summary>Best-effort silent save of the active document, so a check-in
         /// uploads the user's current edits (check-in reads from disk).</summary>

@@ -152,6 +152,7 @@ export function HistoryScreen() {
                         folderId={selectedFile.folder_id}
                         vaultRoot={vaultFolderPath}
                         folders={folders ?? []}
+                        vaultId={vaultId ?? null}
                       />
                     )
                   : undefined

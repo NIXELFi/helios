@@ -20,6 +20,10 @@ export interface ChannelMeta {
    *  channel-override system: the UI lists every source_header as a possible
    *  override target for any canonical id. */
   source_header?: string;
+  /** Unit this channel has in the file, when the file says. `units` is then
+   *  the same: the numbers are never converted, only named truthfully.
+   *  Undefined: the file does not say, and `units` is the registry's guess. */
+  source_units?: string;
 }
 
 export interface TimeRange {

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
+import { ignoreGameKey } from "../../lib/gameKeys";
+import { gameContext, hudFont, hudWord, skinOf, isPlain } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   COLS, ROWS, KINDS, cellsOf, collides, createInitialState, dropY, gravityInterval, step,
@@ -49,6 +51,7 @@ export function TetrisGame({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (ignoreGameKey(e)) return;
       if (paused) return;
       const action = KEY_ACTION[e.key.length === 1 ? e.key.toLowerCase() : e.key];
       if (!action) return;
@@ -161,21 +164,23 @@ function preview(ctx: CanvasRenderingContext2D, kind: Kind | null, x: number, y:
 }
 
 function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number) {
-  ctx.font = "700 9px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 700, 9);
   ctx.fillStyle = tcDark("dim");
-  ctx.fillText(text, x, y);
+  ctx.fillText(hudWord(ctx.canvas, text), x, y);
 }
 
 function stat(ctx: CanvasRenderingContext2D, name: string, value: number, x: number, y: number) {
   label(ctx, name, x, y);
-  ctx.font = "700 18px Orbitron, sans-serif";
+  ctx.font = hudFont(ctx.canvas, 700, 18);
   ctx.fillStyle = tcDark("text");
   ctx.fillText(String(value), x, y + 20);
 }
 
 function draw(canvas: HTMLCanvasElement | null, s: TetrisState) {
-  const ctx = canvas?.getContext("2d");
+  const ctx = gameContext(canvas, W, H);
   if (!ctx) return;
+  const skin = skinOf(canvas, "tetris");
+  if (skin) return skin(ctx, s);
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = tcDark("deep");
@@ -218,7 +223,7 @@ function draw(canvas: HTMLCanvasElement | null, s: TetrisState) {
   ctx.font = "500 10px Inter Variable, sans-serif";
   ctx.fillStyle = tcDark("dim");
   const help = ["← → move", "↓ soft drop", "↑ / X rotate", "Z rotate back", "Space drop", "C hold"];
-  help.forEach((line, i) => ctx.fillText(line, sx, 360 + i * 16));
+  if (!isPlain(ctx.canvas)) help.forEach((line, i) => ctx.fillText(line, sx, 360 + i * 16));
 
   if (s.gameOver) {
     ctx.fillStyle = tcaDark("base", 0.55);

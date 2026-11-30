@@ -31,7 +31,7 @@ export function ReferencesPanel({ versionId, fileId }: Props) {
       <section className="px-3 py-2.5">
         <h4 className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-helios-dim">Where Used</h4>
         {!whereUsed.data || whereUsed.data.length === 0 ? (
-          <p className="text-helios-dim">Not used by any assembly.</p>
+          <p className="text-helios-dim">No recorded use.</p>
         ) : (
           <ul className="space-y-1">
             {whereUsed.data.map((w) => (

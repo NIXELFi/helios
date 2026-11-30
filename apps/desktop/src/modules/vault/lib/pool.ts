@@ -28,3 +28,26 @@ export async function runPool<T>(
   await Promise.all(lanes);
   if (firstError !== null) throw firstError;
 }
+
+/** At most `limit` pieces of work at a time, whoever asks. */
+export function makeGate(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let free = limit;
+  const waiting: (() => void)[] = [];
+  return async (work) => {
+    if (free > 0) free--;
+    else await new Promise<void>((go) => waiting.push(go));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}
+
+/** Reading what a new version refers to must not hold up the check-in it follows. */
+const recordGate = makeGate(2);
+export function recordLater(work: () => Promise<unknown>): void {
+  void recordGate(work).catch(() => {});
+}

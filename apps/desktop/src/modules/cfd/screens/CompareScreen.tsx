@@ -14,11 +14,13 @@ import { ReportButton } from "../components/ReportButton";
 import {
   carKeyForConfig,
   vehicleForCar,
+  fuelMapFromSweep,
   torqueCurveFromSweep,
   peakTorque,
   computeEvents,
   attributeGap,
   stepDeltas,
+  type EngineFuelMap,
   type EventScores,
   type GapStep,
   type TorqueCurve,
@@ -32,6 +34,7 @@ interface Pinned {
   source: CurveSource;
   curve: TorqueCurve;
   vehicle: VehicleConfig;
+  fuelMap: EngineFuelMap | undefined;
   events: EventScores;
   color: string;
 }
@@ -53,11 +56,13 @@ export function CompareScreen() {
       const curve = torqueCurveFromSweep(source.points);
       if (curve.length === 0) continue;
       const vehicle = vehicleForCar(carKeyForConfig(source.configName), state.vehicleConfig);
+      const fuelMap = fuelMapFromSweep(source.points) ?? undefined;
       out.push({
         source,
         curve,
         vehicle,
-        events: computeEvents(curve, vehicle, baseline),
+        fuelMap,
+        events: computeEvents(curve, vehicle, baseline, { fuelMap }),
         color: PIN_COLORS[out.length % PIN_COLORS.length]!,
       });
     }
@@ -71,8 +76,8 @@ export function CompareScreen() {
   const gapSteps: GapStep[] | null = useMemo(() => {
     if (!a || !b) return null;
     return attributeGap(
-      { label: a.source.label, curve: a.curve, vehicle: a.vehicle },
-      { label: b.source.label, curve: b.curve, vehicle: b.vehicle },
+      { label: a.source.label, curve: a.curve, vehicle: a.vehicle, fuelMap: a.fuelMap },
+      { label: b.source.label, curve: b.curve, vehicle: b.vehicle, fuelMap: b.fuelMap },
       baseline,
     );
   }, [a, b, baseline]);

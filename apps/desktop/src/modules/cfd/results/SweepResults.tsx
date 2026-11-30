@@ -498,6 +498,10 @@ export function SweepResults({ study }: Props) {
                   series={[
                     { label: "P_ind", y: points.map((p) => p.lastCycle.indicatedPowerKW), color: "#FFC627", showPoints: true },
                     { label: "P_brake", y: points.map((p) => p.lastCycle.brakePowerKW), color: "#A5D6A7", showPoints: true },
+                    // The dyno measures at the wheels, and so does the RMSE above. Draw that curve beside it.
+                    ...(dynoPowerSeries ? [
+                      { label: "P_wheel", y: points.map((p) => p.lastCycle.wheelPowerKW), color: "#4FC3F7", showPoints: true },
+                    ] : []),
                     ...compareSeries("P_ind", (p) => p.lastCycle.indicatedPowerKW),
                     ...(dynoPowerSeries ? [
                       { label: "P dyno", xs: dynoPowerSeries.map((d) => d.rpm), y: dynoPowerSeries.map((d) => d.v), color: "#CE93D8", showPoints: true },

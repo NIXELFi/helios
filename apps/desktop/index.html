@@ -9,7 +9,7 @@
       // resolveTheme() in packages/ui; the app re-applies it on boot.
       try {
         var p = JSON.parse(localStorage.getItem("helios:prefs") || "{}");
-        var t = p.theme === "system"
+        var t = p.theme === "system" || matchMedia("(forced-colors: active)").matches
           ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
           : (p.theme === "light" ? "light" : "dark");
         document.documentElement.dataset.theme = t;

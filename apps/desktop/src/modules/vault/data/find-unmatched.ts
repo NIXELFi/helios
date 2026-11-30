@@ -18,7 +18,8 @@ export function findUnmatchedLocal(
   const expected = new Set(
     vaultFiles.map((f) => normalizePathForCompare(vaultRelativePath(f, folders))),
   );
-  return localFiles.filter((l) => !expected.has(normalizePathForCompare(l.relativePath)));
+  // Dot files are only looked at when the vault has them: .DS_Store is not to be added.
+  return localFiles.filter((l) => !l.basename.startsWith(".") && !expected.has(normalizePathForCompare(l.relativePath)));
 }
 
 /**

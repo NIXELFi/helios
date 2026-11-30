@@ -12,22 +12,8 @@ import {
 import {
   bestWatchable, boardLabel, boardStanding, ghostCandidates, lapCounts, leaderWatchable,
 } from "../lib/leaderboard";
-import { GEN_KEEP_BEST, GEN_KEEP_RECENT, KEEP_BEST, KEEP_RECENT } from "../lib/share";
+import { deleteReach, limitsFor } from "../lib/reach";
 import { isPending, type Pending } from "./pending";
-
-/**
- * What this run's course costs to keep.
- *
- * The rule is two rules -- a generated course is bounded more tightly than a
- * fixed one -- and this panel is where a driver asks "why is my lap not up
- * there". Printing the fixed numbers on a generated run would answer the
- * question wrongly, which is worse than not answering it.
- */
-function limitsFor(track: string): { best: number; recent: number; kind: string } {
-  return parseGeneratedId(track) !== null
-    ? { best: GEN_KEEP_BEST, recent: GEN_KEEP_RECENT, kind: "generated course" }
-    : { best: KEEP_BEST, recent: KEEP_RECENT, kind: "course" };
-}
 
 /** Which lap the live delta counts against when "Drive against" is pressed. */
 type Reference = "this" | "pb" | "leader";
@@ -532,7 +518,7 @@ export function RunDetail({
       {confirmDelete && (
         <ConfirmDialog
           title="Delete this run?"
-          body={deleteReach()}
+          body={deleteReach(run, driverId)}
           confirmLabel="Delete for good"
           confirmTone="danger"
           cancelLabel="Keep it"
@@ -542,18 +528,6 @@ export function RunDetail({
       )}
     </aside>
   );
-
-  /** How far the delete reaches, in one sentence, for the confirm. */
-  function deleteReach(): string {
-    if (run.remote) return "This removes it from the team's board. There is no copy on this machine.";
-    if (mine) return "This removes it from this machine and from the team's board.";
-    // Never launched from Helios: never shared, nothing else to reach.
-    if (!run.driverId) return "This removes it from this machine.";
-    if (!driverId) {
-      return "This removes it from this machine. Its time stays on the team's board; sign in as its driver to take it down.";
-    }
-    return "This removes it from this machine. Its time stays on the team's board, where only its driver can take it down.";
-  }
 
   async function handleDelete() {
     try {

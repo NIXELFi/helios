@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { looksLikeHeader, mapHeaders, PASTE_FIELDS, PASTE_LABELS, toRows, type NewRow, type PasteField } from "../lib/paste";
+import { useState } from "react";
+import { PASTE_FIELDS, PASTE_LABELS, type NewRow, type PasteField } from "../lib/paste";
+import { usePasteImport } from "../lib/pasteImport";
 import { Button } from "./ui";
 
 /**
@@ -21,22 +22,10 @@ export function PasteDialog({
   /** Execs may bring in rows already marked Ordered / Received. */
   canSetStatus?: boolean;
 }) {
-  const width = Math.max(...matrix.map((r) => r.length));
-  const detectedHeader = looksLikeHeader(matrix[0] ?? []);
-  const [header, setHeader] = useState(detectedHeader);
-  const [mapping, setMapping] = useState<(PasteField | null)[]>(() =>
-    Array.from({ length: width }, (_, k) => (detectedHeader ? mapHeaders(matrix[0] ?? [])[k] : startFields[k]) ?? null));
-  const [vendor, setVendor] = useState("");
-  const [ready, setReady] = useState(false);
+  const { header, setHeader, mapping, setMapping, vendor, setVendor, ready, setReady, includeDups, setIncludeDups, dups, blocked, rows } =
+    usePasteImport({ matrix, startFields, existingTitles, canSetStatus });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-
-  const body = header ? matrix.slice(1) : matrix;
-  const all = useMemo(() => toRows(body, mapping, vendor), [body, mapping, vendor]);
-  const [includeDups, setIncludeDups] = useState(false);
-  const dups = all.filter((r) => existingTitles?.has(r.title.trim().toLowerCase()));
-  const blocked = canSetStatus ? [] : all.filter((r) => r.status && r.status !== "PLANNED" && r.status !== "READY");
-  const rows = all.filter((r) => (includeDups || !dups.includes(r)) && !blocked.includes(r));
 
   async function add() {
     if (!mapping.includes("title")) { setProblem("Pick which column is the item name."); return; }

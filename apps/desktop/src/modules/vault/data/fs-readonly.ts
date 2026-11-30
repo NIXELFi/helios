@@ -6,16 +6,30 @@ import { toast } from "./toast";
  * command (Rust). Backs the Vault's real-vault model: a local working copy is
  * read-only unless the file is checked out by the current user.
  *
- * Best-effort: a permissions hiccup must never break a download / check-out /
- * check-in flow, so failures are logged and swallowed rather than thrown.
+ * A permissions hiccup must never break a download / check-out / check-in flow,
+ * so it never throws. It answers: false means the copy is NOT as asked, and
+ * whoever promised something about it has to say so.
  */
-export async function setReadonly(path: string, readonly: boolean): Promise<void> {
+export async function setReadonly(path: string, readonly: boolean): Promise<boolean> {
+  touched.set(path.replace(/\\/g, "/").toLowerCase(), Date.now());
   try {
     await invoke("set_path_readonly", { path, readonly });
+    return true;
   } catch (e) {
     console.warn(`[vault] set_path_readonly(${path}, ${readonly}) failed:`, e);
+    return false;
   }
 }
+
+const touched = new Map<string, number>();
+/** Something here set this copy's mark a moment ago. The lock list may not say so yet. */
+export function touchedLately(path: string, ms = 60_000): boolean {
+  const at = touched.get(path.replace(/\\/g, "/").toLowerCase());
+  return at !== undefined && Date.now() - at < ms;
+}
+
+export const NOT_PROTECTED = (name: string): string =>
+  `${name} is no longer checked out to you, but its copy here could not be made read-only. Changes to it are not in the vault: close it, then get it again.`;
 
 export interface SwFlipOptions {
   /**
@@ -28,8 +42,11 @@ export interface SwFlipOptions {
   reload?: boolean;
   /** Read-only only: why, for the message when SOLIDWORKS had unsaved changes.
    *  Defaults to "checkin". */
-  reason?: "checkin" | "cancel";
+  reason?: FlipReason;
 }
+
+/** `released`: the check-out went away without this computer (an admin, another PC). */
+export type FlipReason = "checkin" | "cancel" | "released";
 
 /** What the helper is asked to do: flip in place (`rw`), reload editable from
  *  disk (`rwr`), or make read-only (`ro`). */
@@ -78,10 +95,14 @@ export type SwFlipStatus =
   | "stale-dirty"
   | "flipped-dirty"
   | "failed"
+  | "unknown"
   | "ambiguous";
 
 interface SwFlipBatch {
   swRunning: boolean;
+  /** SOLIDWORKS runs, but the helper could not reach it (it runs as administrator,
+   *  or the helper was stopped): what it holds open is not known. */
+  unreachable?: boolean;
   results: { path: string; status: SwFlipStatus | string }[];
 }
 
@@ -89,7 +110,7 @@ interface QueuedFlip {
   readonly: boolean;
   /** Sticky: set once a check-out downloaded newer bytes for this path. */
   reload: boolean;
-  reason: "checkin" | "cancel";
+  reason: FlipReason;
 }
 
 const swFlipQueue = new Map<string, QueuedFlip>();
@@ -112,13 +133,21 @@ export function swFlipMessage(
   path: string,
   intent: SwFlipIntent,
   status: string,
-  reason: "checkin" | "cancel" = "checkin",
+  reason: FlipReason = "checkin",
 ): { message: string; tone: "success" | "error" } | null {
   const name = baseName(path);
   const ambiguous = {
     message: `${name} is open more than once in SOLIDWORKS (under different paths), so Helios couldn't tell which one to update. Close it and open it again from the vault folder.`,
     tone: "error" as const,
   };
+  if (status === "unknown") {
+    return {
+      message: intent === "ro"
+        ? `Helios couldn't check whether ${name} is open in SOLIDWORKS. It is no longer checked out to you: if it is open, close it without saving.`
+        : `Helios couldn't check whether ${name} is open in SOLIDWORKS. If it is, close it and open it again before you edit it.`,
+      tone: "error",
+    };
+  }
   if (intent === "rwr") {
     switch (status) {
       case "reloaded":
@@ -163,7 +192,9 @@ export function swFlipMessage(
   }
   if (status === "flipped-dirty") {
     return {
-      message: reason === "cancel"
+      message: reason === "released"
+        ? `${name} is no longer checked out to you, and SOLIDWORKS has unsaved changes to it. It is read-only now: save a copy if you need them.`
+        : reason === "cancel"
         ? `SOLIDWORKS still has unsaved changes to ${name}. Undo check-out kept the vault version on disk, and ${name} is now read-only.`
         : `Your unsaved SOLIDWORKS changes to ${name} were not checked in (Helios checked in the saved file). ${name} is now read-only.`,
       tone: "error",
@@ -177,6 +208,9 @@ export function swFlipMessage(
   }
   return null;
 }
+
+export const SW_UNREACHABLE =
+  "SOLIDWORKS is running, but Helios could not reach it (it may be running as administrator, or a dialog is open). Close and open again any file you just checked out or in.";
 
 const QUIET = new Set(["not-open", "already", "flipped", "reloaded"]);
 
@@ -205,6 +239,7 @@ async function drainSwFlips(): Promise<void> {
         } finally {
           swFlipReloadInFlight.clear();
         }
+        if (res?.unreachable && paths.some((x) => /\.(sldprt|sldasm|slddrw)$/i.test(x))) toast(SW_UNREACHABLE, "error");
         if (!res || !res.swRunning || !Array.isArray(res.results)) continue;
         for (const r of res.results) {
           // A newer request for this path is already queued; it decides.

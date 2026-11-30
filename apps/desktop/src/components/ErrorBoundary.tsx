@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { readPrefs, usePrefs } from "../lib/prefs";
 import { recordBreadcrumb, recordLastError } from "../lib/breadcrumbs";
 
 interface Props {
@@ -56,6 +57,12 @@ export class ErrorBoundary extends Component<Props, State> {
     );
   }
 
+  /** The look is remembered, so a new look that cannot start would come back on every launch. */
+  private classic = () => {
+    usePrefs.getState().update({ ui: "classic" });
+    window.location.reload();
+  };
+
   private reset = () => this.setState({ error: null });
 
   override render() {
@@ -95,6 +102,15 @@ export class ErrorBoundary extends Component<Props, State> {
             >
               {compact ? "Try again" : "Reload Helios"}
             </button>
+            {!compact && readPrefs().ui === "next" && (
+              <button
+                type="button"
+                onClick={this.classic}
+                className="border border-helios-line px-5 py-2 text-xs uppercase tracking-wider text-helios-dim transition-colors hover:border-helios-dim hover:text-helios-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-helios-dim"
+              >
+                Use the classic look
+              </button>
+            )}
             {compact && (
               <button
                 type="button"

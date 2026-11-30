@@ -30,16 +30,15 @@ import {
   type AvailablePlugin,
 } from "./data/useMarketplace";
 import type { ReviewItem } from "./data/useReview";
-import { isMarketplaceDemo, demoLaunchUrl } from "./data/demoStore";
-import { loadPlugin, installedBaseUrl, type LoadedPlugin } from "./runtime/loader";
+import type { LoadedPlugin } from "./runtime/loader";
+import { launchBundled, launchInstalled, launchPreview } from "./runtime/launch";
+import { usePluginSession } from "./runtime/usePluginSession";
 import { PluginHost } from "./runtime/PluginHost";
-import type { CallObservation } from "./runtime/broker";
 import { BrowseView } from "./views/BrowseView";
 import { InstalledView } from "./views/InstalledView";
 import { PluginDetail } from "./views/PluginDetail";
 import { InstallConsentModal } from "./components/InstallConsentModal";
 import { UninstallConfirmModal } from "./components/UninstallConfirmModal";
-import { hasHighTrust } from "./components/PermissionList";
 import { FIRST_PARTY_APPS, type FirstPartyApp } from "./firstParty";
 import { useMyCapabilities, useSubteams } from "../org/data/useOrgData";
 import { SubmitWizard } from "./publish/SubmitWizard";
@@ -53,16 +52,7 @@ interface LoadError {
   message: string;
 }
 
-interface ConsoleLine {
-  kind: "log" | "notify" | "call";
-  text: string;
-  level?: "info" | "warn" | "error";
-}
-
 type Tab = "browse" | "installed" | "review" | "mine";
-
-// DEV-ONLY preview flag (see data/demoStore.ts). OFF by default.
-const DEMO = isMarketplaceDemo();
 
 export function MarketplaceModule() {
   const { plugins: rawPlugins, loading, error, refetch: refetchAvailable } = useAvailablePlugins();
@@ -208,28 +198,9 @@ export function MarketplaceModule() {
   const handleOpen = useCallback(async (p: AvailablePlugin) => {
     setLaunchError(null);
     setLaunchIsPreview(p.isPreview === true);
-    // DEV preview: only the bundled example has a real, openable bundle; the rest
-    // would need the verified-install runtime (gated on the 0.2 nav guard).
-    const baseUrl = DEMO ? demoLaunchUrl(p.id) : installedBaseUrl(p.id);
-    if (DEMO && !baseUrl) {
-      setLaunchError({
-        baseUrl: p.name,
-        message: "Preview mode — launching runs the sandboxed add-on in the full runtime.",
-      });
-      return;
-    }
     setBusyId(p.id);
     try {
-      const loaded = await loadPlugin(baseUrl as string);
-      // The server records an install before the download, so a failed
-      // download leaves the row naming a version the disk does not have.
-      // Never run the old bytes under the new label.
-      if (!DEMO && p.installedVersion && loaded.manifest.version !== p.installedVersion) {
-        throw new Error(
-          `this computer has v${loaded.manifest.version}, not v${p.installedVersion}. ` +
-            (p.isPreview ? "Run Test-drive again from Review." : "Install it again to finish the update."),
-        );
-      }
+      const loaded = await launchInstalled(p);
       setLaunch(loaded);
     } catch (e) {
       setLaunchError({ baseUrl: p.name, message: e instanceof Error ? e.message : String(e) });
@@ -238,23 +209,6 @@ export function MarketplaceModule() {
     }
   }, []);
 
-  // Bundled plugins ship in the build (public/plugins/<id>/) and launch straight
-  // from their local base URL into the same sandbox as a marketplace install — no
-  // download, no verified-install step.
-  //
-  // There is no consent modal here, and that is a deliberate choice rather than an
-  // oversight (audit P2): consent exists to gate a trust decision the USER is
-  // making about a THIRD party's code, and a bundled plugin is neither — it is code
-  // we shipped, reviewed at build time, that the member did not choose to bring in.
-  // A modal for it would be noise, and noise is what teaches people to click
-  // through the modal that does matter.
-  //
-  // What the missing modal DID leave unguarded is the broker: it grants whatever
-  // the local manifest declares, so a bundled manifest that declared a Tier-2
-  // permission would get it silently and unreviewed (today that only fails because
-  // the one Tier-2 handler throws — a coincidence, not a guard). So the tier bound
-  // is asserted here, at load, and fails LOUDLY: a bundled plugin is Tier-0/1 only,
-  // and anything higher must go through the marketplace's review + consent path.
   // A reviewer opening the test-drive build of a pending version. The bytes were
   // downloaded and verified exactly like a normal install; the stage just labels
   // it so nobody mistakes it for an approved release.
@@ -262,12 +216,7 @@ export function MarketplaceModule() {
     setLaunchError(null);
     setBusyId(item.pluginId);
     try {
-      const loaded = await loadPlugin(installedBaseUrl(item.pluginId));
-      if (loaded.manifest.version !== item.version) {
-        throw new Error(
-          `the installed copy is v${loaded.manifest.version}, not the pending v${item.version} - run Test-drive again`,
-        );
-      }
+      const loaded = await launchPreview(item);
       setLaunchIsPreview(true);
       setLaunch(loaded);
     } catch (e) {
@@ -282,13 +231,7 @@ export function MarketplaceModule() {
     setLaunchIsPreview(false);
     setBusyId(bp.id);
     try {
-      const loaded = await loadPlugin(bp.baseUrl);
-      if (hasHighTrust(loaded.manifest.permissions)) {
-        throw new Error(
-          "this bundled add-on declares a high-trust (Tier-2) permission, which bundled add-ons " +
-            "are not allowed to hold — it must be published to the marketplace and installed with consent",
-        );
-      }
+      const loaded = await launchBundled(bp);
       setLaunch(loaded);
     } catch (e) {
       setLaunchError({ baseUrl: bp.name, message: e instanceof Error ? e.message : String(e) });
@@ -666,28 +609,8 @@ function PluginStage({
   // while an add-on is actually running, which is the only time the plugin's
   // per-user storage namespace is needed.
   const user = useUser();
-  const [lines, setLines] = useState<ConsoleLine[]>([]);
+  const { lines, onLog, onNotify, onCall } = usePluginSession();
   const [consoleOpen, setConsoleOpen] = useState(false);
-
-  const onLog = useCallback((text: string) => {
-    setLines((c) => [...c, { kind: "log" as const, text }].slice(-200));
-  }, []);
-  const onNotify = useCallback((text: string, level: "info" | "warn" | "error") => {
-    setLines((c) => [...c, { kind: "notify" as const, text, level }].slice(-200));
-  }, []);
-  const onCall = useCallback((obs: CallObservation) => {
-    if (obs.outcome === "ok") return; // only surface rejections/errors in the console
-    setLines((c) =>
-      [
-        ...c,
-        {
-          kind: "call" as const,
-          text: `${obs.method} → ${obs.outcome}${obs.code ? ` (${obs.code})` : ""}`,
-          level: "warn" as const,
-        },
-      ].slice(-200),
-    );
-  }, []);
 
   const locale = useMemo(() => (typeof navigator !== "undefined" ? navigator.language : "en-US"), []);
 

@@ -1,18 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IconChevronDown, IconChevronUp, IconSearch, IconX } from "@tabler/icons-react";
 import type { KbNote, KbVault } from "../types";
 import type { Attachments } from "../data/useAttachments";
 import { renderMarkdown } from "../render/markdown";
-import { resolveTarget } from "../data/parse";
-import { tokenize } from "../data/searchIndex";
-
-const EMBED_RE = /!\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/g;
-
-function hlTerms(q: string): string[] {
-  const words = tokenize(q);
-  const phrase = q.toLowerCase().replace(/\s+/g, " ").trim();
-  return phrase.includes(" ") ? [phrase, ...words] : words;
-}
+import { embedNames, resolveTarget, slugify } from "../data/parse";
+import { useModuleActive } from "../../../shell/module-activity";
+import { hlTerms, useNoteFind, useScrollSpy } from "./useNoteFind";
 
 type FacetKey = "car" | "subteam" | "type";
 const CHIP_KEYS: { key: string; label?: string; facet?: FacetKey }[] = [
@@ -28,6 +21,7 @@ export function NoteView({
   vault,
   attachments,
   highlight,
+  anchor,
   onNavigate,
   onClearHighlight,
   onFacet,
@@ -38,7 +32,9 @@ export function NoteView({
   vault: KbVault;
   attachments: Attachments;
   highlight?: string | null;
-  onNavigate: (id: string) => void;
+  /** A heading to land on, as the link wrote it. */
+  anchor?: string | null;
+  onNavigate: (id: string, highlight?: string, heading?: string) => void;
   onClearHighlight?: () => void;
   onFacet?: (key: FacetKey, value: string) => void;
   onTag?: (tag: string) => void;
@@ -46,10 +42,6 @@ export function NoteView({
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const [matchCount, setMatchCount] = useState(0);
-  const [matchIdx, setMatchIdx] = useState(0);
-  const matchIdxRef = useRef(0);
-  const autoFollow = useRef(true);
   const [findOpen, setFindOpen] = useState(false);
   const [findTerm, setFindTerm] = useState("");
   const findRef = useRef<HTMLInputElement | null>(null);
@@ -60,12 +52,7 @@ export function NoteView({
 
   // Load blob URLs for this note's embeds.
   useEffect(() => {
-    const names: string[] = [];
-    let m: RegExpExecArray | null;
-    EMBED_RE.lastIndex = 0;
-    while ((m = EMBED_RE.exec(note.body))) {
-      if (m[1]) names.push(m[1].trim());
-    }
+    const names = embedNames(note.body);
     if (names.length) attachments.ensure(names);
   }, [note.id, note.body, attachments]);
 
@@ -76,12 +63,10 @@ export function NoteView({
     setFindTerm("");
   }, [note.id]);
 
-  // Jump to the first match when the highlight/find term changes.
+  // A link to a heading lands on it.
   useEffect(() => {
-    setMatchIdx(0);
-    matchIdxRef.current = 0;
-    autoFollow.current = true;
-  }, [effHighlight, note.id]);
+    if (anchor) document.getElementById(slugify(anchor))?.scrollIntoView?.({ block: "start" });
+  }, [note.id, anchor]);
 
   const html = useMemo(
     () =>
@@ -97,57 +82,15 @@ export function NoteView({
     [note.id, note.body, vault.resolve, attachments.version, effHighlight],
   );
 
-  // ---- match navigation ----
-  const getMarks = useCallback((): HTMLElement[] => {
-    const root = contentRef.current;
-    if (!root) return [];
-    const phrase = Array.from(root.querySelectorAll<HTMLElement>("mark.kb-phrase"));
-    return phrase.length ? phrase : Array.from(root.querySelectorAll<HTMLElement>("mark.kb-search-hit"));
-  }, []);
-
-  const jump = useCallback(
-    (delta: number) => {
-      autoFollow.current = false;
-      const marks = getMarks();
-      if (marks.length === 0) return;
-      const i = (((matchIdxRef.current + delta) % marks.length) + marks.length) % marks.length;
-      marks.forEach((mk, j) => mk.classList.toggle("kb-search-current", j === i));
-      matchIdxRef.current = i;
-      setMatchIdx(i);
-      marks[i]?.scrollIntoView({ block: "center", behavior: "smooth" });
-    },
-    [getMarks],
-  );
-
-  // Recompute + keep the current match centered as embeds reflow the page.
-  useEffect(() => {
-    if (!effHighlight) {
-      setMatchCount(0);
-      return;
-    }
-    const marks = getMarks();
-    setMatchCount(marks.length);
-    if (marks.length === 0) return;
-    const i = Math.min(matchIdxRef.current, marks.length - 1);
-    marks.forEach((mk, j) => mk.classList.toggle("kb-search-current", j === i));
-    if (autoFollow.current) marks[i]?.scrollIntoView({ block: "center" });
-  }, [html, effHighlight, getMarks]);
-
-  // Stop auto-centering once the user scrolls.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const off = () => {
-      autoFollow.current = false;
-    };
-    el.addEventListener("wheel", off, { passive: true });
-    return () => el.removeEventListener("wheel", off);
-  }, []);
+  const { count: matchCount, index: matchIdx, jump } = useNoteFind({ scroll: scrollRef, content: contentRef, html, term: effHighlight, noteId: note.id });
 
   // Ctrl+F opens in-note find; Enter/Shift+Enter cycle matches; Escape closes.
+  const moduleActive = useModuleActive();
   useEffect(() => {
+    if (!moduleActive) return;
     function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "F")) {
+      // Shift is Search's.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "f" || e.key === "F")) {
         e.preventDefault();
         setFindOpen(true);
         setTimeout(() => findRef.current?.focus(), 0);
@@ -173,30 +116,9 @@ export function NoteView({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [findOpen, lightbox, effHighlight, matchCount, jump]);
+  }, [findOpen, lightbox, effHighlight, matchCount, jump, moduleActive]);
 
-  // ---- scroll-spy: report the heading currently at the top of the reader ----
-  useEffect(() => {
-    const root = scrollRef.current;
-    const content = contentRef.current;
-    if (!root || !content || !onActiveHeading) return;
-    const heads = Array.from(content.querySelectorAll<HTMLElement>(".kb-h[id]"));
-    if (heads.length === 0) {
-      onActiveHeading(null);
-      return;
-    }
-    const compute = () => {
-      let best: string | null = heads[0]?.id ?? null;
-      for (const h of heads) {
-        if (h.getBoundingClientRect().top - root.getBoundingClientRect().top <= 90) best = h.id;
-        else break;
-      }
-      onActiveHeading(best);
-    };
-    compute();
-    root.addEventListener("scroll", compute, { passive: true });
-    return () => root.removeEventListener("scroll", compute);
-  }, [html, onActiveHeading]);
+  useScrollSpy({ scroll: scrollRef, content: contentRef, html, onHeading: onActiveHeading });
 
   function onClick(e: React.MouseEvent) {
     const el = e.target as HTMLElement;
@@ -212,10 +134,13 @@ export function NoteView({
     if (!a) return;
     e.preventDefault();
     const id = a.getAttribute("data-wiki-id");
-    if (id) onNavigate(id);
+    const hash = a.getAttribute("data-wiki-hash") ?? undefined;
+    const target = a.getAttribute("data-wiki") ?? "";
+    if (!target && hash) document.getElementById(slugify(hash))?.scrollIntoView({ behavior: "smooth", block: "start" });
+    else if (id) onNavigate(id, undefined, hash);
     else {
-      const n = resolveTarget(a.getAttribute("data-wiki") ?? "", vault.resolve);
-      if (n) onNavigate(n.id);
+      const n = resolveTarget(target, vault.resolve);
+      if (n) onNavigate(n.id, undefined, hash);
     }
   }
 

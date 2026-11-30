@@ -1,9 +1,27 @@
 import { useCallback, useRef, useState } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import { invoke } from "@tauri-apps/api/core";
-import { writeFile, mkdir, rename, remove } from "@tauri-apps/plugin-fs";
+import { writeFile, mkdir, rename, remove, stat } from "@tauri-apps/plugin-fs";
 import { gunzipIfNeeded, isGzipped } from "./compression";
 import { setReadonly } from "./fs-readonly";
+
+/** Put `from` where `to` is. A copy somebody holds open cannot be replaced: it
+ *  must not stay writable for it, since nobody has it checked out. */
+async function replaceFile(from: string, to: string): Promise<void> {
+  let was = false;
+  try {
+    was = (await stat(to)).readonly === true;
+  } catch {
+    // Not there yet, or it cannot be asked: there is no mark to put back.
+  }
+  await setReadonly(to, false);
+  try {
+    await rename(from, to);
+  } catch (e) {
+    if (was) await setReadonly(to, true);
+    throw e;
+  }
+}
 
 /** Hex sha256 of a byte buffer — used to verify download integrity before
  *  writing to disk. Matches the format pdm.versions.sha256 is stored in. */
@@ -20,6 +38,16 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 type SupabaseClient = ReturnType<typeof useSupabaseClient>;
 
 const BUCKET = "vault-objects";
+
+export interface DownloadOptions {
+  signal?: AbortSignal;
+  /** Asked right before the finished bytes replace what is at the destination.
+   *  False = leave it: somebody saved there meanwhile. */
+  stillOk?: () => Promise<boolean>;
+}
+
+/** The answer when `stillOk` said no. Never retried. */
+export const CHANGED_ON_DISK = "the copy on this computer changed meanwhile";
 
 /** Compute storage path from a sha256 string. */
 function storagePath(sha: string): string {
@@ -68,7 +96,7 @@ export async function downloadVersionOnceInWebview(
   client: SupabaseClient,
   sha: string,
   destPath: string,
-  opts?: { signal?: AbortSignal },
+  opts?: DownloadOptions,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const signal = opts?.signal;
   if (signal?.aborted) return { ok: false, error: "aborted" };
@@ -172,13 +200,16 @@ export async function downloadVersionOnceInWebview(
           try { await remove(tmpPath); } catch { /* best-effort */ }
           return { ok: false, error: "aborted" };
         }
+        if (opts?.stillOk && !(await opts.stillOk())) {
+          try { await remove(tmpPath); } catch { /* best-effort */ }
+          return { ok: false, error: CHANGED_ON_DISK };
+        }
         // The real-vault model leaves non-checked-out files read-only. Renaming
         // onto a read-only destination fails on Windows (MoveFileExW →
         // ACCESS_DENIED), so clear the bit first; the caller (auto-sync
         // reconciliation / check-in) re-applies read-only after. Best-effort:
         // no-ops when the dest doesn't exist yet (first download).
-        await setReadonly(destPath, false);
-        await rename(tmpPath, destPath);
+        await replaceFile(tmpPath, destPath);
       } catch (writeErr) {
         try { await remove(tmpPath); } catch { /* best-effort; temp may not exist */ }
         throw writeErr;
@@ -392,7 +423,7 @@ export async function downloadVersionOnce(
   client: SupabaseClient,
   sha: string,
   destPath: string,
-  opts?: { signal?: AbortSignal },
+  opts?: DownloadOptions,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const signal = opts?.signal;
   if (signal?.aborted) return { ok: false, error: "aborted" };
@@ -438,10 +469,13 @@ export async function downloadVersionOnce(
             try { await remove(native.tempPath); } catch { /* best-effort */ }
             return { ok: false, error: "aborted" };
           }
+          if (opts?.stillOk && !(await opts.stillOk())) {
+            try { await remove(native.tempPath); } catch { /* best-effort */ }
+            return { ok: false, error: CHANGED_ON_DISK };
+          }
           // The real-vault model leaves non-checked-out files read-only, and
           // renaming onto a read-only destination fails on Windows.
-          await setReadonly(destPath, false);
-          await rename(native.tempPath, destPath);
+          await replaceFile(native.tempPath, destPath);
         } catch (writeErr) {
           try { await remove(native.tempPath); } catch { /* best-effort */ }
           throw writeErr;
@@ -482,11 +516,11 @@ export function useDownloadVersion() {
    * the bytes are never written to disk and the call returns `false`.
    */
   const run = useCallback(
-    async (sha: string, destPath: string, signal?: AbortSignal): Promise<boolean> => {
+    async (sha: string, destPath: string, signal?: AbortSignal, stillOk?: () => Promise<boolean>): Promise<boolean> => {
       setLoading(true);
       setError(null);
       errorRef.current = null;
-      const result = await downloadVersionOnce(client, sha, destPath, { signal });
+      const result = await downloadVersionOnce(client, sha, destPath, stillOk ? { signal, stillOk } : { signal });
       if (result.ok) {
         setLoading(false);
         return true;

@@ -5,6 +5,7 @@ import {
   addReimbursement, attachReceiptsOrUndo, decideReimbursement, deleteReceipt, deleteReimbursement, recordReimbursementPayment, updateReimbursement, uploadReceipts,
   type ReimbursementWithReceipts,
 } from "../api";
+import { LEDGER_HINT, LEDGER_LABEL, owedByPerson, paysIntoLedger } from "../reimburse";
 import { today } from "../../lib/dates";
 import { PAID_WITH_LABEL, type PaidWith } from "../ledger";
 import { Badge, attempt, input, shortDate, whereLabel, type FinanceProps } from "./shared";
@@ -19,20 +20,7 @@ export function ReimbursementsView({ client, fin, pur, reload, flash, openTxn }:
   const [pay, setPay] = useState<{ date: string; method: PaidWith; check: string; addToLedger: boolean }>({ date: today(), method: "check", check: "", addToLedger: true });
   const [adding, setAdding] = useState(false);
 
-  const groups = useMemo(() => {
-    const m = new Map<string, ReimbursementWithReceipts[]>();
-    for (const r of fin.reimbursements) {
-      if (r.status === "requested" || r.status === "denied") continue;
-      const k = r.person_name.trim();
-      m.set(k, [...(m.get(k) ?? []), r]);
-    }
-    return [...m.entries()].map(([person, rows]) => ({
-      person, rows: rows.sort((a, b) => Number(a.status === "paid") - Number(b.status === "paid") || a.id - b.id),
-      owed: rows.filter((r) => r.status === "owed").reduce((s, r) => s + (r.amount_cents ?? 0), 0),
-      paid: rows.filter((r) => r.status === "paid").reduce((s, r) => s + (r.amount_cents ?? 0), 0),
-      unpaid: rows.filter((r) => r.status === "owed").length,
-    })).sort((a, b) => b.owed - a.owed || a.person.localeCompare(b.person));
-  }, [fin.reimbursements]);
+  const groups = useMemo(() => owedByPerson(fin.reimbursements), [fin.reimbursements]);
   const totalOwed = groups.reduce((s, g) => s + g.owed, 0) + requests.reduce((s, r) => s + (r.amount_cents ?? 0), 0);
   const pickedRows = fin.reimbursements.filter((r) => picked.has(r.id));
   const pickedPeople = new Set(pickedRows.map((r) => r.person_name.trim().toLowerCase()));
@@ -101,7 +89,7 @@ export function ReimbursementsView({ client, fin, pur, reload, flash, openTxn }:
           </label>
           <Button onClick={() => void attempt(flash, reload, `${picked.size} marked paid ${pay.method === "check" ? "by check" : "in cash"}.`, async () => {
             const txn = await recordReimbursementPayment(client, [...picked], pay.method, pay.date || null, pay.check,
-              pay.method === "cash_box" || (pay.addToLedger && (pay.method !== "check" || pickedPeople.size === 1)));
+              paysIntoLedger(pay.method, pickedPeople.size === 1, pay.addToLedger));
             setPicked(new Set());
             if (txn) openTxn(txn);
           })}>Mark paid</Button>
@@ -112,17 +100,6 @@ export function ReimbursementsView({ client, fin, pur, reload, flash, openTxn }:
     </div>
   );
 }
-
-const LEDGER_LABEL: Record<PaidWith, string> = {
-  check: "Write the check into the ledger",
-  cash_box: "Take it out of the Cash Box in the ledger",
-  bank_cash: "Add the withdrawal to the ledger",
-};
-const LEDGER_HINT: Record<PaidWith, string> = {
-  check: "Adds the check to the ledger as uncashed, so Available stays right until it clears",
-  cash_box: "Always added: the cash box has no statement, so this withdrawal on the Cash Box account (made if there isn't one) is its record",
-  bank_cash: "Off by default: the statement's withdrawal line is the record. Tick it only if exactly this amount was withdrawn (an ATM usually gives $20s): then it's added to checking now and the statement's line of the same amount is matched to it, not added twice",
-};
 
 function RequestCard({ r, client, reload, flash, where }: Pick<FinanceProps, "client" | "reload" | "flash"> & { r: ReimbursementWithReceipts; where: string }) {
   const [note, setNote] = useState("");

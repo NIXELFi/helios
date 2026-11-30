@@ -5,6 +5,7 @@ import { useActiveVault } from "../data/useActiveVault";
 import { useIsVaultAdmin } from "../data/useVaultRole";
 import { AssemblyAlertSettings } from "../components/AssemblyAlertSettings";
 import { ArchiveVaultSettings } from "../components/ArchiveVaultSettings";
+import { LeaveOutSettings } from "../components/LeaveOutSettings";
 import { useMyDisplayRole } from "../../../auth/useMyDisplayRole";
 import { useVaultFolder, sanitizeVaultName } from "../data/useVaultFolder";
 import { useDownloadMode } from "../data/useDownloadMode";
@@ -214,6 +215,8 @@ export function SettingsScreen() {
       {isVaultAdmin && activeVault && <AssemblyAlertSettings key={activeVault.id} vault={activeVault} />}
       {isVaultAdmin && activeVault && <ArchiveVaultSettings key={activeVault.id} vault={activeVault} />}
 
+      {activeVault && <LeaveOutSettings key={`l${activeVault.id}`} vault={activeVault} admin={!!isVaultAdmin} />}
+
       <section className="max-w-xl space-y-3">
         <h2 className="text-sm uppercase tracking-wider text-helios-dim">
           Download mode for {vaultLabel}
@@ -238,7 +241,7 @@ export function SettingsScreen() {
                   : "border border-helios-line text-helios-dim hover:bg-helios-line hover:text-helios-text")
               }
             >
-              Auto — download everything
+              Auto — download everything not left out
             </button>
             <button
               type="button"

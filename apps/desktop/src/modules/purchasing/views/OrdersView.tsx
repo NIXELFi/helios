@@ -1,11 +1,12 @@
 import { useState } from "react";
 import type { SupabaseClient } from "@helios/auth";
-import { ON_THE_WAY, addTracking, detectCarrier, itemCost, recordOrder, setStatus, trackingUrl, undoOrder, type Item } from "../lib/api";
+import { addTracking, detectCarrier, itemCost, recordOrder, setStatus, trackingUrl, undoOrder, type Item } from "../lib/api";
 import { today } from "../lib/dates";
 import { fmtCents, requireCents } from "../lib/money";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { Button, Card, Empty, StatusPill, SubteamChip, useConfirm } from "../components/ui";
 import { OrderDialog } from "../components/OrderDialog";
+import { groupOrders, orderStatusText, shippedMessage } from "../lib/orders";
 
 export function OrdersView({
   client, data, reload, flash,
@@ -17,12 +18,7 @@ export function OrdersView({
 }) {
   const { items, subteams } = data;
   const toOrder = items.filter((i) => i.status === "APPROVED");
-  const moving = items.filter((i) => ON_THE_WAY.has(i.status));
-  const groups = new Map<string, Item[]>();
-  for (const i of moving) {
-    const key = i.vendor_order_id || `(no order #) ${i.vendor ?? ""} ${i.code}`;
-    groups.set(key, [...(groups.get(key) ?? []), i]);
-  }
+  const groups = groupOrders(items);
 
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [order, setOrder] = useState({ id: "", payment: "SAE card", total: "", on: today(), paidBy: "" });
@@ -101,9 +97,9 @@ export function OrdersView({
       </section>
 
       <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-helios-dim">On the way ({groups.size} orders)</h2>
-        {groups.size ? [...groups.entries()].map(([key, group]) => {
-          const first = group[0];
+        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-helios-dim">On the way ({groups.length} orders)</h2>
+        {groups.length ? groups.map((o) => {
+          const key = o.key, group = o.items, first = group[0];
           if (!first) return null;
           const t = tracking[key] ?? { number: "", carrier: "", eta: "" };
           const ids = group.map((g) => g.id);
@@ -116,7 +112,7 @@ export function OrdersView({
                   <div className="text-xs text-helios-dim">Ordered {first.ordered_at ?? "?"} | {group.length} item(s) | {fmtCents(group.reduce((s, i) => s + itemCost(i), 0))}</div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <StatusPill status={first.status} />
+                  {o.status ? <StatusPill status={o.status} /> : <span className="text-xs font-semibold">{orderStatusText(o)}</span>}
                   {first.tracking_number && (link
                     ? <a className="text-xs text-asu-gold hover:underline" href={link} target="_blank" rel="noreferrer">{first.carrier} {first.tracking_number}</a>
                     : <span className="text-xs">{first.carrier} {first.tracking_number}</span>)}
@@ -139,7 +135,7 @@ export function OrdersView({
                 <Button disabled={!t.number} onClick={() => void run("Tracking added. The requester and the delivery person were told.", async () => {
                   await addTracking(client, ids, t.number, t.carrier, t.eta || null);
                   const url = trackingUrl(t.carrier, t.number);
-                  setMessage(`Shipped: ${group.map((g) => `${g.code} ${g.title}`).join(", ")}. ${t.carrier || "Tracking"} ${t.number}${url ? ` ${url}` : ""}${t.eta ? ` (ETA ${t.eta})` : ""}`);
+                  setMessage(shippedMessage(group, t.carrier, t.number, url, t.eta || null));
                 })}>Add tracking</Button>
                 <Button kind="ghost" onClick={() => void run("Marked delivered. The delivery person was told.", () => setStatus(client, ids, "DELIVERED"))}>Delivered</Button>
                 <Button kind="ghost" onClick={() => void run("Marked received.", () => setStatus(client, ids, "RECEIVED"))}>Received</Button>

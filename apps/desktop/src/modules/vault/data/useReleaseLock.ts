@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FileId } from "./types";
 import { friendlyPgError } from "./pg-errors";
@@ -9,10 +9,13 @@ export function useReleaseLock() {
   const client = useSupabaseClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  /** `error`, readable in the same tick run() answers (state is stale there). */
+  const errorRef = useRef<Error | null>(null);
 
   const run = useCallback(
-    async (file_id: FileId): Promise<boolean> => {
+    async (file_id: FileId, onError?: (e: Error) => void): Promise<boolean> => {
       setLoading(true);
+      errorRef.current = null;
       setError(null);
       // Optimistic: clear the lock pill this frame. This also shortens the
       // stale-"locked by me" window that lock-events.ts exists to guard against
@@ -24,7 +27,10 @@ export function useReleaseLock() {
       setLoading(false);
       if (err) {
         clearLockOverlay(file_id); // restore the pill — the cancel failed
-        setError(new Error(friendlyPgError(err, "lock").message));
+        errorRef.current = new Error(friendlyPgError(err, "lock").message);
+        setError(errorRef.current);
+        // Several may be on their way: this one's own reason.
+        onError?.(errorRef.current);
         return false;
       }
       // Broadcast so every mounted useLocks() refetches immediately rather
@@ -35,5 +41,5 @@ export function useReleaseLock() {
     [client],
   );
 
-  return { run, loading, error };
+  return { run, loading, error, errorRef };
 }

@@ -1,0 +1,6 @@
+.nx-nicon { display: grid; place-items: center; color: var(--nx-ink2); width: 24px; height: 24px; }
+.nx-nrow { align-items: flex-start; }
+.nx-ndot { width: 7px; height: 7px; border-radius: 50%; background: var(--nx-ink); margin: 5px 2px 0 auto; flex: none; }
+.nx-nbody { flex: 1; overflow-wrap: anywhere; }
+@media (forced-colors: active) { .nx-ndot { background: Highlight; forced-color-adjust: none; } }
+.nx-noticepop .nx-pghead { align-items: baseline; }
