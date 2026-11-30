@@ -15,6 +15,7 @@ pub mod error;
 pub mod preview;
 pub mod preview_image;
 pub mod ref_hint;
+pub mod refs;
 pub mod sldasm;
 pub mod sw_properties;
 
@@ -32,9 +33,10 @@ pub use sw_properties::{parse_properties, SwProperty};
 /// with whatever it's handed, so returning an empty Vec for the second case
 /// silently deletes a working where-used graph.
 pub fn parse_refs(bytes: &[u8]) -> Result<alloc::vec::Vec<RefHint>, ParseError> {
-    cfb_reader::list_refs(bytes).ok_or_else(|| {
+    // Files before the 2015 format are compound files; everything since is not.
+    cfb_reader::list_refs(bytes).or_else(|| refs::parse(bytes)).ok_or_else(|| {
         ParseError::NotCfb(alloc::string::String::from(
-            "could not open the file as a Compound File Binary container",
+            "neither a compound file nor a SolidWorks file with a readable header",
         ))
     })
 }

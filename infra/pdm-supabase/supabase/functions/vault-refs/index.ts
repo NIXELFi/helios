@@ -1,0 +1,141 @@
+/**
+ * vault-refs: reads the references inside stored SolidWorks versions.
+ *
+ *   POST {"version_id": "..."}   one version. The caller must be able to see it.
+ *   POST {"backfill": 3}         the next ones nobody has read yet. Vault admins.
+ *
+ * NOT DEPLOYED. Needs migration 20261201020000, then:
+ *   supabase functions deploy vault-refs         (JWT verification ON)
+ */
+import { parseRefs, sortRefs, type VaultName } from "./refs.ts";
+
+declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response> | Response): void };
+
+const URL_ = Deno.env.get("SUPABASE_URL")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+/** The stored and the unpacked file are held at once, and a function has 256 MB. */
+const MAX_FILE = 60 * 1024 * 1024;
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "private, no-store" } });
+const asUser = (auth: string) => ({ apikey: ANON, Authorization: auth, "Accept-Profile": "pdm", "Content-Profile": "pdm", "Content-Type": "application/json" });
+const asService = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Accept-Profile": "pdm", "Content-Profile": "pdm", "Content-Type": "application/json" };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface Todo { version_id: string; file_id: string; vault_id: string; name: string; sha256: string; size_bytes: number | null }
+
+async function rows<T>(path: string, headers: Record<string, string>): Promise<T[]> {
+  const r = await fetch(`${URL_}/rest/v1/${path}`, { headers });
+  if (!r.ok) throw new Error(`${r.status}`);
+  return await r.json();
+}
+async function rpc<T>(fn: string, body: unknown, headers: Record<string, string>): Promise<T> {
+  const r = await fetch(`${URL_}/rest/v1/rpc/${fn}`, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${fn} ${r.status}`);
+  const t = await r.text();
+  return (t ? JSON.parse(t) : null) as T;
+}
+
+/** Every live SolidWorks file of a vault by name, with its folders: names repeat. */
+async function namesOf(vault: string): Promise<Map<string, VaultName[]>> {
+  const all = async <T>(q: string): Promise<T[]> => {
+    const out: T[] = [];
+    for (;;) {
+      const page = await rows<T>(`${q}&order=id&limit=1000&offset=${out.length}`, asService);
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  };
+  const [folders, files] = await Promise.all([
+    all<{ id: string; parent_id: string | null; name: string }>(`folders?select=id,parent_id,name&vault_id=eq.${vault}`),
+    all<{ id: string; folder_id: string | null; name: string }>(`files?select=id,folder_id,name&vault_id=eq.${vault}&deleted_at=is.null&or=(name.ilike.*.sldprt,name.ilike.*.sldasm,name.ilike.*.slddrw)`),
+  ]);
+  const at = new Map(folders.map((f) => [f.id, f]));
+  const dirs = new Map<string, string[]>();
+  const dirOf = (id: string | null): string[] => {
+    if (!id) return [];
+    const hit = dirs.get(id);
+    if (hit) return hit;
+    const f = at.get(id);
+    dirs.set(id, []);
+    const d = f ? [...dirOf(f.parent_id), f.name.toLowerCase()] : [];
+    dirs.set(id, d);
+    return d;
+  };
+  const out = new Map<string, VaultName[]>();
+  for (const f of files) {
+    const k = f.name.toLowerCase();
+    const list = out.get(k);
+    const x = { id: f.id, name: f.name, dir: dirOf(f.folder_id) };
+    if (list) list.push(x);
+    else out.set(k, [x]);
+  }
+  return out;
+}
+
+async function load(sha: string): Promise<Uint8Array> {
+  const r = await fetch(`${URL_}/storage/v1/object/vault-objects/${sha.slice(0, 2)}/${sha}`, { headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` } });
+  if (!r.ok) throw new Error(`storage ${r.status}`);
+  const raw = new Uint8Array(await r.arrayBuffer());
+  if (raw[0] !== 0x1f || raw[1] !== 0x8b) return raw;
+  return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+}
+
+async function read(t: Todo, names: Map<string, VaultName[]>): Promise<string> {
+  const store = (status: string, contains: unknown = [], context: unknown = []) => rpc("store_refs", { p_version_id: t.version_id, p_status: status, p_contains: contains, p_context: context }, asService);
+  if ((t.size_bytes ?? 0) > MAX_FILE) {
+    await store("too_large");
+    return "too_large";
+  }
+  let paths: string[] | null;
+  try {
+    paths = await parseRefs(await load(t.sha256.toLowerCase()));
+  } catch {
+    await store("failed");
+    return "failed";
+  }
+  if (!paths) {
+    await store("unreadable");
+    return "unreadable";
+  }
+  const s = sortRefs(t.name, paths, names);
+  await store("ok", s.contains, s.context);
+  return "ok";
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (req.method !== "POST") return json(405, { error: "POST only" });
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!auth.startsWith("Bearer ")) return json(401, { error: "sign in" });
+  const body = (await req.json().catch(() => ({}))) as { version_id?: unknown; backfill?: unknown };
+  try {
+    let todo: Todo[];
+    if (typeof body.backfill === "number") {
+      if ((await rpc<boolean>("pdm_is_admin", {}, asUser(auth))) !== true) return json(403, { error: "admins only" });
+      todo = await rpc<Todo[]>("next_ref_reads", { p_limit: Math.min(5, Math.max(1, Math.floor(body.backfill))) }, asService);
+    } else {
+      const id = String(body.version_id ?? "");
+      if (!UUID.test(id)) return json(400, { error: "which version" });
+      // As the caller: no row means it is not theirs to see, or not there.
+      const v = (await rows<{ id: string; file_id: string; sha256: string; size_bytes: number | null }>(`versions?select=id,file_id,sha256,size_bytes&id=eq.${id}`, asUser(auth)))[0];
+      const f = v && (await rows<{ vault_id: string; name: string }>(`files?select=vault_id,name&id=eq.${v.file_id}`, asUser(auth)))[0];
+      if (!v || !f) return json(404, { error: "no such version" });
+      if (!/\.sld(prt|asm|drw)$/i.test(f.name)) return json(200, { done: 0 });
+      // Read once. A version never changes.
+      const seen = (await rows<{ status: string; tries: number }>(`ref_reads?select=status,tries&version_id=eq.${id}`, asService))[0];
+      if (seen && (seen.status !== "failed" || seen.tries >= 3)) return json(200, { done: 0, status: seen.status });
+      todo = [{ version_id: v.id, file_id: v.file_id, vault_id: f.vault_id, name: f.name, sha256: v.sha256, size_bytes: v.size_bytes }];
+    }
+    const names = new Map<string, Map<string, VaultName[]>>();
+    const out: Record<string, number> = {};
+    for (const t of todo) {
+      if (!names.has(t.vault_id)) names.set(t.vault_id, await namesOf(t.vault_id));
+      const s = await read(t, names.get(t.vault_id)!);
+      out[s] = (out[s] ?? 0) + 1;
+    }
+    return json(200, { done: todo.length, ...out });
+  } catch (e) {
+    return json(502, { error: "could not read", detail: e instanceof Error ? e.message : "" });
+  }
+});

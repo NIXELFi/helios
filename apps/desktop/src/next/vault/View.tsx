@@ -25,6 +25,9 @@ import { useRows, RECENT_DAYS } from "./useRows";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
+import { useSupabaseClient } from "@helios/auth";
+import { contextOf } from "../../modules/vault/data/useInContext";
+import { filesOf as filesOfRefs } from "./services/inContext";
 import { StatusBar } from "./StatusBar";
 import { SwChanges } from "./SwChanges";
 import { GalleryPane, SIZES } from "./GalleryPane";
@@ -380,6 +383,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   const [pick, setPick] = useState<{ op: PlanOp | null; key: string; n: number } | null>(null);
 
   const inspOpen = useRef(false);
+  const contextClient = useSupabaseClient();
   const checkOut = useCallback((id: FileId) => {
     const f = v.fileById.get(id);
     const s = v.states.get(id);
@@ -392,20 +396,27 @@ function BrowserView({ v }: { v: VaultServices }) {
     if (s.here === "behind" && s.saved !== "saved") return openLine({ kind: "keep", fileId: id });
     void v.verbs.checkOut(id).then((r) => {
       if (r.ok) {
-        showNote({
-          text: `${f.name} is yours.`,
+        const said = (text: string) => showNote({
+          text,
           action: { label: "Give back", run: () => void v.verbs.giveBack(id).then((x) => showNote(x.ok ? { text: `${f.name} is given back.` } : { text: named(f.name, x.text), tone: "error" })) },
           still: () => {
             const s = vaultStore.get()?.states.get(id);
             return !!s && (s.who === "me" ? !hasEdits(s) : !!vaultStore.get()?.asked.has(id));
           },
         });
+        said(`${f.name} is yours.`);
+        // A part linked to an assembly: who has that one is worth knowing before the first edit.
+        if (/\.sldprt$/i.test(f.name)) void contextOf(contextClient, { versionId: f.latest_version_id, path: s.local?.absolutePath ?? null, sha: s.local?.sha256 ?? null, changed: false }).then((refs) => {
+          const now = vaultStore.get();
+          const taken = now ? filesOfRefs(refs, now.files ?? [], now.fileById).flatMap((x) => { const t = now.states.get(x.id); return t?.who === "other" && t.lock ? [`${x.name} (${now.nameOf(t.lock.user_id)})`] : []; }) : [];
+          if (taken.length) said(`${f.name} is yours. It is linked to ${taken.slice(0, 2).join(" and ")}${taken.length > 2 ? ` and ${taken.length - 2} more` : ""}: if SolidWorks opens ${taken.length === 1 ? "it, do not save it" : "them, do not save them"}.`);
+        }, () => {});
         // It was saved in that moment: what to do with the edit is a question, asked where the file is.
       } else if (r.needs === "changed" && only(selNow.current) === id) openLine({ kind: "replace", fileId: id });
         // Its own object says a failure, with Try again. Once is enough.
       else if (!r.race && !inspOpen.current) showNote({ text: named(f.name, r.text), tone: "error" });
     });
-  }, [v, openLine, showNote]);
+  }, [v, openLine, showNote, contextClient]);
 
   const openViewer = useCallback<Browser["openViewer"]>((x, el) => {
     from.current = el?.getBoundingClientRect() ?? null;

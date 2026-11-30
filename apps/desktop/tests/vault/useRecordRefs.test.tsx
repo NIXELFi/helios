@@ -3,7 +3,7 @@ import { renderHook } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ReactNode } from "react";
-import { useRecordRefs } from "../../src/modules/vault/data/useRecordRefs";
+import { recordable, useRecordRefs } from "../../src/modules/vault/data/useRecordRefs";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...(a as [])) }));
@@ -31,7 +31,7 @@ describe("useRecordRefs", () => {
     await result.current.run("ver-1", "/v/asm.sldasm", "asm.sldasm");
     expect(invokeMock).toHaveBeenCalledWith("parse_sw_refs", { path: "/v/asm.sldasm" });
     expect(rpcArgs?.name).toBe("pdm_record_refs");
-    expect(rpcArgs?.args).toEqual({ p_parent_version_id: "ver-1", p_child_hints: ["..\\parts\\frame.sldprt"] });
+    expect(rpcArgs?.args).toEqual({ p_parent_version_id: "ver-1", p_child_hints: ["frame.sldprt"] });
   });
 
   it("skips non-SolidWorks files entirely (no parse, no rpc)", async () => {
@@ -46,5 +46,11 @@ describe("useRecordRefs", () => {
     const { result } = renderHook(() => useRecordRefs(), { wrapper: wrap });
     await expect(result.current.run("ver-1", "/v/asm.sldasm", "asm.sldasm")).resolves.toBeUndefined();
     expect(rpcArgs).toBeNull();
+  });
+
+  it("keeps names only, once each, and not the assembly a part was made in", () => {
+    expect(recordable("Corner.SLDASM", ["C:\\Users\\someone\\Hub.SLDPRT", "D:/x/hub.sldprt", "C:\\a\\Sub.SLDASM", "Corner.SLDASM"])).toEqual(["Hub.SLDPRT", "Sub.SLDASM"]);
+    expect(recordable("Tab.SLDPRT", ["C:\\a\\Master.SLDASM", "C:\\a\\Tab-L.SLDPRT"])).toEqual(["Tab-L.SLDPRT"]);
+    expect(recordable("Tab.SLDDRW", ["C:\\a\\Master.SLDASM"])).toEqual(["Master.SLDASM"]);
   });
 });

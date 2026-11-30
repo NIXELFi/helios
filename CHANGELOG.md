@@ -32,6 +32,7 @@ follow [semver](https://semver.org/).
 - New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
 - New look, Vault: says when SolidWorks has unsaved changes in assemblies you have not checked out, and offers to check them out. Needs the add-in from this version.
 - New look, Vault: pictures of older versions, cut out of the stored file by the server. Needs the vault-preview function on the server.
+- Vault: part references are read from today's SolidWorks files (before, only from files older than 2015), at check-in and on the server, so Used in and Contains fill in. New look: a part says which assemblies it is linked to and who has them.
 - New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
 
 ### Changed
