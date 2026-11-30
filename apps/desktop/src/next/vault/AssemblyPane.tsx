@@ -128,8 +128,8 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
     { id: "name", head: "Name", width: "flex", min: 200, cell: (i, row) => <><span className="nx-vault-mini">{i.row ? <RowPicture row={i.row} mini /> : null}</span>{i.row ? <FileName name={i.node.name} row={row} /> : <span className="nx-q nx-cut" data-tip={i.node.pathHint}>{i.node.name}, not in the vault</span>}</> },
     { id: "qty", head: "Pieces", width: 56, winWidth: 64, align: "end", cell: (i) => <span className="nx-num">{i.node.quantity}</span> },
     { id: "mass", head: flat ? "Mass, all" : "Mass, each", width: 84, winWidth: 94, align: "end", hideBelow: 600, cell: (i) => <span className="nx-q nx-num">{i.node.massGrams !== null && !i.node.children.length ? formatMass(flat ? i.node.massGrams * i.node.quantity : i.node.massGrams) : ""}</span> },
-    { id: "here", head: "Here", width: 128, winWidth: 146, cell: (i) => (i.row ? <HereCell row={i.row} job={jobFiles.get(i.row.id) ?? null} /> : null) },
-    { id: "with", head: "With", width: 120, winWidth: 134, cell: (i) => (i.row ? <WithCell row={i.row} nameOf={v.nameOf} /> : null) },
+    { id: "here", head: "On this computer", width: 150, winWidth: 168, cell: (i) => (i.row ? <HereCell row={i.row} job={jobFiles.get(i.row.id) ?? null} /> : null) },
+    { id: "with", head: "Checked out", width: 120, winWidth: 134, cell: (i) => (i.row ? <WithCell row={i.row} nameOf={v.nameOf} /> : null) },
   ], [flat, jobFiles, v.nameOf]);
 
   const saveCsv = async () => {

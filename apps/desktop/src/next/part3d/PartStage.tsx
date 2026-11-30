@@ -88,7 +88,7 @@ export const PartView = forwardRef(function PartView(
   const [fine, setFine] = useState<string | null>(null);
 
   const key = `${path ?? ""}|${sha ?? ""}|${name}`;
-  const poster = usePartPreview(path, sha, { size: "full", name, enabled: given === undefined });
+  const poster = usePartPreview(path, sha, { size: "full", name, enabled: given === undefined, remote: true });
   const read = usePartMesh(path, sha, { name, enabled: live && webgl && given === undefined });
   const finer = usePartMesh(path, sha, { name, detail: "fine", enabled: live && webgl && fine === key && read.status === "ready" });
   const model = given !== undefined ? given : read.model && read.status === "ready" ? read.model : null;

@@ -2,15 +2,15 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
-import { Button, Checkbox, Command, ConfirmDialog, Popup, RadioList, Section, TextField, plural } from "../kit";
+import { Button, Checkbox, Command, ConfirmDialog, Popup, Section, TextField, plural } from "../kit";
 import { IS_WINDOWS, DEVICE_NOUN } from "../../lib/platform";
 import { useActiveVault } from "../../modules/vault/data/useActiveVault";
 import { useVaultFolder, sanitizeVaultName } from "../../modules/vault/data/useVaultFolder";
-import { useDownloadMode } from "../../modules/vault/data/useDownloadMode";
 import { useIsVaultAdmin } from "../../modules/vault/data/useVaultRole";
 import { useAssemblyAlert } from "../../modules/vault/data/useAssemblyAlert";
 import { useSetVaultArchived } from "../../modules/vault/data/useSetVaultArchived";
 import type { Vault } from "../../modules/vault/data/types";
+import { SyncSwitch } from "./SyncSwitch";
 import { LeaveOutSettings } from "./LeaveOutSettings";
 import { useVaultServices } from "./services";
 import { isAssembly } from "./state";
@@ -20,7 +20,6 @@ import "./vault.css";
 export function VaultSettings() {
   const { activeVault, activeVaultId, vaults } = useActiveVault();
   const { root, setRoot, clear } = useVaultFolder({ vaultName: activeVault?.name ?? null });
-  const { mode, setMode } = useDownloadMode(activeVaultId);
   const admin = useIsVaultAdmin(activeVaultId ?? null);
   const [err, setErr] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -70,16 +69,16 @@ export function VaultSettings() {
         )}
       </Section>
 
-      <Section title={`New versions in ${activeVault?.name ?? "this vault"}`}>
-        <RadioList
-          label="New versions"
-          value={activeVault?.archived ? "manual" : mode}
-          onChange={(m) => setMode(m)}
-          options={[
-            { id: "auto", label: "Get them by itself", note: "Every file of this vault that is not left out is kept on this computer.", why: !activeVaultId ? "No vault is open" : activeVault?.archived ? `${activeVault.name} is archived` : undefined },
-            { id: "manual", label: "Ask me before getting files", note: "Only what you get is here." },
-          ]}
-        />
+<Section title="Auto sync">
+        <p className="nx-q">On: Helios keeps every file of that vault, except what is left out, on this {DEVICE_NOUN}. Off: files come when you get them. A vault syncs while it is the open one.</p>
+        <ul className="nx-vault-synclist">
+          {[...vaults].sort((a, b) => Number(!!a.archived) - Number(!!b.archived)).map((x) => (
+            <li key={x.id}>
+              <span className="nx-cut">{x.name}{x.id === activeVaultId && <span className="nx-q"> open now</span>}{x.archived && <span className="nx-q"> archived</span>}</span>
+              <SyncSwitch vault={x} label={false} why={root ? null : "Choose the Helios folder first"} />
+            </li>
+          ))}
+        </ul>
       </Section>
 
       {activeVault && <LeaveOutSettings key={`l${activeVault.id}`} vault={activeVault} admin={!!admin} />}

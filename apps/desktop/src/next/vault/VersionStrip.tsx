@@ -24,7 +24,7 @@ function VersionPicture({ path, sha, name, prev }: { path: string | null; sha: s
   const d = usePictureDiff(prev, { path, sha }, name, "thumb");
   return (
     <span className="nx-vault-ver">
-      <PartPicture path={path} sha={sha} name={name} />
+      <PartPicture remote path={path} sha={sha} name={name} />
       {d?.same && <span className="nx-vault-versame nx-s12">No visible change</span>}
       {d && !d.same && d.share >= 0.4 && <span className="nx-vault-versame nx-s12">Most of it changed</span>}
       {d && !d.same && d.share < 0.4 && (
@@ -52,7 +52,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
       return [{
         id: x?.id ?? HERE, label: "Only here", date: "", person: v.nameOf(v.me), note: when ? `Saved ${when}` : "Not checked in yet", tag: null,
         describe: `Private to you${when ? `, saved ${when}` : ""}, not checked in yet`,
-        picture: <PartPicture path={st.local?.absolutePath ?? null} sha={st.local?.sha256 ?? x?.sha256 ?? null} name={file.name} dashed />,
+        picture: <PartPicture remote path={st.local?.absolutePath ?? null} sha={st.local?.sha256 ?? x?.sha256 ?? null} name={file.name} dashed />,
       }];
     }
     const out: TimeItem[] = (versions ?? []).map((x, i) => {
@@ -70,7 +70,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
       out.push({
         id: HERE, label: "Yours", date: "edited", person: v.nameOf(v.me), note: st.baseNum !== null ? `from v${st.baseNum}` : "not in the vault", tag: null,
         describe: `Your copy on this computer${st.baseNum !== null ? `, edited from version ${st.baseNum}` : ""}, not in the vault`,
-        picture: <PartPicture path={st.local.absolutePath} sha={st.local.sha256} name={file.name} dashed />,
+        picture: <PartPicture remote path={st.local.absolutePath} sha={st.local.sha256} name={file.name} dashed />,
       });
     }
     return out;
@@ -132,7 +132,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
   if (mode === "notes" && !st.draft) {
     const rows = [...versions].reverse();
     const columns: Column<Version>[] = [
-      { id: "pic", head: "", width: 28, cell: (x) => <span className="nx-vault-mini"><PartPicture path={st.local && st.local.sha256.toLowerCase() === x.sha256.toLowerCase() ? st.local.absolutePath : null} sha={x.sha256} name={file.name} mini /></span> },
+      { id: "pic", head: "", width: 28, cell: (x) => <span className="nx-vault-mini"><PartPicture remote path={st.local && st.local.sha256.toLowerCase() === x.sha256.toLowerCase() ? st.local.absolutePath : null} sha={x.sha256} name={file.name} mini /></span> },
       { id: "v", head: "", width: 44, cell: (x) => <span className="nx-b6 nx-num">v{x.version_num}</span> },
       { id: "rev", head: "", width: 52, hideBelow: 700, cell: (x) => (x.revision !== null ? <span className="nx-b5">Rev {x.revision}</span> : null) },
       { id: "note", head: "", width: "flex", min: 120, cell: (x) => (line(x) ? <span className="nx-cut" data-tip={(line(x) ?? "").length > 70 ? line(x)! : undefined}>{line(x)}</span> : <span className="nx-q">No note</span>) },
@@ -234,7 +234,7 @@ export function DayStrip({ files }: { files: readonly VaultFile[] }) {
           const day = new Date(d.iso).toDateString() === new Date().toDateString() ? "Today" : dateText(d.iso, { column: true });
           return (
             <button key={d.iso} data-key={d.iso} data-tile type="button" className="nx-timeitem nx-vault-dayitem" onClick={() => b.openFile(first.id)} data-tip={d.files.slice(0, 4).map((f) => f.name).join(", ")}>
-              <span className="nx-timepic nx-block" data-tilepic><PartPicture path={s?.local?.absolutePath ?? null} sha={s?.local?.sha256 ?? first.latest?.sha256 ?? null} name={first.name} /></span>
+              <span className="nx-timepic nx-block" data-tilepic><PartPicture remote path={s?.local?.absolutePath ?? null} sha={s?.local?.sha256 ?? first.latest?.sha256 ?? null} name={first.name} /></span>
               <span className="nx-timecap"><span className="nx-b6">{day}</span><span className="nx-q">{d.files.length}</span></span>
               <span className="nx-timenote nx-s12"><span className="nx-cut">{first.name}</span></span>
             </button>

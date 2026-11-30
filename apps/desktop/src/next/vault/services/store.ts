@@ -2,6 +2,7 @@
  * What the Vault knows, published once per window by the engine and read
  * anywhere: Vault, Today, Search, Agora. Reading never fetches anything.
  */
+import type { SwDoc } from "../../../modules/vault/data/useSwDocs";
 import type { LeaveOut, LeaveOutTest, RuleKind } from "../../../modules/vault/data/leave-out";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { AutoSyncStatus } from "../../../modules/vault/data/useAutoSync";
@@ -72,6 +73,8 @@ export interface VaultServices {
   scanError: string | null;
   /** SolidWorks is running with the add-in: nothing can say what it holds unsaved. */
   cadRunning: boolean;
+  /** What SolidWorks holds unsaved, as the add-in reports it. Empty without one that does. */
+  swDocs: readonly SwDoc[];
 
   states: ReadonlyMap<FileId, FileState>;
   nameOf: (id: UserId | null | undefined) => string;

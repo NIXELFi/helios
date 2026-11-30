@@ -241,11 +241,11 @@ function Reach({ file, st }: { file: VaultFile; st: FileState }) {
   // Each verb is its own button: one that replaces another never inherits the keyboard.
   if (st.who === "me") {
     if (st.here === "notHere") return <Button key="delete" why={writeWhy(v)} onClick={() => b.openLine({ kind: "deleteFromVault", fileId: file.id })}>Delete from the vault...</Button>;
-    return <Button key="in" why={checkInWhy(v, st) ?? (busy && job.verb !== "checkin" ? jobWhy(file.id) : null)} keys="Mod+Shift+E" testId="file-checkin" onClick={() => b.openLine({ kind: "checkin", fileId: file.id })}>Check in...</Button>;
+    return <Button key="in" kind={hasEdits(st) || st.draft ? "filled" : undefined} why={checkInWhy(v, st) ?? (busy && job.verb !== "checkin" ? jobWhy(file.id) : null)} keys="Mod+Shift+E" testId="file-checkin" onClick={() => b.openLine({ kind: "checkin", fileId: file.id })}>Check in...</Button>;
   }
   if (st.who === "other" && st.lock) return <Button key="ask" testId="file-ask" onClick={() => b.openLine({ kind: "message", fileId: file.id })}>Ask {firstName(v.nameOf(st.lock.user_id))}...</Button>;
   if (st.here === "notStored") return null;
-  return <Button key="out" why={checkOutWhy(v, file, st, b.armed) ?? (busy && job.verb !== "checkout" ? jobWhy(file.id) : null)} keys="Mod+E" busy={(busy && job.verb === "checkout") || v.asked.has(file.id)} testId="file-checkout" onClick={() => b.checkOut(file.id)}>Check out</Button>;
+  return <Button key="out" kind={st.here === "current" ? "filled" : undefined} why={checkOutWhy(v, file, st, b.armed) ?? (busy && job.verb !== "checkout" ? jobWhy(file.id) : null)} keys="Mod+E" busy={(busy && job.verb === "checkout") || v.asked.has(file.id)} testId="file-checkout" onClick={() => b.checkOut(file.id)}>Check out</Button>;
 }
 
 /** A dimmed verb says why in words, not only in a tooltip. */

@@ -61,7 +61,7 @@ export function useTeamLeaveOut(vault: Vault | null): { team: LeaveOut; known: b
   return { team, known: !!vault && vault.leave_out !== undefined };
 }
 
-export const NO_TEAM_RULES = "The server does not have this setting yet.";
+export const NO_TEAM_RULES = "The server does not have this setting yet";
 
 /**
  * Admins only, through the vaults UPDATE policy. One rule at a time on a fresh

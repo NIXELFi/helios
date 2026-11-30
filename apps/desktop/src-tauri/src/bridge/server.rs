@@ -45,6 +45,7 @@ pub fn router(state: Arc<BridgeState>) -> Router {
         // they answer even while Helios is minimized in the tray.
         .route("/status", get(status))
         .route("/status-batch", post(status_batch))
+        .route("/sw-docs", post(sw_docs))
         .route("/files", get(files))
         .route("/versions", get(versions))
         .route("/checkout", post(checkout))
@@ -347,6 +348,25 @@ async fn status_batch(State(state): State<Arc<BridgeState>>, Json(body): Json<Ba
             }),
         })
         .collect();
+    Json(json!({ "items": items })).into_response()
+}
+
+/// `POST /sw-docs {docs:[…]}` - what SOLIDWORKS holds in memory with unsaved
+/// changes, including assemblies it loaded behind the open part. Kept for the UI
+/// (see `bridge_sw_docs`) and announced. Replies with those that are vault files
+/// the user has NOT checked out, so the task pane can say so too.
+async fn sw_docs(State(state): State<Arc<BridgeState>>, Json(body): Json<super::SwDocsBody>) -> Response {
+    let docs = super::clean_sw_docs(body.docs);
+    let items: Vec<serde_json::Value> = docs
+        .iter()
+        .filter(|d| d.dirty)
+        .filter_map(|d| state.file_by_path(&d.path))
+        .filter(|f| !f.lock.as_ref().map(|l| l.by_me).unwrap_or(false))
+        .map(|f| json!({ "name": f.name, "path": f.local_path, "checkedOut": f.lock.is_some() }))
+        .collect();
+    if state.set_sw_docs(docs) {
+        let _ = state.emit("bridge://sw-docs", &json!({}));
+    }
     Json(json!({ "items": items })).into_response()
 }
 

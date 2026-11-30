@@ -1,7 +1,7 @@
 import "./vault.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
-import { IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList } from "@tabler/icons-react";
 import {
   Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
   dateText, plural, prune, readStored, sizeText, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
@@ -25,6 +25,8 @@ import { useRows, RECENT_DAYS } from "./useRows";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
+import { StatusBar } from "./StatusBar";
+import { SwChanges } from "./SwChanges";
 import { GalleryPane, SIZES } from "./GalleryPane";
 import { AssemblyPane } from "./AssemblyPane";
 import { FileInspector, LocalInspector } from "./FileInspector";
@@ -96,7 +98,7 @@ const VIEWS = [
   { id: "assembly" as const, label: "Assembly", icon: IconBinaryTree, keys: "Mod+3" },
 ];
 
-const TITLES: Partial<Record<VaultPlace["kind"], string>> = { yours: "Yours", newer: "Newer in the vault", differs: "Differs from the vault", recent: "Changed lately", deleted: "Deleted", everyone: "Checked out", settings: "Vault settings" };
+const TITLES: Partial<Record<VaultPlace["kind"], string>> = { yours: "Checked out by you", newer: "Updates available", differs: "Needs attention", recent: "Changed lately", deleted: "Deleted", everyone: "All check-outs", settings: "Vault settings" };
 
 const keyOf = (vaultId: string) => `helios.next.vault.${vaultId}`;
 
@@ -478,9 +480,9 @@ function BrowserView({ v }: { v: VaultServices }) {
     const cmd = (g: RowGroup): ReactNode => {
       if (g.state === "yours") {
         const ids = g.items.flatMap((r) => (r.kind === "file" && checkInWhy(v, r.st) === null && (hasEdits(r.st) || r.st.draft) ? [r.id] : []));
-        return ids.length ? <Command why={writeWhy(v)} testId="group-checkin" onClick={() => (ids.length === 1 ? openLine({ kind: "checkin", fileId: ids[0]! }) : b.setPlan({ op: "checkin", name: "Yours", ids: g.items.map((r) => r.id) }))}>Check in {ids.length}...</Command> : null;
+        return ids.length ? <Command why={writeWhy(v)} testId="group-checkin" onClick={() => (ids.length === 1 ? openLine({ kind: "checkin", fileId: ids[0]! }) : b.setPlan({ op: "checkin", name: "Checked out by you", ids: g.items.map((r) => r.id) }))}>Check in {ids.length}...</Command> : null;
       }
-      if (g.state === "differs" || g.state === "notHere") {
+      if (g.state === "differs" || g.state === "newer" || g.state === "notHere") {
         const fs = g.items.flatMap((r) => (r.kind === "file" && (r.st.here === "behind" || (r.st.here === "notHere" && r.file.latest)) && !v.leaveOut?.test?.(r.file) ? [r.file] : []));
         const add = g.items.flatMap((r) => (r.kind === "local" && (r.why === "unmatched" || r.why === "failed") ? [r.local] : []));
         return (
@@ -686,10 +688,10 @@ function BrowserView({ v }: { v: VaultServices }) {
     ...(file && st && sel.hand ? fileCommands(fileMenu(b, [file.id]), file.name, () => openModule("vault")) : []),
     compareIds && file ? { id: "vault.compare", module: "vault", title: "Compare with the version before", also: "difference changed versions", fact: file.name, run: () => { openModule("vault"); setViewer({ kind: "compare", a: compareIds[0], b: compareIds[1] }); } } : null,
     canCreate ? { id: "vault.newvault", module: "vault", title: "New vault...", quiet: true, run: () => { openModule("vault"); openFolder(null); setLine({ kind: "newVault" }); } } : null,
-    { id: "vault.differs", module: "vault", title: "Differs from the vault", also: "conflict edited loose", run: () => { openModule("vault", { kind: "differs" }); } },
+    { id: "vault.differs", module: "vault", title: "Needs attention in the vault", also: "differs conflict edited loose", run: () => { openModule("vault", { kind: "differs" }); } },
     { id: "vault.recent", module: "vault", title: "Changed lately", also: "recent new versions", run: () => { openModule("vault", { kind: "recent" }); } },
     { id: "vault.yours", module: "vault", title: "What I have checked out", also: "yours checkouts", run: () => { openModule("vault", { kind: "yours" }); } },
-    { id: "vault.newer", module: "vault", title: "Newer in the vault", also: "get update behind", run: () => { openModule("vault", { kind: "newer" }); } },
+    { id: "vault.newer", module: "vault", title: "Updates available in the vault", also: "newer get update behind", run: () => { openModule("vault", { kind: "newer" }); } },
     { id: "vault.everyone", module: "vault", title: "Who has what checked out", also: "locks checkouts everyone", run: () => { openModule("vault", { kind: "everyone" }); } },
     { id: "vault.deleted", module: "vault", title: "Deleted files", also: "recycle bin trash restore", run: () => { openModule("vault", { kind: "deleted" }); } },
     { id: "vault.about", module: "vault", title: `About ${v.vault?.name ?? "the vault"}`, also: "mass insights numbers bom", run: () => { openModule("vault", { kind: "about" }); } },
@@ -715,7 +717,14 @@ function BrowserView({ v }: { v: VaultServices }) {
   );
   const empty = emptyOf({ v, place, filter, below: rows?.below ?? 0, onBelow: () => setDeep(true), onSearch: () => openSearch(filter), onAll: () => setFilter(""), go: openModule, canEdit: v.perms.canEdit, newFolder: () => openLine({ kind: "newFolder", parent: null }) });
   let main: ReactNode;
-  if (place.kind === "settings") main = <div className="nx-vault-page nx-scroll" data-pane><VaultSettings /></div>;
+  if (place.kind === "settings") {
+    main = (
+      <div className="nx-vault-page nx-scroll" data-pane tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target as HTMLElement).closest("input, textarea, [role=dialog], [role=menu]")) { e.preventDefault(); openFolder(null); } }}>
+        <div className="nx-vault-back"><Button icon={IconArrowLeft} testId="settings-back" onClick={() => openFolder(null)}>Back to {v.vault?.name ?? "the vault"}</Button></div>
+        <VaultSettings />
+      </div>
+    );
+  }
   else if (v.filesError && !v.files) main = <div className="nx-vault-page"><ErrorBlock page detail={v.filesError} onRetry={v.refresh}>Could not read the files of {v.vault?.name ?? "the vault"}.</ErrorBlock></div>;
   else if (v.foldersError && !v.folders) main = <div className="nx-vault-page"><ErrorBlock page detail={v.foldersError} onRetry={v.refresh}>Could not read the folders of {v.vault?.name ?? "the vault"}.</ErrorBlock></div>;
   else if (place.kind === "about") main = <About />;
@@ -812,6 +821,8 @@ function BrowserView({ v }: { v: VaultServices }) {
         }}
       >
         <div className="nx-vault-main">
+          {isList && rows && <SwChanges />}
+          {isList && place.kind === "folder" && rows && v.vaultPath && !v.rootMissing && <StatusBar files={under} folder={place.folderId} />}
           {filter && isList && rows && rows.shown.length > 0 && view !== "assembly" && (
             <div className="nx-vault-held"><span>{countText}, filtered by {filter}.</span>{rows.below > 0 && <Command onClick={() => setDeep(true)}>Look in subfolders, {rows.below.toLocaleString("en-US")} more</Command>}<Command onClick={() => setFilter("")}>Show all</Command></div>
           )}
@@ -971,7 +982,7 @@ function emptyOf({ v, place, filter, below, onBelow, onSearch, onAll, go, canEdi
     case "newer":
       return v.localFiles === null ? <Empty>{v.vaultPath ? "Still reading the folder on this computer." : "No Helios folder on this computer, so nothing here can be older."}</Empty> : <Empty>Everything here is the newest.</Empty>;
     case "differs":
-      return v.localFiles === null ? <Empty>{v.vaultPath ? "Still reading the folder on this computer." : "No Helios folder on this computer."}</Empty> : <Empty>Nothing here differs from the vault.</Empty>;
+      return v.localFiles === null ? <Empty>{v.vaultPath ? "Still reading the folder on this computer." : "No Helios folder on this computer."}</Empty> : <Empty>Nothing here needs you.</Empty>;
     case "recent":
       return <Empty>Nothing was checked in for {RECENT_DAYS} days.</Empty>;
     default: {

@@ -285,15 +285,19 @@ fn make_entries(file: &mut fs::File, is_drawing: bool) -> std::io::Result<(Entry
     let Some(png) = pdm_sw_parser::extract_preview_png(&mut *file)? else {
         return Ok((Entry::None, Entry::None));
     };
-    let Some(pic) = trim_preview(&png, is_drawing) else {
-        return Ok((Entry::None, Entry::None));
+    Ok(entries_of(&png, is_drawing))
+}
+
+fn entries_of(png: &[u8], is_drawing: bool) -> (Entry, Entry) {
+    let Some(pic) = trim_preview(png, is_drawing) else {
+        return (Entry::None, Entry::None);
     };
     let small = downscale(&pic, THUMB_EDGE);
     let entry = |p: &pdm_sw_parser::preview_image::Picture| match encode_png(p.width, p.height, &p.rgba) {
         Some(png) => Entry::Picture { kind: p.kind, luma: p.luma, png },
         None => Entry::None,
     };
-    Ok((entry(&pic), entry(&small)))
+    (entry(&pic), entry(&small))
 }
 
 fn preview_for_file(
@@ -419,10 +423,74 @@ pub async fn cached_part_preview(
     .map_err(|e| format!("preview task panicked: {e}"))
 }
 
+/// Trim a picture the server cut out of a stored version, and keep it under that
+/// version's sha so it is fetched once per computer. `png` is null when the
+/// server looked and there is none.
+#[tauri::command]
+pub async fn keep_part_preview(
+    app: tauri::AppHandle,
+    sha256: String,
+    png: Option<String>,
+    drawing: bool,
+    size: Option<String>,
+) -> Result<PreviewReply, String> {
+    let sha = normalize_sha(Some(sha256))?.unwrap_or_default();
+    let size = Size::parse(size.as_deref())?;
+    let cache = cache_dir(&app)?;
+    let _permit = gate().acquire().await.map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || keep(&cache, CACHE_MAX_BYTES, sha, png.as_deref(), drawing, size))
+        .await
+        .map_err(|e| format!("preview task panicked: {e}"))?
+}
+
+fn keep(cache: &Path, max: u64, sha: String, png: Option<&str>, drawing: bool, size: Size) -> Result<PreviewReply, String> {
+    let (full, thumb) = match png {
+        None => (Entry::None, Entry::None),
+        Some(b64) => {
+            if b64.len() as u64 > ENTRY_MAX_BYTES / 3 * 4 {
+                return Err("picture too large".into());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("not base64: {e}"))?;
+            let edge = |o: usize| u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+            let sane = bytes.len() > 57
+                && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+                && &bytes[12..16] == b"IHDR"
+                && (1..=2048).contains(&edge(16))
+                && (1..=2048).contains(&edge(20));
+            if !sane {
+                return Err("not a usable picture".into());
+            }
+            entries_of(&bytes, drawing)
+        }
+    };
+    let mut added = 0;
+    for (sz, e) in [(Size::Full, &full), (Size::Thumb, &thumb)] {
+        added += store_entry(cache, &sha, sz, e).unwrap_or(0);
+    }
+    account(cache, added, max);
+    Ok(match size { Size::Full => full, Size::Thumb => thumb }.into_reply(Some(sha)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_picture_from_the_server_is_kept_and_a_bad_one_is_not() {
+        let d = Dirs::new();
+        let sha = "ab".repeat(32);
+        let rgba: Vec<u8> = (0..40 * 30).flat_map(|i| if i % 40 > 10 && i % 40 < 30 { [90, 90, 90, 255] } else { [255, 255, 255, 255] }).collect();
+        let png = base64::engine::general_purpose::STANDARD.encode(encode_png(40, 30, &rgba).unwrap());
+        let r = keep(&d.cache(), CACHE_MAX_BYTES, sha.clone(), Some(&png), false, Size::Full).unwrap();
+        assert_eq!(r.status, "ready");
+        assert!(load_entry(&d.cache(), &sha, Size::Thumb).is_some());
+        assert!(keep(&d.cache(), CACHE_MAX_BYTES, sha.clone(), Some("AAAA"), false, Size::Full).is_err());
+        assert!(keep(&d.cache(), CACHE_MAX_BYTES, sha.clone(), Some("!!"), false, Size::Full).is_err());
+        let none = "cd".repeat(32);
+        assert_eq!(keep(&d.cache(), CACHE_MAX_BYTES, none.clone(), None, false, Size::Full).unwrap().status, "none");
+        assert_eq!(load_entry(&d.cache(), &none, Size::Full), Some(Entry::None));
+    }
 
     /// A private folder pair: the vault working copy and the cache.
     struct Dirs {

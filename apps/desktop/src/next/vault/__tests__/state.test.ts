@@ -45,10 +45,10 @@ describe("bytes here", () => {
     const base = { files, localFiles: [local("a", "old")] };
     expect(one(base).here).toBe("behind");
     expect(one(base).localNum).toBe(null);
-    expect(hereText(files[0]!, one(base))).toBe("Newer");
+    expect(hereText(files[0]!, one(base))).toBe("Update");
     const known = one({ ...base, versionNums: new Map([["a:old", 11]]), versionsAnswered: new Set(["a:old"]) });
     expect(known.localNum).toBe(11);
-    expect(hereText(files[0]!, known)).toBe("11 / 14");
+    expect(hereText(files[0]!, known)).toBe("Update to v14");
     expect(one({ ...base, versionsAnswered: new Set(["a:old"]) }).here).toBe("edited");
   });
   it("writable: an untouched older copy is behind, anything else is an edit", () => {
@@ -211,7 +211,7 @@ describe("lists", () => {
     });
     const g = group(rows);
     expect(g.map((x) => [x.id, x.items.map((r) => r.id)])).toEqual([
-      ["yours", ["mine"]], ["differs", ["fork", "loose", "newer"]], ["with", ["held2", "held1"]], ["current", ["cur"]], ["notHere", ["gone"]],
+      ["yours", ["mine"]], ["differs", ["fork", "loose"]], ["newer", ["newer"]], ["with", ["held2", "held1"]], ["current", ["cur"]], ["notHere", ["gone"]],
     ]);
     expect(new Set(g.flatMap((x) => x.items.map((r) => r.id))).size).toBe(files.length);
   });

@@ -257,3 +257,25 @@ button.nx-vault-pickrow:hover { background: var(--nx-well); }
 .nx-dialogbody > .nx-vault-dfield { display: block; margin-top: 8px; }
 .nx-vault-side .nx-reach > .nx-seltext > * + * { margin-top: 6px; }
 
+
+/* the ordinary states, said quietly */
+.nx-vault-quiet, .nx-vault-quiet .nx-mk { color: var(--nx-ink2); }
+.nx-vault-quiet { display: inline-flex; min-width: 0; vertical-align: middle; }
+
+.nx-vault-status { display: flex; align-items: center; gap: 4px 20px; flex-wrap: wrap; min-height: 36px; padding: 5px 16px; border-bottom: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); flex: none; }
+.nx-vault-stat { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.nx-vault-statmode { margin-left: auto; }
+.nx-vault-back { padding: 0 0 18px 12px; }
+.nx-vault-main { container-type: inline-size; }
+/* Little room: what needs an answer stays, the rest is in the list and at the side. */
+@container (max-width: 860px) { .nx-vault-status { column-gap: 14px; } .nx-vault-statmore { display: none; } }
+
+.nx-vault-sw { gap: 10px; }
+.nx-vault-sw > .nx-cut { flex: 1 1 auto !important; }
+.nx-vault-swname { text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.nx-vault-swname:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* auto sync */
+.nx-vault-switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.nx-vault-synclist { display: grid; gap: 2px; max-width: 440px; }
+.nx-vault-synclist > li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; border-bottom: var(--nx-hair) solid var(--nx-line); }

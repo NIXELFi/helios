@@ -29,8 +29,8 @@ function ColdCommands() {
   const { open } = useShell();
   useCommands(() => [
     { id: "vault.yours", module: "vault", title: "What I have checked out", also: "yours checkouts", run: () => open("vault", { kind: "yours" }) },
-    { id: "vault.differs", module: "vault", title: "Differs from the vault", also: "conflict edited loose", run: () => open("vault", { kind: "differs" }) },
-    { id: "vault.newer", module: "vault", title: "Newer in the vault", also: "get update behind", run: () => open("vault", { kind: "newer" }) },
+    { id: "vault.differs", module: "vault", title: "Needs attention in the vault", also: "differs conflict edited loose", run: () => open("vault", { kind: "differs" }) },
+    { id: "vault.newer", module: "vault", title: "Updates available in the vault", also: "newer get update behind", run: () => open("vault", { kind: "newer" }) },
     { id: "vault.everyone", module: "vault", title: "Who has what checked out", also: "locks checkouts everyone", run: () => open("vault", { kind: "everyone" }) },
     { id: "vault.recent", module: "vault", title: "Changed lately", also: "recent new versions", run: () => open("vault", { kind: "recent" }) },
     { id: "vault.deleted", module: "vault", title: "Deleted files", also: "recycle bin trash restore", run: () => open("vault", { kind: "deleted" }) },

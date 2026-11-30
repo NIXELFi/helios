@@ -19,7 +19,7 @@ export type FileRow = Extract<Row, { kind: "file" }>;
 
 export type GroupBy = "state" | "folder" | "changed" | "person" | "author" | "kind" | "none";
 export const GROUP_BY: readonly { id: GroupBy; label: string }[] = [
-  { id: "state", label: "What is different" },
+  { id: "state", label: "Status" },
   { id: "folder", label: "Folder" },
   { id: "changed", label: "Changed" },
   { id: "person", label: "Who has it" },
@@ -49,14 +49,15 @@ export const byName = (a: { name: string; id: string }, b: { name: string; id: s
 export const changedAt = (r: Row): string => (r.kind === "file" ? (r.file.latest?.created_at ?? r.file.created_at) : "");
 
 const TITLES: Record<Group, string> = {
-  yours: "Yours",
-  differs: "Differs from the vault",
-  with: "With someone else",
-  current: "Current",
-  notHere: "Not on this computer",
+  yours: "Checked out by you",
+  differs: "Needs attention",
+  newer: "Updates available",
+  with: "Checked out by others",
+  current: "Up to date",
+  notHere: "Not downloaded",
   rest: "Files",
 };
-const ORDER: readonly Group[] = ["yours", "differs", "with", "current", "notHere", "rest"];
+const ORDER: readonly Group[] = ["yours", "differs", "newer", "with", "current", "notHere", "rest"];
 
 const since = (r: Row): string => (r.kind === "file" ? (r.st.lock?.acquired_at ?? "") : "");
 const differsRank = (r: Row): number => (r.kind === "file" ? (DIFFERS_ORDER[codeOf(r.st)] ?? 5) : r.kind === "local" ? (r.why === "notStored" || r.why === "huge" ? 5 : 3) : 6);

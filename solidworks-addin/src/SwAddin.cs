@@ -80,7 +80,7 @@ namespace HeliosVault
             // Create the docked Task Pane and host our WinForms control in it.
             // (no custom icon yet — "" uses the default.)
             _taskpane = _sw.CreateTaskpaneView2("", "Helios Vault");
-            _control = new HeliosVaultControl(GetActivePath, SaveActiveDoc, GetActiveComponentPaths, MakeActiveDocWritable, MakeActiveDocReadOnly);
+            _control = new HeliosVaultControl(GetActivePath, SaveActiveDoc, GetActiveComponentPaths, MakeActiveDocWritable, MakeActiveDocReadOnly, GetUnsavedDocs);
             _taskpane.DisplayWindowFromHandlex64(_control.Handle.ToInt64());
 
             // Show the active doc + its vault status now...
@@ -268,6 +268,35 @@ namespace HeliosVault
                 try { doc.SetReadOnlyState(true); } catch { /* best effort */ }
             }
             catch { /* best effort */ }
+        }
+
+        /// <summary>
+        /// Every document in memory with unsaved changes, visible or loaded behind
+        /// another one: editing a part makes SOLIDWORKS change the assemblies that
+        /// reference it, also ones nobody opened. Reads only. Must be called on the
+        /// SOLIDWORKS (main) thread.
+        /// </summary>
+        private List<SwDocState> GetUnsavedDocs()
+        {
+            var list = new List<SwDocState>();
+            try
+            {
+                if (!(_sw?.GetDocuments() is object[] docs)) return list;
+                foreach (var o in docs)
+                {
+                    if (!(o is IModelDoc2 doc)) continue;
+                    try
+                    {
+                        if (!doc.GetSaveFlag()) continue;
+                        var path = doc.GetPathName();
+                        if (string.IsNullOrEmpty(path)) continue; // never saved
+                        list.Add(new SwDocState { Path = path, Dirty = true, ReadOnly = doc.IsOpenedReadOnly(), Visible = doc.Visible });
+                    }
+                    catch { /* busy or closing: next time */ }
+                }
+            }
+            catch { /* SOLIDWORKS is busy: next time */ }
+            return list;
         }
 
         /// <summary>Best-effort silent save of the active document, so a check-in

@@ -3,7 +3,7 @@
  * publishes to `vaultStore`. Loaded lazily by the provider.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useUser } from "@helios/auth";
+import { useSupabaseClient, useUser } from "@helios/auth";
 import { VaultFilesProvider } from "../../../modules/vault/data/vault-files-context";
 import { useVaultAccess, type VaultAccess } from "../../../modules/vault/data/useVaultAccess";
 import { useActiveVault } from "../../../modules/vault/data/useActiveVault";
@@ -26,6 +26,8 @@ import { computeStates, ledgerHeals, versionPairs, type StateInput } from "../st
 import { addinConnected, asked, askedStore, settleAsked, useVerbs } from "./verbs";
 import { useFreshScan } from "./freshScan";
 import { jobs, useBusyNow } from "./jobs";
+import { useRemotePreviews } from "../../../modules/vault/data/remotePreview";
+import { useSwDocs } from "../../../modules/vault/data/useSwDocs";
 import { useVaultNotices } from "./notices";
 import { surfaceStore, syncStore, useStore, vaultStore, wantStore, type VaultServices } from "./store";
 import { SyncPublisher } from "./SyncPublisher";
@@ -51,6 +53,7 @@ function Gate({ visited, active, retry }: { visited: ReadonlySet<ShellPlace>; ac
   const { mode } = useDownloadMode(activeVaultId);
   const wanted = useStore(wantStore);
   const user = useUser();
+  const remoteClient = useSupabaseClient();
 
   // The probe runs again when the session object changes; what was true stays true meanwhile.
   const known = useRef<VaultAccess | null>(null);
@@ -67,6 +70,7 @@ function Gate({ visited, active, retry }: { visited: ReadonlySet<ShellPlace>; ac
     syncStore.set(null);
   }, []);
 
+  useRemotePreviews(remoteClient, !!user);
   const opened = wanted || [...SURFACES].some((p) => visited.has(p));
   const syncs = mode === "auto" && root !== null && activeVault?.archived !== true;
   const heavy = acc.status === "member" && (opened || syncs) && activeVaultId !== null;
@@ -84,7 +88,7 @@ function Gate({ visited, active, retry }: { visited: ReadonlySet<ShellPlace>; ac
       root, vaultPath: null, setRoot, mode: "manual", chosenMode: mode, setMode: () => {}, archived: activeVault?.archived === true,
       files: null, filesError: null, fileById: EMPTY_FILES, versionsByFileId: new Map(), folders: null, foldersError: null, folderById: new Map(), loadedAt: null,
       locks: null, lockByFile: null, locksError: null, locksAsOf: 0, asked: NO_IDS, deletedFiles: null, deletedFolders: null, deletedError: null,
-      localFiles: null, rootMissing: false, openInSw: new Set(), scanError: null, cadRunning: false,
+      localFiles: null, rootMissing: false, openInSw: new Set(), scanError: null, cadRunning: false, swDocs: [],
       states: new Map(), nameOf: () => "Unknown member", names: new Map(), unmatched: [], blockedSolverOutput: [], autoAdd: { adding: null, failures: [], lastAdded: [] }, lookups: { failed: 0, waiting: 0 },
       watched: { watched: new Set(), isWatched: () => false, watch: () => {}, unwatch: () => {}, toggle: () => {} },
       offlineSince: null, refresh: refetch, rescan: () => {}, freshScan: async () => false,
@@ -205,6 +209,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
   const localFiles = rootIs === "wait" ? null : s.localFiles;
   const rootMissing = s.rootMissing && rootIs === "gone";
   const cadRunning = useCadRunning(live);
+  const swDocs = useSwDocs(live && cadRunning);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setKept(new Set()), [vaultId]);
 
@@ -325,7 +330,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
     files, filesError, fileById, versionsByFileId, folders: folderList, foldersError, folderById, loadedAt,
     locks: shownLocks, lockByFile, locksError, locksAsOf: s.locksAsOf, asked: askedIds,
     deletedFiles: s.deletedFiles, deletedFolders: s.deletedFolders, deletedError: (s.deletedFilesError ?? s.deletedFoldersError)?.message ?? null,
-    localFiles, rootMissing, openInSw: s.openInSw, scanError: s.scanError?.message ?? null, cadRunning,
+    localFiles, rootMissing, openInSw: s.openInSw, scanError: s.scanError?.message ?? null, cadRunning, swDocs,
     states, nameOf, names,
     unmatched: s.unmatched, blockedSolverOutput: s.blockedSolverOutput, autoAdd: s.autoAdd, lookups: { failed: answers.failed, waiting: answers.waiting },
     watched, offlineSince,
@@ -336,7 +341,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
     me, access, retry, vault, vaultId, s.vaults, s.vaultsError, s.vaultsLoading, refetchVaults, setVault, s.perms.canEdit, s.perms.isAdmin, s.perms.isVaultAdmin, s.perms.ready,
     s.heliosRoot, vaultFolderPath, s.setHeliosRoot, s.downloadMode, s.chosenDownloadMode, s.setDownloadMode, s.vaultArchived, s.leaveOut, s.leaveOutMine, s.leaveOutTeam, s.setLeaveOutMine,
     files, filesError, fileById, versionsByFileId, folderList, foldersError, folderById, loadedAt, shownLocks, lockByFile, locksError, s.locksAsOf, askedIds,
-    s.deletedFiles, s.deletedFolders, s.deletedFilesError, s.deletedFoldersError, localFiles, rootMissing, s.openInSw, s.scanError, cadRunning,
+    s.deletedFiles, s.deletedFolders, s.deletedFilesError, s.deletedFoldersError, localFiles, rootMissing, s.openInSw, s.scanError, cadRunning, swDocs,
     states, nameOf, names, s.unmatched, s.blockedSolverOutput, s.autoAdd, answers.failed, answers.waiting, watched, offlineSince, refresh, rescan, freshScan, verbs,
   ]);
   useLayoutEffect(() => {

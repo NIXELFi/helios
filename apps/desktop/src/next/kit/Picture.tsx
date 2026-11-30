@@ -99,14 +99,16 @@ export function useIsDark(): boolean {
  * version: `path={null}` and that version's sha (only if this computer has seen
  * it). Never pass the server's latest sha with an edited local copy.
  */
-export const PartPicture = memo(function PartPicture({ path, sha, name, size = "thumb", enabled, ...p }: Omit<PictureProps, "src" | "kind" | "light" | "natural" | "name"> & {
+export const PartPicture = memo(function PartPicture({ path, sha, name, size = "thumb", enabled, remote, ...p }: Omit<PictureProps, "src" | "kind" | "light" | "natural" | "name"> & {
   path: string | null | undefined;
   sha: string | null | undefined;
   name: string;
   size?: "thumb" | "full";
   enabled?: boolean;
+  /** May ask the server for a version that was never on this computer. */
+  remote?: boolean;
 }) {
-  const s = usePartPreview(path, sha, { size, name, enabled });
+  const s = usePartPreview(path, sha, { size, name, enabled, remote });
   const dark = useIsDark();
   const v = s.status === "ready" ? s.preview : null;
   const light = useNeedsLight(v, dark);

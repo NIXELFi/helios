@@ -203,6 +203,63 @@ async function fetchPreview(
   return { status: failed ? "failed" : "missing", preview: null };
 }
 
+// ---- from the server --------------------------------------------------------
+
+/**
+ * Asks the server for the picture inside a stored version (edge function
+ * vault-preview). Null: it does not know. Set while someone is signed in; with
+ * none, or a server without the function, a version never seen here has no
+ * picture, as before.
+ */
+export type RemotePreview = (sha: string) => Promise<{ png: string | null; drawing: boolean } | null>;
+let remote: RemotePreview | null = null;
+const remoteSubs = new Set<() => void>();
+export function setRemotePreview(fn: RemotePreview | null): void {
+  remote = fn;
+  for (const f of remoteSubs) f();
+}
+
+const REMOTE_PARALLEL = 2;
+let remoteRunning = 0;
+const remoteWaiting: (() => void)[] = [];
+/** Asked and not known, this session: not asked again. */
+const remoteMissed = new Set<string>();
+const remoteAsked = new Map<string, Promise<{ png: string | null; drawing: boolean } | null>>();
+
+async function askRemote(sha: string, wanted: () => boolean): Promise<{ png: string | null; drawing: boolean } | null> {
+  const running = remoteAsked.get(sha);
+  if (running) return running;
+  if (remoteRunning >= REMOTE_PARALLEL) await new Promise<void>((ok) => remoteWaiting.push(ok));
+  // Scrolled past while it waited.
+  if (!wanted() || !remote) {
+    remoteWaiting.shift()?.();
+    return null;
+  }
+  remoteRunning++;
+  const p = remote(sha).catch(() => null);
+  remoteAsked.set(sha, p);
+  const r = await p;
+  remoteRunning--;
+  remoteAsked.delete(sha);
+  if (!r) remoteMissed.add(sha);
+  remoteWaiting.shift()?.();
+  return r;
+}
+
+async function fetchRemote(sha: string, size: PreviewSize, wanted: () => boolean): Promise<PartPreviewState | null> {
+  if (!remote || remoteMissed.has(sha)) return null;
+  const r = await askRemote(sha, wanted);
+  if (!r) return null;
+  try {
+    const kept = await invoke<Reply>("keep_part_preview", { sha256: sha, png: r.png, drawing: r.drawing, size });
+    const state: PartPreviewState = kept.status === "ready" && kept.preview ? { status: "ready", preview: kept.preview } : { status: "none", preview: null };
+    remember(`${sha}|${size}`, size, state);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
 /** A read that failed (locked, mid save) is tried again this much later. */
 const RETRY_MS = 4000;
 const MAX_RETRIES = 2;
@@ -220,9 +277,9 @@ const MAX_RETRIES = 2;
 export function usePartPreview(
   localPath: string | null | undefined,
   sha: string | null | undefined,
-  opts: { size?: PreviewSize; name?: string | null; enabled?: boolean } = {},
+  opts: { size?: PreviewSize; name?: string | null; enabled?: boolean; /** May ask the server for a version that was never here. For the one file being looked at, not for long lists. */ remote?: boolean } = {},
 ): PartPreviewState {
-  const { size = "full", name = null, enabled = true } = opts;
+  const { size = "full", name = null, enabled = true, remote: ask = false } = opts;
   const { root } = useVaultFolder(null);
   const path = localPath || null;
   const want = sha ? sha.toLowerCase() : null;
@@ -241,6 +298,7 @@ export function usePartPreview(
   useEffect(() => {
     if (!askable || !enabled) return;
     let stop = () => {};
+    let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tries = 0;
     const go = () => {
@@ -254,6 +312,7 @@ export function usePartPreview(
         () => fetchPreview(root, path, want, size),
         (state) => {
           setGot({ id, path, state });
+          if (ask && state.status === "missing" && want) void fetchRemote(want, size, () => live).then((s) => { if (s && live) setGot({ id, path, state: s }); });
           if (state.status === "failed" && tries < MAX_RETRIES) {
             tries++;
             timer = setTimeout(go, RETRY_MS);
@@ -262,11 +321,15 @@ export function usePartPreview(
       );
     };
     go();
+    // Signing in, or a server that can answer now.
+    if (ask) remoteSubs.add(go);
     return () => {
+      live = false;
+      remoteSubs.delete(go);
       stop();
       clearTimeout(timer);
     };
-  }, [id, key, askable, enabled, root, path, want, size]);
+  }, [id, key, askable, enabled, root, path, want, size, ask]);
 
   if (got && got.id === id) return got.state;
   // First render of a known file paints its picture at once, with no flash of
@@ -282,4 +345,10 @@ export function __resetPartPreviews() {
   batchOpen = false;
   jobs.clear();
   running = 0;
+  remote = null;
+  remoteRunning = 0;
+  remoteWaiting.length = 0;
+  remoteMissed.clear();
+  remoteAsked.clear();
+  remoteSubs.clear();
 }

@@ -133,8 +133,8 @@ async function compare(a: PartPreview, b: PartPreview): Promise<PictureDiff | nu
 
 /** Null: not known (one has no picture here, or it is still being read). */
 export function usePictureDiff(a: { path: string | null; sha: string | null } | null, b: { path: string | null; sha: string | null } | null, name: string, size: "thumb" | "full", enabled = true): PictureDiff | null {
-  const pa = usePartPreview(a?.path, a?.sha, { size, name, enabled: enabled && !!a });
-  const pb = usePartPreview(b?.path, b?.sha, { size, name, enabled: enabled && !!b });
+  const pa = usePartPreview(a?.path, a?.sha, { size, name, enabled: enabled && !!a, remote: true });
+  const pb = usePartPreview(b?.path, b?.sha, { size, name, enabled: enabled && !!b, remote: true });
   const x = pa.status === "ready" ? pa.preview : null;
   const y = pb.status === "ready" ? pb.preview : null;
   const key = enabled && x && y && a?.sha && b?.sha ? `${a.sha}|${b.sha}|${size}` : null;

@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { __resetPartPreviews, hasPartPreview, needsLightBacking, usePartPreview } from "../usePartPreview";
+import { __resetPartPreviews, hasPartPreview, needsLightBacking, setRemotePreview, usePartPreview } from "../usePartPreview";
 
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
@@ -167,5 +167,42 @@ describe("helpers", () => {
     expect(needsLightBacking({ ...pic(), luma: 30 })).toBe(true);
     expect(needsLightBacking({ ...pic(), luma: 120 })).toBe(false);
     expect(needsLightBacking({ ...pic(), luma: 30, kind: "sheet" })).toBe(false);
+  });
+});
+
+describe("pictures from the server", () => {
+  const native = (kept = ready()) => invoke.mockImplementation(async (cmd: string) => (cmd === "keep_part_preview" ? kept : null));
+  it("asks for a version that was never here, keeps it, and asks once", async () => {
+    native();
+    const ask = vi.fn(async () => ({ png: "QUJD", drawing: false }));
+    setRemotePreview(ask);
+    const a = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
+    const b = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
+    await waitFor(() => expect(a.result.current.status).toBe("ready"));
+    await waitFor(() => expect(b.result.current.status).toBe("ready"));
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("keep_part_preview", { sha256: SHA_A, png: "QUJD", drawing: false, size: "full" });
+  });
+  it("never asks for lists, and does not ask again for what is not known", async () => {
+    native();
+    const ask = vi.fn(async () => null);
+    setRemotePreview(ask);
+    const list = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT" }));
+    await waitFor(() => expect(list.result.current.status).toBe("missing"));
+    expect(ask).not.toHaveBeenCalled();
+    const one = renderHook(() => usePartPreview(null, SHA_B, { name: "b.SLDPRT", remote: true }));
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(one.result.current.status).toBe("missing"));
+    one.unmount();
+    const two = renderHook(() => usePartPreview(null, SHA_B, { name: "b.SLDPRT", remote: true }));
+    await waitFor(() => expect(two.result.current.status).toBe("missing"));
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+  it("starts when someone signs in while a picture is missing", async () => {
+    native();
+    const { result } = renderHook(() => usePartPreview(null, SHA_A, { name: "a.SLDPRT", remote: true }));
+    await waitFor(() => expect(result.current.status).toBe("missing"));
+    act(() => setRemotePreview(async () => ({ png: null, drawing: false })));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("keep_part_preview", expect.objectContaining({ png: null })));
   });
 });

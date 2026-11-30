@@ -2,7 +2,7 @@ import { memo } from "react";
 import { Face, FaceStack, FolderTile, Mark, MarkText, PartPicture, KindTile, firstName, plural, type MarkName } from "../kit";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { codeOf, isCad, type FileState } from "./state";
-import { heldText, hereText } from "./words";
+import { heldText, hereFull, hereText } from "./words";
 import type { Row, Rollup } from "./rows";
 import type { FileJob } from "./services/jobs";
 
@@ -33,6 +33,9 @@ export const HereCell = memo(function HereCell({ row, job }: { row: Row; job: Fi
   }
   if (row.kind !== "file") return null;
   const h = hereMark(row.file, row.st);
+  const full = hereFull(row.file, row.st);
+  if (full === "Up to date") return <span className="nx-vault-quiet"><MarkText name="check" title="This computer has the newest version">{full}</MarkText></span>;
+  if (full === "Not downloaded") return <span className="nx-vault-quiet"><MarkText name="cloud" title="In the vault, not on this computer">{full}</MarkText></span>;
   if (!h) return null;
   return h.text ? <MarkText name={h.mark} title={h.tip}>{h.text}</MarkText> : <Mark name={h.mark} title={h.tip} />;
 });
@@ -42,6 +45,7 @@ export const WithCell = memo(function WithCell({ row, nameOf }: { row: Row; name
   const { who, lock } = row.st;
   // A draft is nobody's to take yet: gold is for what others are kept from.
   if (who === "me") return row.st.draft ? null : <span className="nx-mkt"><Mark name="gold" /><span>You</span></span>;
+  if (who === "nobody" && !row.st.draft) return <span className="nx-q">Available</span>;
   if (who !== "other" || !lock) return null;
   const n = nameOf(lock.user_id);
   return (

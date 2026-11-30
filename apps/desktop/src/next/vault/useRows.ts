@@ -40,7 +40,7 @@ export function filesAt(v: VaultServices, p: VaultPlace, deep: boolean): VaultFi
     case "newer":
       return files.filter((f) => st(f)?.here === "behind");
     case "differs":
-      return files.filter((f) => { const s = st(f); return s && (isDanger(s) || s.here === "behind" || s.draft); });
+      return files.filter((f) => { const s = st(f); return s && (isDanger(s) || s.draft); });
     case "recent": {
       const since = new Date(Date.now() - RECENT_DAYS * 86_400_000).toISOString();
       return files.filter((f) => (f.latest?.created_at ?? "") > since && !st(f)?.draft);
@@ -154,7 +154,7 @@ export function usePlaceCounts(v: VaultServices | null): { yours: number; newer:
       if (s.who === "me") yours++;
       if (s.here === "behind") newer++;
       if (isDanger(s)) danger++;
-      if (isDanger(s) || s.here === "behind" || s.draft) differs++;
+      if (isDanger(s) || s.draft) differs++;
     }
     if (v?.perms.canEdit) differs += v.unmatched.length + v.blockedSolverOutput.length;
     return { yours, newer, danger, differs, deleted: (v?.deletedFiles?.length ?? 0) + (v?.deletedFolders?.length ?? 0) };

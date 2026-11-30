@@ -29,6 +29,13 @@ follow [semver](https://semver.org/).
 
 ### Added
 - Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
+- New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
+- New look, Vault: says when SolidWorks has unsaved changes in assemblies you have not checked out, and offers to check them out. Needs the add-in from this version.
+- New look, Vault: pictures of older versions, cut out of the stored file by the server. Needs the vault-preview function on the server.
+- New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
+
+### Security
+- The member directory, calendar sync and revision functions can no longer be run without signing in.
 
 ## [6.7.2] - 2026-11-16
 

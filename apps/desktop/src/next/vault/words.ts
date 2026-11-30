@@ -13,7 +13,7 @@ export function hereText(f: VaultFile, s: FileState): string {
     case "fork":
       return "Two versions";
     case "loose":
-      return "Not checked out";
+      return "Edited, not checked out";
     case "draft":
       return "Only here";
     case "notStored":
@@ -22,14 +22,20 @@ export function hereText(f: VaultFile, s: FileState): string {
   }
   if (s.saved === "unsaved" && (s.who === "me" || s.here === "edited")) return isCad(f.name) ? "Unsaved" : "Open elsewhere";
   if (s.here === "edited") return s.saved === "unknown" ? "May be unsaved" : "Edited";
-  if (s.here === "behind") return s.localNum !== null && f.latest ? `${s.localNum} / ${f.latest.version_num}` : "Newer";
+  if (s.here === "behind") return s.localNum !== null && f.latest ? `Update to v${f.latest.version_num}` : "Update";
   return "";
+}
+
+/** The same in a list column, where nothing is left blank: an empty cell reads as not known. */
+export function hereFull(f: VaultFile, s: FileState): string {
+  return hereText(f, s) || (s.here === "notHere" ? "Not downloaded" : s.here === "current" ? "Up to date" : "");
 }
 
 export function withText(s: FileState, nameOf: (id: string) => string): string {
   if (s.who === "me") return s.draft ? "" : "You";
   if (s.who === "other" && s.lock) return `${firstName(nameOf(s.lock.user_id))} ${heldText(s.lock.acquired_at)}`;
-  return "";
+  // Said, not left blank: an empty cell reads as not known.
+  return s.who === "nobody" && !s.draft ? "Available" : "";
 }
 
 /** The line under the name in the inspector. */
@@ -72,9 +78,8 @@ export function factLine(f: VaultFile, s: FileState, nameOf: (id: string) => str
 export function describe(f: VaultFile, s: FileState, nameOf: (id: string) => string, changed: string): string {
   const bits: string[] = [];
   if (f.latest && !s.draft) bits.push(`version ${f.latest.version_num}`);
-  const h = hereText(f, s);
+  const h = hereFull(f, s);
   if (h) bits.push(h);
-  else if (s.here === "notHere") bits.push("Not on this computer");
   if (s.who === "me") bits.push("you have it checked out");
   else if (s.who === "other" && s.lock) bits.push(`${nameOf(s.lock.user_id)} has it, ${heldText(s.lock.acquired_at)}`);
   else if (s.who === "asking") bits.push("asking who has it");

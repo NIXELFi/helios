@@ -3,7 +3,7 @@ import { DataList, Face, FileName, FolderTile, OS, cx, PartPicture, firstName, n
 import { HereCell, RowPicture, hereMark, WithCell, FolderHere, FolderWith } from "./cells";
 import { changedAt, shelves, type Row, type Shelf, type Sort } from "./rows";
 import { noteText } from "./state";
-import { changedText, describe, filesText, hereText, withText } from "./words";
+import { changedText, describe, filesText, hereFull, withText } from "./words";
 import type { Rows } from "./useRows";
 import { useAnyPicture } from "./usePictured";
 import { useBrowser } from "./ctx";
@@ -11,8 +11,8 @@ import { useRowJobs } from "./services/jobs";
 
 const NAME_GROW = 1.6;
 /** What the marks and the longest words of these columns need, and no more: the rest is the note's. */
-const HERE_W = 122;
-const HERE_WIN = 138;
+const HERE_W = 178;
+const HERE_WIN = 196;
 const WITH_W = 112;
 const WITH_WIN = 124;
 export const DRAG_TYPE = "application/x-helios-vault-files";
@@ -102,7 +102,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
       if (r.kind === "folder") folders = true;
       else if (r.kind === "local") here.add("Only here");
       else {
-        const t = hereText(r.file, r.st);
+        const t = hereFull(r.file, r.st);
         if (t) here.add(t);
         const y = withText(r.st, nameOf);
         if (y) who.add(y);
@@ -111,8 +111,8 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
     const widest = (s: ReadonlySet<string>) => Math.ceil(Math.max(0, ...[...s].map((t) => nameWidth(t))) * 1.03);
     const win = OS === "win";
     return [
-      Math.max(folders ? 92 : 64, Math.min(win ? HERE_WIN : HERE_W, widest(here) + 26)),
-      Math.max(folders ? 92 : 56, Math.min(win ? WITH_WIN : WITH_W, widest(who) + 28)),
+      Math.max(win ? 128 : 116, Math.min(win ? HERE_WIN : HERE_W, widest(here) + 26)),
+      Math.max(win ? 100 : 92, Math.min(win ? WITH_WIN : WITH_W, widest(who) + 28)),
     ] as const;
   }, [rows.shown, nameOf]);
   // A long name may take the note's room on its own row, so it stays whole where it can.
@@ -123,7 +123,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
     return showNote ? [Math.max(160, Math.min(flex - 120, (flex * NAME_GROW) / (NAME_GROW + 1))), flex + 12] : [flex, flex];
   }, [w, showNote, showChanged, hereW, withW]);
   // Nothing to say about the bytes here: the note goes on into that column.
-  const isOpen = (r: Row) => !p.folders && r.kind === "file" && !r.st.draft && !jobFiles.get(r.id) && hereMark(r.file, r.st) === null;
+  const isOpen = (r: Row) => !p.folders && r.kind === "file" && !r.st.draft && !jobFiles.get(r.id) && !hereFull(r.file, r.st) && hereMark(r.file, r.st) === null;
   // The note goes before a letter of the name does. What has no room even then is cut once, in its middle.
   const isLong = (r: Row) => r.kind !== "folder" && nameWidth(r.name) > nameRoom - 4;
 
@@ -155,8 +155,8 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
       id: "parts", head: "Newest", headTip: "The parts checked in last", width: pics * picW - (few ? 10 : 8), resizable: false,
       cell: (r) => (r.kind === "folder" ? <FolderNewest shelf={shelf.get(r.folder.id)} pics={pics} /> : null),
     },
-    { id: "here", head: "Here", headTip: "What is on this computer", width: 92, winWidth: 104, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : null) },
-    { id: "with", head: "With", headTip: "Who has something checked out", width: 92, winWidth: 96, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : null) },
+    { id: "here", head: "On this computer", headTip: "What is on this computer", width: 116, winWidth: 128, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : null) },
+    { id: "with", head: "Checked out", headTip: "Who has something checked out", width: 96, winWidth: 104, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : null) },
   ]), [shelf, pics, picW, few, rows.rolls, nameOf, v.states]);
 
   const columns = useMemo<Column<Row>[]>(() => [
@@ -177,8 +177,8 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
         return t ? <span className="nx-q nx-cut">{t}</span> : null;
       },
     }] : []),
-    { id: "here", head: "Here", headTip: "What is on this computer", width: hereW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : <HereCell row={r} job={jobFiles.get(r.id) ?? null} />) },
-    { id: "with", head: "With", headTip: "Who has it checked out", width: withW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : <WithCell row={r} nameOf={nameOf} />) },
+    { id: "here", head: "On this computer", headTip: "What is on this computer", width: hereW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : <HereCell row={r} job={jobFiles.get(r.id) ?? null} />) },
+    { id: "with", head: "Checked out", headTip: "Who has it checked out. Available: anyone can.", width: withW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : <WithCell row={r} nameOf={nameOf} />) },
     ...(showChanged ? [{
       id: "changed", head: "Changed", width: 70, winWidth: 80, align: "end" as const, sortable: true,
       cell: (r: Row) => <span className="nx-q nx-num">{r.kind === "local" ? sizeText(r.local.sizeBytes) : r.kind === "file" && !r.st.draft ? changedText(changedAt(r)) : ""}</span>,

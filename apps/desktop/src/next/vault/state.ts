@@ -57,7 +57,7 @@ export interface FileState {
   unproven?: boolean;
 }
 
-export type Group = "yours" | "differs" | "with" | "current" | "notHere" | "rest";
+export type Group = "yours" | "differs" | "newer" | "with" | "current" | "notHere" | "rest";
 
 /** The ten states (SPEC 5), plus the helpers. One per file, for marks and sorting. */
 export type Code = "current" | "notHere" | "newer" | "loose" | "yours" | "yoursEdited" | "yoursUnsaved" | "fork" | "draft" | "other" | "notStored" | "asking";
@@ -206,7 +206,8 @@ export function codeOf(s: FileState): Code {
 export function groupOf(s: FileState): Group {
   if (s.who === "asking") return "rest";
   if (s.who === "me") return "yours";
-  if (s.here === "twoVersions" || s.here === "edited" || s.here === "behind" || s.draft) return "differs";
+  if (s.here === "twoVersions" || s.here === "edited" || s.draft) return "differs";
+  if (s.here === "behind") return "newer";
   if (s.who === "other") return "with";
   if (s.here === "current") return "current";
   if (s.here === "notHere" || s.here === "notStored") return "notHere";
