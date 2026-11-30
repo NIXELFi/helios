@@ -21,7 +21,7 @@ import { useRecordProperties } from "./useRecordProperties";
 import { matchLocal, normalizePathForCompare, vaultRelativePath } from "./local-match";
 import { localDestPathStrict } from "./folder-paths";
 import { ledgerRecord, ledgerRemove, loadLedger } from "./sync-ledger";
-import { setReadonly, flipSwReadonly, type SwFlipOptions } from "./fs-readonly";
+import { NOT_PROTECTED, setReadonly, flipSwReadonly, type SwFlipOptions } from "./fs-readonly";
 import { activeLockMap, classifyCheckIn, classifyCheckOut, isUntouchedCopy, lockKind, type ClassifyCtx, baseOf, isUnproven } from "./batch-classify";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "./ansys-solver-output";
 import { UNREADABLE_HERE } from "./useCheckOutFile";
@@ -523,7 +523,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
           if (now === newest.sha256.toLowerCase()) {
             let why: string | null = null;
             const r = await checkIn.runSame(id, newest, opts.comment === undefined ? "bulk check-in" : opts.comment, { onError: (e) => { why = e.message; } });
-            if (r) await settle(r, before);
+            if (r) { if (await settle(r, before)) record(r, before); }
             else if (!signal.aborted) refuse(why);
             return;
           }
@@ -549,10 +549,24 @@ export function useVaultBatchOps(ctx: BatchCtx) {
           skip(id, "Checked in, but the file was saved again during the upload. Your newer edit was left writable; check it out and in again to keep it.");
           return false;
         }
-        await setReadonly(local.absolutePath, true);
+        if ((await setReadonly(local.absolutePath, true)) === false) skip(id, NOT_PROTECTED(file!.name));
         flipIfOpen(file!, local.absolutePath, true);
         if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file!, ctx.folders), r.sha256);
         return true;
+      }
+      /** New content: its references and data card, like the single-file check-in.
+       *  Best-effort, never fails the row. Adding a file makes its first version, so
+       *  the first check-in of a draft is new content although the version is not. */
+      function record(r: Version, before: number | null) {
+        if (r.id === prevVersionId && file!.published_at !== null) return;
+        recordLater(async () => {
+          // Its turn may come after somebody edited it again.
+          if ((await mtimeOf(local.absolutePath)) !== before) return;
+          await Promise.allSettled([
+            recordRefs.run(r.id, local.absolutePath, local.basename ?? file!.name, ctx.vaultId),
+            recordProperties.run(r.id, local.absolutePath, local.basename ?? file!.name, true),
+          ]);
+        });
       }
       function refuse(why: string | null) {
         c.fail++;
@@ -610,21 +624,8 @@ export function useVaultBatchOps(ctx: BatchCtx) {
             // pdm_check_in released the lock server-side; a later throw in this
             // block must NOT try to release it again.
             acquiredHere = false;
-            const still = await settle(r, mtimeBefore);
-            // New content: capture assembly references and the data card, like
-            // the single-file check-in. Best-effort, never fails the row.
-            // Skipped when the file was saved again: the disk no longer holds the
-            // bytes this version was made from.
-            if (r.id !== prevVersionId && still) {
-              recordLater(async () => {
-                // Its turn may come after somebody edited it again.
-                if ((await mtimeOf(local.absolutePath)) !== mtimeBefore) return;
-                await Promise.allSettled([
-                  recordRefs.run(r.id, local.absolutePath, local.basename ?? file!.name, ctx.vaultId),
-                  recordProperties.run(r.id, local.absolutePath, local.basename ?? file!.name, true),
-                ]);
-              });
-            }
+            // Not when it was saved again: the disk no longer holds these bytes.
+            if (await settle(r, mtimeBefore)) record(r, mtimeBefore);
           } else {
             // Upload / RPC failed and the lock is still ours. Only give it back
             // if we took it for this attempt (a lock the user already held stays

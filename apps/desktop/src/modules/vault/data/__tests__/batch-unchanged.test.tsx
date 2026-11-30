@@ -1,12 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ rpc: vi.fn(), upload: vi.fn(), invoke: vi.fn(), readFile: vi.fn(), stat: vi.fn() }));
+const h = vi.hoisted(() => ({ rpc: vi.fn(), upload: vi.fn(), invoke: vi.fn(), readFile: vi.fn(), stat: vi.fn(), refs: vi.fn(async () => {}), props: vi.fn(async () => {}) }));
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => client, useUser: () => ({ id: "me" }) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: h.invoke }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: h.readFile, stat: h.stat, exists: vi.fn(async () => true), readTextFile: vi.fn(async () => { throw new Error("none"); }), writeTextFile: vi.fn(async () => {}), mkdir: vi.fn(async () => {}), BaseDirectory: { AppLocalData: 1 } }));
 const client = { rpc: h.rpc, storage: { from: () => ({ upload: h.upload }) }, from: () => ({}) };
 
+vi.mock("../useRecordRefs", () => ({ useRecordRefs: () => ({ run: h.refs }) }));
+vi.mock("../useRecordProperties", () => ({ useRecordProperties: () => ({ run: h.props }) }));
 import { useVaultBatchOps, type BatchCtx } from "../useVaultBatchOps";
 import type { VaultFile, Version } from "../types";
 
@@ -67,6 +69,22 @@ describe("checking in files nobody changed", () => {
     expect(r.ok).toBe(0);
     expect(r.failedCount).toBe(N);
     expect(h.invoke.mock.calls.some((c) => c[0] === "set_path_readonly")).toBe(false);
+  });
+  it("nothing is recorded again for them, but a new file's first check-in is recorded", async () => {
+    h.refs.mockClear();
+    const was = files[2]!.published_at;
+    (files[2] as { published_at: string | null }).published_at = null;
+    const r = await go("checkin", { includeUnchangedMine: true });
+    (files[2] as { published_at: string | null | undefined }).published_at = was;
+    expect(r.ok).toBe(N);
+    await vi.waitFor(() => expect(h.props).toHaveBeenCalled());
+    expect(h.refs.mock.calls.map((x) => (x as unknown[])[0])).toEqual(["v2"]);
+  });
+  it("a copy that cannot be made read-only again is said", async () => {
+    const real = h.invoke.getMockImplementation()!;
+    h.invoke.mockImplementation(async (cmd: string, a: { path: string }) => { if (cmd === "set_path_readonly" && a.path.endsWith("p5.txt")) throw new Error("denied"); return real(cmd, a); });
+    const r = await go("checkin", { includeUnchangedMine: true });
+    expect(r.outcomes).toMatchObject([{ id: "f5", reason: expect.stringContaining("could not be made read-only") }]);
   });
   it("one saved while the call ran stays writable", async () => {
     let n = 0;

@@ -18,7 +18,7 @@ vi.mock("../../../modules/vault/data/useAcquireLock", () => ({ useAcquireLock: (
 vi.mock("../../../modules/vault/data/useReleaseLock", () => ({ useReleaseLock: () => ({ run: h.release, errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useRestoreVersion", () => ({ useRestoreVersion: () => ({ run: h.restore, errorRef: h.restoreErr }) }));
 vi.mock("../../../modules/vault/data/useVaultBatchOps", () => ({ OPEN_HERE: "It is open here and may hold changes that are not saved.", SAVED_A_MOMENT_AGO: "It was saved here a moment ago.", TRANSFER_CONCURRENCY: 6, useVaultBatchOps: () => ({ run: h.batch, stop: h.stop, progress: null, stopping: false }) }));
-vi.mock("../../../modules/vault/data/fs-readonly", () => ({ setReadonly: vi.fn(), flipSwReadonly: vi.fn() }));
+vi.mock("../../../modules/vault/data/fs-readonly", () => ({ setReadonly: vi.fn(), flipSwReadonly: vi.fn(), NOT_PROTECTED: (n: string) => `${n} is not read-only` }));
 vi.mock("../../../modules/vault/data/disk-guard", () => ({ onDisk: vi.fn(async () => false), bytesAre: h.bytesAre, holdStill: h.holdStill, sha256Of: h.sha }));
 vi.mock("../../../modules/vault/data/sync-ledger", () => ({ loadLedger: async () => ({ entries: { ...h.led } }), ledgerRecord: vi.fn(async () => {}), ledgerRemove: vi.fn(async () => {}), ledgerShaFor: vi.fn() }));
 vi.mock("../../../modules/vault/data/useSetRevision", () => ({ useSetRevision: () => ({ run: h.rev, errorRef: { current: null } }) }));
@@ -349,6 +349,24 @@ describe("unchanged files are quick", () => {
     expect(h.release.mock.calls.map((c) => c[0])).not.toContain("edited");
     expect(jobsStore.get().files.get("held")?.phase).toBe("failed");
     expect(jobsStore.get().files.has("a")).toBe(false);
+  });
+});
+
+describe("what must not be taken for nothing", () => {
+  it("several are not given back while the folder cannot be reached", async () => {
+    put({ who: "me" }, [lockOf("me")], { rootMissing: true });
+    const r = await verbs.giveBackMany(["f"]);
+    expect(r).toMatchObject({ ok: 0 });
+    expect(r.text).toContain("cannot be reached");
+    expect(h.release).not.toHaveBeenCalled();
+    expect(jobsStore.get().files.has("f")).toBe(false);
+  });
+  it("the first check-in of a new file says it is one, though its bytes are the newest version", async () => {
+    put({ who: "me", draft: true }, [lockOf("me")], { fileById: new Map([["f", { ...file, published_at: null } as VaultFile]]) });
+    h.sha.mockResolvedValue("six");
+    h.sendSame.mockImplementation(async () => { put({}, []); return { kind: "done", version: file.latest!, savedAgain: false, unchanged: true }; });
+    await verbs.checkIn("f", null);
+    expect(h.sendSame.mock.calls[0]![0]).toMatchObject({ draft: true });
   });
 });
 

@@ -18,6 +18,9 @@ export interface CheckInTarget extends LocalCtx {
   latestVersionId?: VersionId | null;
   /** The bytes of that version. */
   latestSha?: string | null;
+  /** Not checked in before. Adding a file makes its first version, so its first
+   *  check-in has new bytes for nobody, and nothing is recorded of them yet. */
+  draft?: boolean;
 }
 
 /** Bytes read for a check-in, with what is needed to notice a later save. */
@@ -88,7 +91,7 @@ export function useCheckInFile() {
     // must never block or fail the check-in the user just completed).
     const unchanged = !!t.latestVersionId && result.id === t.latestVersionId;
     const refName = t.localFile?.basename ?? t.fileName ?? "";
-    if (refName && !unchanged) {
+    if (refName && (!unchanged || t.draft)) {
       void hooks.current.recordRefs.run(result.id, src.path, refName, t.vaultId);
       void hooks.current.recordProperties.run(result.id, src.path, refName, true);
     }

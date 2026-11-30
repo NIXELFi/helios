@@ -38,7 +38,8 @@ import { localTarget, mtimeOf, recordLedger } from "../../../modules/vault/data/
 import { filesUnder } from "../../../modules/vault/data/folder-scope";
 import { lockReadsBegun } from "../../../modules/vault/data/useLocks";
 import { isAnsysSolverOutput } from "../../../modules/vault/data/ansys-solver-output";
-import { setReadonly, flipSwReadonly } from "../../../modules/vault/data/fs-readonly";
+import { NOT_PROTECTED, setReadonly, flipSwReadonly } from "../../../modules/vault/data/fs-readonly";
+import { toast } from "../../../modules/vault/data/toast";
 import { recordBreadcrumb } from "../../../lib/breadcrumbs";
 import type { FileId, FolderId, Lock, VaultFile, Version, VersionId } from "../../../modules/vault/data/types";
 import type { LocalFile } from "../../../modules/vault/data/useLocalFolderScan";
@@ -529,9 +530,9 @@ export function useVerbs(input: VerbInput): Verbs {
           if (o.expectUnchanged && (!s || hasEdits(s))) return { ok: false, needs: "changed", text: "It was saved here a moment ago. Say what changed, then check it in." };
           if (saved !== "saved" && !o.asSaved) return { ok: false, needs: "unsaved", text: saved === "unsaved" ? "It is open and may not be saved." : "SolidWorks may hold newer changes." };
         }
-        const t = { ...target(f), latestVersionId: f.latest_version_id };
-        const path = checkInCandidate(t);
         const wasDraft = isDraft(f);
+        const t = { ...target(f), latestVersionId: f.latest_version_id, draft: wasDraft };
+        const path = checkInCandidate(t);
         if (!path) return { ok: false, text: v.vaultPath ? "Its folder is still being read. Try again in a moment." : "There is no copy on this computer to check in." };
         // The bytes here are the newest version: nothing has to travel.
         let sent: CheckInOutcome | null = null;
@@ -635,7 +636,7 @@ export function useVerbs(input: VerbInput): Verbs {
         if (r.kind !== "not-released" && s?.local && hold) {
           // Saved again in that moment: it stays writable, so it shows as an edit.
           if (await hold()) {
-            await setReadonly(s.local.absolutePath, true);
+            if ((await setReadonly(s.local.absolutePath, true)) === false) toast(NOT_PROTECTED(f.name), "error");
             flipSwReadonly(s.local.absolutePath, true, { reason: "cancel" });
             if (s.here === "current") recordLedger(target(f), f.latest?.sha256);
           }
@@ -665,6 +666,8 @@ export function useVerbs(input: VerbInput): Verbs {
         await lanes.lock(async () => {
           if (!same()) return;
           const v = svc();
+          // The drive may have gone between the button and here: unknown counts as unsaved.
+          if (v.vaultPath && v.rootMissing) { text = "The Helios folder cannot be reached."; return; }
           // One look at the folder for all of them. What each holds is asked of the disk again below.
           const fresh = v.vaultPath ? await v.freshScan() : true;
           if (!same()) return;
@@ -695,7 +698,7 @@ export function useVerbs(input: VerbInput): Verbs {
             back.add(id);
             // Saved again in that moment: it stays writable, so it shows as an edit.
             if (s?.local && hold && (await hold())) {
-              await setReadonly(s.local.absolutePath, true);
+              if ((await setReadonly(s.local.absolutePath, true)) === false) no(id, NOT_PROTECTED(f.name));
               flipSwReadonly(s.local.absolutePath, true, { reason: "cancel" });
               if (s.here === "current") recordLedger(target(f), f.latest?.sha256);
             }
