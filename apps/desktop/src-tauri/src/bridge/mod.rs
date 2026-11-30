@@ -126,6 +126,16 @@ pub(crate) struct SwDocsBody {
 const SW_DOCS_STALE_MS: u64 = 25_000;
 const SW_DOCS_MAX: usize = 1000;
 
+/// The last report is too old to count.
+fn sw_docs_stale(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) > SW_DOCS_STALE_MS
+}
+
+/// Something else than before, or the same again after a silence.
+fn sw_docs_news(was: &(Vec<SwDoc>, u64), docs: &[SwDoc], now: u64) -> bool {
+    was.0 != docs || sw_docs_stale(was.1, now)
+}
+
 /// Bounded, and in an order of its own, so the same set compares equal.
 pub(crate) fn clean_sw_docs(mut docs: Vec<SwDoc>) -> Vec<SwDoc> {
     docs.retain(|d| !d.path.is_empty() && d.path.len() < 4096);
@@ -249,7 +259,7 @@ impl BridgeState {
     /// the last one was too old to count: the same again is news then.
     pub(crate) fn set_sw_docs(&self, docs: Vec<SwDoc>) -> bool {
         let mut cur = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = cur.0 != docs || now_ms().saturating_sub(cur.1) > SW_DOCS_STALE_MS;
+        let changed = sw_docs_news(&cur, &docs, now_ms());
         *cur = (docs, now_ms());
         changed
     }
@@ -257,7 +267,7 @@ impl BridgeState {
     /// The latest report, or nothing once SOLIDWORKS has gone quiet.
     pub(crate) fn sw_docs(&self) -> Vec<SwDoc> {
         let cur = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner());
-        if now_ms().saturating_sub(cur.1) > SW_DOCS_STALE_MS { Vec::new() } else { cur.0.clone() }
+        if sw_docs_stale(cur.1, now_ms()) { Vec::new() } else { cur.0.clone() }
     }
 
     /// Record an authenticated add-in request and report whether it's a fresh
@@ -756,14 +766,14 @@ mod tests {
 
     #[test]
     fn the_same_report_is_news_after_a_silence() {
-        let s = BridgeState::new();
-        let d = || vec![SwDoc { path: "C:/a".into(), dirty: true, ..Default::default() }];
-        assert!(s.set_sw_docs(d()));
-        assert!(!s.set_sw_docs(d()));
-        s.sw_docs.lock().unwrap().1 -= SW_DOCS_STALE_MS + 1;
-        assert!(s.sw_docs().is_empty());
-        assert!(s.set_sw_docs(d()));
-        assert_eq!(s.sw_docs().len(), 1);
+        // Not through BridgeState: it holds the app handle, and a test binary that
+        // links the app's dialogs does not start on Windows (it has no manifest).
+        let d = vec![SwDoc { path: "C:/a".into(), dirty: true, ..Default::default() }];
+        let was = (d.clone(), 1_000);
+        assert!(!sw_docs_news(&was, &d, 1_000 + SW_DOCS_STALE_MS));
+        assert!(sw_docs_news(&was, &d, 1_001 + SW_DOCS_STALE_MS));
+        assert!(sw_docs_news(&was, &[], 1_000));
+        assert!(sw_docs_stale(0, 1 + SW_DOCS_STALE_MS));
     }
 
     #[test]
