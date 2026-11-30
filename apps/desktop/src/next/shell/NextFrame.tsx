@@ -275,6 +275,12 @@ export function NextFrame({ s }: { s: ShellServices }) {
     });
     // Capture: the shipped Logs binds Mod K and F1 on window whatever is on screen.
     const onCapture = (e: KeyboardEvent) => {
+      // Cells and notes stop their keys from bubbling: a reload there would drop open work.
+      const reload = e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "r");
+      const typing = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable=true]");
+      // Ctrl+F5 and Ctrl+Shift+R reload as well, and nothing here answers them.
+      const hard = reload && (e.key === "F5" ? e.ctrlKey || e.shiftKey : e.shiftKey);
+      if (reload && (typing || hard) && !import.meta.env.DEV) e.preventDefault();
       if (e.isComposing) return;
       const run = shellKeys[chordOf(e)];
       if (!run) return;

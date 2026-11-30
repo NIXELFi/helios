@@ -98,12 +98,21 @@ describe("and nothing that may be work is replaced", () => {
   });
   it("on disk but missing from the scan", async () => {
     h.onDisk.mockResolvedValue(true);
+    h.bytesAre.mockResolvedValue(false);
     const r = await setup([], [lock("me")]).get();
     expect(h.download).not.toHaveBeenCalled();
     expect(r.outcomes[0]!.reason).toContain("could not be read");
   });
+  it("but the newest version, landed by auto sync since the scan, is what was asked for", async () => {
+    h.onDisk.mockResolvedValue(true);
+    h.bytesAre.mockImplementation(async (_p: string, sha: string) => sha === "four");
+    const r = await setup([]).get();
+    expect(h.download).not.toHaveBeenCalled();
+    expect(r.done).toEqual(["f"]);
+  });
   it("saved while it was on its way", async () => {
     h.hold.mockResolvedValue(false);
+    h.bytesAre.mockImplementation(async (_p: string, sha: string) => sha !== "four");
     const r = await setup([local("three", true)]).get();
     expect(r.done).toEqual([]);
     expect(r.outcomes[0]!.reason).toContain("saved here meanwhile");

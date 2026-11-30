@@ -166,7 +166,7 @@ async function fetchPreview(
   let failed = false;
   if (path && root) {
     try {
-      const r = await invoke<Reply | null>("part_preview", { root, path, sha256: sha, size });
+      const r = await invoke<Reply | null>("part_preview", { root: rootFor(root, path), path, sha256: sha, size });
       if (r) {
         // The file changed after the scan that gave us `sha`. This picture is
         // of other content; showing it under `sha` would be a lie. The next
@@ -274,6 +274,14 @@ const MAX_RETRIES = 2;
  *
  * `name` is only needed when there is no path, to tell a part from a spreadsheet.
  */
+/** The native side refuses a bare drive as the root, since everything is inside it.
+ *  With the Helios folder at `D:/`, the vault's own folder on it is meant. */
+export function rootFor(root: string | null, path: string | null): string | null {
+  if (!root || !path || !/^[A-Za-z]:[\\/]*$/.test(root)) return root;
+  const m = /^([A-Za-z]:)[\\/]+([^\\/]+)[\\/]/.exec(path);
+  return m && m[1]!.toLowerCase() === root.slice(0, 2).toLowerCase() ? `${m[1]}/${m[2]}` : root;
+}
+
 export function usePartPreview(
   localPath: string | null | undefined,
   sha: string | null | undefined,

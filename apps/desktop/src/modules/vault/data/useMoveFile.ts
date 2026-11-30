@@ -119,7 +119,12 @@ export function useMoveFile() {
           // The copy stays at the old path. What stands at the new one, if
           // anything, is not what this computer once got there.
           leftRef.current = COPY_STAYED;
-          if (ctx.vaultId) void ledgerRemove(ctx.vaultId, newRel);
+          if (ctx.vaultId) {
+            void ledgerRemove(ctx.vaultId, newRel);
+            // Still there, and still that version: without this it looks like a new
+            // file nobody added, and auto add makes a second one of it.
+            if (base && !samePlace && (await onDisk(from))) void ledgerRecord(ctx.vaultId, oldRel, base);
+          }
         }
       }
       setLoading(false);

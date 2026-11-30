@@ -309,3 +309,12 @@ describe("pruneExpiredTombstones", () => {
     expect(Object.keys(ledger.entries).sort()).toEqual(["live", "nan", "within"]);
   });
 });
+
+describe("a copy that is away", () => {
+  const away = { entries: { "a.csv": { sha256: "x", recordedAt: "t", away: true as const } } };
+  it("is never read as a deletion, and keeps which version it was", () => {
+    expect(classifyMissing(away, "a.csv", false)).toBe("never-downloaded");
+    expect(parseLedger(JSON.stringify(away)).entries["a.csv"]).toEqual({ sha256: "x", recordedAt: "t", away: true });
+  });
+  it("recording it again makes it an ordinary one", () => expect(classifyMissing(recordEntry(away, "a.csv", "y"), "a.csv", false)).toBe("locally-deleted"));
+});

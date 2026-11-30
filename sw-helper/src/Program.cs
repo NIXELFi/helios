@@ -41,6 +41,7 @@ namespace HeliosSwReadonly
         //   First "sw<TAB>running|none", then one "<status><TAB><path>" per
         //   input path, where status is
         //     not-open | already | flipped | reloaded | failed | ambiguous
+        //     unknown       (SOLIDWORKS would not say what it has open)
         //     failed-dirty  (rw: still read-only, has unsaved changes)
         //     stale-dirty   (rwr: open with unsaved changes, so not reloaded)
         //     flipped-dirty (ro: made read-only, but had unsaved changes)
@@ -116,14 +117,20 @@ namespace HeliosSwReadonly
             // Snapshot the open documents once for the whole batch.
             var open = new List<OpenDoc>();
             object docsObj = null;
-            try { docsObj = sw.GetDocuments(); } catch (Exception ex) { Diag("GetDocuments threw: " + ex.Message); }
+            // A busy SOLIDWORKS refuses. "Not open" must never be said for that.
+            bool complete = false;
+            for (int attempt = 0; attempt < 4 && !complete; attempt++)
+            {
+                if (attempt > 0) System.Threading.Thread.Sleep(500);
+                try { docsObj = sw.GetDocuments(); complete = true; } catch (Exception ex) { Diag("GetDocuments threw: " + ex.Message); }
+            }
             if (docsObj is object[] docs)
             {
                 foreach (var o in docs)
                 {
                     if (!(o is IModelDoc2 doc)) continue;
                     string path;
-                    try { path = doc.GetPathName(); } catch { continue; }
+                    try { path = doc.GetPathName(); } catch { complete = false; continue; }
                     if (string.IsNullOrEmpty(path)) continue;
                     open.Add(new OpenDoc { Doc = doc, Path = path, Norm = Norm(path) });
                     Diag($"  open: {path}");
@@ -133,7 +140,7 @@ namespace HeliosSwReadonly
             foreach (var target in targets)
             {
                 string status;
-                try { status = FlipOne(sw, open, target, mode); }
+                try { status = FlipOne(sw, open, target, mode); if (status == "not-open" && !complete) status = "unknown"; }
                 catch (Exception ex) { Diag("  error: " + ex.Message); status = "failed"; }
                 Diag($"  {status}: {target}");
                 emit(status + "\t" + target);

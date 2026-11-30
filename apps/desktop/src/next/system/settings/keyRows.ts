@@ -37,7 +37,6 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Full window", " "),
       k("Select up or down", "ArrowUp", "ArrowDown"),
       k("Select more", "Shift+ArrowDown"),
-      k("Rename", KEYS.rename),
       k("Refresh", KEYS.refresh),
     ],
   },

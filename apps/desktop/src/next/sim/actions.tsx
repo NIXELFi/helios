@@ -64,7 +64,7 @@ export function useRunActions(run: SimRun | null) {
     { label: "Watch against", items: ghosts.length ? ghosts.slice(0, 12).map((g) => ({ label: `${isMe(g.driverId) ? "Your" : whose(g, isMe)} ${time(best(g))}`, why: watchWhy, run: () => c.replay(run.runId, g.runId) })) : [{ label: "Nobody", why: "No other lap is kept on this board" }] },
     { label: "Drive against", items: drive },
     "-",
-    { label: OS === "win" ? "Show in Explorer" : "Show in Finder", why: run.remote ? "It is not on this computer" : null, run: reveal },
+    { label: OS === "win" ? "Show in File Explorer" : "Show in Finder", why: run.remote ? "It is not on this computer" : null, run: reveal },
     { label: "Delete...", why: canDelete ? null : "Only its driver can take it down", run: del },
   ] : [];
   return { manifest, fileError, gone, standing, myBest, leader, ghosts, busy, noLap, simWhy, watchWhy, driveWhy, compare, drive, menu, reveal, canDelete, pendingIs: (a: "replay" | "logs" | "chase" | "compare") => !!run && isPending(c.pending, run.runId, a) };

@@ -398,6 +398,7 @@ button.nx-pj-meter:hover { background: var(--nx-well2); }
 @media (forced-colors: active) {
   .nx-pj-bar, .nx-pj-span, .nx-pj-kard, .nx-pj-card { forced-color-adjust: none; border: 1px solid CanvasText; }
   .nx-pj-today, .nx-pj-nowline { background: Highlight; stroke: Highlight; }
+  .nx-pj-track i { forced-color-adjust: none; background: CanvasText !important; }
   .nx-pj-who[aria-pressed="true"], .nx-pj-pickrow[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
 

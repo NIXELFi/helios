@@ -577,7 +577,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     ...GROUP_BY.map((g): MenuItem => ({ label: g.label, checked: groupBy === g.id, why: place.kind === "recent" && g.id !== "changed" ? "This list is by day" : place.kind === "newer" && g.id !== "folder" ? "This list is by folder" : null, run: () => setBy(g.id) })),
     "-",
     { head: "Sort by" },
-    ...([["name", "Name"], ["changed", "Changed"], ["with", "Who has it"], ["size", "Size"]] as const).map(([id, label]): MenuItem => ({ label, checked: sorted && sort.id === id, run: () => { setSort({ id, dir: id === "changed" || id === "size" ? "desc" : "asc" }); setSorted(true); } })),
+    ...([["type", "Type"], ["name", "Name"], ["changed", "Changed"], ["with", "Who has it"], ["size", "Size"]] as const).map(([id, label]): MenuItem => ({ label, checked: sorted && sort.id === id, run: () => { setSort({ id, dir: id === "changed" || id === "size" ? "desc" : "asc" }); setSorted(true); } })),
     { label: "What matters", checked: !sorted, run: () => { setSorted(false); setSort(DEFAULT_SORT); } },
     "-",
     place.kind === "folder" ? { label: "Subfolders too", checked: deep, run: () => setDeep(!deep) } : null,

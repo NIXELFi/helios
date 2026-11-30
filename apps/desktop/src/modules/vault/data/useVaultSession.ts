@@ -12,6 +12,7 @@ import { useLocks } from "./useLocks";
 import { useVaultPermissions } from "./useVaultPermissions";
 import { useVaultFolder } from "./useVaultFolder";
 import { leaveOutTest } from "./leave-out";
+import { useReadonlyGuard } from "./useReadonlyGuard";
 import { useMyLeaveOut, useTeamLeaveOut } from "./useLeaveOut";
 import { useDownloadMode } from "./useDownloadMode";
 import { useLocalFolderScan } from "./useLocalFolderScan";
@@ -189,6 +190,17 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     if (!vaultId || folders.some((f) => f.vault_id !== vaultId)) return;
     void ensureLocalFolderTree(folders, vaultFolderPath);
   }, [folders, vaultFolderPath, vaultId, treeAt]);
+  // Auto sync keeps the read-only marks; without it nothing did. A check-out that
+  // went away on its own (an admin, another computer, a crash) is put right here.
+  useReadonlyGuard({
+    enabled: live && !autoSyncEnabled && !locksError && !rootMissing,
+    files: allFiles ?? null,
+    localFiles,
+    locks,
+    currentUserId: user?.id ?? null,
+    folders: folders ?? null,
+    vaultId,
+  });
   // Lock-holder names: map each user id → display name (fall back to email) so
   // lists can say who has a file instead of the generic label.
   // Resolve via the VAULT-SCOPED list (pdm_list_vault_roles): the global RPC

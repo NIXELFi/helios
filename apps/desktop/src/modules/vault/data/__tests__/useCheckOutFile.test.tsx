@@ -7,7 +7,7 @@ vi.mock("../useAcquireLock", () => ({ useAcquireLock: () => ({ run: async () => 
 vi.mock("../useReleaseLock", () => ({ useReleaseLock: () => ({ run: async () => { calls.push("release"); return h.release; }, loading: false, error: null }) }));
 vi.mock("../useDownloadVersion", () => ({ useDownloadVersion: () => ({ run: async () => { calls.push("download"); return h.download; }, loading: false, error: null }) }));
 vi.mock("../fs-readonly", () => ({ setReadonly: async (_p: string, ro: boolean) => void calls.push(`readonly:${ro}`), flipSwReadonly: () => calls.push("flip") }));
-vi.mock("../sync-ledger", () => ({ ledgerRemove: async () => void calls.push("ledger-remove"), ledgerRecord: async () => void calls.push("ledger-record") }));
+vi.mock("../sync-ledger", () => ({ ledgerRemove: async () => void calls.push("ledger-remove"), ledgerMarkAway: async () => void calls.push("ledger-away"), ledgerRecord: async () => void calls.push("ledger-record") }));
 
 import { useCheckOutFile, type CheckOutTarget } from "../useCheckOutFile";
 
@@ -25,10 +25,11 @@ beforeEach(() => {
 });
 
 describe("useCheckOutFile", () => {
-  it("forgets a copy that is gone BEFORE it takes the lock", async () => {
+  it("marks a copy that is gone BEFORE it takes the lock, and keeps which version it was", async () => {
     await run(base);
-    expect(calls.indexOf("ledger-remove")).toBeGreaterThanOrEqual(0);
-    expect(calls.indexOf("ledger-remove")).toBeLessThan(calls.indexOf("lock"));
+    expect(calls.indexOf("ledger-away")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("ledger-away")).toBeLessThan(calls.indexOf("lock"));
+    expect(calls).not.toContain("ledger-remove");
   });
   it("does not touch the ledger first when there is a copy, or when nobody has looked yet", async () => {
     await run({ ...base, localFile: local("old") });

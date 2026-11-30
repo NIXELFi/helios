@@ -3,7 +3,8 @@ import { useCheckIn } from "./useCheckIn";
 import { useRecordRefs } from "./useRecordRefs";
 import { useRecordProperties } from "./useRecordProperties";
 import { isStaleBaseError } from "./pg-errors";
-import { setReadonly, flipSwReadonly } from "./fs-readonly";
+import { setReadonly, flipSwReadonly, NOT_PROTECTED } from "./fs-readonly";
+import { toast } from "./toast";
 import { ledgerShaFor } from "./sync-ledger";
 import { recordBreadcrumb } from "../../../lib/breadcrumbs";
 import { localTarget, mtimeOf, readArrayBuffer, recordLedger, relForCtx, type LocalCtx } from "./local-target";
@@ -91,7 +92,10 @@ export function useCheckInFile() {
     const mtimeAfter = await mtimeOf(src.path);
     const savedAgain = src.mtime !== null && mtimeAfter !== null && mtimeAfter !== src.mtime;
     if (!savedAgain) {
-      if (dest) { await setReadonly(dest, true); flipSwReadonly(dest, true); }
+      if (dest) {
+        if ((await setReadonly(dest, true)) === false && dest === src.path) toast(NOT_PROTECTED(t.fileName ?? "The file"), "error");
+        flipSwReadonly(dest, true);
+      }
       // Record the just-checked-in content in the ledger (T6): the local copy
       // now matches result.sha256, so a later local delete is detectable.
       recordLedger(t, result.sha256);

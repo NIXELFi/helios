@@ -1,3 +1,4 @@
+import { rootFor } from "../../modules/vault/data/usePartPreview";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useVaultFolder } from "../../modules/vault/data/useVaultFolder";
@@ -117,7 +118,7 @@ async function fetchMesh(root: string | null, path: string | null, sha: string |
   const key = sha ? `${sha}|${detail}` : null;
   if (root && path) {
     try {
-      const r = parseReply(await invoke<ArrayBuffer>("part_mesh", { root, path, sha256: sha, detail }));
+      const r = parseReply(await invoke<ArrayBuffer>("part_mesh", { root: rootFor(root, path), path, sha256: sha, detail }));
       if (r) {
         // Changed since the scan that gave `sha`. The next scan asks again.
         if (sha && r.sha256 && r.sha256 !== sha) return { status: "failed", model: null };

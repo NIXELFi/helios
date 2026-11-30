@@ -3,9 +3,12 @@ import { updateItem } from "../../../modules/purchasing/lib/api";
 import { patchBack } from "../../../modules/purchasing/lib/partCells";
 import type { AgoraServices } from "../services";
 import { isLost, say, writeText } from "../act";
-import { putBack, wroteBy, type Back, type Change } from "../undo";
+import { putBack, sameValue, wroteBy, type Back, type Change } from "../undo";
+import { VOTED_FIELDS } from "../../../modules/purchasing/lib/partRules";
+import { countingVotes } from "../../../modules/purchasing/lib/queue";
 
 export type { Change };
+export const NOT_SAVED = "Could not look first, so nothing was saved.";
 interface Pending { patch: Record<string, unknown> }
 interface Sent { went: ReadonlySet<string>; error: string | null }
 interface Entry { id: number; back: readonly Back[] }
@@ -22,11 +25,13 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(new Map());
   const chains = useRef(new Map<string, Promise<unknown>>());
   const undo = useRef<Entry[]>([]);
+  /** What this window last left in each part. */
+  const wroteLately = useRef(new Map<string, Record<string, unknown>>());
   const seq = useRef(1);
   const svc = useRef(a);
   svc.current = a;
   const [, tick] = useState(0);
-  useEffect(() => { chains.current.clear(); undo.current = []; }, [a.uid]);
+  useEffect(() => { chains.current.clear(); undo.current = []; wroteLately.current.clear(); }, [a.uid]);
 
   const write = useCallback(async (changes: readonly Change[], back: Back[] = []): Promise<Sent> => {
     setPending((m) => {
@@ -78,7 +83,45 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
   const send = useCallback(async (changes: readonly Change[], label: string, o: { undoable?: boolean } = {}): Promise<void> => {
     if (!changes.length) return;
     const back: Back[] = [];
+    // The list may be a minute old. A field somebody changed since is left alone and
+    // said, and a vote that came in meanwhile is not thrown away unasked.
+    let now: Awaited<ReturnType<AgoraServices["read"]>>;
+    const unmark = () => setPending((m) => {
+      const n = new Map(m);
+      for (const c of changes) n.delete(c.item.id);
+      return n;
+    });
+    setPending((m) => {
+      const n = new Map(m);
+      for (const c of changes) n.set(c.item.id, { patch: { ...n.get(c.item.id)?.patch, ...c.patch } });
+      return n;
+    });
+    try {
+      now = await svc.current.read();
+    } catch {
+      unmark();
+      say(NOT_SAVED, "error");
+      return;
+    }
+    const live = new Map(now.items.map((i) => [i.id, i]));
+    const stopped = changes.filter((c) => {
+      const f = live.get(c.item.id) as unknown as Record<string, unknown> | undefined;
+      if (!f) return true;
+      const row = c.item as unknown as Record<string, unknown>;
+      // Two cells of one part in a row: the first one's answer is not somebody else's.
+      const mine = wroteLately.current.get(c.item.id) ?? {};
+      if (Object.keys(c.patch).some((k) => !sameValue(f[k], row[k]) && !sameValue(f[k], c.patch[k]) && !(k in mine && sameValue(f[k], mine[k])))) return true;
+      const votes = (i: Change["item"], xs: typeof now.approvals) => (i.status === "READY" ? countingVotes(i, xs, svc.current.rule).length : 0);
+      return Object.keys(c.patch).some((k) => VOTED_FIELDS.has(k)) && votes(live.get(c.item.id)!, now.approvals) > votes(c.item, svc.current.pur.approvals);
+    });
+    if (stopped.length) {
+      await svc.current.reload();
+      unmark();
+      say(`${stopped.map((c) => c.item.title).slice(0, 3).join(", ")}${stopped.length > 3 ? ` and ${stopped.length - 3} more` : ""} changed just now, or got a vote. Nothing was saved: look again.`, "error");
+      return;
+    }
     const { went, error } = await write(changes, back);
+    for (const b of back) wroteLately.current.set(b.item.id, { ...wroteLately.current.get(b.item.id), ...b.wrote });
     let action;
     if (back.length && o.undoable !== false) {
       const id = seq.current++;

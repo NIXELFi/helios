@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconChevronDown, IconFileUpload, IconPlus, IconSelector } from "@tabler/icons-react";
 import { Button, Command, Empty, Icon, ReachLine, SubteamGlyph, ToolButton, dateText, moneyText, openMenu, plural, readDate, readStored, writeStored, type MenuItem } from "../../kit";
 import { ModuleBar, useBusy, useModuleKeys } from "../../shell";
@@ -118,7 +118,17 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const [range, setRangeRaw] = useState<CellRange | null>(null);
   const rangeRef = useRef<CellRange | null>(null);
   const setRange = (r: CellRange | null) => { rangeRef.current = r; setRangeRaw(r); };
-  const [edit, setEdit] = useState<{ r: number; c: number; text: string } | null>(null);
+  // By part, not by row: a save or a refresh can move rows under an open cell.
+  const [editAt, setEditAt] = useState<{ id: string; key: string; title: string; text: string } | null>(null);
+  const edit = useMemo(() => {
+    if (!editAt) return null;
+    const r = rows.findIndex((x) => x.id === editAt.id), c = cols.findIndex((x) => x.key === editAt.key);
+    return r < 0 || c < 0 ? null : { r, c, text: editAt.text };
+  }, [editAt, rows, cols]);
+  const setEdit = (e: { r: number; c: number; text: string } | null) => {
+    const i = e ? rows[e.r] : null, col = e ? cols[e.c] : null;
+    setEditAt(e && i && col ? { id: i.id, key: col.key, title: i.title, text: e.text } : null);
+  };
   const editRef = useRef(edit); editRef.current = edit;
   held.current = !!range || !!edit;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -132,6 +142,33 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const bounds = range ? rangeBounds(range) : null;
   const active = range ? range.b : null;
   useEffect(() => { setRange(null); setEdit(null); }, [teamOn, viewId, JSON.stringify(tweak), car, needle]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The picked cells stay on the parts they were picked on. Before any key or click:
+  // Delete, paste and fill act on them.
+  const rowIds = useRef<readonly string[]>([]);
+  useLayoutEffect(() => {
+    const was = rowIds.current;
+    const now = rows.map((x) => x.id);
+    rowIds.current = now;
+    const r = rangeRef.current;
+    if (r && was.length) {
+      const b = rangeBounds(r);
+      const same = was.slice(b.r0, b.r1 + 1).every((id, k) => now[b.r0 + k] === id);
+      if (!same) {
+        const a = now.indexOf(was[r.a[0]] ?? ""), z = now.indexOf(was[r.b[0]] ?? "");
+        const lo = Math.min(a, z), hi = Math.max(a, z);
+        const kept = a >= 0 && z >= 0 && hi - lo === b.r1 - b.r0 && now.slice(lo, hi + 1).every((id) => was.indexOf(id) >= b.r0 && was.indexOf(id) <= b.r1);
+        if (kept) setRange({ a: [a, r.a[1]], b: [z, r.b[1]] });
+        else if (z >= 0) setRange({ a: [z, r.b[1]], b: [z, r.b[1]] });
+        else setRange(null);
+      }
+    }
+    if (editAt && !now.includes(editAt.id)) {
+      // `endEdit` answers the field's blur; this one is dropped, and said.
+      editRef.current = null;
+      setEditAt(null);
+      say(`${editAt.title} is no longer in this list, so what you were typing was not saved.`, "error");
+    }
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPicked((p) => { const live = new Set([...p].filter((id) => rows.some((x) => x.id === id))); return live.size === p.size ? p : live; }); }, [rows]);
   useEffect(() => {
     const el = scroller.current;
@@ -209,7 +246,7 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
     if (plan?.leftover.length) bringIn(plan.leftover, startKey ?? "title");
   };
   const commit = (text: string, r: number, c: number): boolean => {
-    const i = rows[r], col = cols[c];
+    const i = rowsRef.current[r], col = cols[c];
     if (!i || !col) return true;
     if (text === cellInput(i, col.key)) return true;
     let raw = text;
@@ -223,7 +260,8 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const endEdit = (save: boolean): boolean => {
     const e = editRef.current;
     if (!e) return true;
-    if (save && !commit(e.text, e.r, e.c)) return false;
+    // Where the part is NOW: rows may have moved since this was drawn.
+    if (save && !commit(e.text, rowsRef.current.findIndex((x) => x.id === editAt?.id), e.c)) return false;
     // Leaving the field blurs it: that must not commit a second time.
     editRef.current = null;
     setEdit(null);

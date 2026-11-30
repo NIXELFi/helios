@@ -23,6 +23,10 @@ export interface LedgerEntry {
    *  Used to suppress auto-re-add during the cool-off window so a reappearing copy
    *  of a just-deleted file is never silently re-vaulted (which would undo the deletion). */
   deletedAt?: string;
+  /** The copy was seen to be gone from here and that is no deletion: it is left
+   *  out of downloads, or the person is asked. The sha stays, as the base a
+   *  later check-in sends. Recording the path again clears it. */
+  away?: true;
 }
 
 /** How long (ms) a tombstone suppresses auto-add after a propagated deletion. 7 days. */
@@ -90,11 +94,12 @@ export function parseLedger(text: string): SyncLedger {
     const out: Record<string, LedgerEntry> = {};
     for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
       if (v && typeof v === "object") {
-        const e = v as { sha256?: unknown; recordedAt?: unknown; deletedAt?: unknown };
+        const e = v as { sha256?: unknown; recordedAt?: unknown; deletedAt?: unknown; away?: unknown };
         if (typeof e.sha256 === "string" && typeof e.recordedAt === "string") {
           const entry: LedgerEntry = { sha256: e.sha256, recordedAt: e.recordedAt };
           // Only carry deletedAt through if it's a string (tombstone marker).
           if (typeof e.deletedAt === "string") entry.deletedAt = e.deletedAt;
+          if (e.away === true) entry.away = true;
           out[k] = entry;
         }
       }
@@ -118,7 +123,7 @@ export function classifyMissing(
   // A tombstone means the file was already propagated as an intentional vault-wide
   // deletion. Never re-classify it as "locally-deleted" (which would re-propagate
   // or re-download it); treat it as never-downloaded so the auto-sync pass ignores it.
-  if (e.deletedAt) return "never-downloaded";
+  if (e.deletedAt || e.away) return "never-downloaded";
   return "locally-deleted";
 }
 
@@ -368,6 +373,16 @@ export function ledgerRecord(vaultId: string, relPath: string, sha256: string): 
       sha256,
       recordedAt: new Date().toISOString(),
     };
+  });
+}
+
+/** The copy is gone from here and nothing may take that for a deletion. Keeps the
+ *  sha (the base of a later check-in). No-op without a live entry. */
+export function ledgerMarkAway(vaultId: string, relPath: string): Promise<void> {
+  return enqueue(vaultId, (l) => {
+    const key = normalizePathForCompare(relPath);
+    const e = l.entries[key];
+    if (e && !e.deletedAt && !e.away) l.entries[key] = { ...e, away: true };
   });
 }
 

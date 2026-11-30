@@ -1,3 +1,4 @@
+import { dragProps, useWindowState, windowMenu } from "./Window";
 import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconChevronRight, IconFilter, IconLayoutSidebarRight, type TablerIcon } from "@tabler/icons-react";
@@ -47,6 +48,7 @@ export function ModuleBar<V extends string = string>(p: ModuleBarProps<V>) {
     () => (place && p.views ? p.views.items.map((i) => ({ id: `view:${place}:${i.id}`, title: i.label, also: "view show as", fact: `View of ${placeLabel(place)}`, keys: i.keys, icon: i.icon, module: place, why: i.why ?? null, quiet: true, run: () => p.views!.onChange(i.id) })) : []),
     [place, p.views?.items.map((i) => `${i.id} ${i.label} ${i.why ?? ""}`).join("|")],
   );
+  const { maximized } = useWindowState();
   if (!active) return null;
   const put = (el: HTMLElement | null, node: ReactNode) => (el ? createPortal(node, el) : null);
   const tail = p.titleTail ? nameTail(p.title) : "";
@@ -62,7 +64,7 @@ export function ModuleBar<V extends string = string>(p: ModuleBarProps<V>) {
       {put(slots.where, p.titleMenu ? (
         <button type="button" className="nx-title" aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, p.titleMenu!(), { label: p.title })}>{words}</button>
       ) : (
-        <div className="nx-title">{words}</div>
+        <div className="nx-title" {...dragProps} onContextMenu={(e) => windowMenu(e, maximized)}>{words}</div>
       ))}
       {put(slots.how, p.center ?? (p.views ? <Segmented label={p.views.label ?? "View"} items={p.views.items} value={p.views.value} onChange={p.views.onChange} /> : null))}
       {put(slots.commands, (

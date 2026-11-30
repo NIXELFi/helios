@@ -619,7 +619,21 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       const m = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
       if (m.local && m.local.sha256?.toLowerCase() !== ver.sha256.toLowerCase() && openNow(file)) { c.kept++; skip(id, OPEN_HERE); return; }
       // Not in the scan is not the same as not on disk.
-      if (!m.local && ctx.disk && (await ctx.disk.onDisk(dest))) { c.kept++; skip(id, UNREADABLE_HERE); return; }
+      // Auto sync may have landed it since the scan: that is what was asked for.
+      const landed = async () => {
+        if (!ctx.disk || !(await ctx.disk.bytesAre(dest, ver.sha256))) return false;
+        ok++;
+        done.push(id);
+        if (!mineNow(id)) await setReadonly(dest, true);
+        if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file, ctx.folders), ver.sha256);
+        return true;
+      };
+      if (!m.local && ctx.disk && (await ctx.disk.onDisk(dest))) {
+        if (await landed()) return;
+        c.kept++;
+        skip(id, UNREADABLE_HERE);
+        return;
+      }
       const hold = ctx.disk ? await ctx.disk.holdStill(dest) : undefined;
       if (hold === null) { c.kept++; skip(id, UNREADABLE_HERE); return; }
       if (ctx.disk && m.status === "modified" && m.local?.readonly === true && isUnproven(file, m.local.sha256, runCtx)) { c.kept++; skip(id, UNPROVEN); return; }
@@ -659,6 +673,8 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         if (!mineNow(id)) await setReadonly(dest, true);
         if (ctx.vaultId) void ledgerRecord(ctx.vaultId, vaultRelativePath(file, ctx.folders), ver.sha256);
       } else if (left !== null) {
+        // Checked out meanwhile stays what it is; saved meanwhile may be auto sync landing it.
+        if (left !== TAKEN && (await landed())) return;
         c.kept++;
         skip(id, left);
       } else if (!signal.aborted) {

@@ -72,12 +72,12 @@
 .nx-cf-plot svg { position: absolute; left: 0; top: 0; overflow: visible; }
 .nx-cf-ax { position: relative; font: 400 var(--nx-axis)/var(--nx-axis-lh) var(--nx-font); color: var(--nx-ink2); }
 .nx-cf-ax span { position: absolute; left: 5px; transform: translateY(-50%); white-space: nowrap; }
-.nx-cf-rulerow > * { border-top-color: var(--nx-line2); height: 30px; }
+.nx-cf-rulerow > * { border-top-color: var(--nx-line2); height: 30px; position: sticky; bottom: 0; background: var(--nx-content); z-index: 1; }
 .nx-cf-rulerow > :first-child, .nx-cf-rulerow > :last-child { border-top-color: var(--nx-line); }
 .nx-cf-rulenm { padding: 4px 8px 0 20px; font-size: 12px; line-height: 22px; color: var(--nx-ink2); }
 .nx-cf-footcmds { display: inline-flex; align-items: center; gap: 4px; }
 .nx-cf-footends { display: flex; justify-content: space-between; margin-left: -8px; }
-.nx-cf-rule { position: relative; font: 400 var(--nx-axis)/var(--nx-axis-lh) var(--nx-font); color: var(--nx-ink2); }
+.nx-cf-rule { font: 400 var(--nx-axis)/var(--nx-axis-lh) var(--nx-font); color: var(--nx-ink2); }
 .nx-cf-rule > span { position: absolute; top: 9px; transform: translateX(-50%); white-space: nowrap; }
 .nx-cf-bandmk { position: absolute; top: -1px; height: 4px; background: var(--nx-ink2); border-radius: 0 0 2px 2px; }
 .nx-cf-tag { position: absolute; top: 6px; transform: translateX(-50%); background: var(--nx-ink); color: var(--nx-content); border-radius: 4px; padding: 2px 6px; font: 600 var(--nx-axis)/var(--nx-axis-lh) var(--nx-font); white-space: nowrap; pointer-events: none; z-index: 2; }

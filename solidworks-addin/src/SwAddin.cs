@@ -273,15 +273,16 @@ namespace HeliosVault
         /// <summary>
         /// Every document in memory with unsaved changes, visible or loaded behind
         /// another one: editing a part makes SOLIDWORKS change the assemblies that
-        /// reference it, also ones nobody opened. Reads only. Must be called on the
-        /// SOLIDWORKS (main) thread.
+        /// reference it, also ones nobody opened. Null: SOLIDWORKS would not say. Reads
+        /// only. Must be called on the SOLIDWORKS (main) thread.
         /// </summary>
         private List<SwDocState> GetUnsavedDocs()
         {
             var list = new List<SwDocState>();
             try
             {
-                if (!(_sw?.GetDocuments() is object[] docs)) return list;
+                if (_sw == null) return null;
+                if (!(_sw.GetDocuments() is object[] docs)) return list; // none open
                 foreach (var o in docs)
                 {
                     if (!(o is IModelDoc2 doc)) continue;
@@ -292,10 +293,11 @@ namespace HeliosVault
                         if (string.IsNullOrEmpty(path)) continue; // never saved
                         list.Add(new SwDocState { Path = path, Dirty = true, ReadOnly = doc.IsOpenedReadOnly(), Visible = doc.Visible });
                     }
-                    catch { /* busy or closing: next time */ }
+                    // Busy or closing. Half a list would say the rest was saved.
+                    catch { return null; }
                 }
             }
-            catch { /* SOLIDWORKS is busy: next time */ }
+            catch { return null; } // SOLIDWORKS is busy: next time
             return list;
         }
 

@@ -3,7 +3,8 @@ import { useAcquireLock } from "./useAcquireLock";
 import { useReleaseLock } from "./useReleaseLock";
 import { useDownloadVersion } from "./useDownloadVersion";
 import { setReadonly, flipSwReadonly } from "./fs-readonly";
-import { ledgerRemove } from "./sync-ledger";
+import { ledgerMarkAway } from "./sync-ledger";
+import { toast } from "./toast";
 import { recordBreadcrumb } from "../../../lib/breadcrumbs";
 import { localTarget, recordLedger, relForCtx, type LocalCtx } from "./local-target";
 import type { FileId, Lock } from "./types";
@@ -65,13 +66,13 @@ export function useCheckOutFile() {
     if (!t.localFile && mode !== "keep" && path && t.onDisk && (await t.onDisk(path))) {
       return { ok: false, stage: "disk", error: UNREADABLE_HERE };
     }
-    // A copy this computer once had and no longer has: forget it BEFORE the
-    // lock is ours. Auto-sync reads "mine + in the ledger + not on disk" as
+    // A copy this computer once had and no longer has: say so BEFORE the lock is
+    // ours (its base stays: a refused lock must not lose which version it was). Auto-sync reads "mine + in the ledger + not on disk" as
     // "I deleted my checked-out copy" and deletes the file for everyone.
     if (!t.localFile && t.scanReady !== false && t.vaultRoot && t.vaultId) {
       const rel = relForCtx(t);
       try {
-        if (rel) await ledgerRemove(t.vaultId, rel);
+        if (rel) await ledgerMarkAway(t.vaultId, rel);
       } catch {
         // The ledger is best-effort; a miss only means an extra download.
       }
@@ -123,7 +124,10 @@ export function useCheckOutFile() {
         // check-in sends an older base and is refused as stale.
         recordLedger(t, t.latestSha);
       }
-      await setReadonly(dest, false);
+      const writable = await setReadonly(dest, false);
+      if (writable === false && (t.localFile || downloaded)) {
+        toast(`${t.fileName ?? "The file"} is checked out to you, but its copy here could not be made editable. Close other programs that hold it, then undo the check-out and check it out again.`, "error");
+      }
       // Make it editable even if open in SW (no add-in needed). If we just
       // downloaded newer bytes, SW may hold the OLD version in memory: reload
       // it from disk rather than unlocking the old copy in place.

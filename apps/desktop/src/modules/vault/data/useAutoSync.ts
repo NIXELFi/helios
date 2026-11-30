@@ -4,12 +4,13 @@ import type { LocalFile } from "./useLocalFolderScan";
 import { matchLocal, shouldHoldBack, vaultRelativePath, normalizePathForCompare } from "./local-match";
 import { localDestPath, resolvableFolderIds } from "./folder-paths";
 import { useDownloadVersion } from "./useDownloadVersion";
-import { setReadonly } from "./fs-readonly";
+import { flipSwReadonly, setReadonly } from "./fs-readonly";
 import { ensureLocalFolderTree } from "./ensureLocalFolderTree";
 import {
   classifyMissing,
   emptyLedger,
   flushLedger,
+  ledgerMarkAway,
   ledgerRecord,
   ledgerTombstone,
   loadLedger,
@@ -323,7 +324,7 @@ export function useAutoSync(input: {
     const ledger = vaultId ? await loadLedger(vaultId) : emptyLedger();
     // Live (non-tombstone) ledger entries = files THIS machine has materialized
     // and not intentionally deleted. Used by the two absence-sanity guards below.
-    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt).length;
+    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt && !e.away).length;
     // CIRCUIT BREAKER for deletion inference. Two triggers:
     //  - rootMissing: the scan couldn't even see the root — its emptiness is
     //    an observation failure, not a deletion (unplugged drive, renamed
@@ -377,6 +378,20 @@ export function useAutoSync(input: {
       was: { path: string; sha: string; readonly: boolean } | null;
     };
     const tasks: Task[] = [];
+    // This computer had it, it is gone, and that is no deletion: remembered, or the
+    // next pass of a Helios with another rule reads it as one and deletes it for everyone.
+    const markAway = async (file: VaultFile) => {
+      if (!vaultId || !vaultRoot || suppressDeletions) return;
+      const rel = vaultRelativePath(file, folders);
+      if (matchLocal(file, localFiles, versionsByFileId, folders).local || classifyMissing(ledger, rel, false) !== "locally-deleted") return;
+      let there = true;
+      try {
+        there = await exists(localDestPath(vaultRoot, file.folder_id, file.name, folders));
+      } catch {
+        there = true;
+      }
+      if (!there && isCurrent()) await ledgerMarkAway(vaultId, rel);
+    };
     for (const file of files) {
       // No computable path this pass (folder row not fetched yet) → skip the
       // file entirely: matching, deletion classification, download, chmod all
@@ -392,7 +407,8 @@ export function useAutoSync(input: {
       // which means the user deleted their checked-out copy: propagate it as a
       // soft-delete (spec 2c). Either way the file is skipped from downloading.
       if (myLocks.has(file.id)) {
-        if (vaultId && !suppressDeletions && propagateDeletes && !leaveOut?.(file)) {
+        if (!propagateDeletes || leaveOut?.(file)) await markAway(file);
+        else if (vaultId && !suppressDeletions) {
           const m0 = matchLocal(file, localFiles, versionsByFileId, folders);
           const rel = vaultRelativePath(file, folders);
           if (!m0.local && classifyMissing(ledger, rel, false) === "locally-deleted") {
@@ -409,7 +425,7 @@ export function useAutoSync(input: {
       }
       // Left out, for everyone or on this computer. Before every look at what is
       // missing here: clearing these copies is the point, not a deletion.
-      if (leaveOut?.(file)) { skipped++; continue; }
+      if (leaveOut?.(file)) { await markAway(file); skipped++; continue; }
       // ANSYS solver output that reached the vault before it was blocked is
       // left in the cloud: each result file is hundreds of MB, regenerated on
       // every solve, and pulling it to every teammate is what stalled sync.
@@ -576,12 +592,17 @@ export function useAutoSync(input: {
         // change has already re-triggered a pass that will reconcile.
         if (myLocksLiveRef.current.has(t.fileId)) { skipped++; continue; }
         let still: (() => Promise<boolean>) | undefined;
+        let refused = false;
         if (disk) {
           // The pass may be minutes old. Saved here since, or there after all: left for the next one.
           const hold = await disk.holdStill(t.dest);
           const same = hold !== null && (t.was === null ? !(await disk.onDisk(t.dest)) : t.was.readonly || (await disk.bytesAre(t.was.path, t.was.sha)));
           if (!same) { skipped++; continue; }
-          still = async () => !myLocksLiveRef.current.has(t.fileId) && (await hold!());
+          still = async () => {
+            const fine = !myLocksLiveRef.current.has(t.fileId) && (await hold!());
+            if (!fine) refused = true;
+            return fine;
+          };
         }
         activeTaskIds.set(t.id, t.name);
         guardedSet((s) => ({ ...s, activeFiles: [...s.activeFiles, t.name] }));
@@ -608,9 +629,13 @@ export function useAutoSync(input: {
         }
         // Count outcomes locally even if we're superseded, so the run's local
         // totals stay consistent — they just won't reach state.
-        if (ok) downloaded++; else failed++;
+        // Refused because the copy changed here meanwhile (a Get landed it, or it was
+        // saved): not a failed download. The next pass looks at what is there.
+        if (ok) downloaded++;
+        else if (refused) skipped++;
+        else failed++;
         // A superseded pass's "failure" is just the abort, not a bad file.
-        if (ok || !myAbort.signal.aborted) {
+        if (ok || (!myAbort.signal.aborted && !refused)) {
           const key = failedDownloadKey(t.sha, t.dest);
           recordDownloadOutcome(failedDownloadsRef.current, key, ok, Date.now());
           // Only bytes that actually landed count toward the breaker (a 429
@@ -661,7 +686,8 @@ export function useAutoSync(input: {
           const currentlyReadonly = m.local.readonly === true;
           if (lockedByMe) {
             // Checked out by me → must be writable so I can edit.
-            if (currentlyReadonly) await setReadonly(m.local.absolutePath, false);
+            // An open document keeps its own state: told as well.
+            if (currentlyReadonly) { await setReadonly(m.local.absolutePath, false); flipSwReadonly(m.local.absolutePath, false); }
           } else if (m.status === "synced" && !currentlyReadonly) {
             // Saved since the scan: freezing it would make that edit look like a clean copy.
             if (disk && !(await disk.bytesAre(m.local.absolutePath, m.local.sha256))) continue;
@@ -672,6 +698,7 @@ export function useAutoSync(input: {
             // clean stale copy (the download path will refresh it). This keeps
             // the read-only bit a reliable "clean copy" marker.
             await setReadonly(m.local.absolutePath, true);
+            flipSwReadonly(m.local.absolutePath, true, { reason: "released" });
           }
         }
       }

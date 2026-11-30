@@ -51,7 +51,7 @@ export function setDraftOwner(id: string | null | undefined): void {
 }
 export const readDraft = (key: string): string => readStored<string>(keyFor(key), "");
 export function writeDraft(key: string, text: string): void {
-  if (text.trim()) writeStored(keyFor(key), text.slice(0, 4096));
+  if (text.trim()) writeStored(keyFor(key), text.slice(0, 16_384));
   else {
     try {
       localStorage.removeItem(keyFor(key));

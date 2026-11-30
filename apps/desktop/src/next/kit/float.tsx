@@ -335,7 +335,7 @@ function MenuBox({ f, items, sub }: { f: { at: FloatAt; align: "start" | "end"; 
 
   return (
     <>
-      <div ref={ref} role="menu" aria-label={f.label} tabIndex={-1} className={cx("nx-floating nx-menu nx-scroll", sub ? "nx-submenu" : f.at instanceof Element && "nx-in")} onKeyDown={onKeyDown} onPointerEnter={sub?.onEnter}>
+      <div ref={ref} role="menu" aria-label={f.label} tabIndex={-1} className={cx("nx-floating nx-menu nx-scroll", sub ? "nx-submenu" : f.at instanceof Element && "nx-in")} onKeyDown={onKeyDown} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerEnter={sub?.onEnter}>
         {list.map((it, i) => {
           if (it === "-") return <hr key={i} />;
           if ("head" in it) return <div key={i} className="nx-mh">{it.head}</div>;

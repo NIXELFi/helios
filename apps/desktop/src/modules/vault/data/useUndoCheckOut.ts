@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from "react";
 import { useReleaseLock } from "./useReleaseLock";
 import { useDownloadVersion } from "./useDownloadVersion";
 import { useDeleteFile } from "./useDeleteFile";
-import { setReadonly, flipSwReadonly } from "./fs-readonly";
+import { setReadonly, flipSwReadonly, NOT_PROTECTED } from "./fs-readonly";
+import { toast } from "./toast";
 import { recordBreadcrumb } from "../../../lib/breadcrumbs";
 import { localTarget, recordLedger, type LocalCtx } from "./local-target";
 import type { FileId } from "./types";
@@ -69,7 +70,8 @@ export function useUndoCheckOut() {
         setRestoreError(error);
         return { kind: "not-restored", error };
       }
-      await setReadonly(dest, true); flipSwReadonly(dest, true, { reason: "cancel" });
+      if ((await setReadonly(dest, true)) === false) toast(NOT_PROTECTED(t.fileName ?? "The file"), "error");
+      flipSwReadonly(dest, true, { reason: "cancel" });
       // Undo-checkout restored the latest vaulted version locally, so record it
       // (T6): the local copy now matches latestSha and is ledger-tracked.
       recordLedger(t, t.latestSha);

@@ -1,9 +1,27 @@
 import { useCallback, useRef, useState } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import { invoke } from "@tauri-apps/api/core";
-import { writeFile, mkdir, rename, remove } from "@tauri-apps/plugin-fs";
+import { writeFile, mkdir, rename, remove, stat } from "@tauri-apps/plugin-fs";
 import { gunzipIfNeeded, isGzipped } from "./compression";
 import { setReadonly } from "./fs-readonly";
+
+/** Put `from` where `to` is. A copy somebody holds open cannot be replaced: it
+ *  must not stay writable for it, since nobody has it checked out. */
+async function replaceFile(from: string, to: string): Promise<void> {
+  let was = false;
+  try {
+    was = (await stat(to)).readonly === true;
+  } catch {
+    // Not there yet, or it cannot be asked: there is no mark to put back.
+  }
+  await setReadonly(to, false);
+  try {
+    await rename(from, to);
+  } catch (e) {
+    if (was) await setReadonly(to, true);
+    throw e;
+  }
+}
 
 /** Hex sha256 of a byte buffer — used to verify download integrity before
  *  writing to disk. Matches the format pdm.versions.sha256 is stored in. */
@@ -191,8 +209,7 @@ export async function downloadVersionOnceInWebview(
         // ACCESS_DENIED), so clear the bit first; the caller (auto-sync
         // reconciliation / check-in) re-applies read-only after. Best-effort:
         // no-ops when the dest doesn't exist yet (first download).
-        await setReadonly(destPath, false);
-        await rename(tmpPath, destPath);
+        await replaceFile(tmpPath, destPath);
       } catch (writeErr) {
         try { await remove(tmpPath); } catch { /* best-effort; temp may not exist */ }
         throw writeErr;
@@ -458,8 +475,7 @@ export async function downloadVersionOnce(
           }
           // The real-vault model leaves non-checked-out files read-only, and
           // renaming onto a read-only destination fails on Windows.
-          await setReadonly(destPath, false);
-          await rename(native.tempPath, destPath);
+          await replaceFile(native.tempPath, destPath);
         } catch (writeErr) {
           try { await remove(native.tempPath); } catch { /* best-effort */ }
           throw writeErr;

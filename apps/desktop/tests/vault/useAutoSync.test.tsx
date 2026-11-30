@@ -62,6 +62,7 @@ vi.mock("../../src/modules/vault/data/fs-readonly", () => ({
 const seededRels = new Set<string>();
 const ledgerRecordCalls: Array<{ vaultId: string; rel: string; sha: string }> = [];
 const ledgerRemoveCalls: Array<{ vaultId: string; rel: string }> = [];
+const ledgerAwayCalls = vi.hoisted(() => [] as Array<{ vaultId: string; rel: string }>);
 // H1: propagation now writes a tombstone (ledgerTombstone) instead of removing
 // the ledger entry, so a reappearing copy of a deleted file isn't auto-re-added.
 const ledgerTombstoneCalls: Array<{ vaultId: string; rel: string }> = [];
@@ -86,6 +87,10 @@ vi.mock("../../src/modules/vault/data/sync-ledger", () => ({
   },
   ledgerRecord: vi.fn((vaultId: string, rel: string, sha: string) => {
     ledgerRecordCalls.push({ vaultId, rel, sha });
+    return Promise.resolve();
+  }),
+  ledgerMarkAway: vi.fn((vaultId: string, rel: string) => {
+    ledgerAwayCalls.push({ vaultId, rel });
     return Promise.resolve();
   }),
   ledgerRemove: vi.fn((vaultId: string, rel: string) => {
@@ -166,6 +171,7 @@ describe("useAutoSync", () => {
     onDiskPaths.clear();
     ledgerRecordCalls.length = 0;
     ledgerRemoveCalls.length = 0;
+    ledgerAwayCalls.length = 0;
     ledgerTombstoneCalls.length = 0;
     localStorage.clear(); // reset the per-vault read-only migration flag
   });
@@ -353,6 +359,22 @@ describe("useAutoSync", () => {
     expect(rpcCalls.filter((c) => c.name === "pdm_delete_file")).toEqual([]);
     expect(ledgerTombstoneCalls).toEqual([]);
     expect(downloadCalls.map((c) => c.sha)).toEqual(["s3"]);
+    // Remembered, so taking the rule away later does not read it as a deletion.
+    expect(ledgerAwayCalls.map((c) => c.rel).sort()).toEqual(["a.csv", "b.csv"]);
+  });
+
+  it("a left-out copy the scan missed but that IS on disk is not marked as gone", async () => {
+    seedLedger("a.csv");
+    seedOnDisk("/v/a.csv");
+    const files = [makeFile("f1", "a.csv"), makeFile("f3", "c.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]], ["f3", [makeVersion("f3", "s3")]]]);
+    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", size: 1, mtimeMs: 0, sha256: "z" } as unknown as LocalFile];
+    const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "mine" as const, kind: "ext" as const, value: "csv" } : null);
+    const { result } = renderHook(() => useAutoSync({ enabled: true, files, localFiles: local, versionsByFileId: versions, locks: EMPTY_LOCKS, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
+    await waitFor(() => expect(downloadResolvers.has("s3")).toBe(true));
+    await act(async () => { resolveDownload("s3", true); });
+    await waitFor(() => expect(result.current.lastRunAt).not.toBeNull());
+    expect(ledgerAwayCalls).toEqual([]);
   });
 
   it("does not freeze a file whose download FAILED", async () => {

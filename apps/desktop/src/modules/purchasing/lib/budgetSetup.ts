@@ -45,8 +45,29 @@ export function useBudgetSetup({ client, reload, flash }: { client: SupabaseClie
     const cents = typedCents(d.amount);
     if (cents === null || cents < 0) { flash(`"${d.amount}" isn't an amount.`, true); return false; }
     if (!d.subteam_ids.length) { flash("Pick at least one subteam whose spending counts toward it.", true); return false; }
-    return act(d.id ? "Budget line saved." : `Added ${d.name.trim()}.`, () =>
-      upsertBudgetLine(client, { id: d.id, season_id: seasonId, project_id: d.project_id, name: d.name.trim(), amount_cents: cents, subteam_ids: d.subteam_ids }));
+    const was = d.id ? lines.find((l) => l.id === d.id) : undefined;
+    return act(d.id ? "Budget line saved." : `Added ${d.name.trim()}.`, async () => {
+      let next = { name: d.name.trim(), amount_cents: cents, subteam_ids: d.subteam_ids };
+      if (d.id && was) {
+        // The whole line is written, so it is read first: what this person did not
+        // change stays as it is now, and what both changed is asked about.
+        const now = (await fetchBudgetLines(client, seasonId)).find((l) => l.id === d.id);
+        if (!now) throw new Error("That budget line is gone. Nothing was saved.");
+        const teams = (l: BudgetLine) => l.budget_line_subteams.map((x) => x.subteam_id).sort().join();
+        const clash = (mine: unknown, old: unknown, live: unknown) => mine !== old && live !== old && live !== mine;
+        const mineTeams = [...d.subteam_ids].sort().join();
+        if (clash(next.name, was.name, now.name) || clash(cents, was.amount_cents, now.amount_cents) || clash(mineTeams, teams(was), teams(now))) {
+          await load(seasonId);
+          throw new Error(`${now.name} was changed by someone else just now. Nothing was saved: look again.`);
+        }
+        next = {
+          name: next.name === was.name ? now.name : next.name,
+          amount_cents: cents === was.amount_cents ? now.amount_cents : cents,
+          subteam_ids: mineTeams === teams(was) ? now.budget_line_subteams.map((x) => x.subteam_id) : d.subteam_ids,
+        };
+      }
+      await upsertBudgetLine(client, { id: d.id, season_id: seasonId, project_id: d.project_id, ...next });
+    });
   }
 
   const addSeason = async (n: { name: string; starts_on: string; ends_on: string }) => {
@@ -57,7 +78,13 @@ export function useBudgetSetup({ client, reload, flash }: { client: SupabaseClie
     if (ok) { setNewSeason(null); await load(id); }
     return ok;
   };
-  const saveSeason = (patch: Partial<Season>, label = "Saved.") => season ? act(label, () => upsertSeason(client, { ...season, ...patch }), season.id) : Promise.resolve(false);
+  const saveSeason = (patch: Partial<Season>, label = "Saved.") => season ? act(label, async () => {
+    const now = (await fetchSeasons(client)).find((s) => s.id === season.id);
+    if (!now) throw new Error("That season is gone. Nothing was saved.");
+    const keys = Object.keys(patch) as (keyof Season)[];
+    if (keys.some((k) => now[k] !== season[k] && now[k] !== patch[k])) throw new Error(`${now.name} was changed by someone else just now. Nothing was saved: look again.`);
+    await upsertSeason(client, { ...now, ...patch });
+  }, season.id) : Promise.resolve(false);
   const removeLine = (l: BudgetLine) => act("Budget line deleted.", () => deleteBudgetLine(client, l.id));
   const putSubteam = (projectId: string, subteamId: string, on: boolean) =>
     act(on ? "Subteam added to this car." : "Subteam taken off this car (its parts stay).", () => setCarSubteam(client, projectId, subteamId, on));

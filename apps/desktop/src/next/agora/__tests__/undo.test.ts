@@ -121,6 +121,7 @@ describe("undo of a part", () => {
     expect(note()).toMatchObject({ text: NOT_LOOKED, tone: "error", action: { label: "Undo" } });
   });
   it("in the sheet: exactly the named edit, and Put back counts what went", async () => {
+    server([item("a"), item("b"), item("c")]);
     const a = svc();
     const h = renderHook(() => usePartGrid(a));
     api.updateItem.mockImplementation(async (_c: unknown, _id: string, p: object) => p);
@@ -138,7 +139,28 @@ describe("undo of a part", () => {
     await waitFor(() => expect(note()!.text).toBe("Put back 1 row. Part c was left alone: notes changed since."));
     await waitFor(() => expect(h.result.current.canUndo).toBe(false));
   });
+  it("in the sheet: a cell somebody changed since is not written over, and it is said", async () => {
+    server([item("a", { notes: "theirs" })]);
+    const h = renderHook(() => usePartGrid(svc()));
+    api.updateItem.mockClear();
+    await act(async () => { await h.result.current.send([{ item: item("a"), patch: { notes: "mine" } }], "Saved."); });
+    expect(api.updateItem).not.toHaveBeenCalled();
+    expect(note()!.text).toContain("Nothing was saved");
+    expect(h.result.current.pending.size).toBe(0);
+  });
+  it("in the sheet: a second cell of the same part is not stopped by the first", async () => {
+    server([item("a", { notes: "one" })]);
+    const h = renderHook(() => usePartGrid(svc()));
+    api.updateItem.mockImplementation(async (_c: unknown, _id: string, p: object) => p);
+    api.updateItem.mockClear();
+    server([item("a")]);
+    await act(async () => { await h.result.current.send([{ item: item("a"), patch: { notes: "one" } }], "Saved."); });
+    server([item("a", { notes: "one" })]);
+    await act(async () => { await h.result.current.send([{ item: item("a"), patch: { notes: "two" } }], "Saved."); });
+    expect(api.updateItem.mock.calls.map((x) => x[2])).toEqual([{ notes: "one" }, { notes: "two" }]);
+  });
   it("a refused put back stays undoable", async () => {
+    server([item("a"), item("b"), item("c")]);
     const a = svc();
     const h = renderHook(() => usePartGrid(a));
     api.updateItem.mockImplementation(async (_c: unknown, _id: string, p: object) => p);

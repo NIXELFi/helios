@@ -34,6 +34,19 @@ follow [semver](https://semver.org/).
 - New look, Vault: pictures of older versions, cut out of the stored file by the server. Needs the vault-preview function on the server.
 - New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
 
+### Changed
+- New look, Vault: files are listed by type: assemblies, parts, drawings, other CAD, then the rest. Sort by name or anything else from the list menu.
+
+### Fixed
+- Vault: a checked-out file whose copy you removed to save space is no longer deleted for everyone when a leave-out rule goes away or you switch looks.
+- Vault: read-only marks stay right without the SolidWorks add-in, in manual mode too: after an admin takes a lock away, when a file open in SolidWorks cannot be replaced, and when Windows refuses the change (Helios now says so).
+- Vault: Helios says when SolidWorks is running but could not be reached, instead of taking its files for closed.
+- Vault: going offline no longer empties the Vault page, and it recovers by itself when the network is back.
+- Vault: a refused check-out no longer forgets which version your copy came from; Get during auto sync no longer blames another program; classic moves say what really happened.
+- Agora: a cell you are typing in stays on its part when the list changes, and the sheet, ledger lines, splits, budget lines and seasons no longer write over somebody else's change without asking.
+- Projects: leaving a task's title or notes no longer writes over what somebody else saved meanwhile.
+- New look: F5 in a cell or note no longer reloads Helios; the title drags the window; previews work with the Helios folder on a whole drive; CFD axis labels are no longer cut off on small screens; High Contrast keeps bars and chart lines visible.
+
 ### Security
 - The member directory, calendar sync and revision functions can no longer be run without signing in.
 

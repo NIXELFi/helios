@@ -49,3 +49,28 @@ test("without the right to change it, it is text", () => {
   expect(screen.queryByLabelText("Title")).toBeNull();
   expect(screen.getByText("Upright")).toBeTruthy();
 });
+test("leaving the field does not write over what somebody else saved meanwhile; only Use mine does", () => {
+  const onCommit = vi.fn((_t: string, done: (ok: boolean) => void) => done(true));
+  const { rerender } = render(field({ onCommit }));
+  fireEvent.change(box(), { target: { value: "Mine" } });
+  rerender(field({ onCommit, saved: "Theirs" }));
+  fireEvent.blur(box());
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(box().value).toBe("Mine");
+  fireEvent.click(screen.getByText("Use mine"));
+  expect(onCommit.mock.calls.map((c) => c[0])).toEqual(["Mine"]);
+});
+test("pressing Show theirs does not take the focus out of the field first", () => {
+  const { rerender } = render(field());
+  fireEvent.change(box(), { target: { value: "Mine" } });
+  rerender(field({ saved: "Theirs" }));
+  expect(fireEvent.mouseDown(screen.getByText("Show theirs"))).toBe(false);
+});
+test("words kept over a relaunch are still compared with what they came from", () => {
+  const onCommit = vi.fn();
+  const first = render(field({ draftKey: "pm:title:kept", onCommit }));
+  fireEvent.change(box(), { target: { value: "Mine" } });
+  first.unmount();
+  render(field({ draftKey: "pm:title:kept", onCommit, saved: "Theirs" }));
+  expect(screen.getByText(/Changed by someone else/)).toBeTruthy();
+});

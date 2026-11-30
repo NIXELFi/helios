@@ -57,7 +57,10 @@ function Gate({ visited, active, retry }: { visited: ReadonlySet<ShellPlace>; ac
 
   // The probe runs again when the session object changes; what was true stays true meanwhile.
   const known = useRef<VaultAccess | null>(null);
-  if (access.status !== "loading") known.current = access;
+  const knownFor = useRef<string | null>(null);
+  if (knownFor.current !== (user?.id ?? null)) { knownFor.current = user?.id ?? null; known.current = null; }
+  // A probe that could not be asked takes nothing away from a member.
+  if (access.status !== "loading" && !(access.status === "error" && known.current?.status === "member")) known.current = access;
   const acc = known.current ?? access;
 
   useEffect(() => () => {

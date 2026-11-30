@@ -120,13 +120,9 @@ namespace HeliosVault
                 }
                 if (names.Count == 0) { _swNote.Visible = false; return; }
                 var shown = names.Count > 5 ? names.GetRange(0, 5) : names;
-                var text = "SOLIDWORKS has unsaved changes in files you have not checked out:
-" + string.Join("
-", shown)
-                    + (names.Count > shown.Count ? "
-and " + (names.Count - shown.Count) + " more" : "")
-                    + "
-Check them out in Helios to keep the changes, or close them without saving.";
+                var text = "SOLIDWORKS has unsaved changes in files you have not checked out:\n" + string.Join("\n", shown)
+                    + (names.Count > shown.Count ? "\nand " + (names.Count - shown.Count) + " more" : "")
+                    + "\nCheck them out in Helios to keep the changes, or close them without saving.";
                 _swNote.Text = text;
                 _swNote.ForeColor = taken > 0 ? HeliosTheme.Red : HeliosTheme.Gold;
                 _swNote.Height = TextRenderer.MeasureText(text, _swNote.Font, new Size(Math.Max(80, _swNote.Width), int.MaxValue), TextFormatFlags.WordBreak).Height + 6;

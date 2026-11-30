@@ -1,3 +1,5 @@
+import { NOT_PROTECTED, flipSwReadonly, type FlipReason } from "./data/fs-readonly";
+import { toast } from "./data/toast";
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -112,6 +114,21 @@ export function BridgeOpHandler(): null {
   rootRef.current = root;
   const vaultsRef = useRef<Vault[] | null>(vaults);
   vaultsRef.current = vaults;
+
+  // The add-in checked a file out or in: the same queue as Helios's own buttons, so
+  // SOLIDWORKS is asked what it did, and a refusal is said.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<{ path: string; readonly: boolean; marked: boolean; reason: FlipReason }>("bridge://sw-flip", ({ payload: p }) => {
+      if (!p.marked) toast(p.readonly ? NOT_PROTECTED(p.path.split(/[\\/]/).pop() ?? p.path) : `${p.path.split(/[\\/]/).pop()} is checked out to you, but its copy here could not be made editable.`, "error");
+      flipSwReadonly(p.path, p.readonly, { reason: p.reason });
+    }).then((u) => (active ? (unlisten = u) : u()), () => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;

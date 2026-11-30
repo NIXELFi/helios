@@ -5,7 +5,7 @@ import type { Folder, Lock, VaultFile, Version } from "../../../modules/vault/da
 import type { LocalFile } from "../../../modules/vault/data/useLocalFolderScan";
 import { codeOf, computeStates, groupOf, ledgerHeals, noteLine, noteText, versionPairs, type StateInput } from "../state";
 import { factLine, hereText, refusal } from "../words";
-import { groupRows, placeLocals, rollups, filterRows, type Row } from "../rows";
+import { groupRows, placeLocals, rollups, filterRows, type Row, byType } from "../rows";
 
 const FOLDERS: Folder[] = [
   { id: "fo", vault_id: "v", parent_id: null, name: "Uprights", created_at: "x" },
@@ -247,5 +247,13 @@ describe("lists", () => {
     const files = [file("a", { folder_id: "re" })];
     const st = computeStates(input({ files, localFiles: [local("a", "x", false, { relativePath: "Uprights/Rears/a.SLDPRT" })] }));
     expect(rollups(files, st, FOLDERS).get("fo")?.danger).toBe(1);
+  });
+});
+
+describe("the order nobody chose", () => {
+  it("is assemblies, parts, drawings, other CAD, then the rest by format", () => {
+    const names = ["b.csv", "a.SLDDRW", "z.sldprt", "note.txt", "a.SLDPRT", "m.step", "top.SLDASM", "a.bin", "Part 10.SLDPRT", "Part 2.SLDPRT"];
+    expect(names.map((name) => ({ name, id: name })).sort(byType).map((x) => x.name)).toEqual(
+      ["top.SLDASM", "a.SLDPRT", "Part 2.SLDPRT", "Part 10.SLDPRT", "z.sldprt", "a.SLDDRW", "m.step", "a.bin", "b.csv", "note.txt"]);
   });
 });

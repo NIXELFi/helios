@@ -38,14 +38,20 @@ export function useFieldDraft(key: string, saved: string) {
     setText(readDraft(key) || null);
   }, [key]);
   const dirty = text !== null && text !== saved;
-  const base = bases.get(key);
+  // Kept beside the words: after a relaunch they are still compared with what they came from.
+  const kept = readDraft(`${key}:base`);
+  const base = bases.get(key) ?? (kept ? kept.slice(1) : undefined);
   const set = (v: string) => {
-    if (!bases.has(key)) bases.set(key, saved);
+    if (base === undefined) {
+      bases.set(key, saved);
+      writeDraft(`${key}:base`, `=${saved}`);
+    }
     setText(v);
     writeDraft(key, v === saved ? "" : v);
   };
   const clear = () => {
     bases.delete(key);
+    writeDraft(`${key}:base`, "");
     setText(null);
     writeDraft(key, "");
   };
@@ -77,6 +83,7 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
   leave.current = { d, onCommit, saved };
   // Esc means no: the blur that follows must not write what was just dropped.
   const dropped = useRef(false);
+  const mineAnyway = useRef(false);
   const commit = () => {
     if (dropped.current) {
       dropped.current = false;
@@ -84,6 +91,9 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
     }
     const { d: now } = leave.current;
     if (!now.dirty) return now.clear();
+    // Somebody changed it meanwhile: the words stay, and the line under the field asks.
+    if (now.moved && !mineAnyway.current) return;
+    mineAnyway.current = false;
     const t = now.value.trim();
     if (required && !t) return now.clear();
     if (t === saved.trim()) return now.clear();
@@ -123,7 +133,9 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
       />
       {d.moved && (
         <div className="nx-s12 nx-q nx-pj-moved">
-          Changed by someone else while you typed. <Command onClick={d.clear}>Show theirs</Command>
+          {/* Pressing these must not leave the field first: leaving it is what saves. */}
+          Changed by someone else while you typed. <Command onMouseDown={(e) => e.preventDefault()} onClick={d.clear}>Show theirs</Command>{" "}
+          <Command onMouseDown={(e) => e.preventDefault()} onClick={() => { mineAnyway.current = true; commit(); }}>Use mine</Command>
         </div>
       )}
       {d.dirty && !d.moved && <div className="nx-s12 nx-q nx-pj-moved">Not saved yet. {big ? "Enter saves it." : "Leave the field to save it."}</div>}

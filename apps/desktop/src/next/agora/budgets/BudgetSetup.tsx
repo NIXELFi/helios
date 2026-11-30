@@ -78,6 +78,13 @@ export function BudgetSetup({ a }: { a: AgoraServices }) {
 function LineRow({ l, code, opts, save, remove, off }: { l: BudgetLine; code: string; opts: { id: string; label: string; lead: JSX.Element }[]; save: (d: BudgetDraft) => Promise<boolean>; remove: () => void; off: string | null }) {
   const base: BudgetDraft = { id: l.id, project_id: l.project_id, name: l.name, amount: centsToInput(l.amount_cents), subteam_ids: l.budget_line_subteams.map((x) => x.subteam_id) };
   const [d, setD] = useState(base);
+  // A row that came in new is not this person's edit: what was not touched follows it.
+  const [from, setFrom] = useState(base);
+  if (JSON.stringify(from) !== JSON.stringify(base)) {
+    const follow = <K extends keyof BudgetDraft>(k: K): BudgetDraft[K] => (JSON.stringify(d[k]) === JSON.stringify(from[k]) ? base[k] : d[k]);
+    setD({ ...base, name: follow("name"), amount: follow("amount"), subteam_ids: follow("subteam_ids") });
+    setFrom(base);
+  }
   const [busy, setBusy] = useState(false);
   const changed = JSON.stringify(d) !== JSON.stringify(base);
   return (

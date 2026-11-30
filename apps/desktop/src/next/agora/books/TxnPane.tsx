@@ -12,14 +12,28 @@ import { today } from "../../../modules/purchasing/lib/dates";
 import { remaining, lineFor } from "../../../modules/purchasing/lib/queue";
 import { subteamsOfCar } from "../../../modules/purchasing/lib/api";
 import type { AgoraServices } from "../services";
-import { act, copyWord, errText, say, useSaving } from "../act";
+import { Refused, act, copyWord, errText, say, useSaving } from "../act";
 import { Slip, type SlipData } from "../parts/bits";
 import { CentsField, Field, MoneyText, teamOptions } from "../parts/fields";
 import { openDocument } from "../parts/receipts";
 import { leftWords, signedMoney } from "../model/words";
 import { ids, useLost } from "../lost";
-import { undoLink, undoSplit, undoTxn } from "../undo";
+import { sameSplit, sameValue, undoLink, undoSplit, undoTxn } from "../undo";
 import { EvidenceRow } from "./Evidence";
+
+const MOVED = "It was changed by someone else just now. Nothing was saved: look again.";
+/** The line as the server has it. The list here may be a minute old. */
+async function lineNow(a: AgoraServices, id: number): Promise<Txn> {
+  let all: Txn[];
+  try {
+    all = await fetchTransactions(a.client);
+  } catch {
+    throw new Refused("Could not look first, so nothing was saved.");
+  }
+  const t = all.find((x) => x.id === id);
+  if (!t) throw new Refused("The line is gone, so nothing was saved.");
+  return t;
+}
 
 const KIND: Record<Txn["kind"], string> = { charge: "Charge", credit: "Refund or credit", deposit: "Deposit", withdrawal: "Withdrawal", check: "Check", transfer: "Transfer", fee: "Fee" };
 export const kindName = (k: Txn["kind"]): string => KIND[k];
@@ -47,7 +61,11 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
   const server = formOfTxn(t);
   if (JSON.stringify(server) !== JSON.stringify(base) && JSON.stringify(form) === JSON.stringify(base)) { setBase(server); setForm(server); }
   const serverSplit = JSON.stringify(splitOfTxn(t));
-  if (serverSplit !== splitBase) { setSplitBase(serverSplit); if (JSON.stringify(split) === splitBase) setSplit(splitOfTxn(t)); }
+  // `splitFrom` stays with a split being edited; it moves only when the split does.
+  const [splitFrom, setSplitFrom] = useState(splitBase);
+  if (serverSplit !== splitBase) { setSplitBase(serverSplit); if (JSON.stringify(split) === splitBase) { setSplit(splitOfTxn(t)); setSplitFrom(serverSplit); } }
+  // Not being edited, or put back: started from what is there.
+  if (JSON.stringify(split) === splitBase && splitFrom !== splitBase) setSplitFrom(splitBase);
   const dirty = JSON.stringify(form) !== JSON.stringify(base);
   const splitDirty = JSON.stringify(split) !== splitBase;
   useBusy(`agora:txn:${t.id}`, dirty || splitDirty ? "A ledger line has changes that are not saved" : null);
@@ -67,7 +85,12 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
     try { fields = changedTxnFields(t, base, form); } catch (e) { setError(errText(e)); return; }
     if (!Object.keys(fields).length) return;
     const old = t.txn_allocations.reduce((n, x) => n + x.amount_cents, 0);
-    const r = await act(key, () => updateTxn(a.client, t.id, fields!), { quiet: true });
+    const was = t as unknown as Record<string, unknown>;
+    const r = await act(key, async () => {
+      const now = await lineNow(a, t.id) as unknown as Record<string, unknown>;
+      if (Object.keys(fields!).some((k) => !sameValue(now[k], was[k]) && !sameValue(now[k], (fields as Record<string, unknown>)[k]))) throw new Refused(MOVED);
+      await updateTxn(a.client, t.id, fields!);
+    }, { quiet: true });
     if (r !== true) { setError(r); return; }
     setBase(form);
     if (fields.amount_cents !== undefined && old && old !== Math.abs(fields.amount_cents) && t.kind !== "transfer") say(`Saved. The split still adds up to ${moneyText(old)}. Fix it so the budgets match.`, "error");
@@ -77,8 +100,15 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
   const saveSplit = async () => {
     const basis = t.allocation_basis || "manual";
     const rows = split.filter((x) => x.subteam_id && x.amount_cents > 0);
-    const r = await act(key, () => setAllocations(a.client, t.id, rows), { quiet: true });
+    // What this split was started from: the list moves on by itself.
+    const from = JSON.parse(splitFrom) as ReturnType<typeof splitOfTxn>;
+    const r = await act(key, async () => {
+      const now = await lineNow(a, t.id);
+      if (!sameSplit(now.txn_allocations, from) && !sameSplit(now.txn_allocations, rows)) throw new Refused(MOVED);
+      await setAllocations(a.client, t.id, rows);
+    }, { quiet: true });
     if (r !== true) { setError(r); return; }
+    setSplitFrom(JSON.stringify(rows));
     say(rows.length ? "Split saved." : "Split cleared.", "plain", { label: "Undo", run: () => void undoSplit(a, t, rows, basis) });
   };
   const attach = (e: Evidence, on: boolean) => void act(`${key}:${e.id}`, () => (e.item_id ? linkItem(a.client, e.item_id, on ? t.id : null) : linkEvidence(a.client, e.id, on ? t.id : null)), {

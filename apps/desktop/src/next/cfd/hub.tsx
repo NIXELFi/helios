@@ -250,6 +250,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
       return null;
     }
     if (typeof to !== "string" || !to.trim()) return null;
+    // Over the one that is open: that is saving it, and the editor must know.
+    const same = (x: string) => x.replace(/\\/g, "/").toLowerCase();
+    if (!raw && o && !o.example && same(to) === same(o.path)) return (await save()) ? o.path : null;
     try {
       await bridge.saveConfig(to, from);
     } catch (e) {
@@ -265,7 +268,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     if (!(await load(to))) return null;
     go({ at: "design", path: to, view: "curves" });
     return to;
-  }, [bridge, go, load, note]);
+  }, [bridge, go, load, note, save]);
 
   const pickFile = useCallback(async () => {
     const dir = await bridge.defaultSaveDir().catch(() => null);

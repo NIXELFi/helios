@@ -23,7 +23,8 @@ export interface Draft {
   title: string; quantity: string; unit: string; extra: string; vendor: string; link: string; part: string; car: string | null; team: string | null;
   why: string; need: string | null; priority: Priority; notes: string; funding: string;
 }
-const KEY = "helios.next.draft.agora:new";
+/** Per account: on a shared PC the next person does not get this one's words. */
+const keyOf = (uid: string | null) => `helios.next.draft.agora:new:${uid ?? ""}`;
 export const emptyDraft = (car: string | null, team: string | null): Draft => ({ title: "", quantity: "1", unit: "", extra: "", vendor: "", link: "", part: "", car, team, why: "", need: null, priority: "Medium", notes: "", funding: "" });
 const typed = (d: Draft) => !!(d.title.trim() || d.unit.trim() || d.vendor.trim() || d.link.trim() || d.why.trim() || d.notes.trim());
 
@@ -125,7 +126,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const [d, setD] = useState<Draft>(() => {
     const base = emptyDraft(home.car, home.team);
     if (seed) return { ...base, title: seed.title ?? "", quantity: seed.quantity !== undefined ? String(seed.quantity) : "1", unit: centsToInput(seed.unit_price_cents ?? null), extra: centsToInput(seed.tax_shipping_cents ?? null), vendor: seed.vendor ?? "", link: seed.product_url ?? "", part: seed.part_number ?? "", car: seed.project ?? base.car, team: seed.subteam && a.can.ask.some((s) => s.id === seed.subteam) ? seed.subteam : base.team, why: seed.justification ?? "", priority: (seed.priority as Priority) ?? "Medium", notes: seed.notes ?? "", funding: seed.funding_source ?? "" };
-    const kept = readStored<Partial<Draft> | null>(KEY, null);
+    const kept = readStored<Partial<Draft> | null>(keyOf(a.uid), null);
     return kept && typeof kept === "object" ? { ...base, ...kept, car: kept.car ?? base.car, team: kept.team ?? base.team } : base;
   });
   const [problem, setProblem] = useState<ReturnType<typeof draftProblem>>(null);
@@ -135,7 +136,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const first = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; first.current?.focus(); return () => { alive.current = false; onDraft(null); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onDraft(d); writeStored(KEY, typed(d) ? d : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onDraft(d); writeStored(keyOf(a.uid), typed(d) ? d : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useBusy("agora:form", typed(d) ? "A request is not saved yet" : null);
   const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setProblem(null); };
   const total = draftTotal(d);
@@ -145,7 +146,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const again = useLost<{ title: string; car: string; team: string; ready: boolean }, string>("agora:new", {
     look: async (s) => (await a.read()).items.find((i) => !s.had.has(i.id) && addedAs(i, s.what, a.uid))?.id ?? null,
     found: (id, w) => {
-      writeStored(KEY, null);
+      writeStored(keyOf(a.uid), null);
       say(`It did arrive. ${w.title} is ${w.ready ? "waiting for votes" : "saved, not sent"}.`);
       if (alive.current) onDone(id);
     },
@@ -162,7 +163,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
     const r = await act("agora:new", async () => { id = (await addItems(a.client, d.car!, d.team!, [rowOfDraft(d, a.pur.vendors)], ready))[0] ?? null; }, { quiet: true });
     if (again.took(r, had, { title: d.title.trim(), car: d.car!, team: d.team!, ready })) { setBusy(null); setLine(false); return; }
     if (r !== true) { setBusy(null); setError(r); return; }
-    writeStored(KEY, null);
+    writeStored(keyOf(a.uid), null);
     say(ready ? `${d.title.trim()} is waiting for votes.` : `Saved ${d.title.trim()}. It is not sent.`);
     if (alive.current) { setBusy(null); onDone(id); }
   };

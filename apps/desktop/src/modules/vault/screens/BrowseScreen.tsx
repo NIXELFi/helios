@@ -409,11 +409,13 @@ export function BrowseScreen() {
           targetFolderId === null
             ? (vault?.name ?? "vault root")
             : ((folders ?? []).find((f) => f.id === targetFolderId)?.name ?? "folder");
-        toast(`Moved ${file.name} to ${destName}`);
+        // The hook's state is stale here; its refs are not.
+        if (moveFile.leftRef.current) toast(`Moved ${file.name} to ${destName}. ${moveFile.leftRef.current}.`, "error");
+        else toast(`Moved ${file.name} to ${destName}`);
         refetchAllFiles();
         rescan();
-      } else if (moveFile.error) {
-        toast(moveFile.error.message, "error");
+      } else {
+        toast(moveFile.errorRef.current?.message ?? `${file.name} was not moved.`, "error");
       }
     },
     [allFiles, vaultId, moveFile, vaultFolderPath, folders, vault, refetchAllFiles, rescan],

@@ -204,6 +204,9 @@ button.nx-ag-lr:hover { background: var(--nx-well); }
 @media (forced-colors: active) {
   .nx-ag-mk, .nx-ag-ring, .nx-ag-rem, .nx-ag-seg, .nx-ag-hatch, .nx-ag-slip, .nx-ag-tile, .nx-ag-parcel { border: 1px solid CanvasText; }
   .nx-ag-seg.nx-on, .nx-ag-zero { forced-color-adjust: none; background: Highlight; }
+  .nx-ag-bar { border: 1px solid CanvasText; }
+  .nx-ag-rem { forced-color-adjust: none; background: GrayText; box-shadow: none; }
+  .nx-ag-seg:not(.nx-on) { forced-color-adjust: none; background: repeating-linear-gradient(135deg, Highlight 0 2px, Canvas 2px 7px); }
 }
 
 /* All parts: the sheet */

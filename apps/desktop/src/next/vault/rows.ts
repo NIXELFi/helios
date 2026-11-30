@@ -1,4 +1,5 @@
 /** What a list shows, in order. Pure. */
+import { extOf } from "../../modules/vault/data/leave-out";
 import type { FileId, Folder, FolderId, VaultFile } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { normalizePathForCompare } from "../../modules/vault/data/local-match";
@@ -28,7 +29,7 @@ export const GROUP_BY: readonly { id: GroupBy; label: string }[] = [
   { id: "none", label: "Nothing" },
 ];
 
-export type SortId = "name" | "changed" | "with" | "here" | "size";
+export type SortId = "name" | "type" | "changed" | "with" | "here" | "size";
 export interface Sort {
   id: SortId;
   dir: "asc" | "desc";
@@ -45,6 +46,20 @@ export interface RowGroup {
 
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 export const byName = (a: { name: string; id: string }, b: { name: string; id: string }): number => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** Assemblies, then the parts they are made of, then drawings, then CAD of other
+ *  programs. Everything else after them, format by format. */
+const KIND: Record<string, number> = {
+  sldasm: 0, asmdot: 0, sldprt: 1, prtdot: 1, slddrw: 2, drwdot: 2,
+  step: 3, stp: 3, iges: 3, igs: 3, x_t: 3, x_b: 3, sat: 3, "3mf": 3, stl: 3, dxf: 3, dwg: 3,
+};
+const OTHER = 4;
+export const kindRank = (name: string): number => KIND[extOf(name) ?? ""] ?? OTHER;
+export const byType = (a: { name: string; id: string }, b: { name: string; id: string }): number => {
+  const k = kindRank(a.name) - kindRank(b.name);
+  if (k) return k;
+  return (kindRank(a.name) >= OTHER ? collator.compare(extOf(a.name) ?? "", extOf(b.name) ?? "") : 0) || byName(a, b);
+};
 
 export const changedAt = (r: Row): string => (r.kind === "file" ? (r.file.latest?.created_at ?? r.file.created_at) : "");
 
@@ -75,6 +90,8 @@ export function sorter(sort: Sort, nameOf: (id: string) => string): (a: Row, b: 
         if (!x !== !y) return x ? -1 : 1; // nobody last, whichever way
         return dir * collator.compare(x, y) || byName(a, b);
       };
+    case "type":
+      return (a, b) => dir * byType(a, b);
     case "here":
       return (a, b) => dir * (differsRank(a) - differsRank(b)) || byName(a, b);
     case "size":
@@ -103,7 +120,8 @@ export interface GroupInput {
 
 /** Folders lead, without a heading. Then groups. Empty groups are not there. */
 export function groupRows(i: GroupInput): RowGroup[] {
-  const cmp = sorter(i.sort, i.nameOf);
+  // Nobody chose an order: by type.
+  const cmp = i.sorted ? sorter(i.sort, i.nameOf) : byType;
   const folders = i.rows.filter((r) => r.kind === "folder").sort(byName);
   const files = i.rows.filter((r) => r.kind !== "folder");
   const out: RowGroup[] = folders.length ? [{ id: "folders", items: folders }] : [];
@@ -124,9 +142,9 @@ export function groupRows(i: GroupInput): RowGroup[] {
       if (!items?.length) continue;
       items.sort(
         i.sorted ? cmp
-          : g === "differs" ? (a, b) => differsRank(a) - differsRank(b) || byName(a, b)
-          : g === "with" ? (a, b) => (since(a) < since(b) ? -1 : since(a) > since(b) ? 1 : byName(a, b))
-          : byName,
+          : g === "differs" ? (a, b) => differsRank(a) - differsRank(b) || byType(a, b)
+          : g === "with" ? (a, b) => (since(a) < since(b) ? -1 : since(a) > since(b) ? 1 : byType(a, b))
+          : byType,
       );
       const title = g === "rest" && !i.locksKnown ? "Asking the vault" : TITLES[g];
       // One group and it is everything: no heading needed, unless it acts.

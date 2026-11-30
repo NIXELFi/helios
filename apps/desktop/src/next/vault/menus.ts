@@ -1,6 +1,7 @@
 /** Context menus and More. The whole set of verbs, in words, with the reason when one is off. */
 import { folderNamePath } from "../../modules/vault/data/folder-paths";
 import { folderPath } from "../../modules/vault/data/folder-paths";
+import { applyRule, leaveOutTest } from "../../modules/vault/data/leave-out";
 import type { Folder, VaultFile } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { FILE_MANAGER } from "../../lib/platform";
@@ -91,6 +92,9 @@ function leaveOutItem(b: Browser, folder: Folder): MenuItem {
     why: by ? (by.by === "team" ? "It is left out for everyone" : `${b.v.folderById.get(by.value)?.name ?? "A folder above it"} is left out`) : null,
     run: () => {
       lo.setMine("folder", folder.id, !mine);
+      // Another rule may cover it as well: a parent, or the one for everyone.
+      const rest = mine ? leaveOutTest(lo.team, applyRule(lo.mine, "folder", folder.id, false), b.v.folders ?? [])?.({ name: "", folder_id: folder.id }) ?? null : null;
+      if (rest) return b.say(rest.by === "team" ? `${folder.name} is still left out, for everyone.` : `${folder.name} is still left out, with ${b.v.folderById.get(rest.value)?.name ?? "a folder above it"}.`);
       b.say(mine ? `${folder.name} is no longer left out.` : `${folder.name} is left out. Helios gets nothing in it by itself, and what is here stays. SolidWorks does not find parts of it that you have not got.`);
     },
   };

@@ -51,7 +51,7 @@ export const KEYS = {
 
 export const WORDS =
   OS === "win"
-    ? { openPart: "Open in SolidWorks", show: "Show in Explorer", trash: "Deleted", moveToTrash: "Delete..." }
+    ? { openPart: "Open in SolidWorks", show: "Show in File Explorer", trash: "Deleted", moveToTrash: "Delete..." }
     : { openPart: "Open", show: "Show in Finder", trash: "Deleted", moveToTrash: "Delete..." };
 
 /** Commit first on Windows, last on the Mac. */
