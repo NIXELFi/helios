@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IconDots } from "@tabler/icons-react";
 import {
   Button, Command, Face, Facts, Mark, MarkText, OS, ObjectHead, PartPicture, Quote, Section, ToolButton, WORDS, dateText, fileKind, firstName, openMenu, plural, sizeText, useFold, cx,
 } from "../kit";
 import { PartStage } from "../part3d";
+import { useInContext } from "../../modules/vault/data/useInContext";
+import { filesOf } from "./services/inContext";
 import { useContains, useWhereUsed } from "../../modules/vault/data/useReferences";
 import { useFileProperties } from "../../modules/vault/data/useFileProperties";
 import { ANSYS_SOLVER_OUTPUT_NOTE } from "../../modules/vault/data/ansys-solver-output";
@@ -369,6 +371,7 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
           </div>
         )}
       </Section>
+      {!shown && <MadeIn file={file} st={st} />}
       {!shown && <UsedIn file={file} />}
       {!shown && isAssembly(file.name) && <Contains file={file} />}
     </>
@@ -376,6 +379,42 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
 }
 
 const SHOWN = 6;
+
+/** A part modelled in an assembly names it, and SolidWorks may open it with the part: said before it surprises anyone. */
+function MadeIn({ file, st }: { file: VaultFile; st: FileState }) {
+  const b = useBrowser();
+  const { v } = b;
+  const refs = useInContext(file.name, { versionId: file.latest_version_id, path: st.local?.absolutePath ?? null, sha: st.local?.sha256 ?? null, changed: hasEdits(st) });
+  const { data: used } = useWhereUsed(file.id);
+  const list = useMemo(() => (refs?.length ? filesOf(refs, v.files ?? [], v.fileById) : []), [refs, v.files, v.fileById]);
+  if (!list.length) return null;
+  const holds = new Set((used ?? []).map((u) => u.parentFileId));
+  return (
+    <Section title="Linked to assemblies" count={list.length}>
+      <p className="nx-q nx-s12">This part was modelled in {list.length === 1 ? "this assembly" : "these assemblies"}. SolidWorks may open and change {list.length === 1 ? "it" : "them"} when you edit the part. What is not checked out by you can be closed without saving.</p>
+      <ul className="nx-vault-plan">
+        {list.slice(0, 6).map((f) => {
+          const s = v.states.get(f.id);
+          return (
+            <li key={f.id}>
+              <MiniOf id={f.id} name={f.name} />
+              <div>
+                <button type="button" className="nx-vault-swname" onClick={() => b.openFile(f.id)}>{f.name}</button>
+                <span className="nx-q nx-s12 nx-vault-who">
+                  {s?.who === "me" ? <><Mark name="gold" /><span>You have it</span></>
+                    : s?.who === "other" && s.lock ? <><Face name={v.nameOf(s.lock.user_id)} size={18} /><span>{v.nameOf(s.lock.user_id)} has it</span></>
+                    : s?.who === "nobody" ? <><span>Available.</span>{st.who === "me" && <Command why={checkOutWhy(v, f, s, true)} onClick={() => b.checkOut(f.id)}>Check out too</Command>}</> : null}
+                </span>
+                {holds.size > 0 && !holds.has(f.id) && <span className="nx-q nx-s12">Not among the assemblies that hold it now: an old link.</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {list.length > 6 && <p className="nx-q nx-s12">and {list.length - 6} more</p>}
+    </Section>
+  );
+}
 
 function UsedIn({ file }: { file: VaultFile }) {
   const b = useBrowser();

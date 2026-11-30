@@ -12,6 +12,36 @@ function isSwFile(name: string): boolean {
   return SW_REF_EXTS.some((e) => lower.endsWith(e));
 }
 
+const baseOf = (p: string): string => p.split(/[\\/]/).pop() ?? p;
+
+/** Best effort: a server without the function has nothing to say. */
+let noReader = false;
+async function askServerToRead(client: any, versionId: VersionId): Promise<void> {
+  if (noReader || typeof client?.functions?.invoke !== "function") return;
+  try {
+    const { error } = await client.functions.invoke("vault-refs", { body: { version_id: versionId } });
+    const r = (error as { context?: Response } | null)?.context;
+    if (r?.status === 404 && !(await r.clone().text().catch(() => "")).includes("no such version")) noReader = true;
+  } catch { /* next check-in asks again */ }
+}
+
+/**
+ * What is kept of a file's references. Names only: the stored paths are
+ * somebody's own folders (with their user name), and the server matches by name.
+ * An assembly a PART was made in the context of is not something the part
+ * contains, so it is left out of what it uses (see useInContext).
+ */
+export function recordable(fileName: string, hints: readonly string[]): string[] {
+  const part = /\.sldprt$/i.test(fileName);
+  const out = new Map<string, string>();
+  for (const h of hints) {
+    const n = baseOf(h).trim();
+    if (!n || (part && /\.sldasm$/i.test(n)) || n.toLowerCase() === fileName.toLowerCase()) continue;
+    if (!out.has(n.toLowerCase())) out.set(n.toLowerCase(), n);
+  }
+  return [...out.values()];
+}
+
 /**
  * After a successful check-in, parse the file's child references (via the
  * `parse_sw_refs` Tauri command) and persist them with `pdm_record_refs`.
@@ -30,17 +60,17 @@ export function useRecordRefs() {
     ): Promise<void> => {
       if (!isSwFile(fileName)) return;
       try {
-        const hints = await invoke<string[]>("parse_sw_refs", { path: localPath });
+        const hints = recordable(fileName, (await invoke<string[]>("parse_sw_refs", { path: localPath })) ?? []);
         await client.rpc("pdm_record_refs", {
           p_parent_version_id: parentVersionId,
-          p_child_hints: hints ?? [],
+          p_child_hints: hints,
         });
         // SW PDM halts on references it can't resolve; we record them as
         // unresolved — but silently was a bug (audit 2026-06-09): the user
         // discovered broken cross-references much later. Read back what the
         // RPC left unresolved and say so, distinguishing "no such file" from
         // "two files share that name" (which a re-check-in can never fix).
-        if ((hints?.length ?? 0) > 0) {
+        if (hints.length > 0) {
           const { data: refs } = await (client.from("refs") as any)
             .select("child_path_hint, child_file_id")
             .eq("parent_version_id", parentVersionId);
@@ -71,15 +101,18 @@ export function useRecordRefs() {
             notifyVaultWarning({
               title: `${fileName}: ${unresolved.length} reference${unresolved.length === 1 ? "" : "s"} unresolved`,
               detail:
-                unresolved.map((u) => u.hint).join(", ") +
+                unresolved.slice(0, 5).map((u) => u.hint).join(", ") + (unresolved.length > 5 ? ` and ${unresolved.length - 5} more` : "") +
                 (ambiguous.length > 0
-                  ? ` — ${ambiguous.map((u) => `"${u.hint}" matches multiple vault files (rename one to disambiguate)`).join("; ")}`
+                  ? ` — ${ambiguous.slice(0, 3).map((u) => `"${u.hint}" matches multiple vault files (rename one to disambiguate)`).join("; ")}`
                   : " — not found in this vault"),
             });
           }
         }
       } catch (e) {
         console.warn(`[vault] recording refs for ${fileName} failed (non-fatal):`, e);
+      } finally {
+        // The server reads the stored file as well, and last: it can tell files of one name apart. Nothing waits for it.
+        void askServerToRead(client, parentVersionId);
       }
     },
     [client],

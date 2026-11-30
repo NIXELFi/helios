@@ -10,6 +10,7 @@ import { useIsVaultAdmin } from "../../modules/vault/data/useVaultRole";
 import { useAssemblyAlert } from "../../modules/vault/data/useAssemblyAlert";
 import { useSetVaultArchived } from "../../modules/vault/data/useSetVaultArchived";
 import type { Vault } from "../../modules/vault/data/types";
+import { ReadRefs } from "./ReadRefs";
 import { SyncSwitch } from "./SyncSwitch";
 import { LeaveOutSettings } from "./LeaveOutSettings";
 import { useVaultServices } from "./services";
@@ -92,6 +93,7 @@ export function VaultSettings() {
       )}
 
       {admin && activeVault && <Alert key={`a${activeVault.id}`} vault={activeVault} />}
+      {admin && <ReadRefs />}
       {admin && activeVault && <Archive key={`r${activeVault.id}`} vault={activeVault} />}
     </div>
   );
