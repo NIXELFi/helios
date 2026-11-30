@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
 import { ignoreGameKey } from "../../lib/gameKeys";
-import { gameContext, hudFont, hudWord } from "../../lib/skin";
+import { gameContext, hudFont, hudWord, skinOf } from "../../lib/skin";
 import type { GameProps } from "../types";
 import { GRID, createInitialState, step, type Dir, type SnakeState } from "./logic";
 
@@ -90,6 +90,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 function draw(canvas: HTMLCanvasElement | null, s: SnakeState) {
   const ctx = gameContext(canvas, SIZE, SIZE);
   if (!ctx) return;
+  const skin = skinOf(canvas, "snake");
+  if (skin) return skin(ctx, s);
 
   // Flat dark surface.
   ctx.fillStyle = tcDark("deep");

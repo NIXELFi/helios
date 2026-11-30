@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { tcDark, tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
 import { ignoreGameKey } from "../../lib/gameKeys";
-import { gameContext, hudFont, hudWord, isPlain } from "../../lib/skin";
+import { gameContext, hudFont, hudWord, skinOf, isPlain } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   COLS, ROWS, KINDS, cellsOf, collides, createInitialState, dropY, gravityInterval, step,
@@ -179,6 +179,8 @@ function stat(ctx: CanvasRenderingContext2D, name: string, value: number, x: num
 function draw(canvas: HTMLCanvasElement | null, s: TetrisState) {
   const ctx = gameContext(canvas, W, H);
   if (!ctx) return;
+  const skin = skinOf(canvas, "tetris");
+  if (skin) return skin(ctx, s);
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = tcDark("deep");

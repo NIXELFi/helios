@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ignoreGameKey } from "../../lib/gameKeys";
+import { publishHud } from "../../lib/skin";
 import type { GameProps } from "../types";
 import { canMove, moveTiles, spawnTile, tilesToBoard, type Dir, type Tile } from "./logic";
 
@@ -132,11 +133,13 @@ export function Twenty48Game({ onGameOver, paused }: GameProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [paused, onGameOver]);
 
+  useEffect(() => publishHud([{ label: "Score", value: game.score }]), [game.score]);
+
   return (
     <div className="games-crt">
       <div className="flex flex-col items-stretch gap-3">
         {/* Score line — micro-label + tabular value, right-aligned over grid */}
-        <div className="flex items-baseline justify-end gap-2 px-1">
+        <div className="games-scoreline flex items-baseline justify-end gap-2 px-1">
           <span className="games-display text-[10px] text-helios-dim">SCORE</span>
           <span className="games-num text-lg font-bold text-asu-gold">{game.score}</span>
         </div>

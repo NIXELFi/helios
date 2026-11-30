@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { tcaDark } from "@helios/ui";
 import { useGameLoop } from "../../lib/useGameLoop";
 import { ignoreGameKey } from "../../lib/gameKeys";
-import { gameContext, hudFont, hudWord } from "../../lib/skin";
+import { gameContext, hudFont, hudWord, skinOf } from "../../lib/skin";
 import type { GameProps } from "../types";
 import {
   WORLD, BIRD_X, BIRD_R, PIPE_W, GAP_H, PIPE_SPEED,
@@ -109,6 +109,8 @@ export function FlappyGame({ onGameOver, paused }: GameProps) {
 function draw(canvas: HTMLCanvasElement | null, s: FlappyState, sc: DrawScratch) {
   const ctx = gameContext(canvas, WORLD.w, WORLD.h);
   if (!ctx) return;
+  const skin = skinOf(canvas, "flappy");
+  if (skin) return skin(ctx, s, sc);
 
   // --- Background: vertical gradient void -----------------------------------
   const grad = ctx.createLinearGradient(0, 0, 0, WORLD.h);
