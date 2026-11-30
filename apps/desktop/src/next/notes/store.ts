@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { KbNote, KbVault } from "../../modules/amethyst/types";
 import type { SearchIndex } from "../../modules/amethyst/data/searchIndex";
+import { layIslands, type Islands } from "./graphLayout";
+import { teamOf } from "./words";
 import { NO_SUBTEAM, buildGraph, graphSpacing, stepGraph, type GraphModel } from "../../modules/amethyst/data/graph";
 import { readStored, writeStored } from "../kit";
 
@@ -71,7 +73,13 @@ export interface Settled {
   /** 1 fresh, below .05 at rest. */
   alpha: number;
   at?: (readonly [number, number] | null)[];
+  /** Many notes: laid out as islands at once, and never moved. */
+  islands?: Islands;
 }
+/** Up to this many, every note is shown by name and every link is drawn. */
+export const FEW = 40;
+/** The subteam a note is for; failing that the folder it is in. */
+const islandOf = (n: KbNote): string => teamOf(n) ?? (n.dir.split("/")[0] || "Loose notes");
 let settled: { notes: readonly KbNote[]; s: Settled } | null = null;
 export function graphOf(vault: KbVault): Settled {
   if (settled?.notes !== vault.notes) {
@@ -86,6 +94,13 @@ export function graphOf(vault: KbVault): Settled {
         n.x = old.model.nodes[i]!.x;
         n.y = old.model.nodes[i]!.y;
         kept++;
+      }
+    }
+    if (model.nodes.length > FEW) {
+      const islands = layIslands(model, (i) => islandOf(vault.notes[i]!));
+      if (islands.list.length > 2) {
+        settled = { notes: vault.notes, s: { model, alpha: 0, islands } };
+        return settled.s;
       }
     }
     settled = { notes: vault.notes, s: { model, alpha: kept > model.nodes.length * 0.9 ? Math.min(0.2, old!.alpha + 0.12) : 1 } };

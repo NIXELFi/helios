@@ -6,20 +6,23 @@ import { Button, Inspector, ObjectHead, Section, SubteamGlyph, count, cx, dateTe
 import { teamCode } from "../system/teams";
 import { useFirstFigure } from "./Figure";
 import { GraphCanvas } from "./GraphCanvas";
+import { graphOf } from "./store";
 import { NoteRow } from "./Home";
 import { authorOf, carOf, factOf, teamOf } from "./words";
 
 /** All notes and how they link. Picking one says what it is; reading is one press more. */
-export function GraphPage({ vault, active, onPick, onRead }: { vault: KbVault; active: string | null; onPick: (id: string) => void; onRead: (id: string) => void }) {
+export function GraphPage({ vault, active, onPick, onRead, onClear }: { vault: KbVault; active: string | null; onPick: (id: string) => void; onRead: (id: string) => void; onClear: () => void }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const teams = useMemo(() => {
+    // Islands carry their names on the picture: a key beside it would say it twice.
+    if (graphOf(vault).islands) return [];
     const m = new Map<string, number>();
     for (const n of vault.notes) {
       const t = teamOf(n) ?? NO_SUBTEAM;
       m.set(t, (m.get(t) ?? 0) + 1);
     }
     return [...m.entries()].sort((a, b) => (a[0] === NO_SUBTEAM ? 1 : b[0] === NO_SUBTEAM ? -1 : a[0].localeCompare(b[0])));
-  }, [vault.notes]);
+  }, [vault]);
   const flip = (t: string) => setHidden((was) => {
     const next = new Set(was);
     if (next.has(t)) next.delete(t);
@@ -28,7 +31,7 @@ export function GraphPage({ vault, active, onPick, onRead }: { vault: KbVault; a
   });
   return (
     <div className="nx-stage nx-nt-graphpage" data-pane tabIndex={-1}>
-      <GraphCanvas vault={vault} active={active} hidden={hidden} onPick={onPick} onRead={onRead} />
+      <GraphCanvas vault={vault} active={active} hidden={hidden} onPick={onPick} onRead={onRead} onClear={onClear} />
       {teams.length > 1 && (
         <div className="nx-nt-legend" role="group" aria-label="Show">
           {teams.map(([t, n]) => {

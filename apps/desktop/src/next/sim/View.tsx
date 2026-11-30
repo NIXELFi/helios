@@ -59,9 +59,9 @@ function Places() {
   const onBoard = place.at === "board" ? (place.track ?? "autocross") : null;
   return (
     <ModulePlaces label="Sim">
+      <Place label="Launch simulator" icon={IconPlayerPlay} current={place.at === "launch"} onOpen={() => hub.go({ at: "launch" })} />
       <Place label="Runs" icon={IconList} count={c.allRuns.length || undefined} current={(place.at === "runs" && !place.mine) || place.at === "run"} onOpen={() => hub.go({ at: "runs" })} />
       {driver && <Place label="Yours" icon={IconUser} level={1} count={mine || undefined} current={place.at === "runs" && !!place.mine} onOpen={() => hub.go({ at: "runs", mine: true })} />}
-      <Place label="Launch" icon={IconPlayerPlay} current={place.at === "launch"} onOpen={() => hub.go({ at: "launch" })} />
       <PlaceHead>Leaderboards</PlaceHead>
       {list.slice(0, 14).map((t) => (
         <Place key={t.track} label={t.name} lead={<CoursePic track={t.track} w={16} h={12} stroke={1.4} />} current={onBoard === t.track} onOpen={() => hub.go({ at: "board", track: t.track })} menu={() => [{ label: "Open leaderboard", run: () => hub.go({ at: "board", track: t.track }) }, { label: "Drive it", run: () => hub.go({ at: "launch", track: t.track }) }]} />

@@ -3,7 +3,7 @@ import { NoteBar, PaneEdge, ToastNotes, cx, useMedia, usePaneSize } from "../../
 import { simToasts } from "../../../modules/sim/lib/toast";
 import { useHub } from "../hub";
 
-export function Frame({ stage, stageHeight, body, side, strip, className, foot, fill, bodyHeight }: { stage?: ReactNode; stageHeight?: number; body: ReactNode; side?: ReactNode; strip?: ReactNode; className?: string; foot?: ReactNode; /** The body needs little: the stage takes the rest. */ fill?: boolean; bodyHeight?: number }) {
+export function Frame({ top, stage, stageHeight, body, side, strip, className, foot, fill, bodyHeight }: { /** Above everything in the pane. */ top?: ReactNode; stage?: ReactNode; stageHeight?: number; body: ReactNode; side?: ReactNode; strip?: ReactNode; className?: string; foot?: ReactNode; /** The body needs little: the stage takes the rest. */ fill?: boolean; bodyHeight?: number }) {
   const hub = useHub();
   const wide = useMedia("(min-width: 1800px)");
   const mid = useMedia("(min-width: 1400px)");
@@ -15,6 +15,7 @@ export function Frame({ stage, stageHeight, body, side, strip, className, foot, 
   return (
     <div className={cx("nx-sm-view", under && "nx-sm-under", className)} style={{ gridTemplateColumns: shown && !under ? `minmax(0,1fr) ${w}px` : "minmax(0,1fr)" }}>
       <div className="nx-sm-main">
+        {top}
         {stage && <div className="nx-sm-stagebox" style={fill ? { flex: "1 1 0", minHeight: 168 } : { height: stageHeight ?? (under && low ? 168 : low ? 208 : wide ? 336 : 268) }}>{stage}</div>}
         <div className="nx-sm-body" style={fill ? { flex: bodyHeight ? `0 1 ${bodyHeight}px` : "0 1 auto" } : undefined}>{body}</div>
         <NoteBar note={hub.note.note} onClear={hub.note.clear} />

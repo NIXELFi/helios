@@ -9,6 +9,7 @@ import { TrackRibbon, type Colored } from "../cfd/parts/Track";
 import { SpeedKey, speedColors } from "./parts/speed";
 import { useHub, useLap, best } from "./hub";
 import { DeleteRun, useRunActions } from "./actions";
+import { Courses } from "./parts/Courses";
 import { Frame } from "./parts/Frame";
 import { tracedLine } from "./parts/CoursePic";
 import { boardFor, courseLabel, deviceName, modelName, recordSteps, type Board as B } from "./model/boards";
@@ -88,7 +89,7 @@ export function BoardScreen() {
   ];
   const average = b.average;
   const empty = first ? <LoadingRows label="Reading the runs on this computer" /> : c.archiveError && !c.allRuns.length ? <ErrorBlock detail={c.archiveError} onRetry={() => void c.refresh()}>The runs on this computer could not be read.</ErrorBlock> : (
-    <Empty note={b.runs.length ? `Driven, but not ranked: ${b.unranked}.` : !hub.driver ? "Sign in to see the team's times." : undefined} action={<Button kind="filled" onClick={() => hub.go({ at: "launch", track })}>Drive it</Button>}>
+    <Empty note={b.runs.length ? `Driven, but not ranked: ${b.unranked}.` : !hub.driver ? "Sign in to see the team's times." : undefined}>
       {mode === "average" && entries.length ? `Nobody has ${CONSISTENCY_MIN_RUNS} clean runs here yet.` : `Nobody has a time on ${courseLabel(track)} yet.`}
     </Empty>
   );
@@ -107,6 +108,7 @@ export function BoardScreen() {
     <>
       <ModuleBar<Mode> title={courseLabel(track)} sub={sub} views={{ items: [{ id: "fastest", label: "Fastest lap" }, { id: "average", label: `Last ${CONSISTENCY_WINDOW} laps` }], value: mode, onChange: setMode, label: "Ranked by" }} commands={<ToolButton icon={IconAdjustmentsHorizontal} label="Which board" tip={`${deviceName(b.device)}, ${modelName(b.model)}, physics ${b.era}`} menu onClick={(e) => openMenu(e.currentTarget, boardMenu())} />} inspector={{ shown: hub.inspector, onChange: hub.setInspector }} />
       <Frame
+        top={<Courses value={track} onChange={(t) => t && hub.go({ at: "board", track: t })} />}
         fill={colored && entries.length > 0 && entries.length < 10}
         stageHeight={colored ? undefined : stageH}
         bodyHeight={ROW + 44 + entries.length * ROW + (mode === "average" && average && average.pending.length > 0 ? 28 : 0)}
@@ -196,7 +198,7 @@ function BoardStage({ b, run, leader, entry, onColored }: { b: B; run: SimRun | 
         {secs.length > 1 && entry && entry.rank > 1 && <div className="nx-sm-secs">{secs.map((s) => <button type="button" key={s.i} aria-haspopup="menu" data-tip={`${s.t.toFixed(3)}, the best is ${(s.t - s.d).toFixed(3)}`} onClick={(e) => openMenu(e.currentTarget, sectorItems(b, s.i, hub))}><span className="nx-q">S{s.i + 1}</span><b className={cx("nx-num", s.d > 0.0005 ? "nx-cf-dn" : "nx-sm-bests")}>{gap(s.d)}</b></button>)}</div>}
       </div>
       {entry && <div className="nx-sm-heroacts">
-        {pb && !A.driveWhy(pb) ? <Button kind="filled" icon={IconPlayerPlayFilled} onClick={() => c.chase(pb)}>Drive against your best</Button> : !hub.driver ? <Button kind="filled" onClick={hub.signIn}>Sign in to drive</Button> : <Button kind="filled" icon={IconPlayerPlayFilled} onClick={() => hub.go({ at: "launch", track: b.track })}>Drive it</Button>}
+        {pb && !A.driveWhy(pb) ? <Button icon={IconPlayerPlayFilled} onClick={() => c.chase(pb)}>Drive against your best</Button> : !hub.driver ? <Button onClick={hub.signIn}>Sign in to drive</Button> : null}
         {run && <Button why={A.noLap} busy={A.pendingIs("logs")} onClick={() => c.openInLogs(run)}>Open in Logs</Button>}
       </div>}
       <div className="nx-sm-stagekey">

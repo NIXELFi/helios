@@ -14,3 +14,10 @@ export const notes = {
   "Aero/Undertray layup.md": n("Undertray layup", ["aero"], "Four plies, 3K twill. Core stops 20 mm from the flange."),
   "Business/Cost report.md": n("Cost report", ["business"], "Export from Agora on Feb 1. Owners per subteam are in [[Home]]."),
 };
+// data=big: 380 notes over many folders and four cars, linked the way people link: to the index, to neighbours, now and then across.
+if (new URLSearchParams(location.search).get("data") === "big") {
+  const T = [["Suspension", "Suspension", 62], ["Engine", "Engine", 54], ["Aero", "Aero Design", 47], ["Chassis", "Chassis", 38], ["Brakes", "Brakes", 27], ["DAQ", "Data Acquisition", 33], ["Drivetrain", "Drivetrain", 25], ["Battery", "Battery", 22], ["Driver Interface", "Driver Interface", 17], ["Low Voltage", "Low Voltage", 14], ["Testing", null, 24], ["How to", null, 12], ["Rules", null, 5]];
+  const W = ["Upright", "Load cases", "Mounting", "Weight budget", "Test plan", "Failure review", "Material pick", "Design log", "Tolerances", "Assembly order", "Vendor notes", "Trade study", "Sensor wiring", "Calibration", "Stiffness", "Cooling", "Jig", "Torque table", "Lessons"];
+  let s = 11; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); const all = T.map(([f, , c]) => Array.from({ length: c }, (_, i) => `${f}/${W[(i * 7 + f.length) % W.length]} ${1 + Math.floor(i / W.length)}${i % 5 ? "" : " SDM2" + (4 + (i % 4))}`));
+  T.forEach(([f, sub, c], t) => all[t].forEach((p, i) => { const l = []; if (i) l.push(all[t][0]); if (i > 2) l.push(all[t][Math.floor(r() * Math.min(i, 9))]); if (r() < 0.4) l.push(all[t][Math.floor(r() * c)]); if (r() < 0.16) { const o = Math.floor(r() * T.length); l.push(all[o][Math.floor(r() * Math.min(4, T[o][2]))]); } if (i === 0) l.push("Home"); notes[p + ".md"] = `---\ntitle: ${p.split("/")[1]}\ncar: SDM2${4 + (i % 4)}\n${sub ? `subteam: ${sub}\n` : ""}type: ${["design", "test", "reference"][i % 3]}\n---\n\n${[...new Set(l)].map((x) => `See [[${x}]].`).join(" ")}\n`; }));
+}

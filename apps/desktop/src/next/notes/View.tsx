@@ -118,7 +118,8 @@ export function View() {
 
   const title = current ? current.title : inGraph ? "Graph" : dir !== null ? (dir ? (dir.split("/").pop() ?? dir) : "All notes") : "Amethyst";
   const sub = !n.root ? undefined : n.error && n.readAt ? `From ${dateText(n.readAt, { time: true })}` : current ? pathOf(current.dir) || undefined : inGraph ? (graphNote?.title ?? undefined) : shortRoot(n.root);
-  const showSide = wide && !!vault && !!index;
+  // The picture says where notes belong: the list of folders steps aside for it, and comes back for a search.
+  const showSide = wide && !!vault && !!index && !(inGraph && !on);
   const pickedNote = dir !== null ? byId(picked) : null;
   const showDetails = details && roomy && !!vault && (dir === null || !!pickedNote);
   const find = "note" in place ? (place.find ?? null) : null;
@@ -136,7 +137,7 @@ export function View() {
         <LoadingRows rows={10} label={`Reading ${shortRoot(n.root)}`} />
       );
     if (vault.notes.length === 0) return <Empty action={<Button onClick={pickFolder}>Choose another folder...</Button>} note={shortRoot(n.root)}>There are no notes in this folder. Notes are Markdown files.</Empty>;
-    if (inGraph) return <GraphPage vault={vault} active={graphNote?.id ?? null} onPick={(id) => go({ graph: id }, { replace: true })} onRead={(id) => read(id)} />;
+    if (inGraph) return <GraphPage vault={vault} active={graphNote?.id ?? null} onPick={(id) => go({ graph: id }, { replace: true })} onRead={(id) => read(id)} onClear={() => go({ graph: null }, { replace: true })} />;
     if (dir !== null) return <ListPage key={dir} vault={vault} dir={dir} filter={search.text} onOpen={(id) => read(id)} onSelect={setPicked} menu={menuOf} />;
     if ("note" in place && !current) return <Empty action={<Button onClick={() => go(HOME)}>Go to Home</Button>}>{place.note.split("/").pop()} is not in the folder any more.</Empty>;
     if (current)
@@ -208,7 +209,7 @@ export function View() {
         <Place label="Home" icon={IconHome} current={"home" in place} onOpen={() => go(HOME)} menu={n.root ? folderMenu : undefined} why={n.root ? null : "Choose the folder first"} />
         {vault && vault.notes.length > 0 && <Place label="All notes" icon={IconNotes} count={vault.notes.length} current={dir === ""} onOpen={() => go({ list: "" })} />}
         {/* One list of folders: the tree beside the page, or these when there is no room for it. */}
-        {!showSide && tops.map(([t, c]) => <Place key={t} label={t} icon={teamCode(t) ? undefined : IconFolder} lead={teamCode(t) ? <SubteamGlyph code={teamCode(t)} /> : undefined} count={c} current={dir === t} onOpen={() => go({ list: t })} />)}
+        {!showSide && !(wide && inGraph) && tops.map(([t, c]) => <Place key={t} label={t} icon={teamCode(t) ? undefined : IconFolder} lead={teamCode(t) ? <SubteamGlyph code={teamCode(t)} /> : undefined} count={c} current={dir === t} onOpen={() => go({ list: t })} />)}
         {pinned.length > 0 && <PlaceHead>Pinned</PlaceHead>}
         {pinned.map((x) => <Place key={x.id} label={x.title} lead={<NoteGlyph note={x} />} current={current?.id === x.id} onOpen={() => read(x.id)} menu={() => menuOf(x)} />)}
         {!wide && recent.length > 0 && vault && <PlaceHead>Read lately</PlaceHead>}

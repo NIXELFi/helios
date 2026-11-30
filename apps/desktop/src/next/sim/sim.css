@@ -179,3 +179,16 @@ button.nx-sm-lrow:focus-visible { outline: 2px solid var(--nx-focus); outline-of
 /* On a selected row a gain or a loss is its sign in ink: the colors are for content and fall under 4.5 to 1 here. */
 .nx-sm-secs .nx-cf-dn, .nx-sm-view .nx-row.nx-sel:not(.nx-cold) :is(.nx-cf-dn, .nx-cf-up), .nx-sm-view .nx-sel :is(.nx-cf-dn, .nx-cf-up), .nx-sm-on :is(.nx-cf-dn, .nx-cf-up) { color: var(--nx-ink); }
 .nx-sm-view .nx-haskeys .nx-row.nx-sel:not(.nx-cold) :is(.nx-cf-dn, .nx-cf-up) { color: inherit; }
+
+/* which course, and the way into the car */
+.nx-sm-courses { flex: none; display: flex; align-items: center; gap: 16px; min-height: 52px; padding: 8px 16px 8px 20px; border-bottom: var(--nx-hair) solid var(--nx-line); background: var(--nx-content); }
+.nx-sm-ctabs { display: flex; gap: 4px; min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.nx-sm-ctab { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: var(--nx-r-ctl); color: var(--nx-ink2); font-weight: 500; white-space: nowrap; flex: none; max-width: 200px; }
+.nx-sm-ctab:hover { background: var(--nx-well); color: var(--nx-ink); }
+.nx-sm-ctab.nx-on { background: var(--nx-well2); color: var(--nx-ink); font-weight: 600; }
+.nx-sm-ctabpic { display: grid; place-items: center; flex: none; }
+.nx-btn.nx-sm-go { height: 36px; padding: 0 18px; font-weight: 600; }
+.nx-sm-courses { container-type: inline-size; }
+/* Little room: the names say it without their pictures. */
+@container (max-width: 780px) { .nx-sm-ctabpic { display: none; } .nx-sm-ctab { padding: 0 9px; } .nx-btn.nx-sm-go { padding: 0 12px; } }
+@container (max-width: 780px) { .nx-sm-ctabs { gap: 0; } }

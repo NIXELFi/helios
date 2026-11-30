@@ -6,11 +6,12 @@ import { ModuleBar } from "../shell";
 import { Button, Command, DataList, Empty, ErrorBlock, Face, Icon, Inspector, LoadingRows, ToolButton, coldSelection, cx, dateText, handSelection, only, openMenu, plural, useStored, type Column, type DataListHandle, type ListGroup, type MenuItem, type Selection } from "../kit";
 import { useHub, best } from "./hub";
 import { DeleteRun, useRunActions } from "./actions";
+import { Courses } from "./parts/Courses";
 import { Frame } from "./parts/Frame";
 import { CoursePic } from "./parts/CoursePic";
 import { RunSide } from "./RunSide";
 import { SyncFoot } from "./Sync";
-import { courseLabel, courses } from "./model/boards";
+import { courseLabel } from "./model/boards";
 import { byDay, courseExtra, filterRuns, lapBars, lapLoss, moments, sortRuns, type RunSort } from "./model/runs";
 import { gap, notRanked, notRankedShort, ordinal, span, time, whose } from "./words";
 
@@ -72,12 +73,11 @@ export function RunsScreen() {
       { label: "Delete...", why: !r.remote || isMe(r.driverId) ? null : "Only its driver can take it down", run: () => setDel(r) },
     ];
   };
-  const trackList = courses(c.allRuns).filter((t) => t.runs > 0);
-  const filtering = ranked || track !== null;
+  const filtering = ranked;
   const first = c.loading && !c.everRead && !c.allRuns.length;
   const empty = first ? <LoadingRows label="Reading the runs on this computer" /> : c.archiveError && !c.allRuns.length ? <ErrorBlock detail={c.archiveError} onRetry={() => void c.refresh()}>The runs on this computer could not be read.</ErrorBlock>
     : all.length ? <Empty action={<Button onClick={() => { setQuery(""); setRanked(false); setTrack(null); }}>Show all</Button>}>Nothing matches.</Empty>
-    : <Empty note={mine ? undefined : !driver ? "Sign in to see the team's." : undefined} action={<Button kind="filled" onClick={() => hub.go({ at: "launch" })}>Go to Launch</Button>}>{mine ? "You have not driven yet." : "Nobody has driven yet."}</Empty>;
+    : <Empty note={mine ? undefined : !driver ? "Sign in to see the team's." : undefined}>{mine ? "You have not driven yet." : "Nobody has driven yet."}</Empty>;
 
   return (
     <>
@@ -85,14 +85,13 @@ export function RunsScreen() {
         commands={<>
           <ToolButton icon={IconArrowsSort} label="Sort" tip={`Sorted by ${SORTS.find((s) => s.id === sort)!.label.toLowerCase()}`} menu onClick={(e) => openMenu(e.currentTarget, SORTS.map((s): MenuItem => ({ label: s.label, checked: s.id === sort, run: () => setSort(s.id) })))} />
           <ToolButton icon={IconAdjustmentsHorizontal} label="Which runs" on={filtering} menu onClick={(e) => openMenu(e.currentTarget, [
-            { label: "Only ranked", checked: ranked, run: () => setRanked(!ranked) }, "-", { head: "Course" },
-            { label: "All courses", checked: track === null, run: () => setTrack(null) },
-            ...trackList.map((t): MenuItem => ({ label: `${t.name}, ${t.runs}`, checked: track === t.track, run: () => setTrack(t.track) })),
+            { label: "Only ranked", checked: ranked, run: () => setRanked(!ranked) },
           ] as MenuItem[])} />
         </>}
         filter={{ value: query, onChange: setQuery, placeholder: "Filter runs", onLeave: () => list.current?.focus() }}
         inspector={{ shown: hub.inspector, onChange: hub.setInspector }} />
       <Frame
+        top={<Courses all value={track} onChange={setTrack} />}
         body={<>
           <SessionCard onSee={(id) => hub.go({ at: "runs", mine: place.mine, run: id }, { replace: true })} />
           <DataList ref={list} label="Runs" head columns={columns} groups={groups} getId={(r) => r.runId} getLabel={(r) => r.driver} describe={(r) => `${courseLabel(r.track)}, ${time(best(r)) || "no time"}, ${dateText(r.startedAt, { time: true })}`} selection={sel.ids.size ? sel : coldSelection(selId)} onSelect={setSel} onOpen={(r) => hub.go({ at: "run", run: r.runId })} menu={menu}
