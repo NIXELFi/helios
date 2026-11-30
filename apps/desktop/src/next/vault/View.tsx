@@ -769,7 +769,7 @@ function BrowserView({ v }: { v: VaultServices }) {
         ref={list}
         rows={rows}
         groups={groups}
-        sort={sorted ? sort : { id: "name", dir: "asc" }}
+        sort={sorted ? sort : { id: "type", dir: "asc" }}
         onSort={onSort}
         onToggleGroup={toggleGroup}
         onOpen={openRow}
