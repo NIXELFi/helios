@@ -59,4 +59,17 @@ describe("NumberField", () => {
     expect(screen.getByText("too small")).toBeInTheDocument();
     expect(screen.queryByText(/20\.0 – 150\.0 mm/)).not.toBeInTheDocument();
   });
+  it("looking commits nothing, retyping the shown value commits it", () => {
+    const onChange = vi.fn();
+    render(<NumberField meta={boreMeta} value={0.06704} onChange={onChange} />);
+    const input = screen.getByLabelText("Bore") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "67" } });
+    fireEvent.change(input, { target: { value: "67.0" } });
+    fireEvent.blur(input);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(0.067);
+  });
 });

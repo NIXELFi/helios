@@ -18,7 +18,8 @@ import { Since, type SinceCard } from "./Since";
 import { Waiting, type WaitRow, type WaitSection } from "./Waiting";
 import { arriving, askedSince, budgetLeft, mineMoved, toOrder, toVote } from "./data/agora";
 import { useLastLog, useOpened, usePrevDay } from "./data/local";
-import { comment, remember } from "../projects/actions";
+import { comment, personName, remember } from "../projects/actions";
+import { reachedBy, sees } from "../projects/model/people";
 import { settled } from "./data/pmWrites";
 import { useNow, useOnline } from "./data/useNow";
 import { useSavedAt } from "./data/useSavedAt";
@@ -41,7 +42,8 @@ type Line =
   | { kind: "ask"; row: string; task: TaskRow; who: string }
   | { kind: "askFile"; row: string; file: TodayFile }
   | { kind: "give"; row: string; task: TaskRow; to: User }
-  | { kind: "take"; row: string; task: TaskRow };
+  | { kind: "take"; row: string; task: TaskRow }
+  | { kind: "done"; row: string; task: TaskRow; ids: string[] };
 
 const UNDO_MS = 4000;
 
@@ -202,16 +204,6 @@ export function View() {
   const tasks = useMemo(() => (finished.size ? pm.tasks.map((t) => (t.status === "done" ? (finished.get(t.id) ?? t) : t)) : pm.tasks), [pm.tasks, finished]);
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
-  const taskMenu = useCallback((t: TaskRow): MenuItem[] => {
-    const can = canEdit(t);
-    return [
-      { label: "Open in Projects", run: () => openTask(t.id) },
-      t.status === "done" ? null : { label: "Mark done", why: can.allowed ? offlineWhy : can.reason, run: () => finish(t) },
-      "-",
-      { label: "Copy title", run: () => void navigator.clipboard?.writeText(t.title) },
-    ];
-  }, [canEdit, openTask, finish, offlineWhy]);
-
   /* ---------- the line that reaches someone ---------- */
   const [line, setLine] = useState<Line | null>(null);
   const [sending, setSending] = useState(false);
@@ -221,6 +213,35 @@ export function View() {
     setLine(l);
   }, []);
   const closeLine = useCallback(() => setLine(null), []);
+  /** A task that is also somebody else's: the line under its row names them first, as in Projects. */
+  const doneOrAsk = useCallback((t: TaskRow, row: string) => {
+    const ids = reachedBy([t], { status: "done" }, uid);
+    if (ids.length) startLine({ kind: "done", row, task: t, ids });
+    else finish(t);
+  }, [uid, finish, startLine]);
+  /** Answered: whose it is now, not whose it was when the line opened. */
+  const commitDone = (l: Extract<Line, { kind: "done" }>) => {
+    const t = usePmStore.getState().tasks.find((x) => x.id === l.task.id);
+    if (!t || t.status === "done") return setLineError(t ? "It is done already." : "It is gone.");
+    const ids = reachedBy([t], { status: "done" }, uid);
+    if (ids.length !== l.ids.length || ids.some((id) => !l.ids.includes(id))) {
+      startLine({ ...l, task: t, ids });
+      return setLineError("Whose this is changed while this was open. Look at the names again.");
+    }
+    closeLine();
+    finish(t);
+  };
+  /** Without a row there is no line to ask in: a task of others is finished in Projects. */
+  const taskMenu = useCallback((t: TaskRow, row?: string): MenuItem[] => {
+    const can = canEdit(t);
+    const asks = reachedBy([t], { status: "done" }, uid).length > 0;
+    return [
+      { label: "Open in Projects", run: () => openTask(t.id) },
+      t.status === "done" || (asks && !row) ? null : { label: asks ? "Mark done..." : "Mark done", why: can.allowed ? offlineWhy : can.reason, run: () => doneOrAsk(t, row ?? t.id) },
+      "-",
+      { label: "Copy title", run: () => void navigator.clipboard?.writeText(t.title) },
+    ];
+  }, [canEdit, openTask, doneOrAsk, offlineWhy, uid]);
   const myComments = usePmStore((st) => st.comments);
   /** My comment is the last word on it: that is an ask with no answer yet. */
   const asked = useMemo(() => {
@@ -234,7 +255,7 @@ export function View() {
     return out;
   }, [myComments, uid]);
 
-  const send = useCallback(async (l: Line, text: string) => {
+  const send = useCallback(async (l: Exclude<Line, { kind: "done" }>, text: string) => {
     setSending(true);
     setLineError(null);
     try {
@@ -298,9 +319,15 @@ export function View() {
             Take <b className="nx-b6">{line.task.title}</b>. Helios posts it in the team Slack.
           </ReachLine>
         );
+      case "done":
+        return (
+          <ReachLine {...shared} commit="Mark done" onCommit={() => commitDone(line)}>
+            Mark done: <b className="nx-b6">{line.task.title}</b>. {line.ids.length ? sees(line.ids.map(personName)) : "Nobody else is told now."}
+          </ReachLine>
+        );
     }
   };
-  const sendAndClear = async (l: Line, text: string) => {
+  const sendAndClear = async (l: Exclude<Line, { kind: "done" }>, text: string) => {
     if (await send(l, text)) writeDraft(l.kind === "ask" ? `ask:${l.task.id}` : l.kind === "askFile" ? `askfile:${l.file.id}` : "_", "");
   };
 
@@ -321,13 +348,13 @@ export function View() {
     const isDone = finished.has(t.id);
     return {
       key: row,
-      ring: { state: ringState(t.status), code: t.subteam?.code ?? null, label: statusWords[t.status], done: isDone, why: can.allowed ? offlineWhy : can.reason, toggle: () => (isDone ? unfinish(t) : finish(t)) },
+      ring: { state: ringState(t.status), code: t.subteam?.code ?? null, label: statusWords[t.status], done: isDone, why: can.allowed ? offlineWhy : can.reason, toggle: () => (isDone ? unfinish(t) : doneOrAsk(t, row)) },
       title: t.title,
       facts: isDone ? [{ text: "Done" }] : facts,
       error: failed.get(t.id) ?? null,
       describe: `${t.title}. ${isDone ? "Done" : factText(facts)}. ${t.subteam?.name ?? ""}`,
       open: () => openTask(t.id),
-      menu: () => taskMenu(t),
+      menu: () => taskMenu(t, row),
       button: isDone ? undefined : button,
       undo: isDone ? () => unfinish(t) : undefined,
       line: lineFor(row),

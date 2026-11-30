@@ -7,7 +7,7 @@ export function updateLine(u: UpdaterState, current: string): string {
     case "checking": return "Looking for a newer Helios.";
     case "up_to_date": return `Helios ${u.current || current} is the newest.`;
     case "available": return `Helios ${u.update.version} is ready. You have ${u.update.currentVersion}.`;
-    case "downloading": return `Getting Helios ${u.update.version}${u.total ? `, ${sizeText(u.downloaded)} of ${sizeText(u.total)}` : ""}.`;
+    case "downloading": return u.waiting ? `Helios ${u.update.version} is ready. It restarts when nothing is in the way.` : `Getting Helios ${u.update.version}${u.total ? `, ${sizeText(u.downloaded)} of ${sizeText(u.total)}` : ""}.`;
     case "installing": return `Installing Helios ${u.update.version}. It opens again by itself.`;
     case "installed": return `Helios ${u.version} is installed. Quit and open Helios to use it.`;
     case "offline": return "The update server does not answer.";

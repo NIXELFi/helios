@@ -30,7 +30,8 @@ export function SwChanges() {
   }, [none]);
   const [open, setOpen] = useState(false);
   if (!list.length || (key === hidden && !open)) return null;
-  const free = list.filter((c) => c.st.who === "nobody" && checkOutWhy(v, c.file, c.st, true) === null);
+  // Over an older copy a check-out puts the newest bytes, not these changes.
+  const free = list.filter((c) => c.st.who === "nobody" && c.st.here !== "behind" && checkOutWhy(v, c.file, c.st, true) === null);
   const taken = list.filter((c) => c.st.who === "other");
   const what = list.every((c) => isAssembly(c.file.name)) ? ["assembly", "assemblies"] : ["file", "files"];
   const head = `SolidWorks has unsaved changes in ${list.length === 1 ? `${list[0]!.file.name}, which you have not checked out` : `${list.length} ${what[1]} you have not checked out`}.`;

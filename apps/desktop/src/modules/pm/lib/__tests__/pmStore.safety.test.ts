@@ -42,6 +42,37 @@ const later = () => {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 beforeEach(() => S().clearWorkspace());
 
+describe("a second try of something new", () => {
+  const dup = Promise.resolve<Answer>({ error: "duplicate key value violates unique constraint" });
+  test("the first one landed after all: the row gets what is in the form now, and what goes with it", async () => {
+    const { c, writes } = scripted([dup]);
+    hydrate(c, [T("1")]);
+    expect(await S().addTask(T("new", { title: "Newer words" }), { prerequisiteIds: ["1"], again: true })).toBe(true);
+    expect(writes.map((w) => [w.table, w.op])).toEqual([["tasks", "insert"], ["tasks", "update"], ["task_dependencies", "insert"]]);
+    expect(writes[1]!.payload).toMatchObject({ id: "new", title: "Newer words" });
+    expect(S().tasks.filter((x) => x.id === "new")).toHaveLength(1);
+  });
+  test("realtime brought it already: it is not on screen twice", async () => {
+    const { c } = scripted([dup]);
+    hydrate(c, [T("new")]);
+    expect(await S().addTask(T("new"), { again: true })).toBe(true);
+    expect(S().tasks).toHaveLength(1);
+  });
+  test("on a first try a duplicate is still refused", async () => {
+    const { c } = scripted([dup]);
+    hydrate(c, []);
+    expect(await S().addTask(T("new"))).toBe(false);
+    expect(S().tasks).toEqual([]);
+  });
+  test("a milestone and an event too", async () => {
+    const { c, writes } = scripted([dup, Promise.resolve<Answer>({ ok: true }), dup]);
+    hydrate(c, []);
+    expect(await S().addMilestone({ id: "m", project_id: "p", name: "Review", target_date: "2026-12-15", type: "gate", description: null } as never, true)).toBe(true);
+    expect(await S().addEvent({ id: "e", project_id: "p", title: "Meeting", date: "2026-12-01" } as never, true)).toBe(true);
+    expect(writes.map((w) => w.op)).toEqual(["insert", "update", "insert", "update"]);
+  });
+});
+
 describe("rollback", () => {
   test("takes back only its own row and column", async () => {
     const a = later();

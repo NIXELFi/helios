@@ -22,7 +22,7 @@ export function FileStage({ file, live }: { file: TodayFile; live: boolean }) {
   const still = <FilePicture file={file} size="full" />;
   return (
     <Suspense fallback={still}>
-      <PartView path={file.local?.path ?? null} sha={file.local?.sha ?? file.latestSha} name={file.name} live={live} wheel="focus" turnButton />
+      <PartView path={file.local?.path ?? null} sha={file.local?.sha ?? file.latestSha} name={file.name} live={live} wheel="focus" turnButton spin={/\.sldasm$/i.test(file.name)} />
     </Suspense>
   );
 }

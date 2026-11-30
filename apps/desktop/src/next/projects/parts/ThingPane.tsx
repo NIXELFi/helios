@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CalendarEvent, EventRecurrence, Milestone, MilestoneType } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
 import { MILESTONE_WORD, RECURRENCE_WORD } from "@pm/lib/labels";
@@ -72,6 +72,14 @@ export function Clashes<T extends object>({ f, words }: { f: ReturnType<typeof u
   );
 }
 const PICK = "Say which one stays first";
+/** One id for every try of the same new thing: the first may have landed although its answer was lost. */
+function useNewId(): () => [id: string, again: boolean] {
+  const tried = useRef<string | null>(null);
+  return () => {
+    const again = tried.current !== null;
+    return [(tried.current ??= crypto.randomUUID()), again];
+  };
+}
 
 /* ---------- milestone ---------- */
 
@@ -86,6 +94,7 @@ export function MilestonePane({ m, date, rights }: { m: Milestone | null; date?:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const newId = useNewId();
   const f = useFollowed(m ? mileForm(m) : null, { name: "", target_date: date ?? "", type: "gate" as MilestoneType, description: "" }, busy);
   const { name, type, description: text } = f.d;
   const on = f.d.target_date || null;
@@ -119,7 +128,8 @@ export function MilestonePane({ m, date, rights }: { m: Milestone | null; date?:
       useUi.getState().say({ text: `${at.d.name.trim()} saved.`, action: { label: "Undo", run: () => void undoThing({ table: "milestones", id: m.id, wrote, was, write: (p) => usePmStore.getState().updateMilestone(m.id, p) }) } });
     } else {
       const row = mileRow(f.d);
-      const ok = await s.addMilestone({ id: crypto.randomUUID(), project_id: projectId, ...row });
+      const [id, again] = newId();
+      const ok = await s.addMilestone({ id, project_id: projectId, ...row }, again);
       setBusy(false);
       if (!ok) return setError(err());
       useUi.getState().say({ text: `${row.name}, ${shortDay(row.target_date)}, added.` });
@@ -176,6 +186,7 @@ export function EventPane({ e, date, rights, defaultSubteamId }: { e: CalendarEv
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const newId = useNewId();
   const f = useFollowed(e ? eventForm(e) : null, { title: "", date: date ?? "", all_subteams: !defaultSubteamId, subteam_ids: defaultSubteamId ? [defaultSubteamId] : [], type_tags: "", description: "", recurrence: "none" as EventRecurrence, recurrence_end: null as string | null }, busy);
   const { title, all_subteams: all, subteam_ids: teams, type_tags: tags, description: text, recurrence: rec, recurrence_end: until } = f.d;
   const on = f.d.date || null;
@@ -210,7 +221,8 @@ export function EventPane({ e, date, rights, defaultSubteamId }: { e: CalendarEv
       useUi.getState().say({ text: `${at.d.title.trim()} saved.`, action: { label: "Undo", run: () => void undoThing({ table: "calendar_events", id: e.id, wrote, was, pairs: PAIRS, write: (p) => usePmStore.getState().updateEvent(e.id, p) }) } });
     } else {
       const row = eventRow(f.d);
-      const ok = await s.addEvent({ id: crypto.randomUUID(), project_id: projectId, ...row });
+      const [id, again] = newId();
+      const ok = await s.addEvent({ id, project_id: projectId, ...row }, again);
       setBusy(false);
       if (!ok) return setError(err());
       useUi.getState().say({ text: `${row.title}, ${shortDay(row.date)}, added.` });

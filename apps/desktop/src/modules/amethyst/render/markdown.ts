@@ -193,20 +193,60 @@ md.renderer.rules.kb_callout_title = (tokens, idx) => {
   return `<span class="kb-callout-title kb-callout-${md.utils.escapeHtml(type)}">${md.utils.escapeHtml(token.content)}</span>\n`;
 };
 
+const WIKI = /!?\[\[[^\]]*\]\]/g;
+const DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** Where a table ends without a blank line: another block begins. */
+const BLOCK = /^\s{0,3}(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s)|^(?: {4}|\t)|^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+
+/** A line without its quote marks, and how many there were. */
+function unquote(line: string, most = Infinity): { depth: number; text: string } {
+  let depth = 0;
+  let text = line;
+  while (depth < most) {
+    const m = /^ {0,3}> ?/.exec(text);
+    if (!m) break;
+    text = text.slice(m[0].length);
+    depth++;
+  }
+  return { depth, text };
+}
+/** How many cells a row has. The bars of links and escaped ones do not count. */
+function cells(row: string): number {
+  return row.replace(WIKI, "x").replace(/\\\|/g, "x").trim().replace(/^\||\|$/g, "").split("|").length;
+}
+
 /** In a table row an alias bar would end the cell. Obsidian escapes it; be as kind to those who did not. */
 function preprocess(src: string): string {
-  let fence: string | null = null;
-  return src
-    .split(/\r?\n/)
-    .map((line) => {
-      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      if (f) {
-        if (fence === null) fence = f;
-        else if (f[0] === fence[0] && f.length >= fence.length) fence = null;
+  const lines = src.split(/\r?\n/);
+  let fence: { mark: string; depth: number } | null = null;
+  let table: number | null = null; // quote depth of the table this line is in
+  return lines
+    .map((line, i) => {
+      if (fence !== null) {
+        const q = unquote(line, fence.depth);
+        // A fence in a quote ends with the quote.
+        if (q.depth === fence.depth) {
+          const f = /^\s{0,3}(`{3,}|~{3,})/.exec(q.text)?.[1];
+          if (f && f[0] === fence.mark[0] && f.length >= fence.mark.length) fence = null;
+          return line;
+        }
+        fence = null;
+      }
+      const { depth, text } = unquote(line);
+      const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+      if (mark) {
+        fence = { mark, depth };
+        table = null;
         return line;
       }
-      if (fence !== null || !/^\s*\|/.test(line)) return line;
-      return line.replace(/!?\[\[[^\]]*\]\]/g, (w) => w.replace(/(?<!\\)\|/g, "\\|"));
+      if (table !== null && (depth !== table || text.trim() === "" || BLOCK.test(text))) table = null;
+      const under = lines[i + 1];
+      if (table === null && under !== undefined && text.includes("|")) {
+        const below = unquote(under);
+        if (below.depth === depth && below.text.includes("|") && DELIMITER.test(below.text) && cells(below.text) === cells(text)) table = depth;
+      }
+      if (table === null && !/^\s*\|/.test(text)) return line;
+      return line.replace(WIKI, (w) => w.replace(/(?<!\\)\|/g, "\\|"));
     })
     .join("\n");
 }

@@ -191,11 +191,18 @@ export function useVaultDropImport({
       container.removeEventListener("dragover", onDragOver);
       container.removeEventListener("dragleave", onDragLeave);
       container.removeEventListener("drop", onDrop);
-      abortRef.current?.abort();
-      abortRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
+
+  // Not when drops are merely not taken (another page, offline for a moment): what
+  // was dropped goes on being added. Another vault, or gone for good, ends it.
+  useEffect(() => () => {
+    if (!abortRef.current) return;
+    abortRef.current.abort();
+    abortRef.current = null;
+    setImporting(false);
+  }, [vaultId]);
 
   /** Junk-name filter shared with the old native walk: dotfiles and Office/SW
    *  owner-lock temp files never belong in the vault. */

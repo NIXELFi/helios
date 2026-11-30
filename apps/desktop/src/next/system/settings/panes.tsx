@@ -16,6 +16,7 @@ import { Car } from "../Car";
 import { teamCode } from "../teams";
 import { dayText, noteLines, releaseDay, updateLine } from "../words";
 import { PictureChoice, Row, Rows } from "../Panel";
+import { AskRestart } from "../UpdateCard";
 import { MiniWindow, type MiniTheme } from "./MiniWindow";
 import { QuietDay, clock } from "./QuietDay";
 
@@ -311,6 +312,14 @@ export function Updates({ s, onClose }: P & { onClose: () => void }) {
   const update = u.kind === "available" || u.kind === "downloading" || u.kind === "installing" ? u.update : null;
   const ready = u.kind === "available";
   const moving = u.kind === "downloading" || u.kind === "installing";
+  const waiting = u.kind === "downloading" && !!u.waiting;
+  const [asking, setAsking] = useState(false);
+  // The card says how it goes on.
+  const restart = () => {
+    s.setUpdateModalOpen(true);
+    onClose();
+    s.installUpdate(busy);
+  };
   const waits = [...(s.logsPlaying ? ["Logs is playing"] : []), ...busy];
   const day = releaseDay(update?.date ?? null);
   const lines = noteLines(update?.notes ?? null);
@@ -322,10 +331,10 @@ export function Updates({ s, onClose }: P & { onClose: () => void }) {
         <div className="nx-stagetitle">
           <h2 className="nx-h-obj">{ready || moving ? `Helios ${update!.version}` : u.kind === "installed" ? `Helios ${u.version}` : `Helios ${s.appVersion}`}</h2>
           <div className="nx-q" role="status">{updateLine(u, s.appVersion)}</div>
-          {waits.length > 0 && ready && <div className="nx-q">Waits for: {waits.join(", ")}.</div>}
+          {waits.length > 0 && (ready || waiting) && <div className="nx-q">Waits for: {waits.join(", ")}.</div>}
           {ready && s.failedAttempts >= AUTO_INSTALL_ATTEMPT_LIMIT && <div className="nx-q">It was tried {plural(s.failedAttempts, "time")} and did not land. Antivirus is a common reason.</div>}
           <div className="nx-actions">
-            {ready && <Button kind="filled" why={s.logsPlaying ? "Logs is playing. Pause it first." : null} onClick={() => { s.setInstallAttempted(true); s.setUpdateModalOpen(true); onClose(); void s.updater.installAndRelaunch(); }}>Restart to update</Button>}
+            {ready && <Button kind="filled" why={s.logsPlaying ? "Logs is playing. Pause it first." : null} onClick={() => (busy.length ? setAsking(true) : restart())}>Restart to update</Button>}
             {ready && s.failedAttempts >= AUTO_INSTALL_ATTEMPT_LIMIT && <Button onClick={() => openExternal(MANUAL_DOWNLOAD_URL)}>Download the installer</Button>}
             {!ready && !moving && u.kind !== "installed" && <Button busy={u.kind === "checking"} onClick={s.updater.recheck}>Check now</Button>}
           </div>
@@ -367,6 +376,7 @@ export function Updates({ s, onClose }: P & { onClose: () => void }) {
       </Rows>
       </div>
       <NoteBar note={note.note} onClear={note.clear} />
+      {asking && ready && <AskRestart busy={busy} onClose={() => setAsking(false)} onRestart={restart} />}
     </>
   );
 }

@@ -92,6 +92,13 @@ export function parseLedger(text: string): SyncLedger {
     const entries = (obj as { entries?: unknown }).entries;
     if (!entries || typeof entries !== "object" || Array.isArray(entries)) return emptyLedger();
     const out: Record<string, LedgerEntry> = {};
+    const away = (obj as { away?: unknown }).away;
+    if (away && typeof away === "object" && !Array.isArray(away)) {
+      for (const [k, v] of Object.entries(away as Record<string, unknown>)) {
+        const e = v as { sha256?: unknown; recordedAt?: unknown } | null;
+        if (e && typeof e.sha256 === "string" && typeof e.recordedAt === "string") out[k] = { sha256: e.sha256, recordedAt: e.recordedAt, away: true };
+      }
+    }
     for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
       if (v && typeof v === "object") {
         const e = v as { sha256?: unknown; recordedAt?: unknown; deletedAt?: unknown; away?: unknown };
@@ -183,13 +190,26 @@ async function readLedgerFromDisk(vaultId: string): Promise<SyncLedger> {
   return emptyLedger();
 }
 
+/** Copies that are away stand beside the entries. An older Helios on this computer
+ *  (v6.7.2, the same ledger) does not know `away`: among the entries it would read
+ *  one as "the person deleted it" and delete the file for everyone. */
+export function ledgerText(ledger: SyncLedger): string {
+  const entries: Record<string, LedgerEntry> = {};
+  const away: Record<string, { sha256: string; recordedAt: string }> = {};
+  for (const [k, e] of Object.entries(ledger.entries)) {
+    if (e.away && !e.deletedAt) away[k] = { sha256: e.sha256, recordedAt: e.recordedAt };
+    else entries[k] = e;
+  }
+  return JSON.stringify(Object.keys(away).length ? { entries, away } : { entries });
+}
+
 export async function saveLedger(vaultId: string, ledger: SyncLedger): Promise<void> {
   try {
     // Ensure the directory exists first — recursive creates AppLocalData itself
     // if missing, and is a no-op when it's already there. Without this the write
     // intermittently fails with ENOENT (os error 2) on the not-yet-created dir.
     await mkdir(LEDGER_DIR, { baseDir: BaseDirectory.AppLocalData, recursive: true });
-    await writeTextFile(ledgerFile(vaultId), JSON.stringify(ledger), {
+    await writeTextFile(ledgerFile(vaultId), ledgerText(ledger), {
       baseDir: BaseDirectory.AppLocalData,
     });
   } catch (e) {

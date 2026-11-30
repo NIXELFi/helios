@@ -40,6 +40,9 @@ export async function sha256Of(path: string): Promise<string> {
   } catch {
     // Not in the app, or not readable: the read below says which.
   }
+  let size = 0;
+  try { size = (await stat(path)).size; } catch { /* the read says why */ }
+  if (size > MAX_COMPARE) throw new Error("too large to read here");
   const digest = await crypto.subtle.digest("SHA-256", (await readFile(path)) as BufferSource);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -47,8 +50,6 @@ export async function sha256Of(path: string): Promise<string> {
 /** Do the bytes there still hash to `sha`? Anything unreadable counts as no. */
 export async function bytesAre(path: string, sha: string): Promise<boolean> {
   try {
-    const i = await stat(path);
-    if (i.size > MAX_COMPARE) return false;
     return (await sha256Of(path)) === sha.toLowerCase();
   } catch {
     return false;

@@ -13,7 +13,7 @@ import { ModuleActivityProvider } from "../../shell/module-activity";
 import { ClassicModulePanes, classicModuleGate } from "../../shell/moduleElements";
 import { ShellOverlays, type OverlaySlots, type SlotProps } from "../../shell/ShellOverlays";
 import type { ShellPlace, ShellServices } from "../../shell/useShellServices";
-import { arrive, setDraftOwner, setHome, watchLostFocus, DRAWS_FRAME, ErrorBlock, KEYS, LoadingRows, NxScope, closeFloat, closeTopLayer, cx, pushLayer, topLayer, useFloatOpen, useMedia, useSize, useStored } from "../kit";
+import { arrive, setDraftOwner, setHome, watchLostFocus, DRAWS_FRAME, ErrorBlock, KEYS, LoadingRows, NxScope, closeFloat, closeTopLayer, cx, keyboardTaken, pushLayer, topLayer, useFloatOpen, useMedia, useSize, useStored } from "../kit";
 import { settleFocus } from "./bar";
 import { ShellContext, SlotsContext, useShell, type NextShell, type ShellSlotsEls } from "./context";
 import { ModuleIdContext, chordOf, dispatchModuleKey, isEditable, normalChord } from "./keys";
@@ -315,6 +315,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
       // Until Vault moves, its own folder history owns the thumb buttons.
       if (!registry.places.has(sRef.current.active)) return;
       e.preventDefault();
+      // As with the keys: under a dialog, a panel or Search nothing moves.
+      if (live.current.search !== null || keyboardTaken() || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')) return;
       if (e.type === "mouseup") (e.button === 3 ? back : forward)();
     };
     window.addEventListener("keydown", onCapture, true);

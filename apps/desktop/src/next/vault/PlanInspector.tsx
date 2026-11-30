@@ -71,6 +71,8 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
   const op: PlanOp = plan?.op ?? picked ?? (inPlan.will.length || inPlan.back.length || inPlan.needs.length ? "checkin" : getPlan.will.length ? "get" : "checkout");
 
   const [ticks, setTicks] = useState<ReadonlySet<string>>(new Set());
+  // A tick answers one question about these files, once.
+  useEffect(() => setTicks(new Set()), [filesKey]);
   const [back, setBack] = useState(true);
   const [note, setNote] = useDraft(useMemo(() => bulkNoteKey(filesKey.split(",")), [filesKey]));
   const [result, setResult] = useState<{ key: string; r: BatchResult; done: ReadonlyMap<string, string> } | null>(null);
@@ -103,8 +105,9 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
   // What is known to be open is ticked one by one; the one tick for all is about what nobody can know.
   const asksSaved = inPlan.needs.filter((n) => n.tick === "saved" && n.st.saved === "unknown");
   const someOpen = inPlan.needs.some((n) => n.tick === "saved" && n.st.saved === "unsaved");
-  const savedTicked = asksSaved.filter((n) => ticks.has(n.file.id)).length;
-  const ticked = inPlan.needs.filter((n) => ticks.has(n.file.id));
+  const tickKey = (n: PlanRow & { tick: string }) => `${n.tick}:${n.file.id}`;
+  const savedTicked = asksSaved.filter((n) => ticks.has(tickKey(n))).length;
+  const ticked = inPlan.needs.filter((n) => ticks.has(tickKey(n)));
   const sends = [...inPlan.will, ...ticked];
   const backs = back ? inPlan.back : [];
   const { yearOf } = useSwYears();
@@ -116,6 +119,7 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
     const k = key;
     const drafts = new Set(rows.filter((x) => x.st.draft).map((x) => x.file.id));
     const r = await work();
+    setTicks(new Set());
     if (r) {
       const bad = new Set(r.outcomes.map((o) => o.id));
       const went = r.done ? new Set(r.done) : null;
@@ -278,7 +282,7 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
               <Checkbox
                 checked={savedTicked === asksSaved.length}
                 mixed={savedTicked > 0 && savedTicked < asksSaved.length}
-                onChange={(on) => { const t = new Set(ticks); for (const n of asksSaved) if (on) t.add(n.file.id); else t.delete(n.file.id); setTicks(t); }}
+                onChange={(on) => { const t = new Set(ticks); for (const n of asksSaved) if (on) t.add(tickKey(n)); else t.delete(tickKey(n)); setTicks(t); }}
               >
                 {asksSaved.length <= 3 ? `Check in ${nameList(asksSaved.map((n) => bare(n.file.name)))} as saved` : `Check in ${asksSaved.length} as saved`}
               </Checkbox>
@@ -286,7 +290,7 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
           )}
           {list("Needs you", inPlan.needs, undefined, (r) => {
             const tick = (r as PlanRow & { tick: string }).tick;
-            return <span className="nx-vault-plantick" data-plantick=""><Checkbox label={`${tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}: ${r.file.name}`} checked={ticks.has(r.file.id)} onChange={(on) => { const t = new Set(ticks); if (on) t.add(r.file.id); else t.delete(r.file.id); setTicks(t); }}>{tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}</Checkbox></span>;
+            return <span className="nx-vault-plantick" data-plantick=""><Checkbox label={`${tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}: ${r.file.name}`} checked={ticks.has(`${tick}:${r.file.id}`)} onChange={(on) => { const t = new Set(ticks); if (on) t.add(`${tick}:${r.file.id}`); else t.delete(`${tick}:${r.file.id}`); setTicks(t); }}>{tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}</Checkbox></span>;
           })}
           {inPlan.back.length > 0 && list("Gives back", inPlan.back)}
           {inPlan.back.length > 0 && <Section className="nx-vault-tight"><Checkbox checked={back} onChange={setBack}>{inPlan.back.length === 1 ? "Give it back too" : `Give the ${inPlan.back.length} back too`}</Checkbox></Section>}

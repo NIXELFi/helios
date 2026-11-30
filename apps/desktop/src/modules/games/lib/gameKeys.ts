@@ -11,8 +11,9 @@ export function ignoreGameKey(e: KeyboardEvent): boolean {
     if (t.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
     if (t.closest("[role='menu'], [role='dialog'], [role='alertdialog']")) return true;
     // Enter and Space press the focused control. They only belong to the game
-    // when that control is the game's own.
-    if ((e.key === "Enter" || e.key === " ") && t.closest("button, a[href], [role='button'], [role='radio']") && !t.closest(".games-screen")) return true;
+    // when that control is the game's own. Only in the new look: in classic the
+    // button that was clicked to get here keeps the focus.
+    if (document.querySelector(".nx-gm-root") && (e.key === "Enter" || e.key === " ") && t.closest("button, a[href], [role='button'], [role='radio']") && !t.closest(".games-screen")) return true;
   }
   return document.querySelector("[role='dialog'][aria-modal='true'], [role='alertdialog'][aria-modal='true']") !== null;
 }

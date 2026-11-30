@@ -46,6 +46,10 @@ import { toast } from "../data/toast";
 import { fetchWhereUsed } from "../data/useReferences";
 import { whereUsedWarning } from "../data/whereUsedWarning";
 import { FileDetailPanel } from "./FileDetailPanel";
+import { SwChangesBanner } from "../components/SwChangesBanner";
+import { canOpenInSw, openPart } from "../components/SwFileFacts";
+import { useReadSwYears } from "../data/useSwYears";
+import { byType } from "../data/type-order";
 import { DetailPane, DetailPaneToggle, useDetailPaneLayout } from "../components/DetailPane";
 import { useWatchedFilesContext } from "../data/WatchedFilesContext";
 import type { FileId, FolderId, UserId, VaultFile, Version } from "../data/types";
@@ -128,7 +132,9 @@ export function BrowseScreen() {
   // therefore instant and free — no query at all — and the rows can never
   // reshuffle when a second, differently-ordered result lands, which is what
   // the old per-folder query did.
-  const files = useFolderFiles(selectedFolder);
+  const folderFiles = useFolderFiles(selectedFolder);
+  // Assemblies, parts, drawings, other CAD, then the rest.
+  const files = useMemo(() => (folderFiles ? [...folderFiles].sort(byType) : folderFiles), [folderFiles]);
 
   // The "Download all" button operates on every file underneath the current
   // view recursively — i.e. picking Brakes downloads every file in Brakes
@@ -439,6 +445,10 @@ export function BrowseScreen() {
   // No active vault — either the user has no vaults at all, or vaults are
   // still loading. Vault creation now lives in the NavRail switcher, so
   // empty-state copy points there.
+  useReadSwYears(localFiles);
+  const selectedRow = selectedFile ? (allFiles ?? []).find((f) => f.id === selectedFile) : undefined;
+  const selectedLocal = selectedRow ? (matchLocal(selectedRow, localFiles ?? null, versionsByFileId, folders ?? []).local ?? null) : null;
+
   if (!vaultsLoading && !vaultId) {
     return (
       <div className="flex h-full items-center justify-center bg-helios-base">
@@ -479,6 +489,15 @@ export function BrowseScreen() {
         </div>
       )}
       <VaultWarningBanner />
+      <SwChangesBanner
+        files={allFiles}
+        folders={folders}
+        vaultPath={vaultFolderPath}
+        locks={locks}
+        me={user?.id ?? null}
+        nameOf={(id) => holderEmailById.get(id) ?? null}
+        onSelect={setSelectedFile}
+      />
       <div className="flex min-h-0 flex-1">
       <div className="flex w-56 shrink-0 flex-col border-r border-helios-line bg-helios-base xl:w-64">
         <header className="flex items-center justify-between border-b border-helios-line px-3 py-2">
@@ -844,6 +863,7 @@ export function BrowseScreen() {
         vaultId={vaultId ?? null}
         isWatched={selectedFile ? isWatched(selectedFile) : false}
         onToggleWatch={toggleWatch}
+        localFile={selectedLocal}
       />
       </DetailPane>
       </div>
@@ -1157,6 +1177,13 @@ export function BrowseScreen() {
             const f = targetFiles[0]!;
             const m = matchLocal(f, localFiles ?? null, versionsByFileId, folders ?? []);
             const localPath = m.local?.absolutePath ?? null;
+            if (canOpenInSw(f.name)) {
+              actions.push({
+                label: "Open in SolidWorks",
+                disabledReason: localPath ? undefined : "No local copy of this file",
+                onClick: () => { if (localPath) openPart(localPath, f.name); },
+              });
+            }
             actions.push({
               label: "Copy local path",
               disabledReason: localPath ? undefined : "No local copy of this file",
@@ -1196,6 +1223,7 @@ export function BrowseScreen() {
             folders: folders ?? [],
             vaultId: vaultId ?? null,
             locks: locks ?? [],
+            locksKnown: locks != null,
             currentUserId: user?.id ?? null,
             holderLabelById: holderEmailById,
             openInSw,

@@ -6,6 +6,7 @@ import { checkInCandidate, readForCheckIn, useCheckInFile, type CheckInSource } 
 import { useUndoCheckOut } from "../data/useUndoCheckOut";
 import { useGetFile, useRestoreVersionFlow } from "../data/useGetFile";
 import { relForCtx, type LocalCtx } from "../data/local-target";
+import { movesUp, useSwYears } from "../data/useSwYears";
 import { toast } from "../data/toast";
 import { ANSYS_SOLVER_OUTPUT_NOTE, isAnsysSolverOutput } from "../data/ansys-solver-output";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -23,6 +24,8 @@ interface ActionProps extends LocalCtx {
 interface CheckInButtonProps extends LocalCtx {
   fileId: FileId;
   localFile?: LocalFile;
+  /** The newest version, to say when this check-in moves it to a newer SolidWorks. */
+  latest?: { sha256: string; version_num: number } | null;
   onDone?: () => void;
 }
 
@@ -32,7 +35,6 @@ export function CheckOutButton({
   const client = useSupabaseClient();
   const checkOut = useCheckOutFile();
   const [rollbackErr, setRollbackErr] = useState<string | null>(null);
-  const [whereUsedConfirm, setWhereUsedConfirm] = useState<string | null>(null);
   // The local copy is writable and differs from the vault (possible unsaved
   // work): ask keep / replace before touching it. Opens BEFORE the lock is taken.
   const [copyChoice, setCopyChoice] = useState(false);
@@ -100,11 +102,6 @@ export function CheckOutButton({
   /** The where-used check, then the checkout. The in-flight guard is already
    *  held by the caller. */
   async function startCheckOut() {
-    // True iff we opened the where-used confirm dialog and are now waiting on
-    // the user. In that case the guard MUST stay set (the dialog is open and a
-    // second click could fire doCheckOut() concurrently → duplicate lock RPC);
-    // it's cleared only when the dialog resolves, not here.
-    let awaitingConfirm = false;
     try {
       // Where-Used impact check: if other assemblies currently reference this
       // file, warn the user before they check it out so they know downstream
@@ -112,18 +109,13 @@ export function CheckOutButton({
       // Best-effort: if the query fails, proceed silently (don't block checkout).
       const parents = await fetchWhereUsed(client, fileId);
       const warning = whereUsedWarning(parents);
-      if (warning) {
-        awaitingConfirm = true;
-        setWhereUsedConfirm(warning.message);
-        return; // wait for user confirmation — guard stays set until it resolves
-      }
+      // Said, not asked: now that references are read from today's files, nearly
+      // every part is used somewhere, and a check-out changes nothing yet.
+      if (warning) toast(warning.message, "info");
     } catch {
       // ignore — network hiccup shouldn't block a checkout
     } finally {
-      // Only release the guard when we did NOT open the confirm dialog. While
-      // the dialog is open the guard must remain held so a second click can't
-      // start a concurrent checkout.
-      if (!awaitingConfirm) clearChecking();
+      clearChecking();
     }
     void doCheckOut(copyModeRef.current);
   }
@@ -149,20 +141,6 @@ export function CheckOutButton({
       >
         {checking || checkOut.loading ? "…" : err ? "Retry" : "Check Out"}
       </button>
-      {whereUsedConfirm && (
-        <ConfirmDialog
-          title={`Check out ${fileName ?? "file"}?`}
-          body={whereUsedConfirm}
-          confirmLabel="Check Out Anyway"
-          confirmTone="danger"
-          cancelLabel="Cancel"
-          // Release the re-click guard only now that the dialog has resolved —
-          // on BOTH confirm and close — so the button stays disabled (no
-          // concurrent doCheckOut / duplicate lock RPC) the whole time it's open.
-          onConfirm={() => { clearChecking(); void doCheckOut(copyModeRef.current); }}
-          onClose={() => { clearChecking(); setWhereUsedConfirm(null); }}
-        />
-      )}
       {copyChoice && (
         <LocalCopyChoiceModal
           fileName={fileName ?? "this file"}
@@ -283,9 +261,11 @@ function LocalCopyChoiceModal({
 }
 
 export function CheckInButton({
-  fileId, localFile, onDone, vaultRoot, folderId, fileName, folders, vaultId,
+  fileId, localFile, onDone, vaultRoot, folderId, fileName, folders, vaultId, latest,
 }: CheckInButtonProps) {
   const checkIn = useCheckInFile();
+  const { yearOf } = useSwYears();
+  const up = latest ? movesUp(yearOf(localFile?.sha256), yearOf(latest.sha256), latest.version_num) : null;
   // The bytes to upload are read up-front (file dialog / disk) on click, then
   // held here while the comment modal is open. `null` = modal closed.
   const [pending, setPending] = useState<CheckInSource | null>(null);
@@ -377,6 +357,7 @@ export function CheckInButton({
       {pending && (
         <CheckInCommentModal
           loading={checkIn.loading}
+          warning={up}
           onSubmit={(comment) => { void submit(comment); }}
           onCancel={() => setPending(null)}
         />
@@ -409,10 +390,12 @@ export function CheckInButton({
  */
 function CheckInCommentModal({
   loading,
+  warning,
   onSubmit,
   onCancel,
 }: {
   loading: boolean;
+  warning?: string | null;
   onSubmit: (comment: string | null) => void;
   onCancel: () => void;
 }) {
@@ -476,6 +459,7 @@ function CheckInCommentModal({
         className="w-80 space-y-3 rounded-lg border border-helios-line bg-helios-panel p-4 shadow-lg"
       >
         <h3 className="text-sm font-semibold text-helios-text">Check-in comment</h3>
+        {warning && <p role="status" className="text-xs text-helios-danger">{warning}</p>}
         <textarea
           ref={textareaRef}
           value={comment}
@@ -653,6 +637,8 @@ interface GetVersionButtonProps {
   vaultRoot: string | null;
   folders: Folder[];
   onDone?: () => void;
+  /** With it the ledger knows which version the copy is, so it is never taken for an edit. */
+  vaultId?: string | null;
 }
 
 /**
@@ -669,7 +655,7 @@ interface GetVersionButtonProps {
  *    the bytes land, and never touch the read-only bit on a path of their own.
  */
 export function GetVersionButton({
-  version, fileName, folderId, vaultRoot, folders, onDone,
+  version, fileName, folderId, vaultRoot, folders, vaultId, onDone,
 }: GetVersionButtonProps) {
   const get = useGetFile();
   const [confirming, setConfirming] = useState(false);
@@ -680,7 +666,7 @@ export function GetVersionButton({
     if (vaultRoot) {
       // A version pulled into the vault folder is a non-checked-out copy →
       // read-only, and it IS what this computer now holds there (ledger).
-      const r = await get.toVault({ vaultRoot, folderId, fileName, folders }, version.sha256);
+      const r = await get.toVault({ vaultRoot, folderId, fileName, folders, vaultId }, version.sha256);
       if (r.kind === "no-path") toast("Folder list is still refreshing — try again in a moment.");
       else if (r.kind === "done") onDone?.();
       return;

@@ -47,4 +47,20 @@ describe("notes markdown", () => {
   it("marks searched words in link labels", () => {
     expect(renderMarkdown("see [[A/Note]]", { ...env, highlight: ["note"] })).toContain("<mark");
   });
+  it("keeps an alias in a quoted table and in one without outer bars", () => {
+    const q = r("> | a | b |\n> |---|---|\n> | [[A/Note|n]] | x |");
+    expect(q).toContain(">n</a>");
+    expect((q.match(/<td/g) ?? []).length).toBe(2);
+    const o = r("a | b\n--- | ---\n[[A/Note|n]] | x\n\nafter [[A/Note|m]]");
+    expect((o.match(/<td/g) ?? []).length).toBe(2);
+    expect(o).toContain(">n</a>");
+    expect(o).toContain(">m</a>");
+    expect(o.match(/data-wiki-id="A\/Note"/g)).toHaveLength(2);
+    // Not a table, and code in a quote.
+    expect(r("[[A/Note|n]]\n---")).toContain('data-wiki-id="A/Note"');
+    expect(r("> ```\n> | [[x|y]] |\n> ```")).toContain("| [[x|y]] |");
+  });
+  it("inline code ends with its paragraph", () => {
+    expect(extractWikiTargets("a ` stray\n\n[[b]] and ` again")).toEqual(["b"]);
+  });
 });

@@ -141,7 +141,7 @@ function make(s: LoadedSession, mathErrors: ReadonlyMap<string, string> | undefi
     limits.push(st);
     for (const which of ["alarm", "warn"] as const) {
       const limit = src[which];
-      if (limit === undefined) continue;
+      if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
       const all = beyond(c, limit, low, counts);
       if (!all.length) continue;
       st.crossed ??= which;

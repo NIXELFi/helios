@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, Checkbox, Command, ConfirmDialog, DateField, DraftField, Popup, Section, SubteamGlyph, TextField, TokenField, moneyText, plural, buttonOrder } from "../../kit";
 import type { BudgetLine } from "../../../modules/purchasing/lib/api";
-import { seasonName, useBudgetSetup, type BudgetDraft } from "../../../modules/purchasing/lib/budgetSetup";
+import { followLine, seasonName, useBudgetSetup, type BudgetDraft } from "../../../modules/purchasing/lib/budgetSetup";
 import { centsToInput } from "../../../modules/purchasing/lib/money";
 import type { AgoraServices } from "../services";
 import { flash } from "../act";
@@ -81,8 +81,7 @@ function LineRow({ l, code, opts, save, remove, off }: { l: BudgetLine; code: st
   // A row that came in new is not this person's edit: what was not touched follows it.
   const [from, setFrom] = useState(base);
   if (JSON.stringify(from) !== JSON.stringify(base)) {
-    const follow = <K extends keyof BudgetDraft>(k: K): BudgetDraft[K] => (JSON.stringify(d[k]) === JSON.stringify(from[k]) ? base[k] : d[k]);
-    setD({ ...base, name: follow("name"), amount: follow("amount"), subteam_ids: follow("subteam_ids") });
+    setD(followLine(d, from, base));
     setFrom(base);
   }
   const [busy, setBusy] = useState(false);

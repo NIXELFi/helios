@@ -115,6 +115,9 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
 
   // Answers for a game that has since been left must not land on the next one.
   const visit = useRef(0);
+  // The same for one run's score. Apart from the visit: starting again does not
+  // leave the table, and its chips must still load.
+  const attempt = useRef(0);
   const loadBudget = useCallback(() => {
     if (!client) return;
     const mine = visit.current;
@@ -137,6 +140,7 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
   function play(game: GameDef) {
     if (!client) return; // unreachable: the shell auth-gates this module
     visit.current++;
+    attempt.current++;
     submitNonceRef.current = null; // fresh game \u2192 fresh submission nonce
     lostDrops.current = [];
     setActive(game);
@@ -172,12 +176,14 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
 
   function leave() {
     visit.current++;
+    attempt.current++;
     setActive(null);
     setOver(null);
     setHand(null);
   }
 
   function restart() {
+    attempt.current++;
     submitNonceRef.current = null; // fresh game \u2192 fresh nonce
     setOver(null);
     setRun((n) => n + 1);
@@ -202,26 +208,31 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
       submitNonceRef.current = crypto.randomUUID();
     }
     const rated = isRated(active.id) && session !== undefined;
+    const mine = attempt.current;
+    const stale = () => attempt.current !== mine;
     setOver({ score, status: "submitting", rated });
     try {
       if (rated) {
         // The server owns the arithmetic; show what it decided, not what the
         // client projected, so the two can never appear to disagree.
         const applied = await submitRatedSession(client, active.id, session, submitNonceRef.current);
-        setCarried({ rating: applied.rating, handsRated: applied.handsRated });
-        setOver({
-          score: Math.round(applied.rating),
-          status: "submitted",
-          rated: true,
-          delta: applied.delta,
-        });
+        if (!stale()) {
+          setCarried({ rating: applied.rating, handsRated: applied.handsRated });
+          setOver({
+            score: Math.round(applied.rating),
+            status: "submitted",
+            rated: true,
+            delta: applied.delta,
+          });
+        }
       } else {
         await submitScore(client, active.id, score, submitNonceRef.current);
-        setOver({ score, status: "submitted" });
+        if (!stale()) setOver({ score, status: "submitted" });
       }
       setRefreshToken((n) => n + 1);
     } catch (e) {
-      setOver({ score, status: "error", rated, error: words(e) });
+      // Not on the next game: trying again there would post this score to its board.
+      if (!stale()) setOver({ score, status: "error", rated, error: words(e) });
     }
   }
 

@@ -19,15 +19,25 @@ export interface Rect {
 }
 
 const empty = (kind: ReportKind): ReportDraftState => ({ kind, severity: DEFAULT_SEVERITY[kind], text: "", doing: "", shot: null, marks: [] });
-let kept: ReportDraftState | null = null;
+// One for each account: the next person at this computer does not read it.
+const kept = new Map<string, ReportDraftState>();
+const OUT = "";
 
 export const hasDraft = (d: ReportDraftState): boolean => !!(d.text.trim() || d.doing.trim() || d.shot);
 /** The kept one if there is one; asking for a feature over an empty draft starts as a feature. */
-export function readDraft(kind: ReportKind): ReportDraftState {
-  return kept && hasDraft(kept) ? kept : empty(kind);
+export function readDraft(kind: ReportKind, user: string | null): ReportDraftState {
+  const mine = kept.get(user ?? OUT);
+  if (mine && hasDraft(mine)) return mine;
+  // Typed signed out: it goes with whoever signs in to send it.
+  const out = kept.get(OUT);
+  if (!user || !out || !hasDraft(out)) return empty(kind);
+  kept.delete(OUT);
+  kept.set(user, out);
+  return out;
 }
-export function keepDraft(d: ReportDraftState | null): void {
-  kept = d;
+export function keepDraft(d: ReportDraftState | null, user: string | null): void {
+  if (d) kept.set(user ?? OUT, d);
+  else kept.delete(user ?? OUT);
 }
 
 /** A title the person did not type: the first line of what they wrote, short. */

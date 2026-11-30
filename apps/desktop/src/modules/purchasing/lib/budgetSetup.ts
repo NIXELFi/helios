@@ -7,6 +7,23 @@ export interface BudgetDraft { id: string | null; project_id: string; name: stri
 
 type Draft = BudgetDraft;
 
+const sameMoney = (a: string, b: string): boolean => a === b || (typedCents(a) !== null && typedCents(a) === typedCents(b));
+const sameText = (a: string, b: string): boolean => a.trim() === b.trim();
+const sameTeams = (a: readonly string[], b: readonly string[]): boolean => [...a].sort().join() === [...b].sort().join();
+/**
+ * A line that came in new (somebody's change, or this person's own save) while its
+ * row is being edited: a field this person did not touch takes the new value, so a
+ * later Save cannot write the old one over it.
+ */
+export function followLine(d: Draft, from: Draft, now: Draft): Draft {
+  return {
+    ...now,
+    name: sameText(d.name, from.name) || sameText(d.name, now.name) ? now.name : d.name,
+    amount: sameMoney(d.amount, from.amount) || sameMoney(d.amount, now.amount) ? now.amount : d.amount,
+    subteam_ids: sameTeams(d.subteam_ids, from.subteam_ids) || sameTeams(d.subteam_ids, now.subteam_ids) ? now.subteam_ids : d.subteam_ids,
+  };
+}
+
 /** Seasons and their budget lines (execs): what there is, and each change. */
 export function useBudgetSetup({ client, reload, flash }: { client: SupabaseClient; reload: () => Promise<void>; flash: (msg: string, error?: boolean) => void }) {
   const [seasons, setSeasons] = useState<Season[]>([]);
@@ -82,7 +99,10 @@ export function useBudgetSetup({ client, reload, flash }: { client: SupabaseClie
     const now = (await fetchSeasons(client)).find((s) => s.id === season.id);
     if (!now) throw new Error("That season is gone. Nothing was saved.");
     const keys = Object.keys(patch) as (keyof Season)[];
-    if (keys.some((k) => now[k] !== season[k] && now[k] !== patch[k])) throw new Error(`${now.name} was changed by someone else just now. Nothing was saved: look again.`);
+    if (keys.some((k) => now[k] !== season[k] && now[k] !== patch[k])) {
+      await load(season.id);
+      throw new Error(`${now.name} was changed by someone else just now. Nothing was saved: look again.`);
+    }
     await upsertSeason(client, { ...now, ...patch });
   }, season.id) : Promise.resolve(false);
   const removeLine = (l: BudgetLine) => act("Budget line deleted.", () => deleteBudgetLine(client, l.id));

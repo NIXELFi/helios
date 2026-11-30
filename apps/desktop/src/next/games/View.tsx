@@ -93,7 +93,8 @@ function Games({ client, me, myTeam }: { client: NonNullable<ReturnType<typeof u
 
   const running = !!playing && !g.over && !g.gate;
   useBusy("games:hand", g.hand ? "A blackjack hand is open" : null);
-  useBusy("games:run", running && !money && onScreen && !held ? `${playing?.title} is being played` : null);
+  // Paused or behind another module it is still a run to lose.
+  useBusy("games:run", running && !money ? `${playing?.title} ${onScreen && !held ? "is being played" : "is paused"}` : null);
 
   // Another window has the keyboard: an arcade run waits for the person.
   useEffect(() => {

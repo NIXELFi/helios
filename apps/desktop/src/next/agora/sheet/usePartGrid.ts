@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { updateItem } from "../../../modules/purchasing/lib/api";
-import { patchBack } from "../../../modules/purchasing/lib/partCells";
+import { PRICED, patchBack, totalBy } from "../../../modules/purchasing/lib/partCells";
 import type { AgoraServices } from "../services";
 import { isLost, say, writeText } from "../act";
 import { putBack, sameValue, wroteBy, type Back, type Change } from "../undo";
@@ -9,6 +9,7 @@ import { countingVotes } from "../../../modules/purchasing/lib/queue";
 
 export type { Change };
 export const NOT_SAVED = "Could not look first, so nothing was saved.";
+const field = (row: unknown, k: string): unknown => (row as Record<string, unknown>)[k];
 interface Pending { patch: Record<string, unknown> }
 interface Sent { went: ReadonlySet<string>; error: string | null }
 interface Entry { id: number; back: readonly Back[] }
@@ -48,11 +49,14 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
       chains.current.set(c.item.id, mine);
       const entry = { item: c.item, patch: patchBack(c.item, c.patch) };
       try {
-        back.push({ ...entry, wrote: wroteBy(c.patch, await mine) });
+        const answer = await mine;
+        // Another price field was not what the row said: the old estimate does not go with it. The server works it out.
+        if (PRICED.some((k) => !(k in c.patch) && k in (answer ?? {}) && !sameValue(field(answer, k), field(c.item, k))) && !("total_estimate_cents" in c.patch)) delete entry.patch.total_estimate_cents;
+        back.push({ ...entry, wrote: wroteBy(c.patch, answer) });
         went.add(c.item.id);
       } catch (e) {
         // No answer: it may have landed, so it can be undone too. Undo looks first.
-        if (isLost(e)) back.push({ ...entry, wrote: c.patch });
+        if (isLost(e)) back.push({ ...entry, wrote: { ...c.patch, ...totalBy(c.item, c.patch) } });
         error = `${c.item.code}: ${writeText(e)}`;
         break;
       }
@@ -120,7 +124,8 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
       say(`${stopped.map((c) => c.item.title).slice(0, 3).join(", ")}${stopped.length > 3 ? ` and ${stopped.length - 3} more` : ""} changed just now, or got a vote. Nothing was saved: look again.`, "error");
       return;
     }
-    const { went, error } = await write(changes, back);
+    // The estimate as the server has it now: an undo puts that one back.
+    const { went, error } = await write(changes.map((c) => ({ ...c, item: { ...c.item, total_estimate_cents: live.get(c.item.id)!.total_estimate_cents } })), back);
     for (const b of back) wroteLately.current.set(b.item.id, { ...wroteLately.current.get(b.item.id), ...b.wrote });
     let action;
     if (back.length && o.undoable !== false) {

@@ -18,7 +18,8 @@ const FILE_ROW = { id: "fi1", vault_id: "v1", folder_id: null, name: "part.sldpr
 // A realistic 64-char hex sha256, as produced by the local-folder scan and
 // carried on LocalFile.sha256. The hook reuses this rather than re-reading +
 // re-hashing the whole file (audit V8).
-const SCAN_SHA = "a".repeat(64);
+/** sha256 of the bytes 1, 2, 3. */
+const SCAN_SHA = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
 
 const localFileRoot = {
   basename: "part.sldprt",

@@ -66,4 +66,15 @@ describe("attributeGap", () => {
     expect(Math.abs(deltas[3]!)).toBeLessThan(1e-9); // gearing unchanged
     expect(Math.abs(deltas[4]!)).toBeLessThan(1e-9); // chassis unchanged
   });
+
+  it("each engine is scored with its own fuel map", () => {
+    const map = (eta: number) => ({ rpms: [4000, 14500], pFricKw: [3, 12], etaInd: [eta, eta], pWotKw: [25, 55] });
+    const x = { ...a, fuelMap: map(0.3) };
+    const y = { ...b, fuelMap: map(0.2) };
+    const s = attributeGap(x, y, REFERENCE_2026);
+    const ea = computeEvents(a.curve, a.vehicle, REFERENCE_2026, { fuelMap: x.fuelMap });
+    const eb = computeEvents(b.curve, b.vehicle, REFERENCE_2026, { fuelMap: y.fuelMap });
+    expect(s[0]!.events.totalPoints!).toBeCloseTo(ea.totalPoints!, 9);
+    expect(s.at(-1)!.events.totalPoints!).toBeCloseTo(eb.totalPoints!, 9);
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReportRow } from "../../../shell/report/types";
 import { useReports } from "../../../shell/report/useReports";
 import { Button, ConfirmDialog, Empty, ErrorBlock, Icon, LoadingRows, NoteBar, Segmented, TextArea, cx, dateText, useDraft, useNote } from "../../kit";
@@ -124,6 +124,13 @@ function Answer({ r, onSave }: { r: ReportRow; onSave: (t: string) => Promise<st
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const dirty = text.trim() !== saved.trim();
+  // Somebody else answered: show theirs, unless something was typed here.
+  const before = useRef(saved);
+  useEffect(() => {
+    const was = before.current;
+    before.current = saved;
+    if (was !== saved) setText((t) => (t.trim() === was.trim() ? saved : t));
+  }, [saved]);
   useBusy(`report-note:${r.id}`, busy ? "A note on a report is being saved" : null);
   useEffect(() => {
     setDraft(dirty ? text : "");

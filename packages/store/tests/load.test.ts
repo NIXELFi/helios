@@ -41,6 +41,14 @@ const groupHeader = (
 });
 
 describe("decodeEnvelope", () => {
+  it("a limit a channel does not have is no limit, as the loader writes it", () => {
+    const none = { ...meta("a"), min: null, max: null, warn: null, alarm: null } as unknown as ChannelMeta;
+    const env = decodeEnvelope(buildEnvelope({ rate_groups: [groupHeader("g", 0, 0, [none, { ...meta("b"), warn: 0 }])], warnings: [], duration_us: 0 }, new Uint8Array()));
+    const [a, b] = env.header.rate_groups[0]!.channel_metas;
+    expect(a).toEqual(meta("a"));
+    expect(b!.warn).toBe(0);
+  });
+
   it("parses header and exposes the blob with per-group subarray views", () => {
     const header: EnvelopeHeader = {
       rate_groups: [groupHeader("g1", 0, 3), groupHeader("g2", 3, 4)],

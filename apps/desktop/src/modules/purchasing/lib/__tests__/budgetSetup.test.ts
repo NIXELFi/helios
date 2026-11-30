@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => ({ fetchSeasons: vi.fn(), fetchBudgetLines: vi.fn(), upsertBudgetLine: vi.fn(), upsertSeason: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<object>()), ...api }));
 
-import { useBudgetSetup } from "../budgetSetup";
+import { followLine, useBudgetSetup } from "../budgetSetup";
 import type { BudgetLine, Season } from "../api";
 
 const season: Season = { id: "s", name: "2026-27", starts_on: "2026-06-01", ends_on: null, is_current: true };
@@ -49,6 +49,18 @@ describe("a budget line somebody else changed meanwhile", () => {
   });
 });
 
+describe("the row of a line that came in new", () => {
+  it("takes what was not touched and keeps what was", () => {
+    const from = draft(), now = draft({ amount: "250.00", subteam_ids: ["br", "sus"] });
+    expect(followLine(draft({ name: "Pedals" }), from, now)).toEqual(draft({ name: "Pedals", amount: "250.00", subteam_ids: ["br", "sus"] }));
+    expect(followLine(draft({ amount: "300" }), from, now).amount).toBe("300");
+  });
+  it("what this person saved is not a change any more, however it was typed", () => {
+    const saved = draft({ amount: "300.00", subteam_ids: ["br", "sus"] });
+    expect(followLine(draft({ amount: "300", subteam_ids: ["sus", "br"] }), draft(), saved)).toEqual(saved);
+  });
+});
+
 describe("a season", () => {
   it("is saved over what the server has now, and not over the same field", async () => {
     const h = await setup();
@@ -59,5 +71,7 @@ describe("a season", () => {
     api.fetchSeasons.mockResolvedValue([{ ...season, starts_on: "2026-09-09" }]);
     await act(async () => { await h.result.current.saveSeason({ starts_on: "2026-08-01" }); });
     expect(api.upsertSeason).not.toHaveBeenCalled();
+    // and what it is now is on screen
+    expect(h.result.current.season!.starts_on).toBe("2026-09-09");
   });
 });

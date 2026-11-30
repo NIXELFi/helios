@@ -28,21 +28,30 @@ follow [semver](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- New look, Vault: Open in SolidWorks, on the file and in its menu. It says why when SolidWorks does not open it.
-- New look, Vault: says which SolidWorks a file was saved in, warns when it is newer than the one on your computer, and warns before a check-in moves a file to a newer SolidWorks.
+- **A new look for Helios, in beta.** Classic stays the default. Try it under Settings, General, Interface: New look (beta), and switch back there at any time.
+- Vault: Open in SolidWorks, on the file and in its right-click menu. It says why when SolidWorks does not open it.
+- Vault: says which SolidWorks a file was saved in, warns when it is newer than the one on your computer, and warns before a check-in moves a file to a newer SolidWorks.
 - Vault: leave folders and file formats (such as .csv and .bin) out of downloads, on your computer or, for vault admins, for everyone. Left-out files stay in the vault and can still be downloaded on purpose.
 - New look, Vault: a status line over the list (needs attention, updates, checked out by you, not downloaded, up to date), plain words in every row, an auto sync switch, auto sync per vault in Vault settings, and a way back from settings.
-- New look, Vault: says when SolidWorks has unsaved changes in assemblies you have not checked out, and offers to check them out. Needs the add-in from this version.
+- Vault: says when SolidWorks has unsaved changes in files you have not checked out. Restart SolidWorks once after updating, for the new add-in.
 - New look, Vault: pictures of older versions, cut out of the stored file by the server. Needs the vault-preview function on the server.
 - Vault: part references are read from today's SolidWorks files (before, only from files older than 2015), at check-in and on the server, so Used in and Contains fill in. New look: a part says which assemblies it is linked to and who has them.
 - New look: Sim courses as tabs with a Launch simulator button; the Amethyst graph groups notes by subteam.
 
 ### Changed
-- New look, Vault: files are listed by type: assemblies, parts, drawings, other CAD, then the rest. Sort by name or anything else from the list menu.
+- Vault: files are listed by type: assemblies, parts, drawings, other CAD, then the rest. In the new look, sort by name or anything else from the list menu.
+- Vault: checking out a part that assemblies use says so instead of asking first.
+- Logs: speeds, distances and limits follow the units written in the file. A log whose speed is in km/h shows km/h, and its lap distances are right; math channels follow remapped channels.
+- New look, Today: the car turns slowly in 3D.
 
 ### Fixed
+- Vault: a moment without the server no longer makes your checked-out files read-only, on the disk or in SolidWorks.
+- Vault: an older version you fetched over a checked-out file can no longer be checked in as if it were an edit.
+- CFD: retyping a value that looks the same is kept, and Compare adds up with each design's own fuel map.
+- Games: a score that arrives late no longer lands on the next game.
+- Amethyst: Back and Forward open a note at its top, and links inside quoted tables work.
+- New look, Logs: opening a CSV no longer fails when a channel has no limits.
 - Vault: a file no longer reads as open in SolidWorks after SolidWorks crashed.
-- New look, Vault: the note about unsaved changes in SolidWorks appears by itself, and Hide only hides the changes it was about. Needs the add-in from this version.
 - Vault: a new file needs a file type in its name; a SolidWorks file without one is pointed out.
 - Vault: files whose names start with a dot (ANSYS keeps some) can be checked in again.
 - Vault: the first check-in of a new file records its references and properties.

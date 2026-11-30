@@ -216,7 +216,8 @@ export function DeletePerson({ p, onClose }: { p: AdminPerson; onClose: () => vo
   const [error, setError] = useState<string | null>(null);
   const reading = work.held === null && !work.heldError;
   const go = async () => {
-    if (reading) return;
+    // Only this waits for the reading. Cancel and Escape do not.
+    if (reading || busy) return;
     setBusy(true);
     setError(null);
     const r = await a.mut.deletePerson(p.user_id);
@@ -227,7 +228,7 @@ export function DeletePerson({ p, onClose }: { p: AdminPerson; onClose: () => vo
     onClose();
   };
   return (
-    <ConfirmDialog title={`Delete ${p.name}'s account`} confirm="Delete account" destructive busy={busy || reading} error={error} onConfirm={() => void go()} onClose={onClose}
+    <ConfirmDialog title={`Delete ${p.name}'s account`} confirm={reading ? "Reading..." : "Delete account"} destructive busy={busy} error={error} onConfirm={() => void go()} onClose={onClose}
       list={work.held?.map((h) => <span key={h.fileId} className="nx-ad-held"><span className="nx-cut" data-tip={h.name}>{h.name}</span><span className="nx-q">{ageText(h.since)}</span></span>)}>
       <p>They can no longer sign in. Tasks they own lose their owner. What they wrote stays, by an unknown person. Problems they reported and plugins they sent become yours.</p>
       <p className="nx-ad-strong">

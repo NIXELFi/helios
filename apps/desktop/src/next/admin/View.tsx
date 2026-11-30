@@ -54,7 +54,8 @@ function Admin() {
   const setFilter = useCallback((q: string) => setFilters((f) => ({ ...f, [view]: q })), [view]);
   const [hereOnly, setHereOnly] = useState(false);
   const [games, setGames] = useState(false);
-  const [line, setLine] = useState<PersonLine>(null);
+  // The open line belongs to one person: shown over another it would change them.
+  const [lineOf, setLineOf] = useState<{ person: string; line: PersonLine } | null>(null);
   const [drafts, setDrafts] = useState<RoleDrafts>(NO_DRAFTS);
   const [cap, setCap] = useState<string | null>(null);
   const [adding, setAdding] = useState<View | null>(null);
@@ -74,7 +75,7 @@ function Admin() {
 
   const { clear } = a.note;
   const goView = useCallback((v: View) => {
-    setLine(null);
+    setLineOf(null);
     setAdding(null);
     clear();
     go({ view: v });
@@ -84,14 +85,17 @@ function Admin() {
   const role = view === "access" ? ((place as { role?: string | null }).role ?? null) : null;
   const report = view === "reports" ? ((place as { report?: string | null }).report ?? null) : null;
   const sel = useMemo(() => (person ? (a.people?.find((p) => p.user_id === person) ?? null) : null), [a.people, person]);
+  // Back, Forward and Search change the person as well.
+  useEffect(() => setLineOf((l) => (l && l.person !== person ? null : l)), [person]);
+  const line = lineOf && lineOf.person === sel?.user_id ? lineOf.line : null;
   const subSel = subteam ? (a.subteamById.get(subteam) ?? null) : null;
 
   const pickPerson = useCallback((id: string) => {
-    setLine(null);
+    setLineOf(null);
     go({ view: "people", person: id }, { replace: true });
   }, [go]);
   const openPerson = useCallback((id: string) => {
-    setLine(null);
+    setLineOf(null);
     clear();
     if (!a.seesPeople) return;
     go({ view: "people", person: id });
@@ -103,7 +107,7 @@ function Admin() {
   const onLine = useCallback((id: string, l: PersonLine) => {
     setDetails(true);
     go({ view: "people", person: id }, { replace: true });
-    setLine(l);
+    setLineOf({ person: id, line: l });
   }, [go, setDetails]);
 
   const focus = useCallback(() => focusRef.current?.(), []);
@@ -156,7 +160,7 @@ function Admin() {
 
   const noteInPane = details && !under;
   const side = (() => {
-    if (view === "people") return sel ? <PersonPane p={sel} here={here} line={line} setLine={setLine} onSubteam={openSubteam} foot={noteInPane || undefined} /> : a.people ? <TeamSummary waiting={waiting} inside={inside} foot={noteInPane} /> : null;
+    if (view === "people") return sel ? <PersonPane key={sel.user_id} p={sel} here={here} line={line} setLine={(l) => setLineOf(l && { person: sel.user_id, line: l })} onSubteam={openSubteam} foot={noteInPane || undefined} /> : a.people ? <TeamSummary waiting={waiting} inside={inside} foot={noteInPane} /> : null;
     if (view === "subteams") return subSel ? <SubteamPane key={subSel.id} s={subSel} onPerson={openPerson} onGone={() => go({ view: "subteams" }, { replace: true })} foot={noteInPane || undefined} /> : null;
     if (view === "access" && a.roles && a.capsQ.loaded) return <AccessPane drafts={drafts} role={role} cap={cap} onPerson={openPerson} onGone={() => go({ view: "access" }, { replace: true })} foot={noteInPane || undefined} />;
     return null;

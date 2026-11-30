@@ -261,6 +261,46 @@ describe("undo", () => {
   });
 });
 
+describe("after the answer", () => {
+  test("settled says whether it was saved, and not before", async () => {
+    const bad = client("new row violates row-level security");
+    hydrate(bad.c, [T("a", "me")]);
+    const seen: boolean[] = [];
+    const set = (title: string) => setField([task("a")], { title }, { commit: "Rename it", done: "Renamed." }, { settled: (ok) => seen.push(ok) });
+    set("New name");
+    expect(seen).toEqual([]);
+    await flush();
+    await flush();
+    expect(seen).toEqual([false]);
+    usePmStore.setState({ client: client().c });
+    set("New name");
+    await flush();
+    expect(seen).toEqual([false, true]);
+  });
+  test("one task moved to another subteam loses its subsystem on the server too", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me", { subsystem_id: "hub" })]);
+    change([{ id: "a", patch: { subteam_id: "aero" } }], { commit: "Move", done: "Moved." });
+    await flush();
+    expect(writes.map((w) => w.payload)).toEqual([{ subteam_id: "aero", subsystem_id: null }]);
+  });
+  test("undoing an owner change puts the co-owner back beside the old owner", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "luca", { owners: [U("luca"), U("wren")] })]);
+    setOwner([task("a")], "wren");
+    await commit();
+    useUi.setState({ reach: null });
+    await flush();
+    expect(task("a").owners!.map((o) => o.id)).toEqual(["wren"]);
+    undoPm();
+    await commit();
+    await flush();
+    expect(task("a").owner_id).toBe("luca");
+    expect(task("a").owners!.map((o) => o.id)).toEqual(["luca", "wren"]);
+    expect(writes.at(-1)).toMatchObject({ table: "task_owners", op: "insert", payload: { owner_id: "wren", is_primary: false } });
+  });
+});
+
 test("a circle is refused in words", async () => {
   const { c, writes } = client();
   hydrate(c, [T("a", "me"), T("b", "me"), T("x", "me")]);

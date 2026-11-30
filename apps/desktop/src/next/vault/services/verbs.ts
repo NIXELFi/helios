@@ -185,6 +185,7 @@ const gone: Outcome = { ok: false, text: "It is not in the list anymore." };
 const moved: Outcome = { ok: false, text: "The vault was changed, so nothing was done." };
 /** Larger than this is not read into memory to compare it (disk-guard). */
 const NO_COMPARE = 512 * 1024 * 1024;
+const UNREADABLE = "Its copy here could not be read. Is it open in another program?";
 const SCAN_MISSED = "The folder on this computer could not be read just now, so nothing was replaced. Try again.";
 /** Said where a check in would name no base to the server. */
 export const NO_BASE = "Helios does not know which version yours was made from.";
@@ -280,6 +281,12 @@ export function useVerbs(input: VerbInput): Verbs {
         vaultRoot: v.vaultPath, latestSha: f.latest?.sha256 ?? null, localFile: v.states.get(f.id)?.local ?? undefined, scanReady: v.localFiles !== null,
         onDisk, holdStill,
       };
+    };
+    /** On disk, and the scan could not read it (another program holds it): that is not "gone". */
+    const hiddenHere = async (id: FileId): Promise<boolean> => {
+      const f = fileOf(id);
+      const path = f ? localTarget(target(f)) : null;
+      return !!path && (await onDisk(path));
     };
     /** No verb on bytes while the disk or the locks are not known. */
     const notReady = (): string | null => {
@@ -628,7 +635,7 @@ export function useVerbs(input: VerbInput): Verbs {
           if (s.local) {
             hold = await holdStill(s.local.absolutePath);
             if (!hold || !(await bytesAre(s.local.absolutePath, s.local.sha256))) return { ok: false, needs: "changed", text: "It was saved here a moment ago. Check it in, or throw the changes away." };
-          }
+          } else if (await hiddenHere(id)) return { ok: false, needs: "unsaved", text: UNREADABLE };
         }
         if (!same()) return moved;
         const s = stateOf(id);
@@ -687,7 +694,7 @@ export function useVerbs(input: VerbInput): Verbs {
               if (s.local) {
                 hold = await holdStill(s.local.absolutePath);
                 if (!hold || !(await bytesAre(s.local.absolutePath, s.local.sha256))) return no(id, "It was saved here a moment ago. Check it in, or throw the changes away.");
-              }
+              } else if (await hiddenHere(id)) return no(id, UNREADABLE);
             }
             if (!same()) return;
             let error: string | undefined;
@@ -1046,7 +1053,8 @@ export function useVerbs(input: VerbInput): Verbs {
         return { moved, failed, left };
       }),
 
-      newFolder: (name, parent) => lanes.misc(async () => {
+      newFolder: (name, parent) => { const same = here(); return lanes.misc(async () => {
+        if (!same()) return moved;
         const v = svc();
         const n = name.trim();
         if (!n) return { ok: false, text: "A folder needs a name." };
@@ -1057,7 +1065,7 @@ export function useVerbs(input: VerbInput): Verbs {
         if (r) markOwn([`folder:${r.id}`]);
         ref.current.input.refetchFolders();
         return r ? { ok: true, text: `${n} was made.`, made: r.id } : { ok: false, text: refusal(ref.current.h.createFolder.errorRef.current?.message) };
-      }),
+      }); },
 
       newVault: (name) => lanes.misc(async () => {
         const r = await ref.current.h.createVault.run(name.trim());
@@ -1074,13 +1082,15 @@ export function useVerbs(input: VerbInput): Verbs {
         return ok ? { ok: true, text: "Set." } : { ok: false, text: refusal(ref.current.h.setSpotlight.errorRef.current?.message) };
       }),
 
-      addLocal: (files) => lanes.misc(async () => {
+      addLocal: (files) => { const same = here(); return lanes.misc(async () => {
         const v = svc();
         const failed: { name: string; why: string }[] = [];
         let added = 0;
         let declined = 0;
         const back: AddedBack[] = [];
         if (!v.vaultId) return { added, failed, declined, back };
+        // It waited, and another vault is open now: these files are not its.
+        if (!same()) { for (const f of files) failed.push({ name: f.basename, why: "Another vault was opened meanwhile. It was not added." }); return { added, failed, declined, back }; }
         const runId = jobs.begin("add", files.map((f) => `local:${f.relativePath}`));
         const cache: FolderLookupCache = new Map();
         for (let i = 0; i < files.length; i++) {
@@ -1101,7 +1111,7 @@ export function useVerbs(input: VerbInput): Verbs {
         jobs.update(runId, { phase: "done", progress: null });
         ref.current.input.refetchAfterAdd();
         return { added, failed, declined, back };
-      }),
+      }); },
     };
 
     async function settleOther(id: FileId) {

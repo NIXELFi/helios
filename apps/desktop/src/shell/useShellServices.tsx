@@ -20,7 +20,7 @@ import { osNotify } from "../lib/os-notify";
 import { recordBreadcrumb } from "../lib/breadcrumbs";
 import { AUTO_INSTALL_ATTEMPT_LIMIT, failedInstallAttempts } from "../lib/update-attempts";
 import type { ReportKind } from "./report/types";
-import { useBusyReasons } from "./busy";
+import { busyReasons, useBusyReasons } from "./busy";
 
 /** Everywhere the shell can be. Today exists only in the new look. */
 export type ShellPlace = ModuleId | "today";
@@ -308,11 +308,19 @@ export function useShellServices() {
     }, 1000);
     return () => clearInterval(tick);
   }, [autoUpdateActive, availableVersion, deferredUntil, logsPlaying, anotherModalOpen, busy.length]);
+  const logsPlayingRef = useRef(logsPlaying);
+  logsPlayingRef.current = logsPlaying;
+  /** Install what was found. The new look downloads first and restarts once
+   *  nothing would be lost but what was `accepted`; classic goes straight on. */
+  function installUpdate(accepted: readonly string[] = []) {
+    setInstallAttempted(true);
+    if (next) void updater.installAndRelaunch(() => !logsPlayingRef.current && busyReasons().every((r) => accepted.includes(r)));
+    else void updater.installAndRelaunch();
+  }
   useEffect(() => {
     if (autoInstallIn !== 0) return;
     setAutoInstallIn(null);
-    setInstallAttempted(true);
-    void updater.installAndRelaunch();
+    installUpdate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoInstallIn]);
   function deferAutoUpdate() {
@@ -452,7 +460,7 @@ export function useShellServices() {
     vaultEnabled, pmEnabled, gamesEnabled, orgEnabled, canSeePresence,
     agoraUnread, presenceStore, busy,
     appVersion, logsPlaying, setLogsPlaying,
-    updater, updateModalOpen, setUpdateModalOpen, installAttempted, setInstallAttempted,
+    updater, updateModalOpen, setUpdateModalOpen, installAttempted, setInstallAttempted, installUpdate,
     autoInstallIn, deferAutoUpdate, deferUsedFor, availableVersion, failedAttempts, handleUpdaterClick,
     settingsTab, setSettingsTab,
     authModalOpen, setAuthModalOpen, changePwOpen, setChangePwOpen,

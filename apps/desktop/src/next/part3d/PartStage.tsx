@@ -64,10 +64,17 @@ export interface PartViewProps {
    * it is there (two models under one camera, in Compare).
    */
   rest?: boolean;
+  /** The model by itself as soon as it is there, slowly turning. A hand stops it for
+   *  a while; the picture button, reduced motion and another window for good. */
+  spin?: boolean;
   /** Draws the 3D button on the view itself. `PartStage` has it among its tools. */
   turnButton?: boolean;
 }
 
+/** Radians a second: once round in about 45 s. */
+const SPIN = (Math.PI * 2) / 45;
+/** Left alone for this long after a hand. */
+const SPIN_REST_MS = 6000;
 /** Pixels of drag for a half turn. */
 const TURN = Math.PI / 360;
 const STEP = Math.PI / 12;
@@ -77,7 +84,7 @@ const STEP = Math.PI / 12;
  * parent. Use `PartStage` unless you lay out the stage yourself.
  */
 export const PartView = forwardRef(function PartView(
-  { path, sha, name, live = true, wheel = "always", pad = 16, className, onState, model: given, link, rest = true, turnButton }: PartViewProps,
+  { path, sha, name, live = true, wheel = "always", pad = 16, className, onState, model: given, link, rest = true, spin = false, turnButton }: PartViewProps,
   ref: Ref<PartHandle>,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -102,7 +109,10 @@ export const PartView = forwardRef(function PartView(
   // Asked for by a drag, the button or a key, for this object only.
   const [askedFor, setAskedFor] = useState<string | null>(null);
   const picture = given === undefined && poster.status === "ready" ? poster.preview : null;
-  const wanted = !rest || askedFor === key || (!picture && (given !== undefined || poster.status !== "loading"));
+  // "Back to the picture" is about this object, and stays.
+  const [still, setStill] = useState<string | null>(null);
+  const spins = spin && still !== key && !reducedMotion();
+  const wanted = !rest || spins || askedFor === key || (!picture && (given !== undefined || poster.status !== "loading"));
 
   // Lost or too slow for that object says nothing about the next.
   useEffect(() => setWebgl(true), [key]);
@@ -176,6 +186,25 @@ export const PartView = forwardRef(function PartView(
   }, [finer, fine, key, model]);
   useEffect(() => scene.current?.setDark(dark), [dark, need]);
 
+  const touched = useRef(0);
+  useEffect(() => {
+    if (!spins || !up) return;
+    let frame = 0;
+    let last = 0;
+    const step = (t: number) => {
+      frame = requestAnimationFrame(step);
+      const dt = Math.min(0.1, (t - last) / 1000);
+      // Behind another window (SolidWorks needs the graphics card) it rests.
+      const idle = !drag.current && performance.now() - touched.current > SPIN_REST_MS && !document.hidden && document.hasFocus();
+      // Half the screen's rate is smooth enough for a slow turn.
+      if (t - last < 30) return;
+      last = t;
+      if (idle && !scene.current?.reduced) scene.current?.drift(SPIN * dt);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [spins, up]);
+
   // ---- hands
 
   useImperativeHandle(ref, () => ({
@@ -217,6 +246,7 @@ export const PartView = forwardRef(function PartView(
   const onUp = (e: RPointerEvent<HTMLDivElement>) => {
     if (drag.current?.id !== e.pointerId) return;
     drag.current = null;
+    touched.current = performance.now();
     delete e.currentTarget.dataset.drag;
   };
 
@@ -228,6 +258,7 @@ export const PartView = forwardRef(function PartView(
       const pinch = e.ctrlKey || e.metaKey;
       if (wheel === "focus" && !pinch && document.activeElement !== el) return;
       e.preventDefault();
+      touched.current = performance.now();
       const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
       const dy = Math.max(-240, Math.min(240, e.deltaY * unit));
       const b = el.getBoundingClientRect();
@@ -242,6 +273,7 @@ export const PartView = forwardRef(function PartView(
   const onKey = useCallback((e: KeyboardEvent) => {
     const s = scene.current;
     if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
+    touched.current = performance.now();
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const a = arrows[e.key];
     if (a && e.shiftKey) s.panBy(a[0] * 40, a[1] * 40);
@@ -308,8 +340,8 @@ export const PartView = forwardRef(function PartView(
       {turnButton && (canTurn || (up && rest && picture)) && (
         <span className="nx-p3d-turn">
           {canTurn
-            ? <ToolButton icon={IconRotate3d} label="Turn in 3D" onClick={() => { setAskedFor(key); host.current?.focus({ preventScroll: true }); }} />
-            : <ToolButton icon={IconPhoto} label="Back to the picture" onClick={() => setAskedFor(null)} />}
+            ? <ToolButton icon={IconRotate3d} label="Turn in 3D" onClick={() => { setStill(null); setAskedFor(key); host.current?.focus({ preventScroll: true }); }} />
+            : <ToolButton icon={IconPhoto} label="Back to the picture" onClick={() => { setStill(key); setAskedFor(null); }} />}
         </span>
       )}
     </div>

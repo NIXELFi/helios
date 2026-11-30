@@ -1471,8 +1471,9 @@ function PlaybackControls({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
-      // Space presses a button, and belongs to an open dialog.
-      if ((e.target as HTMLElement | null)?.closest?.("button,a,[role=dialog],[role=menuitem],[role=tab]")) return;
+      // Space belongs to an open dialog or menu. A button just clicked keeps
+      // the focus, so Space on it still plays.
+      if ((e.target as HTMLElement | null)?.closest?.("[role=dialog],[role=menuitem]")) return;
       if (document.querySelector("[aria-modal=true]")) return;
       e.preventDefault();
       setPlaying(!playingRef.current);

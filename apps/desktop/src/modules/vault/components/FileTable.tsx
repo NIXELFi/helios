@@ -622,6 +622,7 @@ Click to reveal in ${FILE_MANAGER}`}
                         fileName={f.name}
                         folders={folders}
                         vaultId={vaultId ?? null}
+                        latest={versionsMap.get(f.id)?.[0] ?? null}
                       />
                       <CancelButton
                         fileId={f.id}

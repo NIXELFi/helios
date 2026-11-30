@@ -11,6 +11,9 @@ import { isHere, permLine, plain, type Item } from "./model";
 import { runItem, useMarket, type Session } from "./store";
 
 /** A plugin in its frame. The inset and the strip are Helios; what is inside the line is the plugin's. */
+/** The list still has the old number when it opens again: without this the new files are refused. */
+export const asInstalled = (i: Item): Item => ({ ...i, installed: i.version, plugin: i.plugin && { ...i.plugin, installedVersion: i.version } });
+
 export function RunView({ on, s, item, waiting, onClose, onShow }: { on: boolean; s: Session | null; item: Item | null; waiting?: boolean; onClose: () => void; onShow: () => void }) {
   const name = s?.name ?? item?.name ?? "Plugin";
   const m = useMarket();
@@ -43,7 +46,7 @@ export function RunView({ on, s, item, waiting, onClose, onShow }: { on: boolean
           )}
         </div>
       </div>
-      {consent && item && m && <ConsentSheet item={item} onClose={() => setConsent(false)} onDone={() => setTimeout(() => runItem(item, true), 0)} />}
+      {consent && item && m && <ConsentSheet item={item} onClose={() => setConsent(false)} onDone={() => setTimeout(() => runItem(asInstalled(item), true), 0)} />}
     </>
   );
 }

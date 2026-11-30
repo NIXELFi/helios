@@ -21,6 +21,7 @@ describe("readonlyFixes", () => {
       { fileId: "b", path: "C:/v/b.SLDPRT", sha: "new", readonly: true },
     ]);
   });
+  it("an older version of mine keeps its mark: it is what keeps it from being sent as an edit", () => expect(readonlyFixes([file("a")], [copy("a", "older", true)], [lock("a", "me")], "me", NO)).toEqual([]));
   it("a writable copy that differs may be work and is never frozen", () => expect(readonlyFixes([file("a")], [copy("a", "edited", false)], [], "me", NO)).toEqual([]));
   it("somebody else's check-out does not make it mine, and a released one is none", () => {
     expect(readonlyFixes([file("a")], [copy("a", "new", true)], [lock("a", "them")], "me", NO)).toEqual([]);

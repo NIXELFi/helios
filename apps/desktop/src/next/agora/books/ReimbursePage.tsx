@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconDots, IconPlus, IconX } from "@tabler/icons-react";
 import {
-  Button, Checkbox, ConfirmDialog, DataList, DateField, DraftField, Empty, Face, Facts, Inspector, NO_SELECTION, Popup, ReachLine, Section, Stage, TextArea, TextField, ToolButton, coldSelection, dateText, handSelection, moneyText, only, openMenu, plural, subteamColor,
+  Button, Checkbox, ConfirmDialog, DataList, DateField, DraftField, Empty, Face, Facts, Inspector, NO_SELECTION, Popup, ReachLine, Section, Stage, TextArea, TextField, ToolButton, coldSelection, dateText, handSelection, moneyText, only, openMenu, plural, subteamColor, writeDraft,
   type Column, type DataListHandle, type ListGroup, type MenuItem, type Selection, buttonOrder } from "../../kit";
 import { ModuleBar, useBusy, useFocusOnShow } from "../../shell";
 import { typedCents } from "../../../modules/purchasing/lib/money";
@@ -142,6 +142,8 @@ function Pane({ a, r, hand, why, line, setLine, menu, openTxn }: { a: AgoraServi
   const editable = r.status === "owed" && !why;
   const ownWhy = own ? "Another exec decides your own" : null;
   const mine = line && line.kind !== "pay" && line.id === r.id ? line : null;
+  /** Sent: the words were for this one time. */
+  const sent = (key: string) => { writeDraft(key, ""); setLine(null); };
   return (
     <Inspector label={`${r.person_name}, ${r.reason}`}>
       <Stage className="nx-ag-stage" label="Receipt"><ReceiptStage client={a.client} receipts={r.reimbursement_receipts} slip={paidSlip(r)} /></Stage>
@@ -157,8 +159,8 @@ function Pane({ a, r, hand, why, line, setLine, menu, openTxn }: { a: AgoraServi
           <ToolButton icon={IconDots} label="More" menu className="nx-ag-more" onClick={(e) => openMenu(e.currentTarget, menu(), { label: "More" })} />
         </div>
       </div>
-      {mine?.kind === "approve" && <ReachLine commit="Approve" busy={busy} error={error} why={why} field={{ label: "Note, sent to them", draftKey: `agora:reimb:${r.id}` }} commitEmpty="Approve" onClose={() => setLine(null)} onCommit={(t) => void run(() => decideReimbursement(a.client, r.id, "approve", t), "Approved. It is owed now.").then((ok) => ok && setLine(null))}>Approve <b className="nx-b6">{moneyText(r.amount_cents)}</b> for {r.person_name}. The team owes it until it is paid. They are told.</ReachLine>}
-      {mine?.kind === "deny" && <ReachLine commit="Decline" busy={busy} error={error} why={why} field={{ label: "Why. They read it.", draftKey: `agora:reimbno:${r.id}`, required: "Say why. They read it." }} onClose={() => setLine(null)} onCommit={(t) => void run(() => decideReimbursement(a.client, r.id, "deny", t), "Declined.").then((ok) => ok && setLine(null))}>Decline <b className="nx-b6">{moneyText(r.amount_cents)}</b> for {r.person_name}. They are told.</ReachLine>}
+      {mine?.kind === "approve" && <ReachLine commit="Approve" busy={busy} error={error} why={why} field={{ label: "Note, sent to them", draftKey: `agora:reimb:${r.id}` }} commitEmpty="Approve" onClose={() => setLine(null)} onCommit={(t) => void run(() => decideReimbursement(a.client, r.id, "approve", t), "Approved. It is owed now.").then((ok) => ok && sent(`agora:reimb:${r.id}`))}>Approve <b className="nx-b6">{moneyText(r.amount_cents)}</b> for {r.person_name}. The team owes it until it is paid. They are told.</ReachLine>}
+      {mine?.kind === "deny" && <ReachLine commit="Decline" busy={busy} error={error} why={why} field={{ label: "Why. They read it.", draftKey: `agora:reimbno:${r.id}`, required: "Say why. They read it." }} onClose={() => setLine(null)} onCommit={(t) => void run(() => decideReimbursement(a.client, r.id, "deny", t), "Declined.").then((ok) => ok && sent(`agora:reimbno:${r.id}`))}>Decline <b className="nx-b6">{moneyText(r.amount_cents)}</b> for {r.person_name}. They are told.</ReachLine>}
       {line?.kind === "pay" && line.ids.includes(r.id) && <PayLine a={a} rows={a.fin.reimbursements.filter((x) => line.ids.includes(x.id))} onClose={() => setLine(null)} openTxn={openTxn} />}
       <div className="nx-ag-body">
         {r.status === "denied" && r.denied_reason && <p className="nx-seltext"><span className="nx-q">Why </span>{r.denied_reason}</p>}

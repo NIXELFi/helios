@@ -1,5 +1,6 @@
 import { NOT_PROTECTED, flipSwReadonly, type FlipReason } from "./data/fs-readonly";
 import { toast } from "./data/toast";
+import { notifyLockChange } from "./data/lock-events";
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -123,6 +124,8 @@ export function BridgeOpHandler(): null {
     void listen<{ path: string; readonly: boolean; marked: boolean; reason: FlipReason }>("bridge://sw-flip", ({ payload: p }) => {
       if (!p.marked) toast(p.readonly ? NOT_PROTECTED(p.path.split(/[\\/]/).pop() ?? p.path) : `${p.path.split(/[\\/]/).pop()} is checked out to you, but its copy here could not be made editable.`, "error");
       flipSwReadonly(p.path, p.readonly, { reason: p.reason });
+      // The lock list here may not say so yet, and sync goes by it.
+      notifyLockChange();
     }).then((u) => (active ? (unlisten = u) : u()), () => {});
     return () => {
       active = false;

@@ -79,7 +79,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
             big
             required
             why={why}
-            onCommit={(title, done) => act.setField([task], { title }, { commit: "Rename it", done: `Renamed ${title}.`, sentence: () => <>Rename <b className="nx-b6">{task.title}</b> to {title}.</> }, { ...P, then: () => done(true), cancelled: () => done(false) })}
+            onCommit={(title, done) => act.setField([task], { title }, { commit: "Rename it", done: `Renamed ${title}.`, sentence: () => <>Rename <b className="nx-b6">{task.title}</b> to {title}.</> }, { ...P, settled: done, cancelled: () => done(false) })}
           />
         </div>
         <span className="nx-pj-step">
@@ -171,7 +171,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
         label="Notes"
         placeholder="Notes"
         why={why}
-        onCommit={(text, done) => act.setField([task], { description: text || null }, { commit: "Save the notes", done: "Notes saved.", sentence: () => <>Save the notes on <b className="nx-b6">{task.title}</b>.</> }, { ...P, then: () => done(true), cancelled: () => done(false) })}
+        onCommit={(text, done) => act.setField([task], { description: text || null }, { commit: "Save the notes", done: "Notes saved.", sentence: () => <>Save the notes on <b className="nx-b6">{task.title}</b>.</> }, { ...P, settled: done, cancelled: () => done(false) })}
       />
 
       <Waits title="Waiting on" items={before.map((x) => ({ t: x.t, lag: x.d.lag_days, kind: x.d.dep_type }))} today={today} why={why} onGo={onGo}

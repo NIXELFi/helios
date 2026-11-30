@@ -173,8 +173,15 @@ describe("a row that was promised to be given back", () => {
 });
 
 describe("check out asks the disk too", () => {
+  it("a copy just downloaded and not scanned yet is checked out, not called unreadable", async () => {
+    h.onDisk.mockResolvedValue(true);
+    const s = setup([]);
+    await act(async () => { await s.result.current.run("checkout", ["f"]); });
+    expect(h.acquire).toHaveBeenCalled();
+  });
   it("no lock is taken for a copy that cannot be read", async () => {
     h.onDisk.mockResolvedValue(true);
+    h.bytesAre.mockResolvedValue(false);
     const s = setup([]);
     await act(async () => { await s.result.current.run("checkout", ["f"]); });
     expect(h.acquire).not.toHaveBeenCalled();

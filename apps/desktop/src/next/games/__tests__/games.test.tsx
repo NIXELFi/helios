@@ -109,6 +109,7 @@ describe("games frame", () => {
     fireEvent.click(screen.getByLabelText("Pause"));
     expect(await screen.findByText("Paused")).toBeTruthy();
     expect(screen.getByText("snake still")).toBeTruthy();
+    expect(busyReasons().join()).toMatch(/is paused$/);
     fireEvent.click(screen.getByText("Go on"));
     api.submitScore.mockRejectedValueOnce(new Error("Failed to fetch"));
     await act(async () => fireEvent.click(await screen.findByText("snake moves")));

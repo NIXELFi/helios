@@ -125,6 +125,8 @@ export interface BatchCtx {
   folders: Folder[];
   vaultId: string | null;
   locks: Lock[];
+  /** False: the server has not said, and `locks` is empty for that reason only. */
+  locksKnown?: boolean;
   currentUserId: UserId | null;
   /** Lock-holder display names, for "checked out by Alice" reasons. */
   holderLabelById?: Map<UserId, string>;
@@ -200,9 +202,12 @@ export function useVaultBatchOps(ctx: BatchCtx) {
   // What is true NOW, for rows a long run reaches minutes after it started.
   const liveCtx = useRef(ctx);
   liveCtx.current = ctx;
+  // A list that did not answer is not "nothing is mine": the last one stands.
+  const knownLocks = useRef(ctx.locks);
+  if (ctx.locksKnown !== false) knownLocks.current = ctx.locks;
   const mineNow = (id: FileId): boolean =>
     !!liveCtx.current.asked?.has(id) ||
-    liveCtx.current.locks.some((l) => l.file_id === id && l.released_at === null && l.user_id === liveCtx.current.currentUserId);
+    knownLocks.current.some((l) => l.file_id === id && l.released_at === null && l.user_id === liveCtx.current.currentUserId);
 
   const classifyCtx: ClassifyCtx = {
     localFiles: ctx.localFiles ?? null,
@@ -394,12 +399,16 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       }
       const scan = matchLocal(file, ctx.localFiles ?? null, ctx.versionsByFileId, ctx.folders);
       const target = ctx.vaultRoot ? localDestPathStrict(ctx.vaultRoot, file.folder_id, file.name, ctx.folders) : null;
+      let held: Awaited<ReturnType<DiskGuard["holdStill"]>> | undefined;
       if (ctx.disk && target) {
         const newest = ctx.versionsByFileId.get(id)?.[0];
         if (scan.local && newest && scan.local.sha256?.toLowerCase() !== newest.sha256.toLowerCase() && openNow(file)) { c.kept++; skip(id, OPEN_HERE); return; }
         if (scan.local && scan.status === "modified" && scan.local.readonly === true && isUnproven(file, scan.local.sha256, runCtx)) { c.kept++; skip(id, UNPROVEN); return; }
         // Not in the scan is not the same as not on disk.
-        if (!scan.local && (await ctx.disk.onDisk(target))) { c.fail++; fail(id, UNREADABLE_HERE); return; }
+        // (Just downloaded and not scanned yet is neither: it holds the newest bytes.)
+        if (!scan.local && (await ctx.disk.onDisk(target)) && !(newest && (await ctx.disk.bytesAre(target, newest.sha256)))) { c.fail++; fail(id, UNREADABLE_HERE); return; }
+        // Held before its bytes are looked at: a save while the lock is asked for is seen.
+        held = await ctx.disk.holdStill(target);
         // A writable copy counts as untouched only while its bytes still are.
         if (scan.local && scan.status === "modified" && scan.local.readonly !== true && ctx.versionsByFileId.get(id)?.[0] && !(await ctx.disk.bytesAre(scan.local.absolutePath, scan.local.sha256))) {
           c.kept++;
@@ -449,7 +458,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
         const stale = !m.local || (!!ver && m.local.sha256?.toLowerCase() !== ver.sha256.toLowerCase());
         let downloaded = false;
         if (ver && stale) {
-          const hold = ctx.disk ? await ctx.disk.holdStill(dest) : undefined;
+          const hold = ctx.disk ? (dest === target && held !== undefined ? held : await ctx.disk.holdStill(dest)) : undefined;
           const got = hold === undefined ? await download.run(ver.sha256, dest, signal)
             : hold !== null && (await download.run(ver.sha256, dest, signal, hold));
           if (signal.aborted) { await releaseLock.run(id); return; }

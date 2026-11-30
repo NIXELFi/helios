@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ConfirmDialog, DateField, Popup, ReachLine, TextField, moneyText, plural } from "../../kit";
+import { ConfirmDialog, DateField, Popup, ReachLine, TextField, moneyText, plural, writeDraft } from "../../kit";
 import { STATUS_LABEL, addTracking, deleteItems, detectCarrier, itemCost, moveItems, setStatus, subteamsOfCar, trackingUrl, undoOrder, type Item } from "../../../modules/purchasing/lib/api";
 import { approvesInPerson } from "../../../modules/purchasing/lib/partRules";
 import { countingVotes } from "../../../modules/purchasing/lib/queue";
@@ -45,6 +45,8 @@ function One({ a, line, xs }: { a: AgoraServices; line: Exclude<Line, { kind: "p
   const list = xs.length > 1 ? <span className="nx-q nx-s12 nx-block">{names(xs, 6)}</span> : null;
   const unpriced = xs.filter((i) => !itemCost(i));
   const common = { busy, error, onClose: close, why: a.off };
+  /** Sent: the words were for this one time. */
+  const sent = (key: string) => (ok: boolean) => { if (ok) writeDraft(key, ""); };
   const inPerson = (to: Parameters<typeof approvesInPerson>[2]) => xs.filter((i) => approvesInPerson(a.caps, i, to));
 
   switch (line.kind) {
@@ -74,7 +76,7 @@ function One({ a, line, xs }: { a: AgoraServices; line: Exclude<Line, { kind: "p
           {...common}
           commit="Approve without a second vote"
           field={{ label: "Who said yes, and when", draftKey: `agora:alone:${ids.join()}`, required: "Say who said yes." }}
-          onCommit={(t) => void run(() => setStatus(a.client, ids, "APPROVED", t), xs.length === 1 ? `${xs[0]!.title} is approved, ready to order.` : `${xs.length} parts are approved.`)}
+          onCommit={(t) => void run(() => setStatus(a.client, ids, "APPROVED", t), xs.length === 1 ? `${xs[0]!.title} is approved, ready to order.` : `${xs.length} parts are approved.`).then(sent(`agora:alone:${ids.join()}`))}
         >
           Approve {what}{money} on your word. The note goes in its history. Whoever orders and whoever asked are told.{list}
         </ReachLine>
@@ -82,12 +84,13 @@ function One({ a, line, xs }: { a: AgoraServices; line: Exclude<Line, { kind: "p
     case "put": {
       const to = line.to!;
       const ip = inPerson(to);
+      const key = `agora:${ip.length ? "put" : "deny"}:${ids.join()}`;
       return (
         <ReachLine
           {...common}
           commit={STATUS_LABEL[to]}
-          field={ip.length ? { label: "Who said yes, and when", draftKey: `agora:put:${ids.join()}`, required: "Say who said yes." } : to === "DENIED" ? { label: "Why", draftKey: `agora:deny:${ids.join()}`, required: "Say why. They read it." } : undefined}
-          onCommit={(t) => void run(() => setStatus(a.client, ids, to, t), `${xs.length === 1 ? xs[0]!.title : plural(xs.length, "part")}: ${STATUS_LABEL[to].toLowerCase()}.`)}
+          field={ip.length ? { label: "Who said yes, and when", draftKey: key, required: "Say who said yes." } : to === "DENIED" ? { label: "Why", draftKey: key, required: "Say why. They read it." } : undefined}
+          onCommit={(t) => void run(() => setStatus(a.client, ids, to, t), `${xs.length === 1 ? xs[0]!.title : plural(xs.length, "part")}: ${STATUS_LABEL[to].toLowerCase()}.`).then(sent(key))}
         >
           {what}, {STATUS_LABEL[to].toLowerCase()}.{to === "DELIVERED" ? " The delivery person is told." : ""}
           {ip.length > 0 && <span className="nx-block">Not approved yet, so this approves {ip.length === 1 ? ip[0]!.title : `${ip.length} of them (${names(ip)})`} on your word.</span>}

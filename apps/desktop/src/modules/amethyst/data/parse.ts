@@ -59,9 +59,9 @@ function stripQuotes(s: string): string {
 // ---- links / tags / title --------------------------------------------------
 const WIKILINK_RE = /(!?)\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
 
-/** Code is not linked: fences and inline code, as the reader shows them. */
+/** Code is not linked: fences and inline code, as the reader shows them. Inline code ends with its paragraph. */
 export function stripCode(body: string): string {
-  return body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))/gm, "").replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, "");
+  return body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))/gm, "").replace(/(`+)(?!`)(?:(?!\n[ \t]*\r?\n)[\s\S])*?[^`]\1(?!`)/g, "");
 }
 
 /** Raw wikilink targets in a body (non-embed), original form (may be a full

@@ -9,7 +9,7 @@ use tauri::AppHandle;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwOpened {
-    /// opened | active | starting | same-name | error | none | unreachable | slow | failed
+    /// opened | active | starting | wait | same-name | error | none | unreachable | slow | failed
     pub status: String,
     /// same-name: the path that is open. error: SOLIDWORKS's number (swFileLoadError_e).
     pub detail: Option<String>,
@@ -64,19 +64,31 @@ fn open(app: &AppHandle, path: &str) -> SwOpened {
     use crate::addin_injector::sw_detect;
     use std::time::Duration;
 
+    // One at a time, and a SOLIDWORKS just started is not started again: two presses
+    // before its process shows would start two, both holding the file.
+    static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
     let running = sw_detect::sldworks_running();
     if running != Some(false) {
         match ask_running(app, path, Duration::from_secs(300)) {
             Some(r) if r.status != "none" => return r,
+            // Still coming up.
+            _ if started.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) => return SwOpened::new("wait"),
             // It runs and cannot be reached (elevated, or not answering): a second one
             // started beside it would hold the files twice.
             _ if running == Some(true) => return SwOpened::new("unreachable"),
             _ => {}
         }
     }
+    if started.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        return SwOpened::new("wait");
+    }
     let Some(exe) = sw_detect::newest_sldworks() else { return SwOpened::new("none") };
     match std::process::Command::new(exe).arg(path).spawn() {
-        Ok(_) => SwOpened::new("starting"),
+        Ok(_) => {
+            *started = Some(std::time::Instant::now());
+            SwOpened::new("starting")
+        }
         Err(e) => {
             eprintln!("sw_open: could not start SOLIDWORKS: {e}");
             SwOpened::new("failed")

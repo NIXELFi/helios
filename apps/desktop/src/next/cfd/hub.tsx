@@ -1,5 +1,6 @@
 /* One place that knows the designs, the open draft and how a run starts. Everything below reads it. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useCfd } from "../../modules/cfd/state/CfdContext";
 import { useEditor } from "../../modules/cfd/editor/state/editor-context";
@@ -79,6 +80,14 @@ export function useHub(): Hub {
   return v;
 }
 const words = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : String(e));
+
+/** Ctrl S inside a field: leave it first, so what was just typed is in the draft. */
+function takeField(): void {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+  flushSync(() => el.blur());
+  if (el.isConnected) el.focus({ preventScroll: true });
+}
 
 export function HubProvider({ children }: { children: ReactNode }) {
   const cfd = useCfd();
@@ -210,12 +219,14 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const discard = useCallback(() => {
     const o = openRef.current;
     if (!o?.dirty) return;
+    stash.current.delete(o.path);
     const before = o.draft;
     ed.current.discard();
     note.show({ text: `Put back ${plural(o.edits.length, "change")} in ${o.name}`, action: { label: "Undo", run: () => ed.current.dispatch({ type: "restoreDraft", draft: before }) } });
   }, [note]);
 
   const save = useCallback(async (): Promise<boolean> => {
+    takeField();
     const o = openRef.current;
     if (!o || !o.dirty) return true;
     const bad = Object.values(o.errors)[0];
@@ -230,6 +241,8 @@ export function HubProvider({ children }: { children: ReactNode }) {
       note.show({ text: `Not saved. ${words(e)}`, tone: "error" });
       return false;
     }
+    // An older draft kept for this design must not come back over what was saved.
+    stash.current.delete(o.path);
     ed.current.dispatch({ type: "saveSucceeded", path: o.path, isExample: false });
     const c = await read(o.path);
     if (c) setLoaded(c);
@@ -237,6 +250,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   }, [bridge, note, read, setLoaded]);
 
   const saveCopy = useCallback(async (raw?: Raw, name?: string): Promise<string | null> => {
+    takeField();
     const o = openRef.current;
     const from = raw ?? o?.draft;
     if (!from) return null;
@@ -309,6 +323,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
   const run = useCallback(async () => {
     if (starting) return;
+    takeField();
     let o = openRef.current;
     if (!o) return;
     setStarting(true);

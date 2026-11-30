@@ -99,6 +99,9 @@ namespace HeliosSwReadonly
         /// what it said. Never starts one, never closes or saves anything.</summary>
         private static string OpenOne(string target)
         {
+            // SOLIDWORKS may ask something and nobody answers: this must not stay behind
+            // when Helios is gone (it waits 300 s) and keep its own file from being updated.
+            new System.Threading.Thread(() => { System.Threading.Thread.Sleep(310000); System.Environment.Exit(3); }) { IsBackground = true }.Start();
             var sw = ConnectToSolidWorks();
             if (sw == null) return "none";
             string norm = Norm(target), name = Path.GetFileName(norm);
@@ -114,7 +117,11 @@ namespace HeliosSwReadonly
                         if (string.IsNullOrEmpty(p)) continue;
                         if (Norm(p) == norm) { here = d; break; }
                         // One document of a name, whatever the folder.
-                        if (Path.GetFileName(Norm(p)) == name) return "same-name\t" + p;
+                        if (Path.GetFileName(Norm(p)) != name) continue;
+                        // The same file by another path (a mapped drive, a junction)?
+                        string a = FileIdentity(p), b = FileIdentity(target);
+                        if (a != null && a == b) { here = d; break; }
+                        return "same-name\t" + p;
                     }
             }
             catch (Exception ex) { Diag("open: GetDocuments threw: " + ex.Message); }

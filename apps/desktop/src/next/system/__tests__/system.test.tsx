@@ -14,7 +14,7 @@ vi.mock("../../shell", async () => {
 });
 
 import { NxScope } from "../../kit";
-import { __resetBusy, busyReasons } from "../../../shell/busy";
+import { __resetBusy, busyReasons, registerBusy } from "../../../shell/busy";
 import { usePrefs, DEFAULT_PREFS } from "../../../lib/prefs";
 import type { ShellServices } from "../../shell";
 import { clock, quietParts, toHhmm, toMinutes } from "../settings/QuietDay";
@@ -33,7 +33,7 @@ const update = { version: "6.8.0", currentVersion: "6.7.2", notes: "## Fixed\n- 
 const services = (p: Partial<ShellServices> = {}): ShellServices =>
   ({
     active: "vault", appVersion: "6.7.2", logsPlaying: false, user: { id: "u", email: "m@x.edu", user_metadata: {} }, userLabel: "Maya Okafor", userSubteamLabel: "Suspension",
-    installAttempted: false, setInstallAttempted: vi.fn(), autoInstallIn: null, failedAttempts: 0, deferUsedFor: null, availableVersion: "6.8.0", deferAutoUpdate: vi.fn(),
+    installAttempted: false, setInstallAttempted: vi.fn(), autoInstallIn: null, failedAttempts: 0, deferUsedFor: null, availableVersion: "6.8.0", deferAutoUpdate: vi.fn(), installUpdate: vi.fn(),
     updater: { state: { kind: "available", update }, recheck: vi.fn(), installAndRelaunch: vi.fn(), backgroundCheck: vi.fn() },
     setAuthModalOpen: vi.fn(), setReportKind: vi.fn(), reportKind: "bug", client: null, prefs: DEFAULT_PREFS, ...p,
   }) as unknown as ShellServices;
@@ -41,7 +41,8 @@ const show = (el: JSX.Element) => render(<NxScope>{el}</NxScope>);
 
 beforeEach(() => {
   usePrefs.setState({ prefs: DEFAULT_PREFS });
-  keepDraft(null);
+  keepDraft(null, null);
+  keepDraft(null, "u");
   __resetBusy();
   submitState.submit.mockClear();
   submitState.error = null;
@@ -117,7 +118,8 @@ describe("report", () => {
     fireEvent.change(box, { target: { value: "The list jumps\nevery time" } });
     expect(busyReasons()).toEqual(["A report is half written"]);
     first.unmount();
-    expect(readDraft("bug").text).toContain("The list jumps");
+    expect(readDraft("bug", "u").text).toContain("The list jumps");
+    expect(readDraft("bug", "other").text).toBe("");
     show(<ReportPanel s={s} onClose={onClose} />);
     expect(((await screen.findByLabelText("What happened?")) as HTMLTextAreaElement).value).toContain("every time");
     await act(async () => fireEvent.click(screen.getByText("Send report")));
@@ -146,13 +148,44 @@ describe("update card", () => {
     fireEvent.click(screen.getByText("In 30 minutes"));
     expect(s.deferAutoUpdate).toHaveBeenCalled();
     fireEvent.click(screen.getByText("Restart now"));
-    expect(s.updater.installAndRelaunch).toHaveBeenCalled();
+    expect(s.installUpdate).toHaveBeenCalled();
     r.unmount();
     const p = services({ logsPlaying: true });
     show(<UpdateCard s={p} onClose={vi.fn()} />);
     expect(await screen.findByText("Waits for: Logs is playing")).toBeTruthy();
     fireEvent.click(screen.getByText("Restart to update"));
-    expect(p.updater.installAndRelaunch).not.toHaveBeenCalled();
+    expect(p.installUpdate).not.toHaveBeenCalled();
+  });
+  it("hiding a countdown puts it off, and it stays when it was put off already", async () => {
+    const onClose = vi.fn();
+    const s = services({ autoInstallIn: 12 });
+    const r = show(<UpdateCard s={s} onClose={onClose} />);
+    fireEvent.click(await screen.findByLabelText("Hide"));
+    expect(s.deferAutoUpdate).toHaveBeenCalledTimes(1);
+    r.unmount();
+    const t = services({ autoInstallIn: 12, deferUsedFor: "6.8.0" });
+    show(<UpdateCard s={t} onClose={onClose} />);
+    expect(screen.queryByLabelText("Hide")).toBeNull();
+    fireEvent.keyDown(await screen.findByLabelText("Helios update"), { key: "Escape" });
+    expect(t.deferAutoUpdate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("asks before it drops what is not finished", async () => {
+    registerBusy("x", "Two files are going up");
+    const s = services();
+    show(<UpdateCard s={s} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Restart to update"));
+    expect(s.installUpdate).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    expect(s.installUpdate).toHaveBeenCalledWith(["Two files are going up"]);
+  });
+  it("downloaded and waiting, it says for what", async () => {
+    registerBusy("x", "Two files are going up");
+    const s = services();
+    (s.updater as { state: unknown }).state = { kind: "downloading", update, downloaded: 1, total: 1, waiting: true };
+    show(<UpdateCard s={s} onClose={vi.fn()} />);
+    expect(await screen.findByText("Restarts after: Two files are going up")).toBeTruthy();
+    expect(screen.getByText("Restart now")).toBeTruthy();
   });
   it("keeps saying why a failed install failed, and cannot be hidden while it installs", async () => {
     const s = services({ installAttempted: true });

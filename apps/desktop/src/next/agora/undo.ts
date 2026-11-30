@@ -1,5 +1,6 @@
 import { setStatus, updateItem, type Approval, type Caps, type Item, type Status } from "../../modules/purchasing/lib/api";
 import { VOTED_FIELDS, statusOptions, whyNotEdit } from "../../modules/purchasing/lib/partRules";
+import { PRICED, movesTotal } from "../../modules/purchasing/lib/partCells";
 import { countingVotes, type ApprovalRule } from "../../modules/purchasing/lib/queue";
 import { fetchEvidence, fetchResolutions, fetchTransactions, linkEvidence, linkItem, reopenDiscrepancy, resolveDiscrepancy, setAllocations, updateTxn, type TxnFields } from "../../modules/purchasing/finance/api";
 import type { Txn, TxnAllocation } from "../../modules/purchasing/finance/ledger";
@@ -30,10 +31,11 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return String(a).trim() === String(b).trim();
 }
 
-/** What an edit left behind: the server's own answer when it has the field (it tidies), else what was sent. */
+/** What an edit left behind: the server's own answer when it has the field (it tidies, and works the estimate out), else what was sent. */
 export function wroteBy(patch: Record<string, unknown>, answer: unknown): Record<string, unknown> {
   const row = answer && typeof answer === "object" ? (answer as Record<string, unknown>) : {};
-  return Object.fromEntries(Object.keys(patch).map((k) => [k, k in row ? row[k] : patch[k]]));
+  const total = movesTotal(patch) && "total_estimate_cents" in row ? { total_estimate_cents: row.total_estimate_cents } : {};
+  return { ...Object.fromEntries(Object.keys(patch).map((k) => [k, k in row ? row[k] : patch[k]])), ...total };
 }
 
 const field = (row: unknown, k: string): unknown => (row as Record<string, unknown>)[k];
@@ -58,7 +60,15 @@ export function planBack(back: readonly Back[], live: ReadonlyMap<string, Item>,
   for (const b of back) {
     const now = live.get(b.item.id);
     if (!now) { left.push({ name: b.item.title, why: "is gone" }); continue; }
-    const { still, moved } = splitFields(now, b.wrote, b.patch);
+    let { still, moved } = splitFields(now, b.wrote, b.patch);
+    // The estimate that came with a price goes back only together with the whole price. Otherwise the server works it out again.
+    const priced = PRICED.filter((k) => k in b.patch);
+    if (priced.length && "total_estimate_cents" in b.patch) {
+      const rest = (ks: string[]) => ks.filter((k) => k !== "total_estimate_cents");
+      const whole = "total_estimate_cents" in b.wrote && priced.some((k) => still.includes(k)) && !priced.some((k) => moved.includes(k));
+      if (!whole) still = rest(still);
+      moved = rest(moved);
+    }
     if (moved.length) left.push({ name: now.title, why: `${moved.map(word).join(" and ")} changed since` });
     if (!still.length) continue;
     const no = whyNotEdit(caps, now);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconAdjustments, IconPlus, IconTable } from "@tabler/icons-react";
 import {
-  Button, Command, Empty, ReachLine, ToolButton, announce, coldSelection, handSelection, moneyText, only, openMenu, plural, useStored, NO_SELECTION, OS,
+  Button, Command, Empty, ReachLine, ToolButton, announce, coldSelection, handSelection, moneyText, only, openMenu, plural, useStored, writeDraft, NO_SELECTION, OS,
   type DataListHandle, type ListGroup, type MenuItem, type Selection,
 } from "../kit";
 import { ModuleBar, useFocusOnShow, useModuleKeys } from "../shell";
@@ -30,6 +30,7 @@ import { ballotNow, clearMarks, cycleMark, pruneMarks, segmentsOf, sendBallot, s
 /** What the sidebar does not count. */
 export const DONE: ReadonlySet<string> = new Set(["RECEIVED", "RECONCILED", "CANCELLED", "DENIED", "HAVE"]);
 
+const BALLOT_WHY = "agora:ballot:no";
 const FILTER_KEY = "helios:agora:approvals-filter";
 const loadFilter = (): ApprovalFilter => {
   try { return { ...sanitizeFilter(JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}")), q: "" }; } catch { return NO_FILTER; }
@@ -173,9 +174,12 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
   const [sending, setSending] = useState(false);
   const [notSent, setNotSent] = useState<string | null>(null);
   const marked = order.filter((i) => ballot.marks.has(i.id));
-  const yes = marked.filter((i) => ballot.marks.get(i.id) === "yes");
-  const no = marked.filter((i) => ballot.marks.get(i.id) === "no");
+  // Send sends every mark, so these count the ones a filter hides too.
+  const all = [...ballot.marks.keys()].map((id) => a.byId.get(id)).filter((i): i is Item => !!i);
+  const yes = all.filter((i) => ballot.marks.get(i.id) === "yes");
+  const no = all.filter((i) => ballot.marks.get(i.id) === "no");
   const hiddenMarks = ballot.marks.size - marked.length;
+  const hiddenNo = no.filter((i) => !marked.includes(i)).length;
   const mark = useCallback((m: "yes" | "no" | null) => {
     const ids = sel.ids.size && sel.hand ? [...sel.ids] : [];
     for (const id of ids) {
@@ -231,6 +235,8 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
     setNotSent(null);
     const why = await sendBallot(a.client, a.pur.items, new Map(no.map((i) => [i.id, text])), a.reload, a.read);
     if (why) { setNotSent(why); announce(why); return; }
+    // The reason was for these. A decline that did not go keeps it.
+    if (!no.some((i) => ballotNow().marks.has(i.id))) writeDraft(BALLOT_WHY, "");
     const off = [...ballotNow().lifted.keys()].filter((id) => !before.has(id)).length;
     if (off) say(`${plural(off, "vote")} not sent: what ${off === 1 ? "it was" : "they were"} for changed. The rows say how.`, "error");
     setSending(false);
@@ -239,13 +245,13 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
     <ReachLine
       commit={`Send ${ballot.marks.size}`} testId="send-ballot" busy={ballot.sending} why={a.off ?? (ballot.marks.size ? null : "Nothing is marked")}
       status={ballot.sending ? `${ballot.results.size} sent` : undefined}
-      field={no.length ? { label: no.length === 1 ? `Why ${no[0]!.title} is declined. They read it.` : "Why these are declined. They read it.", draftKey: "agora:ballot:no", required: "Say why. Whoever asked reads it." } : undefined}
+      field={no.length ? { label: no.length === 1 ? `Why ${no[0]!.title} is declined. They read it.` : "Why these are declined. They read it.", draftKey: BALLOT_WHY, required: "Say why. Whoever asked reads it." } : undefined}
       error={notSent} onClose={() => { setSending(false); setNotSent(null); }} onCommit={(t) => void send(t)}
     >
       <ul className="nx-ag-sum nx-scroll">
         {marked.map((i) => <li key={i.id}><BallotMark mark={ballot.marks.get(i.id)} /><span className="nx-cut">{i.title}</span><span className="nx-q nx-num">{moneyText(itemCost(i))}</span></li>)}
       </ul>
-      {hiddenMarks > 0 && <p className="nx-b5">{plural(hiddenMarks, "more mark")} on requests the filter hides {hiddenMarks === 1 ? "is" : "are"} sent too.</p>}
+      {hiddenMarks > 0 && <p className="nx-b5">{plural(hiddenMarks, "more mark")} on requests the filter hides {hiddenMarks === 1 ? "is" : "are"} sent too{hiddenNo ? `, ${hiddenNo} of them ${hiddenNo === 1 ? "a decline" : "declines"}` : ""}.</p>}
       <p className="nx-q nx-s12 nx-ag-ballotnote">Whoever asked is told. A vote cannot be taken back after this.</p>
     </ReachLine>
   ) : (

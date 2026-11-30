@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { SupabaseClient } from "@helios/auth";
 import { can, type BudgetLine } from "../lib/api";
-import { seasonName, useBudgetSetup, type BudgetDraft as Draft } from "../lib/budgetSetup";
+import { followLine, seasonName, useBudgetSetup, type BudgetDraft as Draft } from "../lib/budgetSetup";
 import { centsToInput, fmtCents } from "../lib/money";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { Button, Card, useConfirm } from "../components/ui";
@@ -48,11 +48,11 @@ export function BudgetSetup({ client, data, reload, flash, done }: {
         {season && (
           <>
             <label className="flex flex-col gap-1 text-xs text-helios-dim">Starts
-              <input type="date" className={input} defaultValue={season.starts_on ?? ""} key={`s${season.id}`}
+              <input type="date" className={input} defaultValue={season.starts_on ?? ""} key={`s${season.id}${season.starts_on ?? ""}`}
                 onBlur={(e) => { if ((e.target.value || null) !== season.starts_on) void saveSeason({ starts_on: e.target.value || null }); }} />
             </label>
             <label className="flex flex-col gap-1 text-xs text-helios-dim">Ends
-              <input type="date" className={input} defaultValue={season.ends_on ?? ""} key={`e${season.id}`}
+              <input type="date" className={input} defaultValue={season.ends_on ?? ""} key={`e${season.id}${season.ends_on ?? ""}`}
                 onBlur={(e) => { if ((e.target.value || null) !== season.ends_on) void saveSeason({ ends_on: e.target.value || null }); }} />
             </label>
           </>
@@ -146,6 +146,8 @@ function LineRow({ line, projects, subteams, taken, save, remove }: {
 }) {
   const initial: Draft = { id: line.id, project_id: line.project_id, name: line.name, amount: centsToInput(line.amount_cents), subteam_ids: line.budget_line_subteams.map((x) => x.subteam_id) };
   const [d, setD] = useState(initial);
+  const [from, setFrom] = useState(initial);
+  if (JSON.stringify(from) !== JSON.stringify(initial)) { setD(followLine(d, from, initial)); setFrom(initial); }
   const changed = JSON.stringify(d) !== JSON.stringify(initial);
   return (
     <tr className="border-t border-helios-line">

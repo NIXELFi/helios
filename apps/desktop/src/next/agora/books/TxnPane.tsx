@@ -56,10 +56,12 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
   // Follows the server until something is typed; Save sends only what changed since.
   const [base, setBase] = useState(() => formOfTxn(t));
   const [form, setForm] = useState<TxnForm>(base);
+  // The row `base` was read from. The list moves on by itself while something is typed.
+  const [from, setFrom] = useState<Txn>(t);
   const [split, setSplit] = useState<TxnAllocation[]>(() => splitOfTxn(t));
   const [splitBase, setSplitBase] = useState(() => JSON.stringify(splitOfTxn(t)));
   const server = formOfTxn(t);
-  if (JSON.stringify(server) !== JSON.stringify(base) && JSON.stringify(form) === JSON.stringify(base)) { setBase(server); setForm(server); }
+  if (JSON.stringify(server) !== JSON.stringify(base) && JSON.stringify(form) === JSON.stringify(base)) { setBase(server); setForm(server); setFrom(t); }
   const serverSplit = JSON.stringify(splitOfTxn(t));
   // `splitFrom` stays with a split being edited; it moves only when the split does.
   const [splitFrom, setSplitFrom] = useState(splitBase);
@@ -85,7 +87,7 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
     try { fields = changedTxnFields(t, base, form); } catch (e) { setError(errText(e)); return; }
     if (!Object.keys(fields).length) return;
     const old = t.txn_allocations.reduce((n, x) => n + x.amount_cents, 0);
-    const was = t as unknown as Record<string, unknown>;
+    const was = from as unknown as Record<string, unknown>;
     const r = await act(key, async () => {
       const now = await lineNow(a, t.id) as unknown as Record<string, unknown>;
       if (Object.keys(fields!).some((k) => !sameValue(now[k], was[k]) && !sameValue(now[k], (fields as Record<string, unknown>)[k]))) throw new Refused(MOVED);
@@ -93,6 +95,7 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
     }, { quiet: true });
     if (r !== true) { setError(r); return; }
     setBase(form);
+    setFrom({ ...from, ...fields } as Txn);
     if (fields.amount_cents !== undefined && old && old !== Math.abs(fields.amount_cents) && t.kind !== "transfer") say(`Saved. The split still adds up to ${moneyText(old)}. Fix it so the budgets match.`, "error");
     else say("Saved.", "plain", { label: "Undo", run: () => void undoTxn(a, t, fields!) });
   };

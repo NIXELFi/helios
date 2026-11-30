@@ -182,7 +182,8 @@ pub fn pack(m: Model, view: &Choice, limits: &Limits, detail: Detail) -> Level {
     let mut eps = start * diagonal;
     let mut dropped = 0;
     let drawn = |items: &[Item]| items.iter().map(Item::drawn).sum::<usize>();
-    while drawn(&items) > budget && eps <= LAST * diagonal {
+    // A model without a size, or without an end, never reaches the limit below.
+    while diagonal > 0.0 && diagonal.is_finite() && drawn(&items) > budget && eps <= LAST * diagonal {
         items.par_iter_mut().with_max_len(1).for_each(|i| {
             i.simple.run(eps, FLOOR);
             i.simple.compact();

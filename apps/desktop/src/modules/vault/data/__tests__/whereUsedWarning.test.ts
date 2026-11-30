@@ -8,6 +8,15 @@ describe("whereUsedWarning", () => {
     expect(result).toBeNull();
   });
 
+  it("a drawing is not a use, and a fastener used everywhere names five", () => {
+    const parents = (names: string[]): WhereUsedRow[] => names.map((parentName, i) => ({ parentFileId: `f${i}`, parentVersionId: `v${i}`, parentName }));
+    expect(whereUsedWarning(parents(["Top.SLDDRW"]))).toBeNull();
+    const m = whereUsedWarning(parents(["A.SLDASM", "B.SLDASM", "C.SLDASM", "D.SLDASM", "E.SLDASM", "F.SLDASM", "G.SLDASM", "x.SLDDRW"]))!.message;
+    expect(m).toContain("7 assemblies");
+    expect(m).toContain("and 2 more");
+    expect(m).not.toContain("G.SLDASM");
+  });
+
   it("warns for a single parent assembly", () => {
     const parents: WhereUsedRow[] = [
       { parentFileId: "f1", parentVersionId: "v1", parentName: "TopLevel.SLDASM" },

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type { TaskPriority, TaskRow, TaskStatus, TaskType } from "@helios/pm-ui";
@@ -60,6 +60,8 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // One id for every try: the first may have landed although its answer was lost.
+  const tried = useRef<string | null>(null);
 
   const subteam = s.subteams.find((x) => x.id === subteamId) ?? null;
   const subs = useMemo(() => subsystemsForSubteam(s.subsystems, subteamId, recallSharing(s.projectId)), [s.subsystems, subteamId, s.projectId]);
@@ -78,9 +80,11 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
       { projectId: s.projectId, subteams: s.subteams, subsystems: s.subsystems, users: s.users },
     );
     if (!task) return setError("Choose a subteam.");
+    const again = tried.current !== null;
+    tried.current = task.id = tried.current ?? task.id;
     setBusy(true);
     setError(null);
-    const ok = await s.addTask(task, { extraSubteamIds: share.filter((x) => x !== subteamId), prerequisiteIds: before, dependentIds: after });
+    const ok = await s.addTask(task, { extraSubteamIds: share.filter((x) => x !== subteamId), prerequisiteIds: before, dependentIds: after, again });
     setBusy(false);
     if (!ok && !usePmStore.getState().tasks.some((t) => t.id === task.id)) return setError(reason());
     rememberLastSubteam(subteamId);

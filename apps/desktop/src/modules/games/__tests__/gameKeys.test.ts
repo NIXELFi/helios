@@ -35,10 +35,15 @@ describe("ignoreGameKey", () => {
     expect(press("s", document.body, { metaKey: true })).toBe(true);
     expect(press("s", document.body, { ctrlKey: true })).toBe(true);
   });
-  it("leaves Enter and Space to a button outside the game, not to one inside", () => {
-    expect(press("Enter", add("<button data-x>Back</button>"))).toBe(true);
-    expect(press(" ", add("<button data-x>Back</button>"))).toBe(true);
-    expect(press("ArrowUp", add("<button data-x>Back</button>"))).toBe(false);
-    expect(press("Enter", add("<div class=games-screen><button data-x>Deal</button></div>"))).toBe(false);
+  it("new look: leaves Enter and Space to a button outside the game, not to one inside", () => {
+    const root = "<div class=nx-gm-root></div>";
+    expect(press("Enter", add(root + "<button data-x>Back</button>"))).toBe(true);
+    expect(press(" ", add(root + "<button data-x>Back</button>"))).toBe(true);
+    expect(press("ArrowUp", add(root + "<button data-x>Back</button>"))).toBe(false);
+    expect(press("Enter", add(root + "<div class=games-screen><button data-x>Deal</button></div>"))).toBe(false);
+  });
+  it("classic: the game has Enter and Space whatever button holds the focus", () => {
+    expect(press("Enter", add("<button data-x>Back</button>"))).toBe(false);
+    expect(press(" ", add("<button data-x>Back</button>"))).toBe(false);
   });
 });

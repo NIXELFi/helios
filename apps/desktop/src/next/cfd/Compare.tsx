@@ -116,7 +116,7 @@ export function Compare() {
   const b = live.find((p) => p.id === gapB && p !== a) ?? live[1] ?? null;
   const gap = useWork<GapStep[]>(a && b ? `gap|${sourceKey(a.id, a, a.car.vehicle, base)}|${sourceKey(b.id, b, b.car.vehicle, base)}` : null, function* () {
     yield;
-    return attributeGap({ label: a!.name, curve: curveOf(a!, a!.car.vehicle), vehicle: a!.car.vehicle }, { label: b!.name, curve: curveOf(b!, b!.car.vehicle), vehicle: b!.car.vehicle }, base, { fuelMap: fuelMapFromSweep(a!.points) ?? undefined });
+    return attributeGap({ label: a!.name, curve: curveOf(a!, a!.car.vehicle), vehicle: a!.car.vehicle, fuelMap: fuelMapFromSweep(a!.points) ?? undefined }, { label: b!.name, curve: curveOf(b!, b!.car.vehicle), vehicle: b!.car.vehicle, fuelMap: fuelMapFromSweep(b!.points) ?? undefined }, base);
   });
 
   const addMenu = (): MenuItem[] => {

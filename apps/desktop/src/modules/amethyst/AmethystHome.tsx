@@ -78,11 +78,15 @@ export function AmethystHome() {
     setNav((p) => ({ ...p, i: -1 }));
   }, []);
 
-  const back = useCallback(() => setNav((p) => ({ ...p, i: Math.max(-1, p.i - 1) })), []);
-  const forward = useCallback(
-    () => setNav((p) => ({ ...p, i: Math.min(p.stack.length - 1, p.i + 1) })),
-    [],
-  );
+  // The heading belonged to the link that was followed, not to the note gone back to.
+  const back = useCallback(() => {
+    setAnchor(null);
+    setNav((p) => ({ ...p, i: Math.max(-1, p.i - 1) }));
+  }, []);
+  const forward = useCallback(() => {
+    setAnchor(null);
+    setNav((p) => ({ ...p, i: Math.min(p.stack.length - 1, p.i + 1) }));
+  }, []);
 
   const prevRoot = useRef<string | null>(null);
   useEffect(() => {

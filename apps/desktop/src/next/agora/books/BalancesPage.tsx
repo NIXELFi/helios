@@ -16,6 +16,7 @@ import { Tile, Two } from "../parts/bits";
 import { Field, MoneyText } from "../parts/fields";
 import { StepLine, StripHead, type Point } from "../parts/charts";
 import { signedMoney } from "../model/words";
+import { differing, follow } from "../../projects/model/follow";
 
 const KIND: Record<AccountKind, string> = { checking: "Bank account", credit_card: "Credit card", holding: "Holding", university: "University account", crowdfunding: "Crowdfunding" };
 const ICON: Record<AccountKind, TablerIcon> = { checking: IconBuildingBank, credit_card: IconCreditCard, holding: IconCash, university: IconSchool, crowdfunding: IconHeartHandshake };
@@ -158,10 +159,21 @@ function BalancePane({ a, r, why, hand, accounts, openTxn }: { a: AgoraServices;
   );
 }
 
+const formOfAccount = (x: Account | null) => ({ name: x?.name ?? "", kind: x?.kind ?? ("holding" as AccountKind), last4: x?.last4 ?? "", holder: x?.holder ?? "", limit: centsToInput(x?.credit_limit_cents), notes: x?.notes ?? "", active: x?.active ?? true, project: x?.project_id ?? "" });
+type AccountFields = ReturnType<typeof formOfAccount>;
+const rowOfAccount = (f: AccountFields) => ({
+  name: f.name.trim(), kind: f.kind, last4: f.last4 || null, holder: f.holder.trim() || null,
+  credit_limit_cents: f.kind === "credit_card" && f.limit.trim() ? typedCents(f.limit) : null, notes: f.notes, active: f.active, project_id: f.project || null,
+});
+
 function AccountForm({ a, row, why, onClose, onDone }: { a: AgoraServices; row: Row | null; why: string | null; onClose?: () => void; onDone: () => void }) {
   const x = row?.x ?? null;
-  const base = { name: x?.name ?? "", kind: x?.kind ?? ("holding" as AccountKind), last4: x?.last4 ?? "", holder: x?.holder ?? "", limit: centsToInput(x?.credit_limit_cents), notes: x?.notes ?? "", active: x?.active ?? true, project: x?.project_id ?? "" };
-  const [f, setF] = useState(base);
+  // What the typing started from. A field nobody typed in takes the live value; only what was typed is sent.
+  const [base0, setBase] = useState(() => formOfAccount(x));
+  const [f0, setF] = useState(base0);
+  const now = x ? follow(base0, f0, formOfAccount(x)) : { base: base0, d: f0, clash: [], moved: false };
+  if (now.moved) { setBase(now.base); setF(now.d); }
+  const { base, d: f } = now;
   const [gone, setGone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -173,20 +185,24 @@ function AccountForm({ a, row, why, onClose, onDone }: { a: AgoraServices; row: 
   const shift = !!x && x.kind !== f.kind && used > 0 && [x.kind, f.kind].some((k) => k === "checking" || k === "credit_card");
   const bad = !f.name.trim() ? "Name the account" : f.last4 && !/^\d{4}$/.test(f.last4) ? "Four digits, or none" : f.kind === "credit_card" && f.limit.trim() && typedCents(f.limit) === null ? "The limit cannot be read" : null;
   const save = async () => {
+    const row = rowOfAccount(f);
+    const sent = x ? differing(rowOfAccount(base), row) : row;
+    if (!Object.keys(sent).length) { setF(base); return; }
     setBusy(true);
     setError(null);
     const r = await act(`acc:${x?.id ?? "new"}`, () => saveAccount(a.client, {
-      id: x?.id, name: f.name.trim(), kind: f.kind, last4: f.last4 || null, holder: f.holder.trim() || null,
-      credit_limit_cents: f.kind === "credit_card" && f.limit.trim() ? typedCents(f.limit) : null, notes: f.notes, active: f.active, project_id: f.project || null,
-      ...(!x || x.kind !== f.kind ? { paid_from_account_id: f.kind === "credit_card" ? (x?.paid_from_account_id ?? checking?.id ?? null) : null } : {}),
+      id: x?.id, ...sent,
+      ...(!x || base.kind !== f.kind ? { paid_from_account_id: f.kind === "credit_card" ? (x?.paid_from_account_id ?? checking?.id ?? null) : null } : {}),
     }), { quiet: true });
     setBusy(false);
     if (r !== true) { setError(r); return; }
+    // Saved: from here the form follows the account again, as the server tidied it.
+    if (x) setBase(f);
     say(x ? "Saved." : `Added ${f.name.trim()}.`);
     if (!x) onDone();
   };
   return (
-    <Inspector label={x ? x.name : "New account"} className="nx-ag-form" foot={!x || dirty || error ? <div className="nx-ag-ffoot">{error && <p className="nx-danger" role="alert">{error}</p>}<div className="nx-actions">{buttonOrder(<Button key="s" busy={busy} why={why ?? (dirty ? bad : "Nothing changed")} onClick={() => void save()}>{x ? "Save" : "Add"}</Button>, x ? <Button key="c" onClick={() => { setF(base); setError(null); }}>Put back</Button> : <Button key="c" onClick={onClose}>Cancel</Button>)}</div></div> : undefined}>
+    <Inspector label={x ? x.name : "New account"} className="nx-ag-form" foot={!x || dirty || error ? <div className="nx-ag-ffoot">{error && <p className="nx-danger" role="alert">{error}</p>}<div className="nx-actions">{buttonOrder(<Button key="s" busy={busy} why={why ?? (now.clash.length ? "Somebody else changed the same field. Put back shows theirs" : null) ?? (dirty ? bad : "Nothing changed")} onClick={() => void save()}>{x ? "Save" : "Add"}</Button>, x ? <Button key="c" onClick={() => { setF(base); setError(null); }}>Put back</Button> : <Button key="c" onClick={onClose}>Cancel</Button>)}</div></div> : undefined}>
       <div className="nx-ag-head nx-ag-headtop nx-ag-formhead"><h2 className="nx-h-obj">{x ? accountName(x) : "New account"}</h2>{onClose && <ToolButton icon={IconX} label="Close" onClick={onClose} />}</div>
       <div className="nx-ag-body nx-ag-fields">
         <Field label="Name"><TextField value={f.name} disabled={!!why} onChange={(name) => setF({ ...f, name })} label="Name" /></Field>

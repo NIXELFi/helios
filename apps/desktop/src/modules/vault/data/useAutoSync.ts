@@ -262,6 +262,8 @@ export function useAutoSync(input: {
   // as the second line of defense).
   const myLocksLiveRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    // A lock list that did not answer is not "nothing is mine": the last one stands.
+    if (!locks && currentUserId) return;
     myLocksLiveRef.current = new Set(
       currentUserId
         ? (locks ?? []).filter((l) => l.user_id === currentUserId).map((l) => l.file_id)
@@ -270,7 +272,9 @@ export function useAutoSync(input: {
   }, [locks, currentUserId]);
 
   const run = useCallback(async () => {
-    if (!enabled || !vaultRoot || !files || !localFiles) return;
+    // Without the lock list my own check-outs read as nobody's and would be frozen,
+    // on the disk and in SOLIDWORKS.
+    if (!enabled || !vaultRoot || !files || !localFiles || !locks) return;
     // Vault-switch race guard: on an active-vault change, vaultRoot updates
     // synchronously (derived from the vault name) while files/folders keep the
     // PREVIOUS vault's rows until their refetches land. A pass in that window
@@ -687,7 +691,7 @@ export function useAutoSync(input: {
           if (lockedByMe) {
             // Checked out by me → must be writable so I can edit.
             // An open document keeps its own state: told as well.
-            if (currentlyReadonly) { await setReadonly(m.local.absolutePath, false); flipSwReadonly(m.local.absolutePath, false); }
+            if (currentlyReadonly && (await setReadonly(m.local.absolutePath, false)) !== false) flipSwReadonly(m.local.absolutePath, false);
           } else if (m.status === "synced" && !currentlyReadonly) {
             // Saved since the scan: freezing it would make that edit look like a clean copy.
             if (disk && !(await disk.bytesAre(m.local.absolutePath, m.local.sha256))) continue;
@@ -697,8 +701,8 @@ export function useAutoSync(input: {
             // + held back, never frozen or clobbered); a read-only one is a
             // clean stale copy (the download path will refresh it). This keeps
             // the read-only bit a reliable "clean copy" marker.
-            await setReadonly(m.local.absolutePath, true);
-            flipSwReadonly(m.local.absolutePath, true, { reason: "released" });
+            // A mark that did not take is not told to SOLIDWORKS, pass after pass.
+            if ((await setReadonly(m.local.absolutePath, true)) !== false) flipSwReadonly(m.local.absolutePath, true, { reason: "released" });
           }
         }
       }
@@ -851,7 +855,6 @@ export function useAutoSync(input: {
   // start returning false, dropping its remaining writes — and schedule a
   // fresh pass that captures the new dep snapshot.
   useEffect(() => {
-    if (!enabled) return;
     // Supersede any in-flight generation: the closure inside that run holds
     // stale deps, so its writes from this point on must not land. Also abort
     // its AbortController so any pending downloadVersionOnce drops its bytes
@@ -861,7 +864,11 @@ export function useAutoSync(input: {
       activeGenRef.current = 0;
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
+      // Nothing follows it: it must not read as still busy (the folder scan waits for that).
+      if (!enabled || !locks) setStatus((s) => (s.busy ? { ...s, busy: false, activeFiles: [] } : s));
     }
+    // Off, or nobody knows who holds what: a pass that runs now is stopped as well.
+    if (!enabled || !locks) return;
     if (pending.current) return; // already scheduled
     // QUIET_MS: one add or check-in lands as 3–4 realtime events (file
     // insert, version insert, file update, lock) a few ms apart; each used to
@@ -886,7 +893,7 @@ export function useAutoSync(input: {
         pending.current = null;
       }
     };
-  }, [enabled, run, retryTick]);
+  }, [enabled, run, retryTick, !locks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The server has said more about what is here: what a finished pass left
   // alone for want of that is looked at again. Never while a pass runs.

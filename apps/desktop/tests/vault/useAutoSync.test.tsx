@@ -363,6 +363,19 @@ describe("useAutoSync", () => {
     expect(ledgerAwayCalls.map((c) => c.rel).sort()).toEqual(["a.csv", "b.csv"]);
   });
 
+  it("runs nothing while the lock list has not answered, and stops a pass that runs", async () => {
+    const files = [makeFile("f1", "a.sldprt")];
+    const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]]]);
+    const base = { enabled: true, files, localFiles: [] as LocalFile[], versionsByFileId: versions, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS };
+    const { result, rerender } = renderHook(({ locks }: { locks: Lock[] | null }) => useAutoSync({ ...base, locks }), { wrapper, initialProps: { locks: null as Lock[] | null } });
+    await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+    expect(downloadCalls).toEqual([]);
+    rerender({ locks: EMPTY_LOCKS });
+    await waitFor(() => expect(result.current.busy).toBe(true));
+    rerender({ locks: null });
+    await waitFor(() => expect(result.current.busy).toBe(false));
+  });
+
   it("a left-out copy the scan missed but that IS on disk is not marked as gone", async () => {
     seedLedger("a.csv");
     seedOnDisk("/v/a.csv");

@@ -15,9 +15,11 @@ export interface ReadonlyFix {
 }
 
 /**
- * Copies whose read-only mark does not fit who has the file: mine and read-only,
- * or nobody's of mine, writable and exactly the newest version. A writable copy
- * that DIFFERS may be somebody's work and is never frozen. Pure.
+ * Copies whose read-only mark does not fit who has the file: exactly the newest
+ * version, and mine but read-only, or not mine but writable. A writable copy that
+ * DIFFERS may be somebody's work and is never frozen; a read-only one of mine that
+ * differs is an older version (the mark is what keeps it from being checked in as
+ * an edit) and is never freed. Pure.
  */
 export function readonlyFixes(files: readonly VaultFile[], localFiles: LocalFile[], locks: readonly Lock[], me: string, folders: Folder[]): ReadonlyFix[] {
   const mine = new Set(locks.filter((l) => l.released_at === null && l.user_id === me).map((l) => l.file_id));
@@ -30,7 +32,7 @@ export function readonlyFixes(files: readonly VaultFile[], localFiles: LocalFile
     if (!local?.sha256) continue;
     const at = { fileId: f.id, path: local.absolutePath, sha: local.sha256 };
     if (mine.has(f.id)) {
-      if (local.readonly === true) out.push({ ...at, readonly: false });
+      if (local.readonly === true && (!f.latest || local.sha256.toLowerCase() === f.latest.sha256.toLowerCase())) out.push({ ...at, readonly: false });
     } else if (local.readonly !== true && f.latest && local.sha256.toLowerCase() === f.latest.sha256.toLowerCase()) {
       out.push({ ...at, readonly: true });
     }

@@ -82,4 +82,22 @@ describe("useGameSession", () => {
     await waitFor(() => expect(result.current.over?.status).toBe("submitted"));
     expect(api.submitScore.mock.calls[0]![3]).toBe(api.submitScore.mock.calls[1]![3]);
   });
+
+  it("drops a late answer once another run was started", async () => {
+    const { result } = renderHook(() => useGameSession(client, false));
+    act(() => result.current.play(game("snake")));
+    let fail!: (e: Error) => void;
+    api.submitScore.mockReturnValueOnce(new Promise((_, no) => { fail = no; }));
+    act(() => result.current.onGameOver(120));
+    expect(result.current.over?.status).toBe("submitting");
+    act(() => result.current.play(game("tetris")));
+    await act(async () => fail(new Error("Failed to fetch")));
+    expect(result.current.over).toBeNull();
+    let ok!: () => void;
+    api.submitScore.mockReturnValueOnce(new Promise<void>((yes) => { ok = yes; }));
+    act(() => result.current.onGameOver(50));
+    act(() => result.current.restart());
+    await act(async () => ok());
+    expect(result.current.over).toBeNull();
+  });
 });

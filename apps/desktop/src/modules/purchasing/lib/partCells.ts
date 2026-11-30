@@ -79,9 +79,21 @@ export function toPatch(key: string, text: string): Record<string, unknown> | nu
   return { [key]: text };
 }
 
-/** The values a patch is about to replace, as the patch that puts them back. */
+/** The fields update_item works the estimate out from, unless the patch sets the estimate itself. */
+export const PRICED: readonly string[] = ["quantity", "unit_price_cents", "tax_shipping_cents"];
+export const movesTotal = (patch: Record<string, unknown>): boolean => !("total_estimate_cents" in patch) && PRICED.some((k) => k in patch);
+
+/** The estimate update_item leaves behind after this patch, for when its answer got lost. */
+export function totalBy(i: Item, patch: Record<string, unknown>): { total_estimate_cents?: number | null } {
+  if (!movesTotal(patch)) return {};
+  const at = { ...i, ...patch } as Item;
+  const q = at.quantity ?? null, u = at.unit_price_cents ?? null;
+  return { total_estimate_cents: q === null || u === null ? (i.total_estimate_cents ?? null) : Math.round(Number(q) * u) + (at.tax_shipping_cents ?? 0) };
+}
+
+/** The values a patch is about to replace, as the patch that puts them back. The estimate moves with the price, so it goes back with it. */
 export function patchBack(i: Item, patch: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = movesTotal(patch) ? { total_estimate_cents: i.total_estimate_cents ?? null } : {};
   for (const k of Object.keys(patch)) out[k] = raw(i, k) ?? (typeof patch[k] === "string" ? "" : null);
   return out;
 }

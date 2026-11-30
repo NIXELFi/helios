@@ -14,6 +14,7 @@ import { usePartGrid } from "../sheet/usePartGrid";
 import { setUi, useUi } from "../ui";
 import { NOT_THERE, resetLost, useLost } from "../lost";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { patchBack, totalBy } from "../../../modules/purchasing/lib/partCells";
 
 const item = (id: string, p: Partial<Item> = {}): Item => ({
   id, code: `SDM-${id}`, title: `Part ${id}`, status: "PLANNED", priority: "Medium", requester_id: "u1", requester_name: "Theo", quantity: 1, unit_price_cents: 984, vendor: "McMaster", product_url: "", part_number: "", notes: "",
@@ -93,6 +94,36 @@ describe("what still holds", () => {
     expect(c({ status: "READY" }, { unit_price_cents: 1 })).toBe(1);
     expect(c({ status: "READY" }, { notes: "" })).toBe(0);
     expect(c({ status: "APPROVED" }, { unit_price_cents: 1 })).toBe(0);
+  });
+});
+
+describe("the estimate the server works out from a price", () => {
+  const at = (p: Partial<Item> = {}) => item("a", { quantity: 1, unit_price_cents: 1000, tax_shipping_cents: null, total_estimate_cents: 4500, ...p });
+  const edit = (): Back => ({ item: at(), patch: patchBack(at(), { quantity: 2 }), wrote: wroteBy({ quantity: 2 }, at({ quantity: 2, total_estimate_cents: 2000 })) });
+  it("goes back with the price", () => {
+    expect(edit()).toMatchObject({ patch: { quantity: 1, total_estimate_cents: 4500 }, wrote: { quantity: 2, total_estimate_cents: 2000 } });
+    const p = planBack([edit()], new Map([["a", at({ quantity: 2, total_estimate_cents: 2000 })]]), caps);
+    expect(p).toEqual({ changes: [{ item: expect.anything(), patch: { quantity: 1, total_estimate_cents: 4500 } }], left: [] });
+  });
+  it("is left to the server when another price field moved since", () => {
+    const p = planBack([edit()], new Map([["a", at({ quantity: 2, unit_price_cents: 900, total_estimate_cents: 1800 })]]), caps);
+    expect(p).toEqual({ changes: [{ item: expect.anything(), patch: { quantity: 1 } }], left: [] });
+  });
+  it("is not added to an edit that sets it, or that has no price in it", () => {
+    expect(patchBack(at(), { quantity: 2, total_estimate_cents: 5 })).toEqual({ quantity: 1, total_estimate_cents: 4500 });
+    expect(patchBack(at(), { notes: "x" })).toEqual({ notes: "" });
+    expect(totalBy(at({ tax_shipping_cents: 50 }), { quantity: 3 })).toEqual({ total_estimate_cents: 3050 });
+    expect(totalBy(at(), { unit_price_cents: null })).toEqual({ total_estimate_cents: 4500 });
+  });
+  it("in the sheet: both go back", async () => {
+    server([at()]);
+    const h = renderHook(() => usePartGrid(svc()));
+    api.updateItem.mockImplementation(async (_c: unknown, _id: string, p: object) => ({ ...at(), total_estimate_cents: 2000, ...p }));
+    await act(async () => { await h.result.current.send([{ item: at(), patch: { quantity: 2 } }], "Saved."); });
+    server([at({ quantity: 2, total_estimate_cents: 2000 })]);
+    api.updateItem.mockClear();
+    await act(async () => { h.result.current.undoLast(); });
+    await waitFor(() => expect(api.updateItem.mock.calls.map((x) => x[2])).toEqual([{ quantity: 1, total_estimate_cents: 4500 }]));
   });
 });
 

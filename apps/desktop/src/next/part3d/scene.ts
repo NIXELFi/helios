@@ -241,6 +241,14 @@ export class Scene {
     this.act();
   }
 
+  /** Turning by itself: nobody's hand, so it neither counts as moving (what is shown
+   *  stays at its best) nor as a view somebody chose. */
+  drift(yaw: number) {
+    if (this.anim || this.hidden || this.disposed || !this.model) return;
+    this.cam = turnAbout(this.cam, turn(this.cam.q, this.up, yaw, 0), this.pivot);
+    this.invalidate();
+  }
+
   /** The same from a key or a button: eased. */
   stepTurn(yaw: number, pitch: number) {
     const g = this.goal();

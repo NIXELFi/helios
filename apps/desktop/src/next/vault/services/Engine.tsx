@@ -252,7 +252,7 @@ function Core({ active, access, retry }: { active: ShellPlace; access: VaultAcce
   const askedIds = useMemo<ReadonlySet<string>>(() => (askedMap.size ? new Set(askedMap.keys()) : NO_IDS), [askedMap]);
   const known = useCallback((id: string, sha: string) => answers.map.get(localVersionKey(id, sha)) ?? null, [answers.map]);
   const ctx = useMemo<BatchCtx>(() => ({
-    files: freshFiles ?? [], localFiles, versionsByFileId: s.versionsByFileId, vaultRoot: vaultFolderPath, folders: freshFolders ?? [], vaultId, locks: locks ?? [], currentUserId: me || null, holderLabelById: names, openInSw: s.openInSw as Set<string>,
+    files: freshFiles ?? [], localFiles, versionsByFileId: s.versionsByFileId, vaultRoot: vaultFolderPath, folders: freshFolders ?? [], vaultId, locks: locks ?? [], locksKnown: locks !== null, currentUserId: me || null, holderLabelById: names, openInSw: s.openInSw as Set<string>,
     disk: diskGuard, asked: askedIds, known,
   }), [known, askedIds, freshFiles, localFiles, s.versionsByFileId, vaultFolderPath, freshFolders, vaultId, locks, me, names, s.openInSw]);
 

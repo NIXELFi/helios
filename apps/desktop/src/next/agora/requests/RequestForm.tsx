@@ -129,6 +129,9 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
     const kept = readStored<Partial<Draft> | null>(keyOf(a.uid), null);
     return kept && typeof kept === "object" ? { ...base, ...kept, car: kept.car ?? base.car, team: kept.team ?? base.team } : base;
   });
+  // A copy never writes over words that are still kept for another request, and never clears them.
+  const [keeps] = useState(() => !seed || !readStored<Partial<Draft> | null>(keyOf(a.uid), null));
+  const keep = (x: Draft | null) => { if (keeps) writeStored(keyOf(a.uid), x); };
   const [problem, setProblem] = useState<ReturnType<typeof draftProblem>>(null);
   const [line, setLine] = useState(false);
   const [busy, setBusy] = useState<"save" | "send" | null>(null);
@@ -136,7 +139,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const first = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; first.current?.focus(); return () => { alive.current = false; onDraft(null); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onDraft(d); writeStored(keyOf(a.uid), typed(d) ? d : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onDraft(d); keep(typed(d) ? d : null); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   useBusy("agora:form", typed(d) ? "A request is not saved yet" : null);
   const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setProblem(null); };
   const total = draftTotal(d);
@@ -146,7 +149,8 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const again = useLost<{ title: string; car: string; team: string; ready: boolean }, string>("agora:new", {
     look: async (s) => (await a.read()).items.find((i) => !s.had.has(i.id) && addedAs(i, s.what, a.uid))?.id ?? null,
     found: (id, w) => {
-      writeStored(keyOf(a.uid), null);
+      // The words on screen may be another request's by now.
+      if (d.title.trim() === w.title) keep(null);
       say(`It did arrive. ${w.title} is ${w.ready ? "waiting for votes" : "saved, not sent"}.`);
       if (alive.current) onDone(id);
     },
@@ -163,7 +167,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
     const r = await act("agora:new", async () => { id = (await addItems(a.client, d.car!, d.team!, [rowOfDraft(d, a.pur.vendors)], ready))[0] ?? null; }, { quiet: true });
     if (again.took(r, had, { title: d.title.trim(), car: d.car!, team: d.team!, ready })) { setBusy(null); setLine(false); return; }
     if (r !== true) { setBusy(null); setError(r); return; }
-    writeStored(keyOf(a.uid), null);
+    keep(null);
     say(ready ? `${d.title.trim()} is waiting for votes.` : `Saved ${d.title.trim()}. It is not sent.`);
     if (alive.current) { setBusy(null); onDone(id); }
   };
@@ -191,7 +195,7 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
       </div>
     }>
       <Stage className="nx-ag-stage" label="Request"><Slip d={slipOfDraft(d)} /></Stage>
-      <div className="nx-ag-head nx-ag-formhead"><h2 className="nx-h-obj">New request</h2><ToolButton icon={IconX} label="Close" tip={typed(d) ? "Close, keeps what you typed" : "Close"} onClick={onClose} /></div>
+      <div className="nx-ag-head nx-ag-formhead"><h2 className="nx-h-obj">New request</h2><ToolButton icon={IconX} label="Close" tip={typed(d) ? (keeps ? "Close, keeps what you typed" : "Close without keeping this copy") : "Close"} onClick={onClose} /></div>
       <div className="nx-ag-body nx-ag-fields" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (modEnter(e)) { if (!line && !a.off) void go(false); } }}>
         <Fields a={a} d={d} set={set} problem={problem} first={first} />
         {typed(d) && <Command onClick={() => { setD(emptyDraft(d.car, d.team)); again.clear(); setProblem(null); first.current?.focus(); }}>Clear</Command>}

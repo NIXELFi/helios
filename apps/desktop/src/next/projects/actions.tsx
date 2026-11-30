@@ -74,6 +74,8 @@ export interface ChangeOpts {
   sentence?: () => ReactNode;
   where?: "foot" | "pane";
   then?: () => void;
+  /** The server answered: did it save? */
+  settled?: (ok: boolean) => void;
   /** The change was waiting for a yes and did not get one. */
   cancelled?: () => void;
   /** Two words for `Undo`'s line. */
@@ -82,7 +84,9 @@ export interface ChangeOpts {
 
 type Entry = { id: string; patch: Partial<TaskRow> };
 
-const write = (entries: Entry[]): Promise<boolean> => {
+const write = (list: Entry[]): Promise<boolean> => {
+  // A subsystem belongs to its subteam. One task goes out without the store adding this, so it is said here.
+  const entries = list.map((e) => (e.patch.subteam_id !== undefined && !("subsystem_id" in e.patch) && e.patch.subteam_id !== taskOf(e.id)?.subteam_id ? { ...e, patch: { ...e.patch, subsystem_id: null } } : e));
   if (entries.length === 1) return pm().updateTask(entries[0]!.id, entries[0]!.patch);
   const first = JSON.stringify(entries[0]!.patch);
   if (entries.every((e) => JSON.stringify(e.patch) === first)) return pm().bulkUpdateTasks(entries.map((e) => e.id), entries[0]!.patch);
@@ -96,6 +100,7 @@ export function change(entries: Entry[], o: ChangeOpts): void {
   const list = here.filter((e) => Object.entries(e.patch).some(([k, v]) => ((taskOf(e.id) as unknown as Record<string, unknown>)[k] ?? null) !== (v ?? null)));
   if (here.length && !list.length) {
     o.then?.();
+    o.settled?.(true);
     return;
   }
   if (!list.length || !mayEdit() || !ready()) {
@@ -194,12 +199,14 @@ async function save(entries: Entry[], o: ChangeOpts, names: string[]): Promise<b
     else if (e.patch.status) keepDone(e.id, false);
   }
   const before = entries.map((e) => ({ id: e.id, patch: inverse(taskOf(e.id)!, e.patch) }));
+  const co = coOwnersMoved(entries);
   const run = write(entries);
   const command = pm().undoStack[pm().undoStack.length - 1];
+  if (co.length && command) coOf.set(command, co);
   if (!o.quiet) {
     ui().say({
       text: names.length ? `${o.done} ${told(names)}` : o.done,
-      action: { label: names.length ? "Undo..." : "Undo", run: () => undoChange(entries, before, command) },
+      action: { label: names.length ? "Undo..." : "Undo", run: () => undoChange(entries, before, command, co) },
     });
   }
   o.then?.();
@@ -208,7 +215,29 @@ async function save(entries: Entry[], o: ChangeOpts, names: string[]): Promise<b
     for (const e of entries) keepDone(e.id, false);
     refuse(`Not saved. ${said()}`);
   }
+  o.settled?.(ok);
   return ok;
+}
+
+/*
+ * A co-owner who is made the owner stops being a co-owner, on the server too. Putting
+ * the old owner back would take them off the task, so undo adds them again.
+ */
+interface CoOwner { id: string; user: string }
+const coOf = new WeakMap<object, CoOwner[]>();
+const coOwnersMoved = (entries: readonly Entry[]): CoOwner[] => entries.flatMap((e) => {
+  const t = taskOf(e.id);
+  const to = e.patch.owner_id;
+  return t && to && to !== t.owner_id && ownerIds(t).includes(to) ? [{ id: e.id, user: to }] : [];
+});
+/** Null, or why somebody is still missing. Call it when the old owner is back. */
+async function coOwnersBack(list: readonly CoOwner[], undone: (id: string) => boolean): Promise<string | null> {
+  for (const { id, user } of list) {
+    const t = taskOf(id);
+    if (!t || !undone(id) || ownerIds(t).includes(user)) continue;
+    if (!(await pm().addTaskOwner(id, user))) return `Undone, but ${personName(user)} is not on ${t.title} any more. ${said()}`;
+  }
+  return null;
 }
 
 function inverse(t: TaskRow, patch: Partial<TaskRow>): Partial<TaskRow> {
@@ -228,10 +257,12 @@ export function remember(entries: Entry[]): { wrote: () => void; undo: () => Pro
     const t = taskOf(e.id);
     return t ? [{ id: e.id, patch: inverse(t, e.patch) }] : [];
   });
-  let command: unknown = null;
+  const co = coOwnersMoved(entries);
+  let command: PmCommand | null = null;
   return {
     wrote: () => {
       command = pm().undoStack[pm().undoStack.length - 1] ?? null;
+      if (co.length && command) coOf.set(command, co);
     },
     undo: async () => {
       if (offlineNow()) return "Not undone. The server cannot be reached.";
@@ -244,11 +275,11 @@ export function remember(entries: Entry[]): { wrote: () => void; undo: () => Pro
       for (const e of before) keepDone(e.id, false);
       const named = pm().undoStack.find((c) => c === command);
       if (named) {
-        const { applied, saved } = pm().replay("undo", named);
+        const { applied, skipped, saved } = pm().replay("undo", named);
         if (!applied) return "Changed since, so it was left alone.";
-        return (await saved) ? null : `Not undone. ${said()}`;
+        return (await saved) ? coOwnersBack(co, (id) => !skipped.some((s) => s.id === id)) : `Not undone. ${said()}`;
       }
-      return (await pm().applyTaskPatches(still, { withHistory: false })) ? null : `Not undone. ${said()}`;
+      return (await pm().applyTaskPatches(still, { withHistory: false })) ? coOwnersBack(co, (id) => still.some((s) => s.id === id)) : `Not undone. ${said()}`;
     },
   };
 }
@@ -303,7 +334,7 @@ export async function undoThing(u: ThingUndo): Promise<void> {
   }
 }
 
-function undoChange(entries: Entry[], before: Entry[], command: unknown) {
+function undoChange(entries: Entry[], before: Entry[], command: unknown, co: readonly CoOwner[]) {
   const go = async (): Promise<void | string> => {
     if (!ready()) return "The server cannot be reached. Nothing was changed.";
     for (const e of before) keepDone(e.id, false);
@@ -317,6 +348,8 @@ function undoChange(entries: Entry[], before: Entry[], command: unknown) {
     if (still.length === 0) return "Changed since, so it was left alone.";
     ui().say({ text: "Changing back." });
     if (!(await pm().applyTaskPatches(still, { withHistory: false }))) return notUndone();
+    const missing = await coOwnersBack(co, (id) => still.some((s) => s.id === id));
+    if (missing) return refuse(missing);
     ui().say({ text: "Undone." });
   };
   // Who has it now, not who had it when it was changed.
@@ -341,13 +374,19 @@ function notUndone(): string {
 }
 /** Undone is said when the server said so. Until then the note says it is under way and offers nothing. */
 async function replayed(dir: "undo" | "redo", cmd: PmCommand): Promise<void | string> {
+  const co = coOf.get(cmd) ?? [];
   const { applied, skipped, saved } = pm().replay(dir, cmd);
+  // What was replayed is a new command: it takes along who has to be put back.
+  const next = (dir === "undo" ? pm().redoStack : pm().undoStack).at(-1);
+  if (applied && co.length && next) coOf.set(next, co);
   if (applied) {
     ui().say({ text: dir === "undo" ? "Changing back." : "Changing again." });
     if (!(await saved)) {
       ui().say(null);
       return `${dir === "undo" ? "Not undone." : "Not done again."} ${said()}`;
     }
+    const missing = dir === "undo" ? await coOwnersBack(co, (id) => !skipped.some((s) => s.id === id)) : null;
+    if (missing) return refuse(missing);
   }
   report(dir === "undo" ? "Undone." : "Done again.", applied, skipped);
 }
@@ -440,7 +479,7 @@ export function setOwner(tasks: readonly TaskRow[], ownerId: string | null, w: W
 }
 
 /** Any other field, one or many. */
-export function setField(tasks: readonly TaskRow[], patch: Partial<TaskRow>, words: { commit: string; done: string; sentence?: () => ReactNode }, w: Where & { then?: () => void; cancelled?: () => void } = {}): void {
+export function setField(tasks: readonly TaskRow[], patch: Partial<TaskRow>, words: { commit: string; done: string; sentence?: () => ReactNode }, w: Where & { then?: () => void; settled?: (ok: boolean) => void; cancelled?: () => void } = {}): void {
   change(tasks.map((t) => ({ id: t.id, patch })), { ...w, ...words });
 }
 

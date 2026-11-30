@@ -66,6 +66,39 @@ test("pressing Show theirs does not take the focus out of the field first", () =
   rerender(field({ saved: "Theirs" }));
   expect(fireEvent.mouseDown(screen.getByText("Show theirs"))).toBe(false);
 });
+test("words on their way are kept until the answer, and stay when it is no", () => {
+  let answer!: (ok: boolean) => void;
+  const onCommit = vi.fn((_t: string, done: (ok: boolean) => void) => { answer = done; });
+  const { rerender } = render(field({ draftKey: "pm:title:sent", onCommit }));
+  fireEvent.change(box(), { target: { value: "Mine " } });
+  fireEvent.blur(box());
+  // The store shows it as saved, and leaving the field again changes nothing.
+  rerender(field({ draftKey: "pm:title:sent", onCommit, saved: "Mine" }));
+  expect(screen.queryByText(/Changed by someone else/)).toBeNull();
+  fireEvent.blur(box());
+  expect(onCommit).toHaveBeenCalledTimes(1);
+  rerender(field({ draftKey: "pm:title:sent", onCommit }));
+  act(() => answer(false));
+  expect(box().value).toBe("Mine");
+  expect(screen.getByText(/Not saved yet/)).toBeTruthy();
+  fireEvent.blur(box());
+  expect(onCommit).toHaveBeenCalledTimes(2);
+  act(() => answer(true));
+  expect(box().value).toBe("Upright");
+});
+test("words typed on after a save are not wiped by its answer", () => {
+  let answer!: (ok: boolean) => void;
+  const onCommit = vi.fn((_t: string, done: (ok: boolean) => void) => { answer = done; });
+  const { rerender } = render(field({ draftKey: "pm:title:more", onCommit }));
+  fireEvent.change(box(), { target: { value: "Mine" } });
+  fireEvent.blur(box());
+  rerender(field({ draftKey: "pm:title:more", onCommit, saved: "Mine" }));
+  fireEvent.change(box(), { target: { value: "Mine two" } });
+  act(() => answer(true));
+  rerender(field({ draftKey: "pm:title:more", onCommit, saved: "Mine" }));
+  expect(box().value).toBe("Mine two");
+  expect(screen.queryByText(/Changed by someone else/)).toBeNull();
+});
 test("words kept over a relaunch are still compared with what they came from", () => {
   const onCommit = vi.fn();
   const first = render(field({ draftKey: "pm:title:kept", onCommit }));

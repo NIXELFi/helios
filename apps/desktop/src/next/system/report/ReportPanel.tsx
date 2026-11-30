@@ -13,11 +13,12 @@ import "../system.css";
 /** Report a problem. What is typed stays if the panel is closed; what is sent is shown first. */
 export function ReportPanel({ s, onClose }: SlotProps) {
   const { openHelp } = useShell();
-  const [d, setD] = useState<ReportDraftState>(() => readDraft(s.reportKind ?? "bug"));
+  const me = s.user?.id ?? null;
+  const [d, setD] = useState<ReportDraftState>(() => readDraft(s.reportKind ?? "bug", me));
   const set = (p: Partial<ReportDraftState>) =>
     setD((was) => {
       const now = { ...was, ...p };
-      keepDraft(now);
+      keepDraft(now, me);
       return now;
     });
   const [diag] = useState(() => snapshotDiagnostics(s.active === "today" ? "today" : s.active, s.appVersion));
@@ -62,7 +63,7 @@ export function ReportPanel({ s, onClose }: SlotProps) {
     const details = d.text.trim() !== title ? d.text : "";
     const ok = await submit({ kind: d.kind, severity: d.severity, title, what_doing: d.doing, details }, { ...diag, module: diag.module === "today" ? "pm" : diag.module }, shot);
     if (!ok) return;
-    keepDraft(null);
+    keepDraft(null, me);
     setSent(true);
     announce("Report sent.");
   };

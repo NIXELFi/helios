@@ -62,6 +62,11 @@ export function useFieldDraft(key: string, saved: string) {
     moved: dirty && base !== undefined && base !== saved,
     set,
     clear,
+    /** These words come from this value now, not from the one they were started on. */
+    rebase: (from: string) => {
+      bases.set(key, from);
+      writeDraft(`${key}:base`, `=${from}`);
+    },
   };
 }
 
@@ -74,7 +79,7 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
   why: string | null;
   required?: boolean;
   big?: boolean;
-  /** `done(false)` keeps the words: nothing was saved. */
+  /** Called when it is known: `done(false)` keeps the words, nothing was saved. */
   onCommit: (text: string, done: (ok: boolean) => void) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement>;
 }) {
@@ -84,20 +89,34 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
   // Esc means no: the blur that follows must not write what was just dropped.
   const dropped = useRef(false);
   const mineAnyway = useRef(false);
+  // What is on its way. The store shows it as saved already; it may still be taken back.
+  const out = useRef<string | null>(null);
+  const moved = d.moved && saved !== out.current;
   const commit = () => {
     if (dropped.current) {
       dropped.current = false;
       return;
     }
     const { d: now } = leave.current;
+    // Its words are kept until the answer is there.
+    if (out.current !== null && out.current === saved && now.value.trim() === saved) return;
     if (!now.dirty) return now.clear();
     // Somebody changed it meanwhile: the words stay, and the line under the field asks.
-    if (now.moved && !mineAnyway.current) return;
+    if (moved && !mineAnyway.current) return;
     mineAnyway.current = false;
     const t = now.value.trim();
     if (required && !t) return now.clear();
     if (t === saved.trim()) return now.clear();
-    onCommit(t, (ok) => ok && now.clear());
+    if (t !== now.value) now.set(t);
+    out.current = t;
+    onCommit(t, (ok) => {
+      if (out.current === t) out.current = null;
+      if (!ok) return;
+      // Typed on since: those words are newer than what was saved.
+      const at = leave.current.d;
+      if (at.value.trim() === t) at.clear();
+      else at.rebase(t);
+    });
   };
   if (why) {
     if (!saved && !big) return null;
@@ -131,14 +150,14 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
           }
         }}
       />
-      {d.moved && (
+      {moved && (
         <div className="nx-s12 nx-q nx-pj-moved">
           {/* Pressing these must not leave the field first: leaving it is what saves. */}
           Changed by someone else while you typed. <Command onMouseDown={(e) => e.preventDefault()} onClick={d.clear}>Show theirs</Command>{" "}
           <Command onMouseDown={(e) => e.preventDefault()} onClick={() => { mineAnyway.current = true; commit(); }}>Use mine</Command>
         </div>
       )}
-      {d.dirty && !d.moved && <div className="nx-s12 nx-q nx-pj-moved">Not saved yet. {big ? "Enter saves it." : "Leave the field to save it."}</div>}
+      {d.dirty && !moved && <div className="nx-s12 nx-q nx-pj-moved">Not saved yet. {big ? "Enter saves it." : "Leave the field to save it."}</div>}
     </div>
   );
 }

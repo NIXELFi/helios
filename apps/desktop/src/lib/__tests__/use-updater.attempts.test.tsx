@@ -17,8 +17,8 @@ const update = (downloadAndInstall: () => Promise<void>) => ({
   version: "6.7.1", currentVersion: "6.7.0", body: null, date: null, downloadAndInstall,
 });
 
-async function available(dl: () => Promise<void>) {
-  check.mockResolvedValueOnce(update(dl));
+async function available(dl: () => Promise<void>, more: object = {}) {
+  check.mockResolvedValueOnce({ ...update(dl), ...more });
   const r = renderHook(() => useUpdater());
   await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
   expect(r.result.current.state.kind).toBe("available");
@@ -54,5 +54,34 @@ describe("useUpdater install attempts", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(r.result.current.state.kind).toBe("up_to_date");
     expect(localStorage.getItem("helios.updater.installAttempts")).toBeNull();
+  });
+
+  it("with `free`, downloads, then installs only once nothing is busy", async () => {
+    const download = vi.fn(async () => {});
+    const install = vi.fn(async () => {});
+    const whole = vi.fn(async () => {});
+    const { result } = await available(whole, { download, install });
+    let busy = true;
+    act(() => void result.current.installAndRelaunch(() => !busy));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+    expect(result.current.state).toMatchObject({ kind: "downloading", waiting: true });
+    expect(failedInstallAttempts("6.7.1", "6.7.0")).toBe(0);
+    busy = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(failedInstallAttempts("6.7.1", "6.7.0")).toBe(1);
+    expect(whole).not.toHaveBeenCalled();
+  });
+
+  it("asked again while it waits, it goes on", async () => {
+    const install = vi.fn(async () => {});
+    const { result } = await available(async () => {}, { download: async () => {}, install });
+    act(() => void result.current.installAndRelaunch(() => false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(install).not.toHaveBeenCalled();
+    await act(async () => { await result.current.installAndRelaunch(() => false); });
+    expect(install).toHaveBeenCalledTimes(1);
   });
 });

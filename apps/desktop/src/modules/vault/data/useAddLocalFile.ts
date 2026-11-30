@@ -306,7 +306,12 @@ export function useAddLocalFile() {
         //    only when we actually need to upload them.
         let bytes: Uint8Array | null = local.bytes ?? null;
         const readBytes = async (): Promise<Uint8Array> => {
-          if (bytes === null) bytes = await readFile(local.absolutePath);
+          if (bytes === null) {
+            bytes = await readFile(local.absolutePath);
+            // Saved since the scan: under the scan's sha these bytes could never be
+            // downloaded again. Added on the next look.
+            if (local.sha256 && (await sha256Hex(bytes)) !== local.sha256.toLowerCase()) throw new Error("It was saved a moment ago. It is added when the folder has been read again.");
+          }
           return bytes;
         };
         let sha: string;

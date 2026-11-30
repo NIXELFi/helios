@@ -416,6 +416,18 @@ async function inOrder(steps: ReadonlyArray<() => Promise<void>>, what: string):
   }
 }
 
+// The second try of an insert keeps the id of the first, whose answer was lost.
+// When the first did land, the duplicate key says so: what is in the form now is
+// put on that row instead of making a second one.
+async function insertOrLanded(again: boolean | undefined, insert: () => Promise<void>, patch: () => Promise<void>): Promise<void> {
+  try {
+    await insert();
+  } catch (err) {
+    if (!again || !/it already exists/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    await patch();
+  }
+}
+
 const NOT_SAVED = Promise.resolve(false);
 const NOTHING_TO_SAVE = Promise.resolve(true);
 
@@ -577,6 +589,8 @@ interface PmState {
       extraSubteamIds?: string[];
       prerequisiteIds?: string[];
       dependentIds?: string[];
+      // This id was sent before and got no answer (see insertOrLanded).
+      again?: boolean;
     },
   ) => Promise<boolean>;
   updateTask: (id: string, patch: Partial<TaskRow>, opts?: { withHistory?: boolean }) => Promise<boolean>;
@@ -615,7 +629,7 @@ interface PmState {
   updateBlock: (id: string, patch: Partial<Block>) => void;
 
   // Milestone mutations
-  addMilestone: (m: Milestone) => Promise<boolean>;
+  addMilestone: (m: Milestone, again?: boolean) => Promise<boolean>;
   updateMilestone: (id: string, patch: Partial<Milestone>) => Promise<boolean>;
   deleteMilestone: (id: string) => Promise<boolean>;
 
@@ -631,7 +645,7 @@ interface PmState {
   deleteLink: (id: string) => Promise<boolean>;
 
   // Calendar event mutations
-  addEvent: (e: CalendarEvent) => Promise<boolean>;
+  addEvent: (e: CalendarEvent, again?: boolean) => Promise<boolean>;
   updateEvent: (id: string, patch: Partial<CalendarEvent>) => Promise<boolean>;
   deleteEvent: (id: string) => Promise<boolean>;
 
@@ -1535,7 +1549,7 @@ export const usePmStore = create<PmState>((set, get) => {
         dependencies: get().dependencies,
       };
       set((s) => ({
-        tasks: [seeded, ...s.tasks],
+        tasks: [seeded, ...s.tasks.filter((t) => t.id !== seeded.id)],
         dependencies: [...s.dependencies, ...newDeps],
         activity: logActivity(s, {
           action: "created",
@@ -1564,7 +1578,7 @@ export const usePmStore = create<PmState>((set, get) => {
           // Order is FK-critical: the task row MUST commit before any membership
           // or dependency that references it (bug H-10 — these used to be
           // separate fire-and-forget writes that raced the INSERT).
-          await db.insertTask(c, seeded);
+          await insertOrLanded(extra?.again, () => db.insertTask(c, seeded), () => db.patchTask(c, seeded.id, seeded));
           taskCommitted = true;
           try {
             for (const st of extras) await db.insertTaskSubteam(c, seeded.id, st.id);
@@ -2121,10 +2135,10 @@ export const usePmStore = create<PmState>((set, get) => {
         blocks: s.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
       })),
 
-    addMilestone: (m) => {
+    addMilestone: (m, again) => {
       const snap = { milestones: get().milestones, activity: get().activity };
       set((s) => ({
-        milestones: [...s.milestones, m].sort((a, b) =>
+        milestones: [...s.milestones.filter((x) => x.id !== m.id), m].sort((a, b) =>
           a.target_date.localeCompare(b.target_date),
         ),
         activity: logActivity(s, {
@@ -2136,7 +2150,7 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { date: m.target_date, type: m.type },
         }),
       }));
-      return persist((c) => db.insertMilestone(c, m), snapBack(snap));
+      return persist((c) => insertOrLanded(again, () => db.insertMilestone(c, m), () => db.patchMilestone(c, m.id, m)), snapBack(snap));
     },
 
     updateMilestone: (id, patch) => {
@@ -2259,12 +2273,12 @@ export const usePmStore = create<PmState>((set, get) => {
       return persist((client) => db.removeTaskLink(client, id), snapBack(snap));
     },
 
-    addEvent: (e) => {
+    addEvent: (e, again) => {
       const snap = { events: get().events };
       set((s) => ({
-        events: [...s.events, e].sort((a, b) => a.date.localeCompare(b.date)),
+        events: [...s.events.filter((x) => x.id !== e.id), e].sort((a, b) => a.date.localeCompare(b.date)),
       }));
-      return persist((c) => db.insertEvent(c, e), snapBack(snap));
+      return persist((c) => insertOrLanded(again, () => db.insertEvent(c, e), () => db.patchEvent(c, e.id, e)), snapBack(snap));
     },
 
     updateEvent: (id, patch) => {

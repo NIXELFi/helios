@@ -7,7 +7,7 @@ vi.mock("../../../modules/purchasing/lib/api", async (orig) => ({ ...(await orig
 const busy = vi.hoisted(() => ({ text: null as string | null }));
 vi.mock("../../shell", async (orig) => ({ ...(await orig<object>()), useBusy: (_: string, t: string | null) => { busy.text = t; } }));
 
-import { EditRequest, followDraft, patchOfDraft } from "../requests/RequestForm";
+import { EditRequest, NewRequest, followDraft, patchOfDraft } from "../requests/RequestForm";
 import { resetAct, useAgoraNote } from "../act";
 import { putAgora, type AgoraServices } from "../services";
 import { renderHook } from "@testing-library/react";
@@ -86,6 +86,26 @@ describe("editing a part somebody else changes meanwhile", () => {
     await press("Save");
     expect(api.updateItem).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toMatch(/could not look first/i);
+  });
+});
+
+describe("a copy to a new request", () => {
+  const KEY = "helios.next.draft.agora:new:u1";
+  const copy = () => <NewRequest a={{ ...svc(), can: { approve: true, ask: [] } } as unknown as AgoraServices} seed={{ title: "Copied part" }} home={{ car: "ic", team: "sus" }} onDraft={() => {}} onDone={() => {}} onClose={() => {}} />;
+  it("does not write over words kept for another request", () => {
+    const kept = JSON.stringify({ title: "Half typed" });
+    localStorage.setItem(KEY, kept);
+    render(copy());
+    expect(value("Item")).toBe("Copied part");
+    type("Item", "Copied part 2");
+    expect(localStorage.getItem(KEY)).toBe(kept);
+    localStorage.removeItem(KEY);
+  });
+  it("is kept itself when nothing else is", () => {
+    localStorage.removeItem(KEY);
+    render(copy());
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ title: "Copied part" });
+    localStorage.removeItem(KEY);
   });
 });
 
