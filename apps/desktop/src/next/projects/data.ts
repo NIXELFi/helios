@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Subteam, TaskRow, User } from "@helios/pm-ui";
 import { computeCriticalPath } from "@helios/pm-ui";
-import { usePmStore } from "@pm/lib/pmStore";
+import { usePmStore, scopeTasksToSubteam, type CrossTeamRelation } from "@pm/lib/pmStore";
 import { usePrimaryOnly } from "@pm/lib/primaryOnly";
 import { usersInSubteam } from "@pm/lib/ownerScope";
 import { findCycle } from "@pm/lib/taskGraph";
 import { useMyCapabilities } from "../../modules/org/data/useOrgData";
-import { setRights } from "./actions";
-import { countTasks, crossings, groupTasks, inScope, isOpen, isFiltering, loadByPerson, passesFilter, taskOrder, type Crossing, type GroupBy, type Load, type TaskGroup } from "./model/tasks";
+import { getRights, setRights } from "./actions";
+import { countTasks, crossings, groupTasks, inScope, isLate, isOpen, isFiltering, loadByPerson, matchesScopeChips, passesFilter, taskOrder, type Crossing, type GroupBy, type Load, type TaskGroup } from "./model/tasks";
 import type { Rights } from "./model/rules";
 import type { Scope } from "./place";
 import { useUi } from "./state";
@@ -34,7 +34,8 @@ export function useRights(): Rights {
   const me = usePmStore((s) => s.currentUserId);
   const role = usePmStore((s) => s.projectRoles[s.activeProjectId] ?? null);
   const rights = useMemo<Rights>(() => ({ me, role, can, canAnywhere, checking: loading || !!error }), [me, role, can, canAnywhere, loading, error]);
-  useEffect(() => setRights(rights), [rights]);
+  // Before the list below is drawn, not after: a cell asks once whether it can be changed.
+  if (getRights() !== rights) setRights(rights);
   return rights;
 }
 
@@ -58,6 +59,8 @@ export interface Work {
   base: TaskRow[];
   /** Base after the filter. */
   shown: TaskRow[];
+  /** Shown but faded: they pass everything but the subteam and type chips, and "dim others" is on. */
+  dimmed: ReadonlySet<string>;
   outside: Crossing[];
   groups: TaskGroup[];
   /** Every id in the order the eye meets it, shut groups left out. */
@@ -71,7 +74,7 @@ export interface Work {
   longest: ReadonlySet<string>;
 }
 
-export function useWork(scope: Scope, by: GroupBy): Work {
+export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
   const tasks = usePmStore((s) => s.tasks);
   const deps = usePmStore((s) => s.dependencies);
   const milestones = usePmStore((s) => s.milestones);
@@ -83,6 +86,7 @@ export function useWork(scope: Scope, by: GroupBy): Work {
   const sort = useUi((s) => s.prefs.sort);
   const dir = useUi((s) => s.prefs.dir);
   const shut = useUi((s) => s.prefs.shut);
+  const doneOpen = useUi((s) => s.prefs.doneOpen);
   const [primaryOnly] = usePrimaryOnly();
   const today = useToday();
 
@@ -99,20 +103,26 @@ export function useWork(scope: Scope, by: GroupBy): Work {
     [tasks, scope, uid, today, primaryOnly, keep, showDone],
   );
   const shown = useMemo(() => base.filter((t) => passesFilter(t, filter, today, longest)), [base, filter, today, longest]);
+  const dimmed = useMemo<ReadonlySet<string>>(
+    () => (filter.dim && (filter.team.length > 0 || filter.type.length > 0) ? new Set(shown.filter((t) => !matchesScopeChips(t, filter)).map((t) => t.id)) : new Set()),
+    [shown, filter],
+  );
   const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest]);
   const subteam = scope.kind === "subteam" ? (subteams.find((s) => s.id === scope.id) ?? null) : null;
+  // The Table is flat, as Classic's; what is done stands at its foot unless the order or the filter is about status.
+  const doneLast = flat && by === "none" && sort !== "status" && !filter.status.includes("done");
   const groups = useMemo(
-    () => groupTasks({ shown, outside, by, order: taskOrder(sort, dir), milestones, today, uid, keepDone: keep, dayText: shortDay, usName: scope.kind === "mine" ? "you" : (subteam?.name ?? "us") }),
-    [shown, outside, by, sort, dir, milestones, today, uid, keep, scope, subteam],
+    () => groupTasks({ shown, outside, by, order: taskOrder(sort, dir), milestones, today, uid, keepDone: keep, dayText: shortDay, usName: scope.kind === "mine" ? "you" : (subteam?.name ?? "us"), doneLast }),
+    [shown, outside, by, sort, dir, milestones, today, uid, keep, scope, subteam, doneLast],
   );
-  const order = useMemo(() => groups.flatMap((g) => (shut[g.id] ? [] : g.tasks.map((t) => t.id))), [groups, shut]);
+  const order = useMemo(() => groups.flatMap((g) => ((g.fold ? !doneOpen : shut[g.id]) ? [] : g.tasks.map((t) => t.id))), [groups, shut, doneOpen]);
   const load = useMemo(() => {
     if (!subteam) return [];
     const members = new Set(users.filter((u) => u.subteam_ids?.includes(subteam.id)).map((u) => u.id));
     return loadByPerson(base, users, members, today);
   }, [subteam, users, base, today]);
 
-  return { today, scope, subteam, byId, base, shown, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
+  return { today, scope, subteam, byId, base, shown, dimmed, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
 }
 
 /** People for an owner field: this subteam's first, then everyone. Ranked, never filtered. */
@@ -121,4 +131,32 @@ export function rankedPeople(subteamId: string | null): { user: User; near: bool
   const near = usersInSubteam(users, tasks, subteamId);
   const list = users.map((user) => ({ user, near: near.has(user.id) }));
   return list.sort((a, b) => Number(b.near) - Number(a.near) || a.user.name.localeCompare(b.user.name));
+}
+
+export interface Scoped {
+  /** Every task Classic would draw for this scope, with how it relates to the subteam. */
+  rows: { task: TaskRow; relation: CrossTeamRelation; bridgeTaskIds: string[] }[];
+  owned: TaskRow[];
+  relationById: ReadonlyMap<string, CrossTeamRelation>;
+}
+
+/**
+ * Classic's scope rule, for the views that draw their own set (Gantt, Dashboard):
+ * All subteams is every task; a subteam is its own tasks plus those a dependency
+ * links to it (faded, read only). Mine and Late are the first new look's extras.
+ */
+export function useScoped(scope: Scope, today: string): Scoped {
+  const tasks = usePmStore((s) => s.tasks);
+  const deps = usePmStore((s) => s.dependencies);
+  const me = usePmStore((s) => s.currentUserId);
+  const [primaryOnly] = usePrimaryOnly();
+  return useMemo(() => {
+    let rows: Scoped["rows"];
+    if (scope.kind === "subteam") rows = scopeTasksToSubteam(tasks, deps, scope.id, primaryOnly);
+    else {
+      const all = scope.kind === "mine" ? tasks.filter((t) => t.owner_id === me || (t.owners ?? []).some((o) => o.id === me)) : scope.kind === "late" ? tasks.filter((t) => isLate(t, today)) : tasks;
+      rows = all.map((task) => ({ task, relation: "owned" as CrossTeamRelation, bridgeTaskIds: [] as string[] }));
+    }
+    return { rows, owned: rows.filter((r) => r.relation === "owned").map((r) => r.task), relationById: new Map(rows.map((r) => [r.task.id, r.relation])) };
+  }, [tasks, deps, scope, primaryOnly, me, today]);
 }

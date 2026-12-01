@@ -30,6 +30,7 @@ export interface SubteamsProps {
   selected: string | null;
   cold: boolean;
   onSelect: (id: string) => void;
+  onOpen: () => void;
   adding: boolean;
   setAdding: (v: boolean) => void;
   focusRef: React.MutableRefObject<(() => void) | null>;
@@ -107,7 +108,7 @@ export function Subteams(p: SubteamsProps) {
         <DataList<Subteam>
           ref={list} label="Subteams" groups={groups} columns={columns} getId={(s) => s.id} getLabel={(s) => s.name} rowHeight={32} persist="admin.subteams"
           describe={(s) => a.projects.map((pr) => `${a.mapKeys.has(`${pr.id}:${s.id}`) ? "builds" : "not on"} ${pr.name}`).join(", ")}
-          selection={selection} onSelect={(s) => { const id = only(s); if (id) p.onSelect(id); }} menu={rowMenu}
+          selection={selection} onSelect={(s) => { const id = only(s); if (id) p.onSelect(id); }} onOpen={p.onOpen} menu={rowMenu}
           onKey={(e, s) => { const n = Number(e.key); const proj = a.projects[n - 1]; if (!s || !n || !proj || e.metaKey || e.ctrlKey || e.altKey) return false; void toggle(proj, s); return true; }}
           empty={q ? <Empty action={<Button onClick={p.onClear}>Show all</Button>}>No subteam is called that.</Empty> : <Empty>There are no subteams yet.</Empty>}
         />

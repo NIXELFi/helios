@@ -201,6 +201,8 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
     if (m && sel.ids.size === 1 && sel.hand) step(1);
   };
   const votesKeys = kind === "votes" && !sending && !ballot.sending;
+  /** One approval and nothing else: there is nothing to list or to write, so the button is the act and says so. A decline needs its reason. */
+  const oneYes = ballot.marks.size === 1 && yes.length === 1;
   /** Opens the line and nothing more; the line's own Mod Enter sends. */
   const openSend = () => { if (a.off) return; if (ballotNow().marks.size) setSending(true); else announce("Mark a request first"); };
   const onKey = (e: React.KeyboardEvent): boolean => {
@@ -234,7 +236,7 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
     const before = new Set(ballotNow().lifted.keys());
     setNotSent(null);
     const why = await sendBallot(a.client, a.pur.items, new Map(no.map((i) => [i.id, text])), a.reload, a.read);
-    if (why) { setNotSent(why); announce(why); return; }
+    if (why) { setNotSent(why); setSending(true); announce(why); return; }
     // The reason was for these. A decline that did not go keeps it.
     if (!no.some((i) => ballotNow().marks.has(i.id))) writeDraft(BALLOT_WHY, "");
     const off = [...ballotNow().lifted.keys()].filter((id) => !before.has(id)).length;
@@ -260,7 +262,7 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
         {ballot.marks.size ? <>{[yes.length ? `${yes.length} approve` : "", no.length ? `${no.length} decline` : ""].filter(Boolean).join(", ") || plural(ballot.marks.size, "mark")}.{yes.length > 0 && <span className="nx-q nx-num nx-ag-w4"> {moneyText(sumCost(yes))}</span>}</> : "Y approves, N declines. Nothing is sent until you press Send."}
       </span>
       {ballot.marks.size > 0 && <Command onClick={clearMarks}>Clear</Command>}
-      <Button testId="ballot-send" keys="Mod+Enter" why={a.off ?? (ballot.marks.size ? null : "Mark a request first")} onClick={() => setSending(true)}>{ballot.marks.size ? `Send ${ballot.marks.size}...` : "Send..."}</Button>
+      <Button testId="ballot-send" keys="Mod+Enter" why={a.off ?? (ballot.marks.size ? null : "Mark a request first")} onClick={() => (oneYes ? void send("") : setSending(true))}>{oneYes ? "Send approval" : ballot.marks.size ? `Send ${ballot.marks.size}...` : "Send..."}</Button>
     </div>
   );
 

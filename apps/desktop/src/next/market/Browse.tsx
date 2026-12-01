@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconDots } from "@tabler/icons-react";
 import {
-  Button, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, PictureGrid, Section, SubteamGlyph, ToolButton, coldSelection, dateText, handSelection, only, openMenu, plural, staleText, useMedia, useNote, usePaneSize, useStored,
+  Button, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, PictureGrid, Section, SubteamGlyph, ToolButton, coldSelection, dateText, handSelection, only, openMenu, plural, staleText, onRowPress, useMedia, useNote, usePaneSize, useStored,
   type Column, type DataListHandle, type ListGroup, type MenuItem,
 } from "../kit";
 import { ModuleBar, useModuleKeys, useModuleActive, useShell } from "../shell";
@@ -74,7 +74,7 @@ export function Browse({ on, list, selected, cold, myTeams, onSelect, onList, on
             {!s.user && <div className="nx-store-line"><span className="nx-cut">These come with Helios. The team's plugins need an account.</span><Button small onClick={() => s.setAuthModalOpen(true)}>Sign in</Button></div>}
             {failed && <div className="nx-store-line nx-store-bad" role="alert"><span className="nx-cut">The team's plugins did not load. {say(m!.error)} What is on this computer still opens.</span><Button small busy={m!.loading} onClick={m!.refetch}>Try again</Button></div>}
             {m?.loaded && m.error && <div className="nx-store-line" role="status"><span className="nx-cut nx-q">{say(m.error)} The list is {staleText(m.loadedAt).toLowerCase()}.</span><Button small busy={m.loading} onClick={m.refetch}>Try again</Button></div>}
-            <div className="nx-store-fill">
+            <div className="nx-store-fill" onClick={onRowPress(() => setDetails(true))}>
               {/* A shelf of a few reads better as sentences; a full one as pictures. */}
               {items.length < 11 ? (
                 <DataList<Item>

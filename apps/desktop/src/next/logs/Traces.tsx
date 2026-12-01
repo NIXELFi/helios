@@ -320,12 +320,12 @@ export function Traces({ pair, laid, layout, compact }: { pair: Pair; laid: Laid
   }, []);
 
   /* ---- everything that follows the cursor, in one frame ---- */
-  const nodes = useRef<{ v: HTMLElement[]; r: HTMLElement[]; pos: HTMLElement | null; corner: HTMLElement | null }>({ v: [], r: [], pos: null, corner: null });
+  const nodes = useRef<{ v: HTMLElement[]; r: HTMLElement[]; d: HTMLElement[]; pos: HTMLElement | null; corner: HTMLElement | null }>({ v: [], r: [], d: [], pos: null, corner: null });
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
     nodes.current = {
-      v: [...el.querySelectorAll<HTMLElement>("[data-v]")], r: [...el.querySelectorAll<HTMLElement>("[data-r]")],
+      v: [...el.querySelectorAll<HTMLElement>("[data-v]")], r: [...el.querySelectorAll<HTMLElement>("[data-r]")], d: [...el.querySelectorAll<HTMLElement>("[data-d]")],
       pos: el.querySelector("[data-pos]"), corner: el.querySelector("[data-corner]"),
     };
   });
@@ -365,6 +365,14 @@ export function Traces({ pair, laid, layout, compact }: { pair: Pair; laid: Laid
         if (raw !== null && conv) t = fmtValue(conv(raw), (mainCol ?? s).meta);
       }
       put(n, t);
+    }
+    for (const n of nodes.current.d) {
+      const c = colOf(axis.main.session.store, n.dataset.d!);
+      const s = ref ? colOf(ref.subject.session.store, n.dataset.d!) : null;
+      const a = c && inside ? valueAt(c, us) : null;
+      const b = s && refIn ? valueAt(s, refUs) : null;
+      const conv = c && s ? seriesMap(s.unit, c.unit) : null;
+      put(n, c && a !== null && b !== null && conv ? signedValue(a - conv(b), c.meta) : "");
     }
     if (nodes.current.pos) put(nodes.current.pos, inside ? (axis.mode === "distance" ? `${Math.round(x).toLocaleString("en-US")} m` : clockText(us - axis.main.startUs)) : "");
     if (nodes.current.corner) {
@@ -418,7 +426,7 @@ export function Traces({ pair, laid, layout, compact }: { pair: Pair; laid: Laid
           if (s.ref && refIn) {
             const v = valueAt(s.ref.col, refUs);
             const m = s.main ? valueAt(s.main, us) : null;
-            if (v !== null && (m === null || Math.abs(sc.y(s.ref.map(v)) - sc.y(m)) > 7)) dot(sc.y(s.ref.map(v)), L.ink.hue(s.id), true);
+            if (v !== null && (m === null || Math.abs(sc.y(s.ref.map(v)) - sc.y(m)) > 7)) dot(sc.y(s.ref.map(v)), ref!.subject.lap || r.list.length > 1 && r.pane.kind === "trace" ? L.ink.hue(s.id) : L.ink.glyph, true);
           }
           if (s.main) {
             const v = valueAt(s.main, us);
@@ -679,6 +687,7 @@ export function Traces({ pair, laid, layout, compact }: { pair: Pair; laid: Laid
           <canvas ref={rBase} aria-hidden="true" />
           <canvas ref={rOver} aria-hidden="true" className="nx-logs-ov" />
           {sweep && <div className="nx-logs-sweep" style={{ left: sweep.a, width: sweep.b - sweep.a }} />}
+          {zoom && !sweep && <span className="nx-logs-all" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}><Button small tip="All of it again" onClick={() => logs.view.resetZoom()}>{main.lap ? "Whole lap" : "Whole run"}</Button></span>}
         </div>
       </div>
       <div ref={bodyRef} className="nx-logs-body nx-scroll">
@@ -726,6 +735,8 @@ function PaneRow({ r, pair, laid, selected, lift, drop, refWord, hues, layout, r
   const low = r.h < 72;
   const name = paneName(p, pair);
   const menu = (e: React.MouseEvent) => openContextMenu(e, paneMenu(p, layout, pair));
+  // Two whole runs: the reference reads beside the value, with how far apart they are.
+  const wholeRef = laid.ref && !laid.ref.subject.lap ? laid.ref.subject.session.label : null;
   const missing = p.kind === "trace" && !r.list.some((s) => s.main || s.ref);
   return (
     <div className={cx("nx-logs-pane", selected && "nx-on", lift && "nx-lift", drop && `nx-drop-${drop}`)} style={{ top: r.y, height: r.h }} data-t="chart">
@@ -750,7 +761,7 @@ function PaneRow({ r, pair, laid, selected, lift, drop, refWord, hues, layout, r
                 <div key={s.id} className="nx-logs-lane">
                   <i style={{ background: cssHue(hues.get(s.id) ?? "steer") }} />
                   <span>{cornerOf(s.id) ?? nameOfChannel(pair, s.id)}</span>
-                  {s.main ? <><b data-v={s.id} className="nx-num" /><span className="nx-q nx-s12">{unitOf(s.main.source)}</span></> : <span className="nx-q nx-s12">Not in this run</span>}
+                  {s.main ? <><b data-v={s.id} className="nx-num" /><span className="nx-q nx-s12">{unitOf(s.main.source)}</span>{wholeRef && s.ref && <span className="nx-logs-rf nx-num" data-tip={`${wholeRef}, and main minus it`}><span data-r={s.id} /> <span data-d={s.id} className="nx-logs-rfp" /></span>}</> : <span className="nx-q nx-s12">Not in this run</span>}
                 </div>
               ))}
             </div>}
@@ -761,10 +772,17 @@ function PaneRow({ r, pair, laid, selected, lift, drop, refWord, hues, layout, r
               <div className="nx-logs-nm"><i style={{ background: cssHue(hues.get(s.id) ?? "steer") }} /><span className="nx-cut" data-tip={nameOfChannel(pair, s.id)}>{nameOfChannel(pair, s.id)}</span></div>
               <div className="nx-logs-vl" data-t="cursor-readout">
                 {s.main && <><b data-v={s.id} data-first={i === 0 ? "1" : undefined} className="nx-num" /><span className="nx-q">{unitOf(s.main.source)}</span></>}
-                {laid.ref && s.ref && <span className="nx-logs-rf">{refWord} <span data-r={s.id} className="nx-num" /></span>}
+                {wholeRef && s.ref && (low || r.list.length > 1) && <span className="nx-logs-rf nx-num" data-tip={`${wholeRef}, and main minus it`}><span data-r={s.id} /> <span data-d={s.id} className="nx-logs-rfp" /></span>}
+                {laid.ref && !wholeRef && s.ref && <span className="nx-logs-rf">{refWord} <span data-r={s.id} className="nx-num" /></span>}
                 {laid.ref && !s.ref && s.refUnit !== null && <span className="nx-logs-rf" data-tip={`The reference has it in ${s.refUnit || "another unit"}`}>{refWord} in {s.refUnit || "another unit"}</span>}
                 {i === 0 && <span className="nx-logs-warn" aria-hidden="true"><Triangle /></span>}
               </div>
+              {wholeRef && !low && r.list.length === 1 && s.refUnit === null && (
+                <div className="nx-logs-rfl" data-t="ref-readout" data-tip={s.ref ? `${wholeRef}, and main minus it` : undefined}>
+                  <i className="nx-logs-mr" aria-hidden="true" /><span className="nx-cut">{refWord}</span>
+                  {s.ref ? <><span className="nx-num" data-r={s.id} /><span className="nx-num nx-logs-rfd" data-d={s.id} /></> : <span>does not have it</span>}
+                </div>
+              )}
             </div>
           ))
         )}
@@ -845,6 +863,8 @@ const metersOf = (s: Subject, us: number): number => {
   return d > 0 ? m[i]! + ((m[i + 1]! - m[i]!) * (us - t[i]!)) / d : m[i]!;
 };
 
+/** `+120`, `-0.4`, `0`. */
+export const signedValue = (d: number, m: Parameters<typeof fmtValue>[1]): string => { const t = fmtValue(d, m); return /[1-9]/.test(t) && d > 0 ? `+${t}` : t; };
 const seriesMap = (from: string, to: string) => converter(from, to);
 
 export function nameOfChannel(pair: Pair, id: string): string {

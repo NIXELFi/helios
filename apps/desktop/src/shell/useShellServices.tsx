@@ -21,6 +21,7 @@ import { recordBreadcrumb } from "../lib/breadcrumbs";
 import { AUTO_INSTALL_ATTEMPT_LIMIT, failedInstallAttempts } from "../lib/update-attempts";
 import type { ReportKind } from "./report/types";
 import { busyReasons, useBusyReasons } from "./busy";
+import { useRefocusAfterFullScreen } from "./windowFocus";
 
 /** Everywhere the shell can be. Today exists only in the new look. */
 export type ShellPlace = ModuleId | "today";
@@ -44,6 +45,7 @@ export function useShellServices() {
   const prefs = usePrefs((s) => s.prefs);
   const updatePrefs = usePrefs((s) => s.update);
   const next = prefs.ui === "next";
+  useRefocusAfterFullScreen();
   useEffect(() => {
     applyTheme(prefs.theme);
   }, [prefs.theme]);

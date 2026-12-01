@@ -38,6 +38,10 @@ function draw(pair: Pair): HTMLCanvasElement | null {
     const r = `${pairName(pair.ref.session, pair.refRef.lapIndex, all)}  ${lapTime(pair.ref.lap.durationS)}`;
     ctx.fillText(r, x, head / 2);
     x += ctx.measureText(r).width + 18;
+  } else if (pair.ref) {
+    const r = `with ${pair.ref.session.label}, by time from the start`;
+    ctx.fillText(r, x, head / 2);
+    x += ctx.measureText(r).width + 18;
   }
   ctx.fillText(clockText(readUs() - (pair.main?.startUs ?? 0)), x, head / 2);
   ctx.save();

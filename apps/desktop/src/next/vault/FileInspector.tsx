@@ -15,7 +15,7 @@ import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { formatMass, parseMassGrams } from "../../modules/vault/lib/massStats";
 import { useBrowser } from "./ctx";
 import { FileLine } from "./Lines";
-import { bytesWhy, checkInWhy, checkOutWhy, getFileWhy, getWhy, putBackWhy, serverWhy, writeWhy } from "./guards";
+import { bytesWhy, checkInWhy, checkOutWhy, getFileWhy, getVersionWhy, getWhy, putBackWhy, serverWhy, writeWhy } from "./guards";
 import { addLocals, fileMenu, localMenu, openPart, putBackLocal, putBackLocalWhy } from "./menus";
 import { IS_WINDOWS } from "../../lib/platform";
 import { codeOf, hasEdits, isAssembly, isCad, noteText, type FileState } from "./state";
@@ -210,6 +210,8 @@ function Primary({ file, st }: { file: VaultFile; st: FileState }) {
   if (!v.vaultPath) return null;
   if (st.here === "behind") return <Button key="get" kind="filled" why={getFileWhy(v, st)} testId="file-get" onClick={() => b.get([file.id])}>Get v{file.latest?.version_num}</Button>;
   if (st.here === "notHere") return <Button key="get" kind="filled" why={getWhy(v) ?? (file.latest ? null : "It has no version yet")} testId="file-get" onClick={() => b.get([file.id])}>{st.who === "me" ? "Get it back" : "Get"}{file.latest ? `, ${sizeText(file.latest.size_bytes)}` : ""}</Button>;
+  // Kept out of every Get of many: this one was asked for.
+  if (st.here === "notStored") return file.latest ? <Button key="get" why={getWhy(v)} testId="file-get" onClick={() => b.get([file.id])}>Get, {sizeText(file.latest.size_bytes)}</Button> : null;
   if (st.local && IS_WINDOWS && isCad(file.name)) return <Button key="open" why={bytesWhy(v)} testId="file-open" onClick={() => openPart(b, st.local!.absolutePath, file.name)}>{WORDS.openPart}</Button>;
   if (st.local) return <Button key="show" why={bytesWhy(v)} testId="file-show" onClick={() => void v.verbs.show(st.local!.absolutePath)} aria-label={WORDS.show}><ShowLabel /></Button>;
   return null;
@@ -258,8 +260,9 @@ function Reasons({ file, st }: { file: VaultFile; st: FileState }) {
   const b = useBrowser();
   const { v } = b;
   const why = st.unproven ? null : !v.vaultPath ? "No Helios folder is chosen, so nothing here can be got or checked in."
+    // Getting it is the first thing to do with an older copy: why that is off comes before what it is off for.
+    : st.here === "behind" && getFileWhy(v, st) ? getFileWhy(v, st)
     : st.who === "me" ? (st.here === "notHere" ? (v.scanError ? "It could not be read. Is it open in another program?" : "It is not on this computer. Get it back, or delete it from the vault.") : checkInWhy(v, st))
-    : st.who === "nobody" && st.here === "behind" && st.saved === "unsaved" ? getFileWhy(v, st)
     : st.who === "nobody" && st.here !== "notStored" ? (b.armed ? checkOutWhy(v, file, st, true) : null)
     : st.who === "asking" ? serverWhy(v) : null;
   if (!why) return null;
@@ -279,17 +282,17 @@ function Choices({ file, st }: { file: VaultFile; st: FileState }) {
       </div>
     );
   }
-  if (code === "notStored") return <p className="nx-q nx-s12">{ANSYS_SOLVER_OUTPUT_NOTE.replace(/\s*[\u2013\u2014]\s*/g, ", ")}</p>;
+  if (code === "notStored" && !file.latest) return <p className="nx-q nx-s12">{ANSYS_SOLVER_OUTPUT_NOTE.replace(/\s*[\u2013\u2014]\s*/g, ", ")}</p>;
   if (code === "fork") {
     const by = file.latest?.author_id ? v.nameOf(file.latest.author_id) : null;
     const n = file.latest?.version_num ?? 0;
     return (
       <div className="nx-vault-choices">
         {by && <p className="nx-q">{by} checked in v{n}{file.latest ? ` ${dateText(file.latest.created_at, { time: true })}` : ""}.</p>}
+        <Command why={getVersionWhy(v, st, false)} testId="get-newest" onClick={() => b.openLine({ kind: "getversion", fileId: file.id, version: null })}>Get v{n}...</Command>
         {st.who === "me"
           ? <Command why={checkInWhy(v, st)} onClick={() => b.openLine({ kind: "checkin", fileId: file.id })}>Check in yours as v{n + 1}...</Command>
           : st.who === "nobody" && <Command why={writeWhy(v)} onClick={() => b.openLine({ kind: "keep", fileId: file.id })}>Check out and keep yours...</Command>}
-        {st.who !== "me" && <Command why={getWhy(v)} onClick={() => b.openLine({ kind: "putvault", fileId: file.id })}>Keep v{n}, save mine as a copy...</Command>}
         <Command onClick={() => b.openViewer({ kind: "compare", a: "here", b: file.latest_version_id ?? "" })}>Compare with v{n}</Command>
       </div>
     );
@@ -298,7 +301,7 @@ function Choices({ file, st }: { file: VaultFile; st: FileState }) {
     return (
       <div className="nx-vault-choices">
         {st.who === "nobody" && <Command why={writeWhy(v)} onClick={() => b.openLine({ kind: "keep", fileId: file.id })}>Check out and keep the edits...</Command>}
-        <Command why={getWhy(v)} onClick={() => b.openLine({ kind: "putvault", fileId: file.id })}>Put back v{file.latest?.version_num}...</Command>
+        <Command why={getVersionWhy(v, st, false)} testId="get-newest" onClick={() => b.openLine({ kind: "getversion", fileId: file.id, version: null })}>Get v{file.latest?.version_num}...</Command>
         <Command onClick={() => b.openViewer({ kind: "compare", a: "here", b: file.latest_version_id ?? "" })}>Compare with v{file.latest?.version_num}</Command>
       </div>
     );
@@ -317,7 +320,8 @@ function OldHead({ file, version, st }: { file: VaultFile; version: Version; st:
       actions={
         <>
           <Button why={v.offlineSince ? "Needs the server" : null} onClick={() => void v.verbs.openCopy(file, version).then((r) => r.text && b.say(r.ok ? r.text : { text: r.text, tone: "error" }))}>Save a copy...</Button>
-          {version.id !== file.latest_version_id && <Button why={putBackWhy(v, st)} onClick={() => b.openLine({ kind: "putback", fileId: file.id, version })}>Put v{version.version_num} back...</Button>}
+          <Button why={getVersionWhy(v, st, version.id !== file.latest_version_id)} testId="get-this-version" onClick={() => b.openLine({ kind: "getversion", fileId: file.id, version: version.id === file.latest_version_id ? null : version })}>Get v{version.version_num}...</Button>
+          {version.id !== file.latest_version_id && <Button why={putBackWhy(v, st, file)} onClick={() => b.openLine({ kind: "putback", fileId: file.id, version })}>Put v{version.version_num} back...</Button>}
           <Button onClick={() => b.setScrub(null)}>{hasEdits(st) ? "Yours" : "Newest"}</Button>
         </>
       }

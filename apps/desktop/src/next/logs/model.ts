@@ -9,6 +9,8 @@ import type { LoadedSession } from "../../lib/session";
 import { stepToLapBoundary } from "../../lib/lap-step";
 import { axisOf, type Axis, type AxisMode } from "./compute/axis";
 import { subjectOf, type Subject } from "./compute/lap";
+import type { MenuItem } from "../kit";
+import { durationText } from "./names";
 import { CURRENT_KEY, builtins, freeLabel, insertPane, loadLayouts, paneId, saveLayouts, type Layout, type Pane, type WidgetPane } from "./layouts";
 
 export type StageTab = "findings" | "corners" | "gg";
@@ -20,6 +22,8 @@ export interface UiState {
   layoutId: string;
   /** The whole run instead of one lap. */
   whole: boolean;
+  /** The run laid over a whole run, by the run it is laid over. Both are whole. */
+  wholeRefs: Record<string, string>;
   axis: AxisMode;
   /** null: by the height of the window. */
   fold: boolean | null;
@@ -78,7 +82,7 @@ function firstLayout(layouts: readonly Layout[]): string {
 export const ui = createStore<UiState>(() => {
   const layouts = loadLayouts();
   return {
-    layouts, layoutId: firstLayout(layouts), whole: false, tab: "findings", panel: false, pane: null, channelId: null, finding: null,
+    layouts, layoutId: firstLayout(layouts), whole: false, wholeRefs: {}, tab: "findings", panel: false, pane: null, channelId: null, finding: null,
     picking: false, naming: null, mathAt: null, unsaved: false, ...loadPrefs(),
   };
 });
@@ -239,6 +243,7 @@ export interface Pair {
   run: LoadedSession | null;
   main: Subject | null;
   mainRef: LapRef | null;
+  /** A lap, or a whole run when main is one too; then `refRef` is null. */
   ref: Subject | null;
   refRef: LapRef | null;
   overlays: { subject: Subject; ref: LapRef }[];
@@ -246,13 +251,16 @@ export interface Pair {
 
 const same = (a: LapRef | null, b: LapRef | null) => !!a && !!b && a.sessionId === b.sessionId && a.lapIndex === b.lapIndex;
 
-export function pairOf(sessions: readonly LoadedSession[], primaryId: string | null, sel: LapSelection, whole: boolean): Pair {
+export function pairOf(sessions: readonly LoadedSession[], primaryId: string | null, sel: LapSelection, whole: boolean, wholeRef: string | null = null): Pair {
   const run = sessions.find((s) => s.id === primaryId) ?? null;
   const empty: Pair = { run, main: null, mainRef: null, ref: null, refRef: null, overlays: [] };
   if (!run) return empty;
   let mainRef = sel.main?.sessionId === run.id ? validRef(sel.main, sessions) : null;
   if (!mainRef && !whole) mainRef = autoPick(run).main;
-  if (whole || !mainRef) return { ...empty, main: subjectOf(run, null) };
+  if (whole || !mainRef) {
+    const over = wholeRef && wholeRef !== run.id ? sessions.find((s) => s.id === wholeRef) : undefined;
+    return { ...empty, main: subjectOf(run, null), ref: over ? subjectOf(over, null) : null };
+  }
   const sub = (r: LapRef): Subject | null => {
     const s = sessions.find((x) => x.id === r.sessionId);
     return s ? subjectOf(s, r.lapIndex) : null;
@@ -268,7 +276,8 @@ export function pairOf(sessions: readonly LoadedSession[], primaryId: string | n
 
 export function currentPair(): Pair {
   const s = logs.get();
-  return pairOf(s.sessions, s.primaryId, s.selection, ui.getState().whole);
+  const u = ui.getState();
+  return pairOf(s.sessions, s.primaryId, s.selection, u.whole, u.wholeRefs[s.primaryId ?? ""]);
 }
 
 export function usePair(): Pair {
@@ -276,10 +285,11 @@ export function usePair(): Pair {
   const primaryId = useLogs((s) => s.primaryId);
   const selection = useLogs((s) => s.selection);
   const whole = useUi((s) => s.whole);
+  const wholeRef = useUi((s) => s.wholeRefs[primaryId ?? ""]);
   // A remap or a math channel changes the data under the same runs.
   const revision = sessions.reduce((a, s) => a + s.store.revision, 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => pairOf(sessions, primaryId, selection, whole), [sessions, primaryId, selection, whole, revision]);
+  return useMemo(() => pairOf(sessions, primaryId, selection, whole, wholeRef), [sessions, primaryId, selection, whole, wholeRef, revision]);
 }
 
 export const axisFor = (p: Pair, want: AxisMode = ui.getState().axis): Axis | null => (p.main ? axisOf(p.main, p.main.lap ? want : "time") : null);
@@ -335,6 +345,43 @@ export function toggleOverlay(r: LapRef): void {
 export function swapPair(): void {
   const p = currentPair();
   if (p.mainRef && p.refRef) setMain(p.refRef);
+  else if (p.run && p.main && p.ref && !p.mainRef) {
+    // Stay at the same time since the start, in the other run.
+    const by = p.ref.startUs - p.main.startUs;
+    const at = logs.cursor.get() + by;
+    const z = logs.view.get().zoomRange;
+    const { startUs, endUs, session } = p.ref;
+    ui.setState({ wholeRefs: { ...ui.getState().wholeRefs, [session.id]: p.run.id } });
+    openRun(session.id);
+    ui.setState({ whole: true });
+    moveTo(at);
+    const a = z ? Math.max(startUs, z.startUs + by) : 0, b = z ? Math.min(endUs, z.endUs + by) : 0;
+    logs.view.set({ ...logs.view.get(), zoomRange: b - a > 20_000 ? { startUs: Math.round(a), endUs: Math.round(b) } : null });
+  }
+}
+/** Lay a whole run over the whole run on screen; null takes it off. A lap on screen gives way to its run. */
+export function compareWhole(id: string | null): void {
+  const p = currentPair();
+  if (!p.run || id === p.run.id) return;
+  if (id && p.mainRef) showWhole(true);
+  const next = { ...ui.getState().wholeRefs };
+  if (id) next[p.run.id] = id;
+  else delete next[p.run.id];
+  ui.setState({ wholeRefs: next });
+}
+export function clearRef(): void {
+  if (currentPair().mainRef) setRef(null);
+  else compareWhole(null);
+}
+/** Runs that can be laid over the one on screen, and what goes with it. */
+export function wholeMenu(p: Pair): MenuItem[] {
+  const others = logs.get().sessions.filter((x) => x.id !== p.run?.id);
+  const on = p.mainRef ? null : p.ref?.session.id;
+  return [
+    { head: "By time, from the start of each run" },
+    ...others.map((x) => { const e = x.store.extentUs(); return { label: x.label, fact: durationText(e.endUs - e.startUs), checked: x.id === on, run: () => compareWhole(x.id) }; }),
+    ...(on ? ["-" as const, { label: "Swap the two", keys: "x", run: swapPair }, { label: "Clear the reference", run: clearRef }] : []),
+  ];
 }
 export function showWhole(on: boolean): void {
   carry(() => ui.setState({ whole: on }));
@@ -355,6 +402,9 @@ export function openRun(id: string): void {
     return;
   }
   const was = currentPair();
+  // The two trade places, unless this run already has one of its own.
+  const refs = ui.getState().wholeRefs;
+  if (was.run && !was.mainRef && was.ref?.session.id === id && !refs[id]) ui.setState({ wholeRefs: { ...refs, [id]: was.run.id } });
   if (was.run) lastPair.set(was.run.id, { main: was.mainRef, ref: was.refRef, overlays: was.overlays.map((o) => o.ref) });
   logs.setCurrent(id);
   const kept = lastPair.get(id);

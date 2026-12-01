@@ -8,6 +8,7 @@ export * from "./store";
 export * from "./layers";
 export { goHome, setHome, watchLostFocus } from "./home";
 export * from "./selection";
+export { onRowPress } from "./press";
 export { NxScope, Portal, announce } from "./scope";
 export { openMenu, openContextMenu, openPopover, closeFloat, useFloatOpen, type MenuItem, type MenuAction, type FloatAt } from "./float";
 export * from "./Icon";

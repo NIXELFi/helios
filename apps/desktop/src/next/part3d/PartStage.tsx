@@ -5,6 +5,7 @@ import { ToolButton } from "../kit/Button";
 import { Stage } from "../kit/Stage";
 import { KindTile, useIsDark, useNeedsLight } from "../kit/Picture";
 import { reducedMotion } from "../kit/motion";
+import { windowFocused } from "../../shell/windowFocus";
 import { usePartPreview } from "../../modules/vault/data/usePartPreview";
 import { meshNote, type PartModel } from "./mesh";
 import { VIEW_ORDER, type Pad, type ViewName } from "./math";
@@ -75,6 +76,10 @@ export interface PartViewProps {
 const SPIN = (Math.PI * 2) / 45;
 /** Left alone for this long after a hand. */
 const SPIN_REST_MS = 6000;
+/** Nobody has touched the window for this long: it rests until somebody does. */
+export const SPIN_IDLE_MS = 10 * 60_000;
+/** New canvases for one object after its context was lost for good. */
+const LOST_TRIES = 3;
 /** Pixels of drag for a half turn. */
 const TURN = Math.PI / 360;
 const STEP = Math.PI / 12;
@@ -103,7 +108,9 @@ export const PartView = forwardRef(function PartView(
 
   const wantFine = useRef(() => {});
   wantFine.current = () => {
-    if (given === undefined && fine !== key) setFine(key);
+    if (given !== undefined) return;
+    if (fine !== key) setFine(key);
+    else if (finer.status === "ready" && finer.model) scene.current?.setModel(finer.model, true);
   };
 
   // Asked for by a drag, the button or a key, for this object only.
@@ -115,7 +122,25 @@ export const PartView = forwardRef(function PartView(
   const wanted = !rest || spins || askedFor === key || (!picture && (given !== undefined || poster.status !== "loading"));
 
   // Lost or too slow for that object says nothing about the next.
-  useEffect(() => setWebgl(true), [key]);
+  const lost = useRef({ gone: false, tries: 0 });
+  useEffect(() => {
+    lost.current = { gone: false, tries: 0 };
+    setWebgl(true);
+  }, [key]);
+  // A lost context often comes with sleep or a driver reset: try again when it is looked at again.
+  useEffect(() => {
+    if (!live) return;
+    const again = () => {
+      const l = lost.current;
+      if (document.hidden || !l.gone || l.tries >= LOST_TRIES) return;
+      l.gone = false;
+      l.tries++;
+      setWebgl(true);
+    };
+    again();
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, [live]);
 
   // ---- the scene lives as long as there is something to draw
 
@@ -125,7 +150,8 @@ export const PartView = forwardRef(function PartView(
     if (!need || !el) return;
     const s = new Scene(el, {
       painted: () => setUp(true),
-      failed: () => {
+      failed: (why) => {
+        lost.current.gone = why === "lost";
         setUp(false);
         setWebgl(false);
       },
@@ -164,6 +190,8 @@ export const PartView = forwardRef(function PartView(
       s.dispose();
       scene.current = null;
       setUp(false);
+      // The next one starts with the fast mesh, and its zoom asks again.
+      setFine(null);
     };
   }, [need, link]);
 
@@ -192,18 +220,25 @@ export const PartView = forwardRef(function PartView(
     if (!spins || !up) return;
     let frame = 0;
     let last = 0;
+    let input = performance.now();
+    const onInput = () => (input = performance.now());
+    const inputs = ["pointermove", "pointerdown", "keydown", "wheel"];
+    for (const n of inputs) window.addEventListener(n, onInput, { capture: true, passive: true });
     const step = (t: number) => {
       frame = requestAnimationFrame(step);
       const dt = Math.min(0.1, (t - last) / 1000);
       // Behind another window (SolidWorks needs the graphics card) it rests.
-      const idle = !drag.current && performance.now() - touched.current > SPIN_REST_MS && !document.hidden && document.hasFocus();
+      const idle = !drag.current && performance.now() - touched.current > SPIN_REST_MS && performance.now() - input < SPIN_IDLE_MS && !document.hidden && windowFocused();
       // Half the screen's rate is smooth enough for a slow turn.
       if (t - last < 30) return;
       last = t;
       if (idle && !scene.current?.reduced) scene.current?.drift(SPIN * dt);
     };
     frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const n of inputs) window.removeEventListener(n, onInput, { capture: true });
+    };
   }, [spins, up]);
 
   // ---- hands

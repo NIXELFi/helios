@@ -263,8 +263,10 @@ export function drawTrace(f: Frame, list: readonly Series[], scales: readonly Sc
     const tps = /^engine\.tps/.test(s.id);
     s.over.forEach((o) => strokeSeries(f, o.col, o.o, keyOf(f, o.o.subject), sc, o.map, ink.glyph, 1, 0.55));
     if (s.ref && f.laid.ref) {
-      if (j === 0 && s.main && !s.main.step) band(f, s, sc, isSpeed(s.id), color);
-      strokeSeries(f, s.ref.col, f.laid.ref, keyOf(f, f.laid.ref.subject), sc, s.ref.map, color, w2, ink.sun ? 0.85 : 0.7);
+      const whole = !f.laid.ref.subject.lap;
+      // Between whole runs the same time is not the same place: no area says which is better.
+      if (j === 0 && s.main && !s.main.step && !whole) band(f, s, sc, isSpeed(s.id), color);
+      strokeSeries(f, s.ref.col, f.laid.ref, keyOf(f, f.laid.ref.subject), sc, s.ref.map, whole && one ? ink.glyph : color, w2, whole ? (one ? 1 : 0.45) : ink.sun ? 0.85 : 0.7);
     }
     if (s.main) strokeSeries(f, s.main, { xOf: f.laid.axis.xOf, subject: f.laid.axis.main }, keyOf(f, f.laid.axis.main), sc, (v) => v, color, w1 + (aps ? 0.25 : tps ? -0.25 : 0));
     if (s.main) for (const L of limitsOf(s)) if (L.kind === "alarm") under(f, s.main, sc, L.v, L.low, w1);
@@ -476,7 +478,7 @@ export function drawLanes(f: Frame, list: readonly Series[], r: AutoRange, top: 
     ctx.clip();
     const color = ink.hue(s.id);
     s.over.forEach((o) => strokeSeries(f, o.col, o.o, keyOf(f, o.o.subject), sc, o.map, ink.glyph, 1, 0.55));
-    if (s.ref && f.laid.ref) strokeSeries(f, s.ref.col, f.laid.ref, keyOf(f, f.laid.ref.subject), sc, s.ref.map, color, 1, 0.65);
+    if (s.ref && f.laid.ref) strokeSeries(f, s.ref.col, f.laid.ref, keyOf(f, f.laid.ref.subject), sc, s.ref.map, f.laid.ref.subject.lap ? color : ink.glyph, 1, f.laid.ref.subject.lap ? 0.65 : 1);
     if (s.main) strokeSeries(f, s.main, { xOf: f.laid.axis.xOf, subject: f.laid.axis.main }, keyOf(f, f.laid.axis.main), sc, (v) => v, color, ink.sun ? 2.25 : 1.5);
     ctx.restore();
     return sc;

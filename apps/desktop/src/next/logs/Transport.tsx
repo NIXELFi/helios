@@ -4,10 +4,10 @@ import { Icon, ToolButton, cx, gapText, openMenu, openPopover, type MenuItem } f
 import { logs, useLogs } from "../../lib/logs/logs-store";
 import { PLAYBACK_SPEEDS } from "../../lib/logs/playback";
 import { lapName } from "./compute/lap";
-import { clockText, lapTime, pairName } from "./names";
+import { clockText, durationText, lapTime, pairName, shortRunName } from "./names";
 import { RoleMark } from "./Laps";
 import { countedByTime, roleOf } from "../../lib/logs/lap-selection";
-import { onRead, readUs, setMain, setRef, stepLap, swapPair, toggleOverlay, usePair, usePlayback, type Pair } from "./model";
+import { onRead, readUs, setMain, setRef, stepLap, swapPair, toggleOverlay, usePair, usePlayback, wholeMenu, type Pair } from "./model";
 
 /** Time inside the main lap, else of the run. */
 export function Clock({ pair }: { pair: Pair }) {
@@ -60,6 +60,14 @@ export function Transport({ pair }: { pair: Pair }) {
           </span>
           {gap !== null && <span className="nx-logs-gap nx-num" style={{ color: Math.abs(gap) < 0.0005 ? undefined : gap < 0 ? "var(--nx-gain-well)" : "var(--nx-loss)" }} data-tip="Main lap time minus reference lap time">{gapText(gap)}</span>}
         </>
+      ) : run && sessions.length > 1 && pair.main ? (
+        <span className="nx-logs-pair">
+          <span className="nx-logs-wl"><i className="nx-logs-mm" /><b className="nx-cut">{pair.ref ? shortRunName(run, sessions) : run.laps && run.laps.bestLapIndex >= 0 ? "Whole run" : "No laps"}</b><span className="nx-num">{durationText(pair.main.endUs - pair.main.startUs)}</span></span>
+          <button type="button" aria-haspopup="menu" data-tip="Lay another whole run over this one" data-t="whole-ref" onClick={(e) => openMenu(e.currentTarget, wholeMenu(pair), { align: "start", label: "Compare with" })}>
+            {pair.ref ? <><i className="nx-logs-mr nx-logs-whr" /><span className="nx-cut nx-logs-rl2">{shortRunName(pair.ref.session, sessions)}</span><span className="nx-num">{durationText(pair.ref.endUs - pair.ref.startUs)}</span></>
+              : <><i className="nx-logs-mr nx-dim" /><span>Compare with...</span></>}
+          </button>
+        </span>
       ) : run ? <span className="nx-logs-pair nx-logs-wholew nx-q nx-s12">{run.laps && run.laps.bestLapIndex >= 0 ? "Whole run" : "No laps"}</span> : null}
     </div>
   );

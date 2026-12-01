@@ -1,0 +1,223 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook, act, waitFor } from "@testing-library/react";
+import { SupabaseAuthProvider } from "@helios/auth";
+import type { ReactNode } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+/**
+ * What the bridge feed asks Supabase for while the add-in is connected. It used
+ * to pull every live file of every vault on each look (18 pages per machine
+ * every 5 minutes); now a look asks each vault for its counts and pulls only a
+ * vault that changed.
+ */
+
+const pushes: unknown[] = [];
+const invokeMock = vi.fn((cmd: string, args?: { snapshot?: unknown }) => {
+  if (cmd === "bridge_addin_active") return Promise.resolve(true);
+  if (cmd === "bridge_set_snapshot") pushes.push(args?.snapshot);
+  return Promise.resolve(null);
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...(a as [string])) }));
+
+let connectHandler: (() => void) | null = null;
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, cb: () => void) => {
+    if (name === "bridge://addin-connected") connectHandler = cb;
+    return Promise.resolve(() => {});
+  },
+}));
+vi.mock("../../src/modules/vault/data/useVaultFolder", async (orig) => ({
+  ...(await orig<typeof import("../../src/modules/vault/data/useVaultFolder")>()),
+  useVaultFolder: () => ({ root: "C:/Vault" }),
+}));
+
+import { useBridgeSync, FULL_RELOAD_MS } from "../../src/modules/vault/data/useBridgeSync";
+import { notifyLockChange, resetLockEventsForTests } from "../../src/modules/vault/data/lock-events";
+import { publishVaultEvent } from "../../src/modules/vault/data/vault-events";
+
+const LIVE = "vault-live";
+const OLD = "vault-old-car";
+
+// The server, as far as this hook can see it.
+let cursors: Record<string, { live_files: number; versions: number; live_folders: number; active_locks: number }>;
+let files: Record<string, { id: string; vault_id: string; folder_id: null; name: string; latest_version_id: string }[]>;
+let locks: { id: string; file_id: string; user_id: string; released_at: null }[];
+/** Every pull of files or folders, as `table:vault`. */
+let pulls: string[] = [];
+let lockReads = 0;
+let failFiles = false;
+
+function makeClient(): SupabaseClient {
+  const rows = (table: string, vault?: string) => {
+    if (table === "vaults") return [{ id: LIVE, name: "SDM27", archived: false }, { id: OLD, name: "SDM25", archived: true }];
+    if (table === "locks") return locks;
+    if (table === "files") return vault ? files[vault] ?? [] : Object.values(files).flat();
+    return [];
+  };
+  const builder = (table: string) => {
+    let vault: string | undefined;
+    const b: Record<string, unknown> = {
+      select: () => b,
+      order: () => b,
+      is: () => b,
+      eq: (_col: string, v: string) => { vault = v; return b; },
+      range: (from: number, to: number) => {
+        // One entry per pull, not per page (a full page is followed by an empty one).
+        if (from === 0 && (table === "files" || table === "folders")) pulls.push(`${table}:${vault ?? "every vault"}`);
+        if (from === 0 && table === "locks") lockReads++;
+        if (table === "files" && failFiles) return Promise.resolve({ data: null, error: { message: "offline" } });
+        return Promise.resolve({ data: rows(table, vault).slice(from, to + 1), error: null });
+      },
+    };
+    return b;
+  };
+  return {
+    auth: {
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: { access_token: "tok", user: { id: "u1", email: "e@x", user_metadata: {} } } },
+        error: null,
+      }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    },
+    from: (table: string) => builder(table),
+    rpc: (fn: string, args?: { p_vault_id: string }) =>
+      fn === "vault_cursor"
+        ? Promise.resolve({ data: [cursors[args!.p_vault_id]], error: null })
+        : builder("files"),
+  } as unknown as SupabaseClient;
+}
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <SupabaseAuthProvider client={makeClient()}>{children}</SupabaseAuthProvider>
+);
+
+/** Mount, and wait for the first look to have pulled both vaults. */
+async function mounted(): Promise<void> {
+  renderHook(() => useBridgeSync(), { wrapper });
+  await waitFor(() => expect(pulls).toContain(`files:${OLD}`));
+  await waitFor(() => expect(pulls).toContain(`folders:${LIVE}`));
+  await waitFor(() => expect(connectHandler).not.toBeNull());
+  await settle();
+}
+/** Let a look that is under way finish. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+}
+/** One more look, as the add-in reconnecting or the 5 minute interval causes. */
+async function look(): Promise<void> {
+  pulls = [];
+  await act(async () => { connectHandler?.(); });
+  await settle();
+}
+
+describe("useBridgeSync: what a look pulls", () => {
+  beforeEach(() => {
+    pushes.length = 0;
+    pulls = [];
+    lockReads = 0;
+    failFiles = false;
+    connectHandler = null;
+    invokeMock.mockClear();
+    resetLockEventsForTests();
+    cursors = {
+      [LIVE]: { live_files: 1, versions: 4, live_folders: 0, active_locks: 0 },
+      [OLD]: { live_files: 1, versions: 9, live_folders: 0, active_locks: 0 },
+    };
+    files = {
+      [LIVE]: [{ id: "f-live", vault_id: LIVE, folder_id: null, name: "frame.sldprt", latest_version_id: "v4" }],
+      [OLD]: [{ id: "f-old", vault_id: OLD, folder_id: null, name: "upright.sldprt", latest_version_id: "v9" }],
+    };
+    locks = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("pulls each vault by itself the first time", async () => {
+    await mounted();
+    expect(pulls.sort()).toEqual([`files:${LIVE}`, `files:${OLD}`, `folders:${LIVE}`, `folders:${OLD}`]);
+  });
+
+  it("pulls nothing when no vault's counts moved", async () => {
+    await mounted();
+    await look();
+    await look();
+    expect(pulls).toEqual([]);
+  });
+
+  it("pulls only the vault whose counts moved", async () => {
+    await mounted();
+    cursors[LIVE]!.versions = 5; // a check-in in the live vault
+    files[LIVE]![0]!.latest_version_id = "v5";
+    await look();
+    expect(pulls.sort()).toEqual([`files:${LIVE}`, `folders:${LIVE}`]);
+    // And it is settled: the next look is quiet again.
+    await look();
+    expect(pulls).toEqual([]);
+  });
+
+  it("does not pull for a check-out: the lock count is not part of it", async () => {
+    await mounted();
+    cursors[LIVE]!.active_locks = 3;
+    await look();
+    expect(pulls).toEqual([]);
+  });
+
+  it("pulls a vault the open Vault window heard a file event for (a rename moves no count)", async () => {
+    await mounted();
+    publishVaultEvent(LIVE, "files", {});
+    await look();
+    expect(pulls.sort()).toEqual([`files:${LIVE}`, `folders:${LIVE}`]);
+  });
+
+  it("keeps an event whose pull failed for the next look", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mounted();
+    publishVaultEvent(LIVE, "files", {});
+    failFiles = true;
+    await look();
+    failFiles = false;
+    await look();
+    expect(pulls.sort()).toEqual([`files:${LIVE}`, `folders:${LIVE}`]);
+    quiet.mockRestore();
+  });
+
+  it("pulls a live vault again every 15 minutes, an archived one only when it changes", async () => {
+    vi.useFakeTimers();
+    renderHook(() => useBridgeSync(), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(pulls).toContain(`files:${LIVE}`);
+    expect(pulls).toContain(`files:${OLD}`);
+
+    pulls = [];
+    await act(async () => { await vi.advanceTimersByTimeAsync(FULL_RELOAD_MS - 301_000); });
+    expect(pulls).toEqual([]); // only quiet looks
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+    expect(pulls).toContain(`files:${LIVE}`);
+    expect(pulls).not.toContain(`files:${OLD}`);
+  });
+
+  it("pushes the snapshot once, and again only when a lock changed", async () => {
+    await mounted();
+    await waitFor(() => expect(pushes.length).toBe(1));
+    const first = pushes[0] as { vaultRoot: string; files: { fileId: string; localPath: string; lock: unknown }[] };
+    expect(first.vaultRoot).toBe("C:/Vault");
+    expect(first.files.map((f) => f.localPath).sort()).toEqual(["C:/Vault/SDM25/upright.sldprt", "C:/Vault/SDM27/frame.sldprt"]);
+
+    // The locks are read again and say the same: nothing crosses to Rust.
+    const before = lockReads;
+    await act(async () => { notifyLockChange(); });
+    await waitFor(() => expect(lockReads).toBeGreaterThan(before));
+    await act(async () => { await new Promise((r) => setTimeout(r, 500)); });
+    expect(pushes.length).toBe(1);
+
+    locks = [{ id: "l1", file_id: "f-live", user_id: "u1", released_at: null }];
+    await act(async () => { resetLockEventsForTests(); notifyLockChange(); });
+    await waitFor(() => expect(pushes.length).toBe(2));
+    const second = pushes[1] as typeof first;
+    expect(second.files.find((f) => f.fileId === "f-live")!.lock).toEqual({ userId: "u1", byMe: true });
+  });
+});

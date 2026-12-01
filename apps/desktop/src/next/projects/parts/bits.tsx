@@ -1,7 +1,8 @@
 import { memo, type MouseEvent } from "react";
 import type { TaskRow, TaskStatus } from "@helios/pm-ui";
 import { STATUS_ORDER, STATUS_WORD } from "@pm/lib/labels";
-import { Face, TaskRing, cx, dueText, openMenu, type MenuItem } from "../../kit";
+import { IconCheck } from "@tabler/icons-react";
+import { Face, Icon, TaskRing, cx, dueText, openMenu, type MenuItem } from "../../kit";
 import { getRights, personName, setStatus, toggleDone } from "../actions";
 import { goodDate, isLate, ownerIds, ringState } from "../model/tasks";
 import { whyNotEdit } from "../model/rules";
@@ -46,6 +47,18 @@ export const RingButton = memo(function RingButton({ task, where = "foot", size 
       }}
     >
       <TaskRing state={ringState[task.status]} code={task.subteam?.code} size={size} />
+    </button>
+  );
+});
+
+/**
+ * The tick of a row or a card: the kit's check box, out of the Tab order. A list is one
+ * stop; inside it the arrows move, Space and Shift pick, and a press on the box does too.
+ */
+export const RowTick = memo(function RowTick({ checked, label, onChange }: { checked: boolean; label: string; onChange: () => void }) {
+  return (
+    <button type="button" role="checkbox" tabIndex={-1} aria-checked={checked} aria-label={label} data-control="" className="nx-checkrow" onClick={(e) => { e.stopPropagation(); onChange(); }}>
+      <span className="nx-check" aria-hidden>{checked ? <Icon as={IconCheck} size={12} stroke={2.6} /> : null}</span>
     </button>
   );
 });

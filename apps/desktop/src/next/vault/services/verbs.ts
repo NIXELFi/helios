@@ -80,8 +80,8 @@ export interface Verbs {
   checkIn: (id: FileId, note: string | null, o?: { force?: boolean; /** With `force`: the sha of the version it may replace. */ over?: string | null; asSaved?: boolean; expectUnchanged?: boolean }) => Promise<Outcome>;
   /** Looks at the disk first: what was saved when the list was read may be open by now. `asSaved` were ticked one by one. */
   checkInMany: (ids: readonly FileId[], note: string | null, o?: { asSaved?: ReadonlySet<FileId>; /** Promised to make no version: given back, or left as they are. */ unchanged?: ReadonlySet<FileId> }) => Promise<BatchResult | null>;
-  /** Only when the bytes equal the vault's and everything is known to be saved. */
-  giveBack: (id: FileId) => Promise<Outcome>;
+  /** Only when the bytes equal the vault's and everything is known to be saved, or was said to be. */
+  giveBack: (id: FileId, o?: { /** Ticked: what SolidWorks may hold is let go. Never for what is open. */ asSaved?: boolean }) => Promise<Outcome>;
   /** The same for several, looked at once and given back side by side. */
   giveBackMany: (ids: readonly FileId[]) => Promise<{ ok: number; text: string | null }>;
   /** Destroys the edits here. */
@@ -90,8 +90,12 @@ export interface Verbs {
   get: (ids: readonly FileId[]) => Promise<BatchResult | null>;
   /** Bytes of one version, to a place the person picks. */
   openCopy: (file: VaultFile, v: Pick<Version, "sha256" | "version_num">) => Promise<Outcome>;
-  /** Keeps the edited copy where the person says, then puts the vault's bytes back. */
-  putVaultCopyBack: (id: FileId) => Promise<Outcome>;
+  /**
+   * Bytes of one version as the copy here; `null` is the newest, whatever that is by then. An edited copy needs `mine`:
+   * kept first where the person says, or let go (`seen`: the bytes that were on screen). A check out stays.
+   * `asSaved`: ticked, what SolidWorks may hold is let go. Never for what is open.
+   */
+  getVersion: (id: FileId, v: Pick<Version, "id" | "sha256" | "version_num"> | null, o?: { mine?: "keep" | "discard"; seen?: string | null; asSaved?: boolean }) => Promise<Outcome>;
   takeBack: (id: FileId, made: Version) => Promise<Outcome>;
   putVersionBack: (id: FileId, versionId: VersionId, num: number) => Promise<Outcome>;
   /** `seen`: the version the number was asked for. */
@@ -301,7 +305,7 @@ export function useVerbs(input: VerbInput): Verbs {
      * looked at again, nothing may be open, and nothing may be edited. `hold` then
      * says, right before the write, whether it is still those bytes.
      */
-    const untouched = async (id: FileId): Promise<{ no: Outcome } | { no: null; hold: (() => Promise<boolean>) | undefined }> => {
+    const untouched = async (id: FileId, asSaved = false): Promise<{ no: Outcome } | { no: null; hold: (() => Promise<boolean>) | undefined }> => {
       const v = svc();
       const same = here();
       const f = fileOf(id);
@@ -312,8 +316,8 @@ export function useVerbs(input: VerbInput): Verbs {
       if (!same()) return { no: moved };
       const s = stateOf(id);
       if (!s) return { no: gone };
-      if (s.saved !== "saved") return { no: { ok: false, needs: "unsaved", text: s.saved === "unsaved" ? OPEN_HERE : "SolidWorks may hold newer changes. Check it in first, or close SolidWorks." } };
-      if (hasEdits(s)) return { no: { ok: false, needs: "changed", text: "It was edited here. Check that in, or throw it away first." } };
+      if (s.saved === "unsaved" || (s.saved !== "saved" && !asSaved)) return { no: { ok: false, needs: "unsaved", text: s.saved === "unsaved" ? OPEN_HERE : "SolidWorks may hold newer changes. Check it in first, or close SolidWorks." } };
+      if (hasEdits(s)) return { no: { ok: false, needs: "changed", text: s.who === "me" ? "It was edited here. Check that in, or throw it away first." : `It was edited here. Get v${f.latest?.version_num ?? ""} first.` } };
       if (s.unproven) return { no: { ok: false, needs: "unknown", text: UNKNOWN_BYTES } };
       const dest = localTarget(target(f));
       if (!dest) return { no: { ok: false, text: "Its folder is still being read. Try again in a moment." } };
@@ -612,12 +616,14 @@ export function useVerbs(input: VerbInput): Verbs {
           const s = stateOf(id);
           const back = o.unchanged?.has(id) === true;
           if (back && fresh && s && hasEdits(s)) return SAVED_A_MOMENT_AGO;
-          if ((!back && o.asSaved?.has(id)) || (fresh && s?.saved === "saved")) return null;
+          // One that is only given back goes on a tick while nobody knows, never while it is open.
+          if ((back ? fresh && s?.saved === "unknown" : true) && o.asSaved?.has(id)) return null;
+          if (fresh && s?.saved === "saved") return null;
           return fresh ? "It is open now and may not be saved." : "The folder could not be read just now.";
         }, "skipped");
       }),
 
-      giveBack: (id) => {
+      giveBack: (id, o = {}) => {
         const same = here();
         return doing(id, { verb: "giveback", phase: "asking" }, () => lanes.lock(async () => {
         if (!same()) return moved;
@@ -630,7 +636,7 @@ export function useVerbs(input: VerbInput): Verbs {
           const fresh = await v.freshScan();
           if (!same()) return moved;
           const s = stateOf(id);
-          if (!fresh || !s || s.saved !== "saved") return { ok: false, needs: "unsaved", text: "SolidWorks may hold newer changes." };
+          if (!fresh || !s || s.saved === "unsaved" || (s.saved !== "saved" && !o.asSaved)) return { ok: false, needs: "unsaved", text: s?.saved === "unsaved" ? "It is open and may not be saved." : "SolidWorks may hold newer changes." };
           if (hasEdits(s)) return { ok: false, needs: "changed", text: "It was edited here. Check it in, or throw the changes away." };
           if (s.local) {
             hold = await holdStill(s.local.absolutePath);
@@ -800,41 +806,69 @@ export function useVerbs(input: VerbInput): Verbs {
         });
       },
 
-      putVaultCopyBack: async (id) => {
+      getVersion: async (id, version, o = {}) => {
         const asked0 = fileOf(id);
         if (!asked0) return gone;
         const same = here();
-        const [stem, ext] = splitName(asked0.name);
-        const picked = await saveDialog({ defaultPath: `${stem} mine${ext}`, title: "Keep your edited copy as" });
-        if (!picked) return { ok: false, cancelled: true, text: "" };
-        if (!same()) return moved;
-        if (inHelios(picked)) return { ok: false, text: "Choose a place outside the Helios folder, or it would be added to the vault." };
-        return lanes.get(() => doing(id, { verb: "putback", phase: "running" }, async () => {
+        let picked: string | null = null;
+        if (o.mine === "keep") {
+          const [stem, ext] = splitName(asked0.name);
+          picked = await saveDialog({ defaultPath: `${stem} mine${ext}`, title: "Keep your edited copy as" });
+          if (!picked) return { ok: false, cancelled: true, text: "" };
+          if (!same()) return moved;
+          if (inHelios(picked)) return { ok: false, text: "Choose a place outside the Helios folder, or it would be added to the vault." };
+        }
+        return lanes.get(() => doing(id, { verb: "get", phase: "running" }, async () => {
           if (!same()) return moved;
           // Read again: a newer version or a save may have landed while the dialog was open.
           const wait = notReady();
           if (wait) return { ok: false, text: wait };
-          const fresh = await svc().freshScan();
-          if (!same()) return moved;
-          const f = fileOf(id);
-          const s = stateOf(id);
-          if (!f || !s?.local || !f.latest) return gone;
-          if (!fresh || s.saved !== "saved") return { ok: false, needs: "unsaved", text: s.saved === "unsaved" ? "It is open and may hold changes that are not saved. Save and close it first, or they would be in neither copy." : "The copy here could not be looked at just now, so nothing was replaced." };
-          const hold = await holdStill(s.local.absolutePath);
-          if (!hold) return { ok: false, text: "The copy here could not be read, so nothing was replaced. Is it open in another program?" };
-          set(id, { verb: "putback", phase: "running" });
-          try {
-            await writeFile(picked, await readFile(s.local.absolutePath));
-          } catch (e) {
-            set(id, null);
-            return { ok: false, text: "Your copy could not be written there, so nothing was replaced.", raw: e instanceof Error ? e.message : String(e) };
+          if (!svc().vaultPath) return { ok: false, text: "No Helios folder is chosen on this computer." };
+          let hold: (() => Promise<boolean>) | undefined;
+          if (o.mine) {
+            const fresh = await svc().freshScan();
+            if (!same()) return moved;
+            const s = stateOf(id);
+            if (!fileOf(id) || !s?.local) return gone;
+            if (!fresh) return { ok: false, needs: "unsaved", text: "The copy here could not be looked at just now, so nothing was replaced. Try again." };
+            if (s.draft) return { ok: false, text: "It was never checked in, so there is no version to get." };
+            if (s.saved === "unsaved" || (s.saved !== "saved" && !o.asSaved)) return { ok: false, needs: "unsaved", text: s.saved === "unsaved" ? "It is open here and may hold changes that are not saved. Save and close it first, or they would be in neither copy." : "SolidWorks may hold newer changes. Save and close it there first." };
+            // What was agreed to is the copy that was on screen.
+            if (o.seen !== undefined && s.local.sha256 !== o.seen) return { ok: false, needs: "changed", text: "It was saved here again a moment ago, so nothing was replaced. Look again first." };
+            const held = await holdStill(s.local.absolutePath);
+            if (!held) return { ok: false, text: "The copy here could not be read, so nothing was replaced. Is it open in another program?" };
+            if (s.local.sizeBytes <= NO_COMPARE && !(await bytesAre(s.local.absolutePath, s.local.sha256))) return { ok: false, needs: "changed", text: "It was saved here a moment ago, so nothing was replaced. Look again first." };
+            hold = held;
+            if (picked) {
+              try {
+                await writeFile(picked, await readFile(s.local.absolutePath));
+              } catch (e) {
+                return { ok: false, text: "Your copy could not be written there, so nothing was replaced.", raw: e instanceof Error ? e.message : String(e) };
+              }
+            }
+          } else {
+            const look = await untouched(id, o.asSaved);
+            if (look.no) return look.no;
+            hold = look.hold;
           }
-          const r = await ref.current.h.get.toVault(target(f), f.latest.sha256, hold);
+          const f = fileOf(id);
+          const want = version ?? f?.latest;
+          if (!f || !want || !same()) return gone;
+          const mine = stateOf(id)?.who === "me";
+          // A base that is not the newest would have its check in refused, or read as two versions.
+          if (mine && want.id !== f.latest_version_id) return { ok: false, text: `You have it checked out. Put v${want.version_num} back, or save a copy of it.` };
+          const r = await ref.current.h.get.toVault(target(f), want.sha256, hold);
+          const at = picked ? ` Your copy is ${picked}.` : "";
+          if (r.kind !== "done") {
+            after([id]);
+            const why = hold && !(await hold()) ? "The file was saved here meanwhile, so it was left as it is." : `v${want.version_num} did not arrive. The copy here is as it was.`;
+            return { ok: false, text: `${why}${at}` };
+          }
+          if (mine) await setReadonly(r.dest, false);
+          else flipSwReadonly(r.dest, true, { reason: "cancel" });
           after([id]);
-          set(id, null);
-          if (r.kind !== "done") return { ok: false, text: (await hold()) ? `Your copy is safe at ${picked}. The vault's copy did not arrive.` : `Your copy is safe at ${picked}. The file was saved here meanwhile, so it was left as it is.` };
-          recordBreadcrumb("action", `vault: put back ${f.name}`);
-          return { ok: true, text: `v${f.latest.version_num} of ${f.name} is here. Your copy is ${picked}.` };
+          recordBreadcrumb("action", `vault: get v${want.version_num} ${f.name}`);
+          return { ok: true, text: `v${want.version_num} of ${f.name} is here.${mine ? " It is still checked out to you." : ""}${at}` };
         }));
       },
 

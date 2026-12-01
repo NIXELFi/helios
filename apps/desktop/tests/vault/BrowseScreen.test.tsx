@@ -176,6 +176,9 @@ function buildLockHolderClient(): SupabaseClient {
     },
     rpc: (name: string) => {
       if (name === "pdm_is_admin") return Promise.resolve({ data: false, error: null });
+      // The vault's user list is only asked for by an admin of that vault
+      // (everyone else was refused by the server): this user is one.
+      if (name === "pdm_is_admin_in") return Promise.resolve({ data: true, error: null });
       // Holder names now resolve via the vault-scoped pdm_list_vault_roles
       // (so per-vault admins, not just global admins, can see who holds a lock).
       // display_name is null here so the label falls back to the email the test

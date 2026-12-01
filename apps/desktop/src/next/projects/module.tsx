@@ -7,7 +7,7 @@ import { ProjectsProvider } from "./Provider";
  *   { task: taskId }                          the task, in the scope it is in
  *   { scope: "mine" | "car" | "late" }
  *   { scope: "subteam", subteamId }
- *   { view: "timeline" | "list" | "board" | "calendar" | "progress" }
+ *   { view: "dashboard" | "table" | "board" | "calendar" | "gantt" | "graph" | "activity" | "productivity" }  (timeline, list, progress, team still work)
  *   { create: { title?, subteamId?, due? } }  opens the New task sheet
  * Data: `usePmStore` (@pm/lib/pmStore) and `usePmWorkspaceState` (@pm/lib/usePmWorkspace).
  * The workspace loads when Today or Projects is opened, or when `wakeProjects()` is called.

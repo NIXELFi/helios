@@ -151,8 +151,9 @@ export function stateOf(f: VaultFile, i: StateInput, index: ReadonlyMap<string, 
       localNum = num;
       unproven = !gone && num === null;
       noBase = gone && !draft;
-    } else if (!led && num !== null && num < latest.version_num) {
-      // The ledger lost it, the server knows it: bytes of an older version, not work.
+    } else if (num !== null && num < latest.version_num && (!led || who === "nobody" || who === "other")) {
+      // The ledger lost it or names another, the server knows it: bytes of an older version, not work.
+      // Checked out to me they may have been put back on purpose, as work.
       here = "behind";
       localNum = num;
     } else {

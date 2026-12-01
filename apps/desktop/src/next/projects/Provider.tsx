@@ -11,13 +11,14 @@ function ColdCommands() {
   useCommands(() => [
     { id: "pm:new", title: "New task...", also: "add create todo", keys: "Mod+N", module: "pm", run: () => open("pm", { create: {} }) },
     { id: "pm:mine", title: "Go to Mine", also: "my tasks work", module: "pm", run: () => open("pm", { scope: "mine" }) },
-    { id: "pm:car", title: "Go to Whole car", also: "all teams everyone", module: "pm", run: () => open("pm", { scope: "car" }) },
+    { id: "pm:car", title: "Go to All subteams", also: "whole car all teams everyone", module: "pm", run: () => open("pm", { scope: "car" }) },
     { id: "pm:late", title: "Go to Late, everyone", also: "overdue", module: "pm", run: () => open("pm", { scope: "late" }) },
     { id: "pm:calendar", title: "Show the calendar", also: "month events deadlines", module: "pm", run: () => open("pm", { view: "calendar" }) },
-    { id: "pm:timeline", title: "Show the timeline", also: "gantt plan", module: "pm", run: () => open("pm", { view: "timeline" }) },
+    { id: "pm:gantt", title: "Show the gantt", also: "bars plan", module: "pm", run: () => open("pm", { view: "gantt" }) },
+    { id: "pm:timeline", title: "Show the timeline", also: "plan chain season", module: "pm", run: () => open("pm", { view: "timeline" }) },
     { id: "pm:board", title: "Show the board", also: "kanban columns", module: "pm", run: () => open("pm", { view: "board" }) },
-    { id: "pm:list", title: "Show the list", also: "table tasks", module: "pm", run: () => open("pm", { view: "list" }) },
-    { id: "pm:progress", title: "Show progress", also: "productivity statistics velocity", module: "pm", run: () => open("pm", { view: "progress" }) },
+    { id: "pm:table", title: "Show the table", also: "list tasks", module: "pm", run: () => open("pm", { view: "table" }) },
+    { id: "pm:productivity", title: "Show productivity", also: "progress statistics velocity", module: "pm", run: () => open("pm", { view: "productivity" }) },
   ], [open]);
   return null;
 }

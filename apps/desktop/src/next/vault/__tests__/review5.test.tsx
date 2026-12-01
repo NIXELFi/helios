@@ -57,6 +57,26 @@ describe("M2: bytes of an older version with no ledger entry", () => {
   });
 });
 
+describe("bytes of an older version, and an entry that names another", () => {
+  beforeEach(() => { h.entries["f.sldprt"] = { sha256: "two" }; });
+  const k = { known: known({ three: 3, two: 2 }) };
+  it("nobody has it: fetched over, checked out, and not sent as an edit", async () => {
+    expect((await run(setup([local("three")], [], k), "getLatest")).done).toEqual(["f"]);
+    expect((await run(setup([local("three")], [], k), "checkout")).done).toEqual(["f"]);
+    expect((await run(setup([local("three")], [], k), "checkin")).done).toEqual([]);
+    expect(h.checkIn).not.toHaveBeenCalled();
+  });
+  it("mine, or nobody has said who has it: as before, they may be work", async () => {
+    expect((await run(setup([local("three")], [mine], k), "getLatest")).done).toEqual([]);
+    expect((await run(setup([local("three")], [], { ...k, locksKnown: false }), "getLatest")).done).toEqual([]);
+    expect(h.download).not.toHaveBeenCalled();
+  });
+  it("saved since the scan is kept", async () => {
+    const disk = { onDisk: async () => false, bytesAre: async () => false, holdStill: async () => async () => true };
+    expect((await run(setup([local("three")], [], { ...k, disk }), "getLatest")).done).toEqual([]);
+  });
+});
+
 describe("an edit whose base nobody knows", () => {
   it("is named, and is not one of many", () => {
     const s = st(local("work"), { ...held, versionsAnswered: new Set(["f:work"]) });

@@ -23,6 +23,8 @@ export const PARK_MS = 20_000;
 const LOST_MS = 4000;
 /** Frames slower than this while turning cost a quality step. */
 const SLOW_MS = 30;
+/** The same while it turns by itself, at half the screen's rate. */
+const DRIFT_SLOW_MS = 60;
 const FINE_ZOOM = 2.2;
 /** More than this is not drawn by the processor; the poster stays. */
 const SOFTWARE_TRIANGLES = 150_000;
@@ -53,6 +55,8 @@ export class Scene {
   private anim: { from: Camera; to: Camera; start: number } | null = null;
   private fitted = true;
   private moving = 0;
+  /** The next frame is one of turning by itself. */
+  private drifting = false;
   private lastFrame = 0;
   private slow = 0;
   private tier = 0;
@@ -96,7 +100,11 @@ export class Scene {
         this.software = s.software;
         if (s.software) this.tier = 2;
       }
-      if (this.gl.isContextLost()) return false;
+      if (this.gl.isContextLost()) {
+        // Lost while parked: nobody is waiting for it yet.
+        this.lostTimer ??= setTimeout(this.giveUp, LOST_MS);
+        return false;
+      }
       if (this.software && (this.model?.triangles ?? 0) > SOFTWARE_TRIANGLES) {
         this.events.failed?.("slow");
         return false;
@@ -113,6 +121,8 @@ export class Scene {
     }
   }
 
+  private giveUp = () => this.events.failed?.("lost");
+
   private onLost = (e: Event) => {
     e.preventDefault(); // or it never comes back
     this.renderer = null;
@@ -120,11 +130,12 @@ export class Scene {
     this.painted = false;
     if (this.parked || this.disposed) return;
     clearTimeout(this.lostTimer);
-    this.lostTimer = setTimeout(() => this.events.failed?.("lost"), LOST_MS);
+    this.lostTimer = setTimeout(this.giveUp, LOST_MS);
   };
 
   private onRestored = () => {
     clearTimeout(this.lostTimer);
+    this.lostTimer = undefined;
     if (this.disposed || this.parked) return;
     this.invalidate();
   };
@@ -211,30 +222,36 @@ export class Scene {
     this.events.moved?.();
   }
 
+  /** `round` is for one axis. */
+  private setUp(up: Vec3) {
+    this.up = up;
+    this.round = null;
+  }
+
   fit() {
     this.fitted = true;
-    this.go(fit(this.points, this.goal().q, this.w, this.h, this.pad));
+    this.go(fit(this.framed, this.goal().q, this.w, this.h, this.pad));
   }
 
   /** The view it opened with. */
   reset() {
     this.fitted = true;
-    this.up = upAxis(this.home.q);
+    this.setUp(upAxis(this.home.q));
     this.go(this.home);
   }
 
   view(name: ViewName) {
     this.fitted = true;
     const q = VIEWS[name];
-    this.up = [0, 1, 0];
-    this.go(fit(this.points, q, this.w, this.h, this.pad));
+    this.setUp([0, 1, 0]);
+    this.go(fit(this.framed, q, this.w, this.h, this.pad));
   }
 
   /** Look from where another one looks. Same object, so the same place in it. */
   follow(o: Scene) {
     if (!this.model || !o.model) return;
     this.anim = null;
-    this.up = o.up;
+    this.setUp(o.up);
     this.cam = { q: o.cam.q, x: o.cam.x, y: o.cam.y, scale: this.home.scale * (o.cam.scale / (o.home.scale || 1)) };
     this.fitted = false;
     this.moving = performance.now();
@@ -249,10 +266,13 @@ export class Scene {
   }
 
   /** Turning by itself: nobody's hand, so it neither counts as moving (what is shown
-   *  stays at its best) nor as a view somebody chose. */
+   *  stays at its best, unless it is too slow) nor as a view somebody chose. */
   drift(yaw: number) {
     if (this.anim || this.hidden || this.disposed || !this.model) return;
     this.cam = turnAbout(this.cam, turn(this.cam.q, this.up, yaw, 0), this.pivot);
+    this.drifting = true;
+    // The fine mesh is for a hand that looks closely.
+    if (this.coarse) this.dropFine();
     this.invalidate();
   }
 
@@ -261,7 +281,7 @@ export class Scene {
     const g = this.goal();
     const q: Quat = turn(g.q, this.up, yaw, pitch);
     const refit = this.fitted;
-    this.go(refit ? fit(this.points, q, this.w, this.h, this.pad) : turnAbout(g, q, this.pivot));
+    this.go(refit ? fit(this.framed, q, this.w, this.h, this.pad) : turnAbout(g, q, this.pivot));
   }
 
   panBy(dx: number, dy: number) {
@@ -336,6 +356,7 @@ export class Scene {
     }
     this.measure(now);
     this.draw();
+    this.drifting = false;
     if (this.anim) this.invalidate();
   };
 
@@ -343,24 +364,31 @@ export class Scene {
   private measure(now: number) {
     const dt = now - this.lastFrame;
     this.lastFrame = now;
-    if (dt > 200 || performance.now() - this.moving > 100) return;
-    this.slow = dt > SLOW_MS ? this.slow + 1 : Math.max(0, this.slow - 1);
+    const hand = performance.now() - this.moving <= 100;
+    if (!hand && !this.drifting) return;
+    // Longer is a pause, not a frame.
+    if (dt > (hand ? 200 : 400)) return;
+    this.slow = dt > (hand ? SLOW_MS : DRIFT_SLOW_MS) ? this.slow + 1 : Math.max(0, this.slow - 1);
     if (this.slow >= 8 && this.tier < 2) {
       this.tier++;
       this.slow = 0;
       if (this.coarse) {
         // The fine mesh is what is slow: back to the fast one, and stay there.
-        this.model = this.coarse;
-        this.coarse = null;
         this.noFine = true;
-        this.renderer?.setModel(this.model);
+        this.dropFine();
       }
     }
   }
 
+  private dropFine() {
+    this.model = this.coarse!;
+    this.coarse = null;
+    this.renderer?.setModel(this.model);
+  }
+
   private quality(): Quality {
     const full = Math.min(window.devicePixelRatio || 1, 2);
-    const still = performance.now() - this.moving > 140 && !this.anim;
+    const still = performance.now() - this.moving > 140 && !this.anim && !this.drifting;
     if (this.software) return { dpr: still ? Math.min(full, 1.5) : Math.min(full, 1), ao: false, lines: true };
     if (still || this.tier === 0) return { dpr: full, ao: true, lines: true };
     if (this.tier === 1) return { dpr: Math.min(full, 1.25), ao: false, lines: true };
@@ -372,8 +400,9 @@ export class Scene {
     this.renderer.render(this.cam, this.w, this.h, this.quality());
     // Once it stands still, again at full quality.
     clearTimeout(this.restTimer);
-    if (this.tier > 0 && performance.now() - this.moving <= 140) this.restTimer = setTimeout(() => this.invalidate(), 160);
-    if (this.model.hasFine && !this.noFine && !this.software && this.zoom > FINE_ZOOM) this.events.wantsFine?.();
+    const since = performance.now() - this.moving;
+    if (this.tier > 0 && (this.drifting || since <= 140)) this.restTimer = setTimeout(() => this.invalidate(), this.drifting ? 600 : 160);
+    if (this.model.hasFine && !this.coarse && !this.noFine && !this.software && since < 1000 && !this.drifting && this.zoom > FINE_ZOOM) this.events.wantsFine?.();
     if (!this.painted) {
       this.painted = true;
       this.events.painted?.();

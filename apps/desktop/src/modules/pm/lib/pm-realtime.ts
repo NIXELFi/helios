@@ -56,6 +56,8 @@ export interface PmRealtimeEvent {
 export function subscribePmRealtime(
   client: SupabaseClient,
   onEvent: (event: PmRealtimeEvent) => void,
+  /** The channel joined again after a drop: events in between were not seen. */
+  onGap?: () => void,
 ): () => void {
   const c = client as unknown as {
     channel?: (name: string) => any;
@@ -69,6 +71,7 @@ export function subscribePmRealtime(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let current: unknown = null;
   let disposed = false;
+  let joined = false;
 
   const teardown = () => {
     if (current != null && typeof c.removeChannel === "function") {
@@ -90,6 +93,8 @@ export function subscribePmRealtime(
       if (disposed) return;
       if (status === "SUBSCRIBED") {
         attempt = 0; // healthy join — reset backoff.
+        if (joined) onGap?.();
+        joined = true;
         return;
       }
       console.warn(`[pm realtime] channel status: ${status}`, err ?? "");

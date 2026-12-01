@@ -89,7 +89,8 @@ async function ensureBoard(
   const hit = cache.get(key);
   if (hit && hit.token >= token) return Promise.resolve();
   const existing = inflight.get(key);
-  if (existing) return existing;
+  // It may have been asked before the change this token stands for.
+  if (existing) return existing.then(() => ensureBoard(client, tab, gameId, token));
   const load: Promise<BoardData> =
     tab === "subteams"
       ? // The casino runs on one shared pot per subteam, so its standings are
@@ -126,23 +127,14 @@ async function ensureBoard(
 export function prefetchBoards(
   client: SupabaseClient,
   token: number,
-  /** Refresh only the boards a bet on THIS game can have moved: its own
-   *  all-time + weekly ledgers and its room's subteam board. A money cabinet
-   *  bumps the token every couple of seconds while it's being played, and
-   *  re-pulling all fourteen boards for each bump was most of the traffic
-   *  behind "plinko lags when you spam". Omit to warm everything (mount, a
-   *  score submitted). */
-  only?: GameId,
 ): void {
-  const games = only ? GAMES.filter((g) => g.id === only) : GAMES;
   for (const tab of ["alltime", "weekly"] as const) {
-    for (const g of games) {
+    for (const g of GAMES) {
       void ensureBoard(client, tab, g.id, token).catch(() => {});
     }
   }
   // One subteams board per room — warm each through its first game.
-  const rooms = only ? [categoryOf(only)] : (["arcade", "casino"] as const);
-  for (const category of rooms) {
+  for (const category of ["arcade", "casino"] as const) {
     const first = gamesInCategory(category)[0];
     if (first) void ensureBoard(client, "subteams", first.id, token).catch(() => {});
   }

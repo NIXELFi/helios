@@ -1,20 +1,30 @@
 import { memo, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from "react";
-import { IconChevronRight, IconPlus } from "@tabler/icons-react";
+import { IconChevronRight, IconFlag, IconPlus } from "@tabler/icons-react";
 import type { TaskRow, TaskStatus } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
-import { STATUS_ORDER, STATUS_WORD } from "@pm/lib/labels";
-import { Icon, OS, SubteamGlyph, click, contextClick, cx, firstName, openContextMenu } from "../../kit";
+import { PRIORITY_WORD, STATUS_ORDER, STATUS_WORD, TYPE_WORD } from "@pm/lib/labels";
+import { dayNumber } from "@pm/lib/taskGraph";
+import { Icon, OS, click, contextClick, cx, firstName, openContextMenu } from "../../kit";
 import { getRights, personName, setField, setOwner, setStatus } from "../actions";
 import type { Work } from "../data";
 import { isLate, ownerIds, type GroupBy, type TaskGroup } from "../model/tasks";
 import { whyNotCreate, whyNotEdit } from "../model/rules";
 import { useUi, type NewTaskDefaults } from "../state";
-import { Due, FailedMark, Owner, RingButton } from "../parts/bits";
+import { Due, FailedMark, Owner, RingButton, RowTick } from "../parts/bits";
+import { shortDay } from "../text";
 import { listKey } from "../parts/keys";
 import { taskMenu } from "../parts/menu";
+import { TeamGlyph } from "../parts/TeamGlyph";
 
 /** How many cards a column draws before it asks. Nobody reads the ninetieth card. */
 const FIRST = 60;
+
+/** What a drop on a column may not do: a milestone follows the due date, and another subteam's card moves only by status. */
+export function boardDropWhy(g: Pick<TaskGroup, "set">, ids: readonly string[], by: GroupBy, outside: ReadonlySet<string>): string | null {
+  if (!g.set) return by === "milestone" ? "A milestone follows the due date. Change the date instead." : "Tasks cannot be dropped here.";
+  if (ids.some((id) => outside.has(id)) && by !== "status") return "That task belongs to another subteam.";
+  return null;
+}
 
 export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo, defaults }: { work: Work; groups: readonly TaskGroup[]; by: GroupBy; onOpenTask: (t: TaskRow) => void; onGoTo: (t: TaskRow) => void; defaults: NewTaskDefaults }) {
   const selection = useUi((s) => s.selection);
@@ -37,12 +47,12 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
     const has = new Map(groups.map((g) => [g.id, g]));
     return STATUS_ORDER.map((s) => has.get(`s:${s}`) ?? { id: `s:${s}`, title: STATUS_WORD[s], tasks: [], outside: new Set<string>(), set: { status: s } });
   }, [groups, by]);
-  const folded = (id: string) => (id === "s:done" || id === "done" ? !shut[`open:${id}`] : !!shut[id]);
+  // Classic's board shows all five columns open; a column can still be folded by hand.
+  const folded = (id: string) => !!shut[id];
   const toggle = (id: string) => {
     const next = { ...useUi.getState().prefs.shut };
-    const key = id === "s:done" || id === "done" ? `open:${id}` : id;
-    if (next[key]) delete next[key];
-    else next[key] = true;
+    if (next[id]) delete next[id];
+    else next[id] = true;
     setPrefs({ shut: next });
   };
   const shownOf = (g: TaskGroup) => (more[g.id] ? g.tasks : g.tasks.slice(0, FIRST));
@@ -51,6 +61,15 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
   const labels = order.map((id) => byId.get(id)?.title ?? "");
   const outside = useMemo(() => new Set(groups.flatMap((g) => [...g.outside])), [groups]);
   const rights = getRights();
+  // Which side of a dependency a card from another subteam stands on, for its Prerequisite or Dependent tag.
+  const side = useMemo(() => new Map(work.outside.map((c) => [c.task.id, c.side])), [work.outside]);
+  const toggleOne = (id: string) => {
+    const cur = useUi.getState().selection;
+    const idsNow = new Set(cur.ids);
+    if (idsNow.has(id)) idsNow.delete(id);
+    else idsNow.add(id);
+    select({ ids: idsNow, anchor: id, lead: id, hand: true });
+  };
 
   const tasksOf = (ids: ReadonlySet<string>) => order.filter((id) => ids.has(id)).map((id) => byId.get(id)).filter((t): t is TaskRow => !!t);
   const reveal = (id: string) => root.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -68,11 +87,7 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
     return null;
   };
 
-  const whyDrop = (g: TaskGroup, ids: readonly string[]): string | null => {
-    if (!g.set) return by === "milestone" ? "A milestone follows the due date. Change the date instead." : "Tasks cannot be dropped here.";
-    if (ids.some((id) => outside.has(id)) && by !== "status") return "That task belongs to another subteam.";
-    return null;
-  };
+  const whyDrop = (g: TaskGroup, ids: readonly string[]) => boardDropWhy(g, ids, by, outside);
   const dropOn = (g: TaskGroup, ids: string[]) => {
     const why = whyDrop(g, ids);
     if (why) return useUi.getState().say({ text: why });
@@ -86,7 +101,10 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
     if (e.button !== 0 || (e.target as Element).closest("button, [data-control]")) return;
     const m = { shift: e.shiftKey, mod: OS === "mac" ? e.metaKey : e.ctrlKey };
     const keepSet = selection.ids.has(t.id) && !m.shift && !m.mod && selection.ids.size > 1;
-    if (!keepSet) select(click(selection, order, t.id, m));
+    // A plain press picks the card when it is let go, not before: picking opens the details, and a
+    // board that reflows under a card being dragged drops it in the wrong column.
+    const late = !keepSet && !m.shift && !m.mod && !whyNotEdit(getRights());
+    if (!keepSet && !late) select(click(selection, order, t.id, m));
     root.current?.focus({ preventScroll: true });
     if (whyNotEdit(getRights())) return;
     const ids = keepSet ? order.filter((id) => selection.ids.has(id)) : [t.id];
@@ -111,7 +129,7 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
       if (on && commit && ev) {
         const g = colAt(ev.clientX, ev.clientY);
         if (g && !g.tasks.some((x) => x.id === t.id)) dropOn(g, ids);
-      } else if (!on && keepSet) select(click(useUi.getState().selection, order, t.id, {}));
+      } else if (!on && (keepSet || late)) select(click(useUi.getState().selection, order, t.id, {}));
     };
     const up = (ev: PointerEvent) => end(true, ev);
     const cancel = () => end(false);
@@ -187,7 +205,7 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
                     aria-label={`${sel ? "Selected. " : ""}${t.title}, ${STATUS_WORD[t.status]}, ${ids.length ? personName(t.owner_id ?? ids[0]) : "no owner"}${isLate(t, today) ? ", late" : ""}`}
                     data-id={t.id}
                     data-t="task-row"
-                    className={cx("nx-pj-kard", sel && "nx-sel", sel && !selection.hand && "nx-cold", selection.lead === t.id && "nx-lead", out && "nx-pj-dim", t.status === "done" && keep.has(t.id) && "nx-pj-struck", drag?.ids.includes(t.id) && "nx-pj-lifted")}
+                    className={cx("nx-pj-kard", out && "nx-pj-kout", sel && "nx-sel", sel && !selection.hand && "nx-cold", selection.lead === t.id && "nx-lead", (out || work.dimmed.has(t.id)) && "nx-pj-dim", t.status === "done" && keep.has(t.id) && "nx-pj-struck", drag?.ids.includes(t.id) && "nx-pj-lifted")}
                     onPointerDown={(e) => startDrag(e, t)}
                     onDoubleClick={(e) => !(e.target as Element).closest("button") && onOpenTask(t)}
                     onContextMenu={(e) => {
@@ -196,27 +214,34 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
                       openContextMenu(e, taskMenu(tasksOf(s.ids), { open: onOpenTask, goTo: wide ? onGoTo : undefined }));
                     }}
                   >
+                    {!out && <RowTick checked={sel} label={`Select ${t.title}`} onChange={() => toggleOne(t.id)} />}
                     <RingButton task={t} />
-                    <div className="nx-pj-kbody">
-                      <div className="nx-pj-kname">{t.title}</div>
-                      <div className="nx-pj-kline">
-                        <Owner task={t} size={18} />
-                        <span className="nx-q nx-cut nx-s12">
-                          {t.status === "blocked" && by !== "status" && <b className="nx-b6 nx-pj-ink">Blocked{t.due_date ? ", " : ""}</b>}
-                          {t.priority === "critical" && <b className="nx-b6 nx-pj-ink">Critical{t.due_date ? ", " : ""}</b>}
-                          <Due task={t} today={today} />
-                          {!t.due_date && t.status !== "blocked" && t.priority !== "critical" && (ids.length ? firstName(personName(t.owner_id ?? ids[0])) : "No date")}
+                    <div className="nx-pj-khead">
+                      <span className="nx-pj-kname">{t.title}</span>
+                      {(t.priority === "critical" || t.priority === "high") && <span className="nx-pj-pflag" data-pr={t.priority} role="img" aria-label={`${PRIORITY_WORD[t.priority]} priority`} data-tip={`${PRIORITY_WORD[t.priority]} priority`}><Icon as={IconFlag} size={13} /></span>}
+                    </div>
+                    <span className="nx-pj-klead"><Owner task={t} size={18} /></span>
+                    <div className="nx-pj-kline">
+                      {ids.length ? <span className="nx-cut" data-tip={ids.map(personName).join(", ")}><span className="nx-pj-kfull">{personName(t.owner_id ?? ids[0])}</span><span className="nx-pj-kfirst">{firstName(personName(t.owner_id ?? ids[0]))}</span></span> : <span className="nx-cut nx-q">No owner</span>}
+                      {failed[t.id] && <FailedMark text={failed[t.id]!} />}
+                      {t.due_date ? (
+                        <span className="nx-pj-kend nx-s12" data-tip={`Due ${shortDay(t.due_date)}`}>
+                          {isLate(t, today) ? <><span className="nx-pj-lfull"><Due task={t} today={today} /></span><span className="nx-pj-lshort nx-b6 nx-num">{dayNumber(today) - dayNumber(t.due_date)} late</span></> : <Due task={t} today={today} />}
                         </span>
-                        {failed[t.id] && <FailedMark text={failed[t.id]!} />}
-                        {(out || wide || (work.scope.kind === "subteam" && t.subteam_id !== work.scope.id)) && t.subteam && <span className="nx-pj-kglyph" data-tip={t.subteam.name}><SubteamGlyph code={t.subteam.code} size={14} /></span>}
-                      </div>
+                      ) : <span className="nx-pj-kend nx-s12 nx-q">No date</span>}
+                    </div>
+                    <span className="nx-pj-klead" data-tip={t.subteam?.name}>{t.subteam && <TeamGlyph code={t.subteam.code} size={14} />}</span>
+                    <div className="nx-pj-kline nx-s12">
+                      {t.subteam && <span className="nx-q">{t.subteam.code}</span>}
+                      {side.get(t.id) && <span className="nx-pj-rel" data-tip={side.get(t.id) === "on" ? "This subteam waits on it" : "It waits on this subteam"}>{side.get(t.id) === "on" ? "Prerequisite" : "Dependent"}</span>}
+                      <span className="nx-pj-pill nx-pj-mini2 nx-pj-kend" data-type={t.type}>{TYPE_WORD[t.type]}</span>
                     </div>
                   </div>
                 );
               })}
               </div>
               {!more[g.id] && g.tasks.length > FIRST && <button type="button" className="nx-cmd nx-pj-showmore" onClick={() => setMore({ ...more, [g.id]: true })}>Show {g.tasks.length - FIRST} more</button>}
-              {g.tasks.length === 0 && <p className="nx-q nx-s12 nx-pj-colempty">None</p>}
+              {g.tasks.length === 0 && <p className="nx-q nx-s12 nx-pj-colempty">Drop tasks here</p>}
             </div>
           </section>
         ),

@@ -62,10 +62,13 @@ describe("freshScan", () => {
     await tick();
     act(() => void r.result.current.fresh().then((v) => got.push(v)));
     await tick();
-    expect(h.scans).toHaveLength(3);
+    // Never two scans of one folder at once (each hashes everything on a cold
+    // cache): the later call's scan begins when the running one ends.
+    expect(h.scans).toHaveLength(2);
     // The one that was replaced says nothing.
     await end(1, "two");
     expect(got).toEqual([]);
+    expect(h.scans).toHaveLength(3);
     await end(2, "three");
     await tick();
     expect(got).toEqual([true, true]);

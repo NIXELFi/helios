@@ -18,6 +18,7 @@ export function placeWhy(s: ShellServices, id: ShellPlace): string | null {
 
 export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => void }) {
   const { s, open, toggleSidebar } = useShell();
+  // Closed until somebody opens it: what is behind it is used now and then, and the open module's own places need the room.
   const [toolsOpen, setToolsOpen] = useStored<boolean>("helios.next.sidebar.tools", false);
   const rows = useToolRows();
   const body = useRef<HTMLDivElement>(null);
@@ -75,8 +76,10 @@ export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => 
       </button>
     );
   };
-  const inTools = TOOL_PLACES.some((p) => p.id === current) || loose.some((r) => r.current);
-  const tools = TOOL_PLACES.filter((p) => p.id !== "org" || s.orgEnabled);
+  // Admin is a row of its own for those who can see it; Market and the installed tools stay behind Tools.
+  const admin = s.orgEnabled ? TOOL_PLACES.find((p) => p.id === "org") : undefined;
+  const tools = TOOL_PLACES.filter((p) => p.id !== "org");
+  const inTools = tools.some((p) => p.id === current) || loose.some((r) => r.current);
 
   return (
     <nav className="nx-side" aria-label="Helios" data-pane tabIndex={-1}>
@@ -99,6 +102,7 @@ export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => 
               {loose.map((t) => tool(t, true))}
             </>
           )}
+          {admin && row(admin)}
         </div>
         <div ref={placesRef} className="nx-places" />
       </div>

@@ -203,7 +203,8 @@ export function StageMap({ pair, laid }: { pair: Pair; laid: Laid | null }) {
       ctx.stroke();
       ctx.fill();
     };
-    if (laid?.ref && us >= main.startUs && us <= main.endUs) dot(cleanTrack(laid.ref.subject.session), laid.ref.usOf(laid.axis.xOf(us)), 4, t.glyph, true);
+    // Each run measures its position from its own first fix, and another whole run is nowhere near at the same time.
+    if (laid?.ref?.subject.lap && us >= main.startUs && us <= main.endUs) dot(cleanTrack(laid.ref.subject.session), laid.ref.usOf(laid.axis.xOf(us)), 4, t.glyph, true);
     dot(whole, us, 6.5, t.ink, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [main, laid, whole, picking, size.w, size.h, tick, frame]);

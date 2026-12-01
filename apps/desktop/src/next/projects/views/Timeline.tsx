@@ -14,6 +14,7 @@ import { shortDay, spanText } from "../text";
 import { Due, FailedMark, Owner, RingButton } from "../parts/bits";
 import { listKey } from "../parts/keys";
 import { taskMenu } from "../parts/menu";
+import { TeamGlyph } from "../parts/TeamGlyph";
 
 const ROW = 28;
 const HEAD = 28;
@@ -600,7 +601,7 @@ function TaskLine({ t, top, cls, sel, axis, today, outside, dim, trial, ghost, f
     >
       <div className="nx-pj-cells" role="gridcell">
         <RingButton task={t} />
-        {outside && t.subteam && <span className="nx-pj-glyph" data-tip={t.subteam.name}><SubteamGlyph code={t.subteam.code} /></span>}
+        {outside && t.subteam && <span className="nx-pj-glyph" data-tip={t.subteam.name}><TeamGlyph code={t.subteam.code} /></span>}
         <span className="nx-cut nx-pj-name" data-tip={t.title.length > 34 ? t.title : undefined}>{t.title}</span>
         {failed && <FailedMark text={failed} />}
         <span className="nx-pj-face"><Owner task={t} /></span>
@@ -681,7 +682,7 @@ function TeamRow({ l, top, cls, sel, axis, today }: { l: Extract<Line, { kind: "
   return (
     <div id={`nx-pj-${l.id}`} role="row" aria-selected={sel} aria-label={`${l.team.name}, ${l.tasks.length} open`} data-id={l.id} className={cls} style={{ transform: `translateY(${top}px)`, height: ROW }}>
       <div className="nx-pj-cells" role="gridcell">
-        <span className="nx-pj-teamglyph"><SubteamGlyph code={l.team.code} /></span>
+        <span className="nx-pj-teamglyph"><TeamGlyph code={l.team.code} /></span>
         <span className="nx-cut nx-pj-name">{l.team.name}</span>
         <span className="nx-pj-due nx-num">{l.tasks.length}</span>
       </div>

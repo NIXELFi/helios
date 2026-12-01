@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconActivity, IconBug, IconDeviceGamepad2, IconLayoutGrid, IconList, IconPlus, IconRefresh, IconShieldLock, IconSitemap, IconUserCheck, IconUsers } from "@tabler/icons-react";
 import { useReports } from "../../shell/report/useReports";
 import type { RangeDays } from "../../modules/org/pulse/pulse-lib";
-import { Button, Empty, ErrorBlock, Inspector, LoadingRows, NoteBar, PaneEdge, Segmented, ToolButton, plural, staleText, timeText, useMedia, usePaneSize, useStored } from "../kit";
+import { Button, Empty, ErrorBlock, Inspector, LoadingRows, NoteBar, PaneEdge, Segmented, ToolButton, plural, staleText, timeText, onRowPress, useMedia, usePaneSize, useStored } from "../kit";
 import { ModuleBar, ModulePlaces, Place, useCommands, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
 import { Access, AccessPane } from "./Access";
 import { AdminContext, useAdmin, useAdminData } from "./data";
@@ -98,18 +98,21 @@ function Admin() {
     setLineOf(null);
     clear();
     if (!a.seesPeople) return;
+    setDetails(true);
     go({ view: "people", person: id });
-  }, [go, clear, a.seesPeople]);
+  }, [go, clear, a.seesPeople, setDetails]);
   const openSubteam = useCallback((id: string) => {
     clear();
+    setDetails(true);
     go({ view: "subteams", subteam: id });
-  }, [go, clear]);
+  }, [go, clear, setDetails]);
   const onLine = useCallback((id: string, l: PersonLine) => {
     setDetails(true);
     go({ view: "people", person: id }, { replace: true });
     setLineOf({ person: id, line: l });
   }, [go, setDetails]);
 
+  const showDetails = useCallback(() => setDetails(true), [setDetails]);
   const focus = useCallback(() => focusRef.current?.(), []);
   useModuleKeys({
     "Mod+R": () => { a.refresh(); void refetchReports(); pulse?.refresh(); },
@@ -173,12 +176,12 @@ function Admin() {
         if (a.peopleError && !a.peopleLoading) return <div className="nx-ad-main"><ErrorBlock page detail={say(a.peopleError)} onRetry={a.refresh}>The people did not load.</ErrorBlock></div>;
         return <div className="nx-ad-main"><LoadingRows rows={16} label="Reading the team" /></div>;
       }
-      return <People mode={mode} filter={filter} hereOnly={hereOnly} here={here} selected={sel?.user_id ?? null} cold={cold0} onSelect={pickPerson} onLine={onLine} onClear={() => { setFilter(""); setHereOnly(false); }} onSubteam={openSubteam} focusRef={focusRef} strip={!short && !under} />;
+      return <People mode={mode} filter={filter} hereOnly={hereOnly} here={here} selected={sel?.user_id ?? null} cold={cold0} onSelect={pickPerson} onOpen={showDetails} onLine={onLine} onClear={() => { setFilter(""); setHereOnly(false); }} onSubteam={openSubteam} focusRef={focusRef} strip={!short && !under} />;
     }
-    if (view === "subteams") return <Subteams filter={filter} selected={subteam} cold={cold0} onSelect={(id) => go({ view: "subteams", subteam: id }, { replace: true })} adding={adding === "subteams"} setAdding={(v) => setAdding(v ? "subteams" : null)} focusRef={focusRef} onClear={() => setFilter("")} />;
+    if (view === "subteams") return <Subteams filter={filter} selected={subteam} cold={cold0} onSelect={(id) => go({ view: "subteams", subteam: id }, { replace: true })} onOpen={showDetails} adding={adding === "subteams"} setAdding={(v) => setAdding(v ? "subteams" : null)} focusRef={focusRef} onClear={() => setFilter("")} />;
     if (view === "access") return <Access drafts={drafts} setDrafts={setDrafts} role={role} cap={cap} onRole={(k) => { setCap(null); go({ view: "access", role: k }, { replace: true }); }} onCap={setCap} adding={adding === "access"} setAdding={(v) => setAdding(v ? "access" : null)} focusRef={focusRef} />;
     if (view === "pulse") return <Pulse range={range} games={games} details={details && !under} onPerson={openPerson} onSubteam={openSubteam} onReports={() => goView("reports")} newReports={newReports} publish={setPulse} />;
-    return <Reports q={reports} filter={repFilter} words={filter} selected={report} cold={cold0} onSelect={(id) => go({ view: "reports", report: id }, { replace: true })} onAll={() => { setRepFilter("all"); setFilter(""); }} details={details} onPlain={setPlain} focusRef={focusRef} />;
+    return <Reports q={reports} filter={repFilter} words={filter} selected={report} cold={cold0} onSelect={(id) => go({ view: "reports", report: id }, { replace: true })} onOpen={showDetails} onAll={() => { setRepFilter("all"); setFilter(""); }} details={details} onPlain={setPlain} focusRef={focusRef} />;
   })();
 
   const commands =
@@ -214,7 +217,7 @@ function Admin() {
         {a.seesReports && <Place icon={IconBug} label="Reports" count={newReports || undefined} current={view === "reports"} onOpen={() => goView("reports")} />}
       </ModulePlaces>
       <div className="nx-ad" data-view={view}>
-        <div className="nx-ad-g" style={showSide ? (under ? { gridTemplateRows: `minmax(0,1fr) ${paneH}px` } : { gridTemplateColumns: `minmax(0,1fr) ${paneW}px` }) : undefined}>
+        <div className="nx-ad-g" onClick={details || view === "pulse" ? undefined : onRowPress(showDetails, PRESSED)} style={showSide ? (under ? { gridTemplateRows: `minmax(0,1fr) ${paneH}px` } : { gridTemplateColumns: `minmax(0,1fr) ${paneW}px` }) : undefined}>
           {main}
           {showSide && (
             <div className="nx-ad-sidepane">
@@ -228,6 +231,9 @@ function Admin() {
     </>
   );
 }
+
+/** A row, a face, someone waiting or on the joined line; the name of a role, or of what a role may do. */
+const PRESSED = "[data-id], [data-p], .nx-ad-wr, .nx-ad-strip g, [data-role], .nx-ad-mx th[scope=row] button";
 
 /** Nobody selected: what there is to do. */
 function TeamSummary({ waiting, inside, foot }: { waiting: number; inside: number; foot: boolean }) {

@@ -7,7 +7,7 @@ import { PRIORITY_ORDER, PRIORITY_WORD, STATUS_ORDER, STATUS_WORD, TYPE_ORDER, T
 import { MAX_ESTIMATE_DAYS } from "@pm/lib/estimateDays";
 import { buildDeadlineReport, reportToMarkdown, reportToPlainText } from "@pm/lib/deadlineReport";
 import { buildNewTask, rememberLastSubteam, recallLastSubteam } from "@pm/lib/newTask";
-import { recallSharing, subsystemsForSubteam } from "@pm/lib/subsystemSharing";
+import { recallSharing, rememberSharing, subsystemsForSubteam, type SharingMap } from "@pm/lib/subsystemSharing";
 import { wouldCreateCycle } from "@pm/lib/taskGraph";
 import { Button, Command, ConfirmDialog, DateField, Face, Icon, NumberField, Popup, Segmented, Sheet, SubteamGlyph, TaskRing, TextArea, TextField, buttonOrder, dueText, handSelection, plural, useDraft } from "../../kit";
 import { IconChevronDown, IconSelector, IconX } from "@tabler/icons-react";
@@ -23,6 +23,7 @@ import { NoFace } from "./bits";
 import { landOnWork } from "./keys";
 import { openPersonPick, openSubteamPick, openTaskPick } from "./pickers";
 import { taskSubtree } from "@pm/lib/taskGraph";
+import { TeamGlyph } from "./TeamGlyph";
 
 const closeSheet = () => useUi.getState().showSheet(null);
 const reason = () => {
@@ -40,7 +41,9 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
   const [title, setTitle] = useDraft("pm:new:title");
   const [subteamId, setSubteam] = useState(() => {
     const ok = (id: string | null | undefined) => (id && s.subteams.some((x) => x.id === id) ? id : null);
-    return ok(defaults.subteamId) ?? ok(mySubteamId) ?? ok(recallLastSubteam()) ?? s.subteams[0]?.id ?? "";
+    // Classic's rule: the subteam on screen, else the one the last task was made under. Before any was made
+    // Classic takes the first in the list; a person's own subteam is the better first guess, so that comes before it.
+    return ok(defaults.subteamId) ?? ok(recallLastSubteam()) ?? ok(mySubteamId) ?? s.subteams[0]?.id ?? "";
   });
   const [ownerId, setOwner] = useState<string | null>(defaults.ownerId === undefined ? (rights.role === "viewer" ? null : rights.me) : defaults.ownerId);
   const [start, setStart] = useState<string | null>(defaults.start ?? null);
@@ -148,7 +151,7 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
         <Two label="Due"><DateField value={due} onCommit={setDue} label="Due" min={start} /></Two>
         <Two label="Subteam">
           <button type="button" className="nx-popup" aria-haspopup="true" onClick={(e) => openSubteamPick(e.currentTarget, { label: "Subteam", current: subteamId, onPick: setSubteam })}>
-            {subteam && <SubteamGlyph code={subteam.code} size={14} />}<span className="nx-cut">{subteam?.name ?? "Choose"}</span><Icon as={IconSelector} size={14} />
+            {subteam && <TeamGlyph code={subteam.code} size={14} />}<span className="nx-cut">{subteam?.name ?? "Choose"}</span><Icon as={IconSelector} size={14} />
           </button>
         </Two>
         <button type="button" className="nx-pj-fold" aria-expanded={more} onClick={() => setMore(!more)}><Icon as={IconChevronDown} size={12} stroke={2} /> <span className="nx-b6">More</span></button>
@@ -163,7 +166,7 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
             <Two label="Estimate"><NumberField value={estimate} label="Estimate" unit="days" min={0} max={MAX_ESTIMATE_DAYS} allowEmpty width={110} placeholder="None" onCommit={setEstimate} /></Two>
             <Two label="Readiness"><Popup label="Manufacturing readiness" value={mrl === null ? "-" : String(mrl)} options={[{ id: "-", label: "None" }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ id: String(n), label: `MRL ${n}` }))]} onChange={(id) => setMrl(id === "-" ? null : Number(id))} /></Two>
             <Two label="Also on it"><Tokens ids={co.filter((id) => id !== ownerId)} name={personName} lead={(id) => <Face name={personName(id)} size={16} />} onRemove={(id) => setCo(co.filter((x) => x !== id))} onAdd={(el) => openPersonPick(el, { label: "Also on it", subteamId, skip: new Set([...co, ...(ownerId ? [ownerId] : [])]), onPick: (id) => id && setCo([...co, id]) })} /></Two>
-            <Two label="Shared with"><Tokens ids={share.filter((id) => id !== subteamId)} name={(id) => s.subteams.find((x) => x.id === id)?.name ?? ""} lead={(id) => <SubteamGlyph code={s.subteams.find((x) => x.id === id)?.code} size={13} />} onRemove={(id) => setShare(share.filter((x) => x !== id))} onAdd={(el) => openSubteamPick(el, { label: "Share with", skip: new Set([subteamId, ...share]), onPick: (id) => setShare([...share, id]) })} /></Two>
+            <Two label="Shared with"><Tokens ids={share.filter((id) => id !== subteamId)} name={(id) => s.subteams.find((x) => x.id === id)?.name ?? ""} lead={(id) => <TeamGlyph code={s.subteams.find((x) => x.id === id)?.code} size={13} />} onRemove={(id) => setShare(share.filter((x) => x !== id))} onAdd={(el) => openSubteamPick(el, { label: "Share with", skip: new Set([subteamId, ...share]), onPick: (id) => setShare([...share, id]) })} /></Two>
             <Two label="Waiting on"><TaskTokens ids={before} onChange={setBefore} skip={after} near={subteamId} /></Two>
             <Two label="Holds up"><TaskTokens ids={after} onChange={setAfter} skip={before} near={subteamId} /></Two>
             <TextArea value={notes} onChange={setNotes} placeholder="Notes" rows={2} maxRows={8} />
@@ -375,8 +378,8 @@ function ReportRow({ t }: { t: ReturnType<typeof buildDeadlineReport>["upcoming"
   return (
     <div className="nx-pj-hist">
       <span className="nx-cut">{t.title}</span>
-      <span className="nx-q nx-s12 nx-cut">{t.ownerName ?? "No owner"}, {t.subteamName === "\u2014" ? "no subteam" : t.subteamName}</span>
-      <span className={t.daysUntilDue < 0 ? "nx-b6 nx-num nx-pj-right" : "nx-num nx-pj-right"}>{dueText(t.due_date.slice(0, 10))}</span>
+      <span className="nx-q nx-s12 nx-cut">{t.ownerName ?? "No owner"}, {t.subteamName === "\u2014" ? "no subteam" : t.subteamName}, {PRIORITY_WORD[t.priority].toLowerCase()}</span>
+      <span className={t.daysUntilDue < 0 ? "nx-b6 nx-num nx-pj-right" : "nx-num nx-pj-right"} data-tip={`${t.daysUntilDue} days`}>{dueText(t.due_date.slice(0, 10))}</span>
     </div>
   );
 }
@@ -385,3 +388,148 @@ const addDays = (iso: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+
+/* ---------- subteams: add, edit, remove (Classic's sidebar pencil, plus and bin) ---------- */
+
+const SWATCHES = ["#34D399", "#10B981", "#F87171", "#A78BFA", "#22D3EE", "#FB923C", "#F472B6", "#FBBF24", "#60A5FA", "#8C1D40", "#FFC627"] as const;
+const slugify = (x: string) => x.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+export function SubteamSheet({ editId, rights }: { editId: string | null; rights: Rights }) {
+  const subteams = usePmStore((s) => s.subteams);
+  const cur = editId ? (subteams.find((x) => x.id === editId) ?? null) : null;
+  const [name, setName] = useState(cur?.name ?? "");
+  const [code, setCode] = useState(cur?.code ?? "");
+  const [color, setColor] = useState<string>(cur?.color ?? SWATCHES[0]);
+  const why = whyNotCreate(rights) ?? (!name.trim() ? "Give it a name" : offlineNow() ? "Needs the server" : null);
+  const go = () => {
+    if (why || !ready()) return;
+    const n = name.trim();
+    const saved = { id: cur?.id ?? crypto.randomUUID(), name: n, code: code.trim() || n.slice(0, 3).toUpperCase(), slug: slugify(n) || (cur?.slug ?? crypto.randomUUID()), color };
+    if (cur) usePmStore.getState().updateSubteam(cur.id, saved);
+    else usePmStore.getState().addSubteam(saved);
+    useUi.getState().say({ text: cur ? `${n} saved.` : `${n} added.` });
+    closeSheet();
+  };
+  return (
+    <Sheet title={cur ? "Edit subteam" : "New subteam"} width={420} onClose={closeSheet} actions={buttonOrder(<Button key="a" why={why} onClick={go}>{cur ? "Save" : "Add"}</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
+      <div className="nx-pj-newtask">
+        <TextField value={name} onChange={setName} placeholder="Name" label="Name" data-autofocus="" onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
+        <Two label="Code"><TextField value={code} onChange={(v) => setCode(v.toUpperCase())} placeholder={name.trim().slice(0, 3).toUpperCase() || "AED"} label="Code" /></Two>
+        <div className="nx-pj-swatches" role="radiogroup" aria-label="Colour">
+          {SWATCHES.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={c} className="nx-pj-colour" style={{ background: c }} onClick={() => setColor(c)} />)}
+        </div>
+        <p className="nx-q nx-s12">Everyone sees it. Tasks stay where they are.</p>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Tasks that belong only to the subteam must land somewhere; nothing is deleted. */
+export function RemoveSubteamSheet({ id, rights }: { id: string; rights: Rights }) {
+  const subteams = usePmStore((s) => s.subteams);
+  const sub = subteams.find((x) => x.id === id) ?? null;
+  const others = subteams.filter((x) => x.id !== id);
+  const [fallback, setFallback] = useState<string | null>(others[0]?.id ?? null);
+  const why = rights.role !== "admin" ? "Admins remove subteams." : !sub ? "It is gone." : !fallback ? "There is nowhere to move its tasks." : offlineNow() ? "Needs the server" : null;
+  if (!sub) return null;
+  const to = others.find((x) => x.id === fallback);
+  return (
+    <Sheet title={`Remove ${sub.name}`} width={440} onClose={closeSheet} actions={buttonOrder(<Button key="a" className="nx-danger" why={why} onClick={() => { if (why || !fallback || !ready()) return; usePmStore.getState().deleteSubteam(sub.id, fallback); useUi.getState().say({ text: `${sub.name} removed.` }); closeSheet(); }}>Remove</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
+      <div className="nx-pj-newtask">
+        <p>Tasks that belong only to {sub.name} move to another subteam. No task is deleted.</p>
+        <Two label="Move them to"><Popup width={220} label="Fallback subteam" value={fallback} options={others.map((x) => ({ id: x.id, label: x.name, lead: <TeamGlyph code={x.code} /> }))} onChange={setFallback} /></Two>
+        {to && <p className="nx-q nx-s12">This cannot be undone.</p>}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ---------- subsystems: Classic's editor (Dashboard, All subteams, admins) ---------- */
+
+export function SubsystemsSheet({ rights }: { rights: Rights }) {
+  const subteams = usePmStore((s) => s.subteams);
+  const subsystems = usePmStore((s) => s.subsystems);
+  const tasks = usePmStore((s) => s.tasks);
+  const projectId = usePmStore((s) => s.activeProjectId);
+  const [sharing, setSharing] = useState<SharingMap>(() => recallSharing(projectId));
+  const [edit, setEdit] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [color, setColor] = useState("");
+  const [primary, setPrimary] = useState<string>(subteams[0]?.id ?? "");
+  const [shared, setShared] = useState<Set<string>>(new Set());
+  const [arm, setArm] = useState<string | null>(null);
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of tasks) if (t.subsystem_id) m.set(t.subsystem_id, (m.get(t.subsystem_id) ?? 0) + 1);
+    return m;
+  }, [tasks]);
+  const save = (next: SharingMap) => { setSharing(next); rememberSharing(projectId, next); };
+  const reset = () => { setEdit(null); setName(""); setCode(""); setColor(""); setPrimary(subteams[0]?.id ?? ""); setShared(new Set()); };
+  const why = rights.role !== "admin" ? "Admins edit subsystems." : !name.trim() ? "Give it a name" : !primary ? "Pick its subteam" : offlineNow() ? "Needs the server" : null;
+  const submit = () => {
+    if (why || !ready()) return;
+    const n = name.trim();
+    const sharedIds = [...shared].filter((id) => id !== primary);
+    const finalCode = code.trim() || n.slice(0, 3).toUpperCase();
+    const st = usePmStore.getState();
+    if (edit) {
+      st.updateSubsystem(edit, { name: n, code: finalCode, color: color || null, subteam_id: primary });
+      save({ ...sharing, [edit]: sharedIds });
+    } else {
+      const id = crypto.randomUUID();
+      st.addSubsystem({ id, subteam_id: primary, parent_subsystem_id: null, name: n, code: finalCode, color: color || null });
+      if (sharedIds.length) save({ ...sharing, [id]: sharedIds });
+    }
+    reset();
+  };
+  const begin = (x: (typeof subsystems)[number]) => { setEdit(x.id); setName(x.name); setCode(x.code); setColor(x.color ?? ""); setPrimary(x.subteam_id); setShared(new Set(sharing[x.id] ?? [])); };
+  return (
+    <Sheet title="Subsystems" width={560} onClose={closeSheet} actions={<Button onClick={closeSheet}>Done</Button>}>
+      <div className="nx-pj-newtask">
+        <div className="nx-pj-sslist nx-scroll" role="list">
+          {subteams.map((t) => {
+            const list = subsystems.filter((x) => x.subteam_id === t.id);
+            return list.length === 0 ? null : (
+              <div key={t.id} role="group" aria-label={t.name}>
+                <div className="nx-q nx-s12 nx-pj-sshead"><TeamGlyph code={t.code} size={14} /> {t.name}</div>
+                {list.map((x) => (
+                  <div key={x.id} className="nx-pj-ssrow" role="listitem">
+                    <i className="nx-pj-dot" style={{ background: x.color ?? "var(--nx-glyph)" }} aria-hidden />
+                    <span className="nx-cut">{x.name}</span>
+                    <span className="nx-q nx-s12">{plural(counts.get(x.id) ?? 0, "task")}{(sharing[x.id] ?? []).length ? `, shared with ${(sharing[x.id] ?? []).length}` : ""}</span>
+                    <Command onClick={() => begin(x)}>Edit</Command>
+                    <Command why={rights.role !== "admin" ? "Admins edit subsystems." : null} className="nx-danger" onClick={() => {
+                      if (arm !== x.id) return setArm(x.id);
+                      setArm(null);
+                      usePmStore.getState().removeSubsystem(x.id);
+                      const next = { ...sharing };
+                      delete next[x.id];
+                      save(next);
+                      if (edit === x.id) reset();
+                    }}>{arm === x.id ? `Remove, ${plural(counts.get(x.id) ?? 0, "task")} lose it` : "Remove"}</Command>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        <h3 className="nx-b6">{edit ? "Edit subsystem" : "New subsystem"}</h3>
+        <TextField value={name} onChange={setName} placeholder="Name" label="Name" onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
+        <Two label="Code"><TextField value={code} onChange={(v) => setCode(v.toUpperCase())} placeholder={name.trim().slice(0, 3).toUpperCase() || "ABC"} label="Code" /></Two>
+        <Two label="Subteam"><Popup width={220} label="Primary subteam" value={primary} options={subteams.map((t) => ({ id: t.id, label: t.name, lead: <TeamGlyph code={t.code} /> }))} onChange={setPrimary} /></Two>
+        <div className="nx-pj-swatches" role="radiogroup" aria-label="Colour">
+          {SWATCHES.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={c} className="nx-pj-colour" style={{ background: c }} onClick={() => setColor(color === c ? "" : c)} />)}
+        </div>
+        <div role="group" aria-label="Also shared with" className="nx-pj-chipgroup">
+          <span className="nx-q nx-s12 nx-pj-chiplabel">Shared with, on this computer</span>
+          {subteams.filter((t) => t.id !== primary).map((t) => <button key={t.id} type="button" className="nx-pj-chip" aria-pressed={shared.has(t.id)} onClick={() => { const n = new Set(shared); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); setShared(n); }}>{t.code}</button>)}
+        </div>
+        <div className="nx-acts">
+          {edit && <Button onClick={reset}>Cancel edit</Button>}
+          <Button why={why} onClick={submit}>{edit ? "Save subsystem" : "Add subsystem"}</Button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}

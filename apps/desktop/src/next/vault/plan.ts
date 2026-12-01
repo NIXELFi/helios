@@ -15,8 +15,8 @@ export interface CheckInPlanView {
   will: PlanRow[];
   /** Yours, unchanged: the lock goes, no version is made. */
   back: PlanRow[];
-  /** Needs a tick each. `saved`: may hold unsaved changes. `lock`: edited without a check out. */
-  needs: (PlanRow & { tick: "saved" | "lock" })[];
+  /** Needs a tick each. `saved`: may hold unsaved changes. `lock`: edited without a check out. `back`: not edited, and only given back. */
+  needs: (PlanRow & { tick: "saved" | "lock" | "back" })[];
   stays: PlanRow[];
 }
 
@@ -49,8 +49,8 @@ export function planCheckIn(rows: readonly { file: VaultFile; st: FileState }[],
         else if (st.saved !== "saved") out.needs.push({ file, st, why: st.saved === "unsaved" ? "unsaved in SolidWorks" : "SolidWorks may hold newer changes", tick: "saved" });
         else add(out.will, st.draft ? `as v${nextNum(file, st)}, everyone will see it` : `v${num(file)} to v${num(file) + 1}`);
       } else if (st.saved === "unsaved") add(out.stays, "open, may not be saved");
-      // Nothing to send, and whether it may go back nobody can know. The ones that can be sent say it above.
-      else if (st.saved === "unknown") add(out.stays, "not edited, kept: it may be open in SolidWorks");
+      // Nothing to send, and whether it may go back nobody can know: a tick says so.
+      else if (st.saved === "unknown") out.needs.push({ file, st, why: "not edited, may be open in SolidWorks", tick: "back" });
       else add(out.back, "no new version");
     } else if (st.here === "edited") {
       if (st.noBase) add(out.stays, NO_BASE);

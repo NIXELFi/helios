@@ -114,11 +114,11 @@ function Agora({ a }: { a: AgoraServices }) {
     { id: "agora-new", module: "agora" as const, title: "Request a part...", also: "buy order purchase", why: a.can.ask.length ? null : "Needs a role in a subteam", run: () => { open("agora"); newRequest(); } },
     { id: "agora-requests", module: "agora" as const, title: "Your requests", also: "purchases parts asked", run: () => open("agora", { at: "requests" }) },
     { id: "agora-all", module: "agora" as const, title: "All parts", also: "sheet", run: () => open("agora", { at: "all" }) },
-    ...(a.can.approve ? [{ id: "agora-votes", module: "agora" as const, title: "Votes", run: () => open("agora", { at: "votes" }) }] : []),
+    ...(a.can.approve ? [{ id: "agora-votes", module: "agora" as const, title: "Votes", also: "approvals approve", run: () => open("agora", { at: "votes" }) }] : []),
     ...(a.can.order ? [{ id: "agora-order", module: "agora" as const, title: "To order", run: () => open("agora", { at: "order" }) }] : []),
-    ...(["orders", "budgets", "news"] as const).flatMap((at) => (placeWhy(a, at) ? [] : [{ id: `agora-${at}`, module: "agora" as const, title: { orders: "Orders", budgets: "Budgets", news: "Agora news" }[at], run: () => open("agora", { at }) }])),
-    ...(a.can.books ? BOOKS.map((at) => ({ id: `agora-${at}`, module: "agora" as const, title: TITLE[at], also: "books finance", run: () => open("agora", { at }) })) : []),
-    { id: "agora-paid", module: "agora" as const, title: "Ask to be paid back...", run: () => open("agora", { at: "paid", form: true }) },
+    ...(["orders", "budgets", "news"] as const).flatMap((at) => (placeWhy(a, at) ? [] : [{ id: `agora-${at}`, module: "agora" as const, title: { orders: "Orders", budgets: "Budgets", news: "Agora news" }[at], also: at === "news" ? "inbox" : undefined, run: () => open("agora", { at }) }])),
+    ...(a.can.books ? BOOKS.map((at) => ({ id: `agora-${at}`, module: "agora" as const, title: TITLE[at], also: at === "reimburse" ? "books finance reimburse reimbursement receipt" : "books finance", run: () => open("agora", { at }) })) : []),
+    { id: "agora-paid", module: "agora" as const, title: "Ask to be paid back...", also: "reimburse reimbursement receipt", run: () => open("agora", { at: "paid", form: true }) },
   ], [a.can.approve, a.can.order, a.can.books, a.can.ask.length, newRequest, open]);
 
   const stale = a.purError ? staleText(a.purAt ? new Date(a.purAt) : null) : null;

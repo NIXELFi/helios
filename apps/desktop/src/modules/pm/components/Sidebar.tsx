@@ -46,6 +46,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ProjectDialog } from "@pm/components/ProjectDialog";
+import { RemoveSubteamDialog } from "@pm/components/RemoveSubteamDialog";
 import { SubteamDialog } from "@pm/components/SubteamDialog";
 import { SubteamIconPicker } from "@pm/components/SubteamIconPicker";
 import { HiddenSubteamsMenu, type HiddenRow } from "@pm/components/HiddenSubteamsMenu";
@@ -334,6 +335,7 @@ export function Sidebar() {
     : null;
 
   const [subteamDialogOpen, setSubteamDialogOpen] = useState(false);
+  const [removingSubteam, setRemovingSubteam] = useState<Subteam | null>(null);
   const [editingSubteam, setEditingSubteam] = useState<Subteam | null>(null);
   // The subteam whose icon picker is open, plus the icon's on-screen rect so the
   // popover can anchor to it.
@@ -366,32 +368,21 @@ export function Sidebar() {
     setSubteamDialogOpen(true);
   }
 
-  async function handleDeleteSubteam(s: Subteam) {
+  function handleDeleteSubteam(s: Subteam) {
     // Tasks whose ONLY membership is this subteam must land somewhere — the admin
     // chooses a fallback team and those tasks are reassigned (never deleted).
-    const others = subteams.filter((x) => x.id !== s.id);
-    if (others.length === 0) {
+    if (!subteams.some((x) => x.id !== s.id)) {
       window.alert(
         `Can't remove ${s.name}: it's the only subteam, so there's nowhere to reassign its tasks.`,
       );
       return;
     }
+    // Never window.prompt: the webview on a Mac has no panel for it and answers null.
+    setRemovingSubteam(s);
+  }
 
-    const menu = others.map((x, i) => `${i + 1}. ${x.name}`).join("\n");
-    const answer = window.prompt(
-      `Remove ${s.name}?\n\n` +
-        `Any task that belongs ONLY to this subteam will be reassigned to a ` +
-        `fallback team (no tasks are deleted). Pick the fallback team by number:\n\n` +
-        menu,
-      "1",
-    );
-    if (answer === null) return; // cancelled
-    const idx = Number.parseInt(answer.trim(), 10) - 1;
-    const fallback = others[idx];
-    if (!fallback) {
-      window.alert("That wasn't a valid choice — nothing was removed.");
-      return;
-    }
+  async function removeSubteam(s: Subteam, fallback: Subteam) {
+    setRemovingSubteam(null);
     if (
       await askBefore(
         `Remove ${s.name} and reassign its sole-membership tasks to ${fallback.name}?`,
@@ -811,6 +802,13 @@ export function Sidebar() {
             addSubteam(subteam);
           }
         }}
+      />
+
+      <RemoveSubteamDialog
+        subteam={removingSubteam}
+        others={subteams.filter((x) => x.id !== removingSubteam?.id)}
+        onRemove={(s, fallback) => void removeSubteam(s, fallback)}
+        onClose={() => setRemovingSubteam(null)}
       />
 
       <SubteamIconPicker

@@ -395,6 +395,7 @@ function Sync({ session: s, locks, known, enabled }: { session: ReturnType<typeo
     leaveOut: s.leaveOut,
     disk: diskGuard,
     known,
+    openInSw: s.openInSw,
     onComplete: rescan,
   });
   const { busy } = sync;

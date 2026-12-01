@@ -6,6 +6,7 @@ import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Plan, type PlanOp } from "./ctx";
 import { getWhy, writeWhy, bytesWhy } from "./guards";
 import { DeleteLine, MoveLine } from "./Lines";
+import { giveBackAll } from "./menus";
 import { MiniOf } from "./FileInspector";
 import { Roving } from "./Roving";
 import { nextNum, planCheckIn, planCheckOut, planGet, type PlanRow } from "./plan";
@@ -107,9 +108,11 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
   const someOpen = inPlan.needs.some((n) => n.tick === "saved" && n.st.saved === "unsaved");
   const tickKey = (n: PlanRow & { tick: string }) => `${n.tick}:${n.file.id}`;
   const savedTicked = asksSaved.filter((n) => ticks.has(tickKey(n))).length;
-  const ticked = inPlan.needs.filter((n) => ticks.has(tickKey(n)));
+  const asksBack = inPlan.needs.filter((n) => n.tick === "back");
+  const backTicked = asksBack.filter((n) => ticks.has(tickKey(n)));
+  const ticked = inPlan.needs.filter((n) => n.tick !== "back" && ticks.has(tickKey(n)));
   const sends = [...inPlan.will, ...ticked];
-  const backs = back ? inPlan.back : [];
+  const backs = [...(back ? inPlan.back : []), ...backTicked];
   const { yearOf } = useSwYears();
   const up = sends.filter((x) => !x.st.draft && movesUp(yearOf(x.st.local?.sha256), yearOf(x.file.latest?.sha256), 0));
 
@@ -136,7 +139,7 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
     if (op === "checkin") {
       const said = new Map([...sends.map((x) => [x.file.id, `checked in as v${nextNum(x.file, x.st)}`] as const), ...backs.map((x) => [x.file.id, "given back"] as const)]);
       void start(said, async () => {
-        const r = await v.verbs.checkInMany([...said.keys()], note.trim() || null, { asSaved: new Set(ticked.filter((t) => t.tick === "saved").map((t) => t.file.id)), unchanged: new Set(backs.map((x) => x.file.id)) });
+        const r = await v.verbs.checkInMany([...said.keys()], note.trim() || null, { asSaved: new Set([...ticked.filter((t) => t.tick === "saved"), ...backTicked].map((t) => t.file.id)), unchanged: new Set(backs.map((x) => x.file.id)) });
         // Once anything was sent with it, it is not the note of what is left.
         if (r && (r.done?.length ?? r.ok) > 0) setNote("");
         return r;
@@ -146,16 +149,11 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
       if (!took.length) return;
       b.say({
         text: `Checked out ${plural(took.length, "file")}.`,
-        action: { label: "Give back", run: () => void giveBackAll(took) },
+        action: { label: "Give back", run: () => giveBackAll(b, took) },
         still: () => took.some((id) => vaultStore.get()?.states.get(id)?.who === "me"),
       });
     });
     else getAll();
-  };
-  /** Each is looked at first: what was edited meanwhile stays. */
-  const giveBackAll = async (ids: readonly string[]) => {
-    const r = await v.verbs.giveBackMany(ids);
-    b.say(r.text ? { text: `Gave back ${r.ok} of ${ids.length}. ${r.text}`, tone: "error" } : `Gave back ${plural(r.ok, "file")}.`);
   };
   const getAll = () => void start(new Map(getPlan.will.map((x) => [x.file.id, `v${x.file.latest?.version_num ?? ""} is here`])), () => v.verbs.get(getPlan.will.map((x) => x.file.id)));
   const resultText = (r: BatchResult): string => {
@@ -288,14 +286,27 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
               </Checkbox>
             </div>
           )}
+          {asksBack.length > 1 && (
+            <div className="nx-sec nx-vault-allsaved" data-plantick="">
+              <p className="nx-q nx-s12">{asksBack.length.toLocaleString("en-US")} are not edited here, and SolidWorks may hold newer changes to them.</p>
+              <Checkbox
+                checked={backTicked.length === asksBack.length}
+                mixed={backTicked.length > 0 && backTicked.length < asksBack.length}
+                onChange={(on) => { const t = new Set(ticks); for (const n of asksBack) if (on) t.add(tickKey(n)); else t.delete(tickKey(n)); setTicks(t); }}
+              >
+                {`Give back ${asksBack.length.toLocaleString("en-US")} as saved`}
+              </Checkbox>
+            </div>
+          )}
           {list("Needs you", inPlan.needs, undefined, (r) => {
             const tick = (r as PlanRow & { tick: string }).tick;
-            return <span className="nx-vault-plantick" data-plantick=""><Checkbox label={`${tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}: ${r.file.name}`} checked={ticks.has(`${tick}:${r.file.id}`)} onChange={(on) => { const t = new Set(ticks); if (on) t.add(`${tick}:${r.file.id}`); else t.delete(`${tick}:${r.file.id}`); setTicks(t); }}>{tick === "saved" ? "Check in what is saved" : "Check it out and check it in"}</Checkbox></span>;
+            const say = tick === "back" ? "Give back as saved" : tick === "saved" ? "Check in what is saved" : "Check it out and check it in";
+            return <span className="nx-vault-plantick" data-plantick=""><Checkbox label={`${say}: ${r.file.name}`} checked={ticks.has(`${tick}:${r.file.id}`)} onChange={(on) => { const t = new Set(ticks); if (on) t.add(`${tick}:${r.file.id}`); else t.delete(`${tick}:${r.file.id}`); setTicks(t); }}>{say}</Checkbox></span>;
           })}
           {inPlan.back.length > 0 && list("Gives back", inPlan.back)}
           {inPlan.back.length > 0 && <Section className="nx-vault-tight"><Checkbox checked={back} onChange={setBack}>{inPlan.back.length === 1 ? "Give it back too" : `Give the ${inPlan.back.length} back too`}</Checkbox></Section>}
           {list("Stays as it is", open(inPlan.stays))}
-          {nothing && !shown && <Section><p className="nx-q">{inPlan.needs.length ? (asksSaved.length || someOpen ? "Tick what is saved in SolidWorks, then check it in." : "Tick what should be checked out and in.") : "Nothing here to check in."}</p></Section>}
+          {nothing && !shown && <Section><p className="nx-q">{inPlan.needs.length ? (asksSaved.length || someOpen ? "Tick what is saved in SolidWorks, then check it in." : asksBack.length ? "Tick what is saved in SolidWorks, then give it back." : "Tick what should be checked out and in.") : "Nothing here to check in."}</p></Section>}
         </>
       )}
       {op === "checkout" && (

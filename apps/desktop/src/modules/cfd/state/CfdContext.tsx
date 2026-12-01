@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
-import { loadPersisted, savePersisted, type SaveLevel } from "../lib/cfdStorage";
+import { loadPersisted, samePersisted, savePersisted, type Persisted, type SaveLevel } from "../lib/cfdStorage";
 import { type CfdBridge, realBridge } from "../lib/tauriBridge";
 import { REFERENCE_2026, SDM26_VEHICLE } from "../lib/performance/vehicle";
 import type { ReferenceBaseline, VehicleConfig } from "../lib/performance/types";
@@ -579,17 +579,28 @@ export function CfdProvider({ children, bridge = realBridge, skipRehydrate = fal
   // Persist full studies + last config path whenever they change. v2
   // storage keeps per-cycle stats and sweep points so a dev-server
   // restart preserves data the user already paid solver time for.
+  const saved = useRef<Persisted | null>(null);
   useEffect(() => {
     if (!state.hydrated) return;
     const studies = Object.values(state.studies)
       .sort((a, b) => b.startedAt - a.startedAt);
-    setSaveLevel(savePersisted({
+    const next: Persisted = {
       lastConfigPath: state.loadedConfig?.path ?? state.lastConfigPath ?? null,
       studies,
       vehicleConfig: state.vehicleConfig,
       referenceBaseline: state.referenceBaseline,
       vehicles: state.vehicles ?? null,
-    }));
+    };
+    // A solver cycle in flight changes the studies but not what is written:
+    // a sweep would rewrite the whole archive some 900 times.
+    const prev = saved.current;
+    saved.current = next;
+    if (
+      prev && samePersisted(prev.studies, studies) &&
+      prev.lastConfigPath === next.lastConfigPath && prev.vehicleConfig === next.vehicleConfig &&
+      prev.referenceBaseline === next.referenceBaseline && prev.vehicles === next.vehicles
+    ) return;
+    setSaveLevel(savePersisted(next));
   }, [state.studies, state.loadedConfig, state.lastConfigPath, state.hydrated, state.vehicleConfig, state.vehicles, state.referenceBaseline]);
 
   const value: CfdContextValue = useMemo(

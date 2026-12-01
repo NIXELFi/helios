@@ -11,12 +11,20 @@ vi.mock("../../src/modules/vault/data/fs-readonly", () => ({
   flipSwReadonly: vi.fn(),
 }));
 const dlCalls = vi.hoisted(() => [] as Array<{ sha: string; dest: string }>);
+const dlGuards = vi.hoisted(() => [] as Array<(() => Promise<boolean>) | undefined>);
 const dlResult = vi.hoisted(() => ({ ok: true }));
 vi.mock("../../src/modules/vault/data/useDownloadVersion", () => ({
   useDownloadVersion: () => ({
-    run: (sha: string, dest: string) => { dlCalls.push({ sha, dest }); return Promise.resolve(dlResult.ok); },
+    run: (sha: string, dest: string, _signal?: unknown, stillOk?: () => Promise<boolean>) => { dlCalls.push({ sha, dest }); dlGuards.push(stillOk); return Promise.resolve(dlResult.ok); },
     loading: false, error: null,
   }),
+}));
+// What is on disk, and when it was last written.
+const disk = vi.hoisted(() => new Map<string, number>());
+vi.mock("@tauri-apps/plugin-fs", () => ({
+  exists: (p: string) => Promise.resolve(disk.has(p)),
+  stat: (p: string) => (disk.has(p) ? Promise.resolve({ size: 4, mtime: new Date(disk.get(p)!) }) : Promise.reject(new Error("not found"))),
+  readFile: vi.fn(),
 }));
 const ledgerCalls = vi.hoisted(() => [] as Array<[string, string, string]>);
 vi.mock("../../src/modules/vault/data/sync-ledger", () => ({
@@ -57,7 +65,56 @@ const v2 = {
 };
 
 describe("RestoreVersionButton (SW-PDM rollback — non-destructive)", () => {
-  beforeEach(() => { capturedRpc = null; ledgerCalls.length = 0; roCalls.length = 0; dlCalls.length = 0; dlResult.ok = true; });
+  beforeEach(() => { capturedRpc = null; ledgerCalls.length = 0; roCalls.length = 0; dlCalls.length = 0; dlGuards.length = 0; disk.clear(); dlResult.ok = true; });
+
+  it("a copy on disk that the scan gave no file for: nothing is restored over it", async () => {
+    disk.set("/v/a.bin", 1000);
+    render(wrap(mockClient(),
+      <RestoreVersionButton version={v2 as any} fileId={"f1" as any} fileName="a.bin" folderId={null} vaultRoot="/v" folders={[]} localSeen={false} />));
+    fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /restore as latest/i }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(capturedRpc).toBeNull();
+    expect(dlCalls).toHaveLength(0);
+  });
+
+  it("a save between the confirm and the write is seen: the download checks right before it lands", async () => {
+    disk.set("/v/a.bin", 1000);
+    render(wrap(mockClient(),
+      <RestoreVersionButton version={v2 as any} fileId={"f1" as any} fileName="a.bin" folderId={null} vaultRoot="/v" folders={[]} localSeen />));
+    fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /restore as latest/i }));
+    await waitFor(() => expect(dlCalls).toHaveLength(1));
+    const guard = dlGuards[0];
+    expect(guard).toBeTypeOf("function");
+    expect(await guard!()).toBe(true);
+    disk.set("/v/a.bin", 2000); // saved again
+    expect(await guard!()).toBe(false);
+  });
+
+  it("a copy saved after the scan read it: nothing is restored over it", async () => {
+    disk.set("/v/a.bin", 1000); // its bytes cannot be shown to be what the scan read
+    render(wrap(mockClient(),
+      <RestoreVersionButton version={v2 as any} fileId={"f1" as any} fileName="a.bin" folderId={null} vaultRoot="/v" folders={[]} localSeen localSha={"b".repeat(64)} />));
+    fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /restore as latest/i }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(capturedRpc).toBeNull();
+    expect(dlCalls).toHaveLength(0);
+  });
+
+  it("says that changes here would be replaced when the copy has not been read yet, and only then", async () => {
+    const { unmount } = render(wrap(mockClient(),
+      <RestoreVersionButton version={v2 as any} fileId={"f1" as any} fileName="a.bin" folderId={null} vaultRoot="/v" folders={[]} />));
+    fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
+    expect(await screen.findByText(/has not been read yet/i)).toBeInTheDocument();
+    unmount();
+    render(wrap(mockClient(),
+      <RestoreVersionButton version={v2 as any} fileId={"f1" as any} fileName="a.bin" folderId={null} vaultRoot="/v" folders={[]} localSeen />));
+    fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
+    await screen.findByRole("button", { name: /restore as latest/i });
+    expect(screen.queryByText(/has not been read yet/i)).toBeNull();
+  });
 
   it("renders nothing when the version has no sha256", () => {
     const { container } = render(wrap(mockClient(),

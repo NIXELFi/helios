@@ -14,7 +14,8 @@ export type Line =
   | { kind: "takeback"; fileId: FileId; version: Version }
   | { kind: "putback"; fileId: FileId; version: Version }
   | { kind: "keep"; fileId: FileId }
-  | { kind: "putvault"; fileId: FileId }
+  /** One version as the copy here. Null: the newest. */
+  | { kind: "getversion"; fileId: FileId; version: Version | null }
   | { kind: "replace"; fileId: FileId }
   | { kind: "release"; fileId: FileId; lock: Lock }
   | { kind: "message"; fileId: FileId }
@@ -71,8 +72,8 @@ export interface Browser {
 
   /** Names its object in full: it stays while something else is picked. `server`: goes when the server answers again. */
   say: (n: (NoteSpec & { server?: boolean }) | string) => void;
-  /** Gets them and says how it went, also what was left alone. */
-  get: (ids: readonly FileId[]) => void;
+  /** Gets them and says how it went, also what was left alone. `edited`: in the same place, and not asked for because they are edited here. */
+  get: (ids: readonly FileId[], edited?: readonly FileId[]) => void;
   checkOut: (id: FileId) => void;
   /** Selects and shows rows of this place as soon as the list has them: what was just made or put back. */
   pickRows: (ids: readonly string[]) => void;

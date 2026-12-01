@@ -6,6 +6,7 @@ import { rankedPeople } from "../data";
 import { ringState } from "../model/tasks";
 import { shortDay } from "../text";
 import { NoFace } from "./bits";
+import { TeamGlyph } from "./TeamGlyph";
 
 export interface Pick {
   id: string;
@@ -178,7 +179,7 @@ export function openSubteamPick(at: FloatAt, o: { label: string; skip?: Readonly
     placeholder: "Find a subteam",
     empty: "No subteam by that name.",
     width: 260,
-    items: subteams.filter((s) => !o.skip?.has(s.id)).map((s) => ({ id: s.id, label: s.name, lead: <SubteamGlyph code={s.code} />, checked: s.id === o.current })),
+    items: subteams.filter((s) => !o.skip?.has(s.id)).map((s) => ({ id: s.id, label: s.name, lead: <TeamGlyph code={s.code} />, checked: s.id === o.current })),
     onPick: o.onPick,
   });
 }

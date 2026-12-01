@@ -7,19 +7,20 @@ import { jobs, useRuns } from "./jobs";
 import { dismissNotice, useNoticeList } from "./notices";
 import { runText } from "./verbs";
 import { refusal } from "../words";
+import { getWhy } from "../guards";
 import { useVaultServices, useVaultSync, type VaultServices } from "./store";
 
 const VERB: Record<string, string> = { checkout: "Checking out", checkin: "Checking in", cancel: "Giving back", getLatest: "Getting", delete: "Deleting", add: "Adding", restore: "Putting back", move: "Moving" };
 
 /** Never up to date while the server has not said what some copies are. */
-export function syncLine(v: Pick<VaultServices, "offlineSince" | "rootMissing" | "locks" | "mode" | "lookups" | "loadedAt">, st: { busy: boolean; totalTasks: number; completedTasks: number; lastRunAt: string | null } | null | undefined): string {
+export function syncLine(v: Pick<VaultServices, "offlineSince" | "rootMissing" | "locks" | "mode" | "lookups" | "loadedAt">, st: { busy: boolean; totalTasks: number; completedTasks: number; lastRunAt: string | null; lastHeldBack?: number } | null | undefined): string {
   return v.offlineSince ? `Offline since ${dateText(v.offlineSince)}`
     : v.rootMissing ? "The Helios folder cannot be reached"
     : st?.busy ? (st.totalTasks ? `Getting ${st.completedTasks} of ${st.totalTasks}` : "Looking")
     : v.locks === null ? "Asking the vault"
     : v.lookups.failed ? `${plural(v.lookups.failed, "file")} could not be looked up`
     : v.lookups.waiting ? `Looking up ${plural(v.lookups.waiting, "file")}`
-    : v.mode === "auto" && st?.lastRunAt ? `Up to date, ${dateText(st.lastRunAt)}`
+    : v.mode === "auto" && st?.lastRunAt ? `Up to date, ${st.lastHeldBack ? `${st.lastHeldBack} kept as ${st.lastHeldBack === 1 ? "it is" : "they are"}, ` : ""}${dateText(st.lastRunAt)}`
     : v.loadedAt ? `Read ${dateText(v.loadedAt)}` : "";
 }
 /** Why new files here are not added by themselves just now, or null. */
@@ -38,6 +39,9 @@ export function SyncPanel({ close }: { close: () => void }) {
   const { open } = useShell();
   if (!v) return null;
   const st = sync?.status;
+  // Only what is still so: a Get may have brought it since.
+  const failed = (st?.failedFiles ?? []).filter((f) => { const h = v.states.get(f.id)?.here; return h === "behind" || h === "notHere"; });
+  const held = st?.heldBack ?? [];
   const live = runs.filter((r) => r.phase !== "done");
   const last = [...runs].reverse().find((r) => r.phase === "done" && r.result && (r.result.failedCount > 0 || r.result.stopped || (r.op === "getLatest" && r.result.outcomes.length > 0)));
 
@@ -58,11 +62,18 @@ export function SyncPanel({ close }: { close: () => void }) {
         </div>
       )}
 
+      {v.mode === "auto" && !!st && !st.busy && held.length > 0 && (
+        <div className="nx-vault-syncnote">
+          <span>{held.length === 1 ? "One copy differs" : `${held.length} copies differ`} from the vault and may hold work, so {held.length === 1 ? "it is" : "they are"} kept: {held.slice(0, 3).map((f) => f.name).join(", ")}{held.length > 3 ? ` and ${held.length - 3} more` : ""}.</span>
+          <Command testId="sync-kept" onClick={() => { close(); open("vault", held.length === 1 ? { kind: "file", fileId: held[0]!.id } : { kind: held.some((f) => v.states.get(f.id)?.here !== "behind") ? "differs" : "newer" }); }}>Show</Command>
+        </div>
+      )}
+
       {live.map((r) => (
         <div key={r.id} className="nx-vault-moving">
           <div className="nx-vault-syncline">
             <span>{r.stopping ? "Stopping. Files in hand finish first." : `${VERB[r.op]} ${r.progress?.done ?? 0} of ${r.ids.length}`}</span>
-            {!r.stopping && ["checkout", "checkin", "cancel", "getLatest", "delete"].includes(r.op) && <Command onClick={() => jobs.stop(r.id)}>Stop</Command>}
+            {!r.stopping && ["checkout", "checkin", "cancel", "getLatest", "delete", "restore"].includes(r.op) && <Command onClick={() => jobs.stop(r.id)}>Stop</Command>}
           </div>
           <progress max={Math.max(1, r.ids.length)} value={r.progress?.done ?? 0} aria-label={VERB[r.op]} />
           {r.progress?.current && <span className="nx-q nx-s12 nx-cut">{r.progress.current}</span>}
@@ -95,12 +106,13 @@ export function SyncPanel({ close }: { close: () => void }) {
       )}
       {!!st?.repeatBlocked.length && (
         <div className="nx-vault-syncnote">
-          <span>Not getting again today, after three times: {st.repeatBlocked.slice(0, 4).join(", ")}{st.repeatBlocked.length > 4 ? ` and ${st.repeatBlocked.length - 4} more` : ""}.</span>
+          <span>Not getting again today, after three times: {st.repeatBlocked.slice(0, 4).join(", ")}{st.repeatBlocked.length > 4 ? ` and ${st.repeatBlocked.length - 4} more` : ""}. A Get still works.</span>
         </div>
       )}
       {!!st && !st.busy && st.lastFailed > 0 && (
         <div className="nx-vault-syncnote">
-          <span>{plural(st.lastFailed, "file")} did not arrive. Helios tries again by itself, later each time.</span>
+          <span>{plural(st.lastFailed, "file")} did not arrive{failed.length ? `: ${failed.slice(0, 3).map((f) => f.name).join(", ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}` : ""}. Helios tries again by itself, later each time.</span>
+          {failed.length > 0 && <Command why={getWhy(v)} testId="sync-again" onClick={() => void v.verbs.get(failed.map((f) => f.id))}>Try again</Command>}
         </div>
       )}
 

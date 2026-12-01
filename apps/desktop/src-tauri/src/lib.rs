@@ -202,8 +202,12 @@ pub fn run() {
         .setup(move |app| {
             // Best-effort: a bridge failure (e.g. port bind) must never stop the
             // app from launching. The add-in degrades to "Helios not reachable".
-            if let Err(e) = bridge::start(app.handle().clone(), bridge_state.clone()) {
-                eprintln!("helios-vault-bridge failed to start: {e}");
+            // Only Windows has anything that talks to it; on Linux the token file
+            // would land in /tmp, readable by every local user.
+            if cfg!(any(windows, debug_assertions)) {
+                if let Err(e) = bridge::start(app.handle().clone(), bridge_state.clone()) {
+                    eprintln!("helios-vault-bridge failed to start: {e}");
+                }
             }
 
             // Rebuild the active-plugin-version map from the on-disk install cache

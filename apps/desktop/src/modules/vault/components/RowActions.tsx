@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { useSupabaseClient } from "@helios/auth";
-import { hasUnsavedLocalCopy, useCheckOutFile, type CheckOutCopyMode } from "../data/useCheckOutFile";
+import { hasUnsavedLocalCopy, useCheckOutFile, UNREADABLE_HERE, type CheckOutCopyMode } from "../data/useCheckOutFile";
 import { checkInCandidate, readForCheckIn, useCheckInFile, type CheckInSource } from "../data/useCheckInFile";
 import { useUndoCheckOut } from "../data/useUndoCheckOut";
 import { useGetFile, useRestoreVersionFlow } from "../data/useGetFile";
-import { relForCtx, type LocalCtx } from "../data/local-target";
+import { localTarget, relForCtx, type LocalCtx } from "../data/local-target";
+import { bytesAre, holdStill, onDisk } from "../data/disk-guard";
 import { movesUp, useSwYears } from "../data/useSwYears";
 import { toast } from "../data/toast";
 import { ANSYS_SOLVER_OUTPUT_NOTE, isAnsysSolverOutput } from "../data/ansys-solver-output";
@@ -19,6 +20,19 @@ interface ActionProps extends LocalCtx {
   fileId: FileId;
   onDone?: () => void;
   localFile?: LocalFile;
+  /** False: a vault folder is set and its scan has not landed. No local file
+   *  then proves nothing, so nothing that writes bytes here may run. */
+  scanReady?: boolean;
+}
+
+/** The batch path refuses the same case with the same words. */
+const STILL_SCANNING = "Still scanning your local vault folder. Try again in a moment.";
+
+/** Is something at `path` that the scan gave no file for and that is not the
+ *  latest version either? The scan is paused while auto sync runs, so what it
+ *  just downloaded is there, not listed, and nobody's work. */
+async function unknownAt(path: string, latestSha: string | null | undefined): Promise<boolean> {
+  return (await onDisk(path)) && !(latestSha && (await bytesAre(path, latestSha)));
 }
 
 interface CheckInButtonProps extends LocalCtx {
@@ -30,7 +44,7 @@ interface CheckInButtonProps extends LocalCtx {
 }
 
 export function CheckOutButton({
-  fileId, onDone, vaultRoot, folderId, fileName, folders, vaultId, latestSha, localFile,
+  fileId, onDone, vaultRoot, folderId, fileName, folders, vaultId, latestSha, localFile, scanReady,
 }: ActionProps) {
   const client = useSupabaseClient();
   const checkOut = useCheckOutFile();
@@ -50,15 +64,25 @@ export function CheckOutButton({
   const checkingRef = useRef(false);
   const [checking, setChecking] = useState(false);
 
-  const target = { fileId, vaultRoot, folderId, fileName, folders, vaultId, latestSha, localFile };
+  // The disk is asked as well: a copy the scan could not read is still somebody's work.
+  const target = {
+    fileId, vaultRoot, folderId, fileName, folders, vaultId, latestSha, localFile, scanReady, holdStill,
+    onDisk: (path: string) => unknownAt(path, latestSha),
+  };
 
   async function doCheckOut(mode: CheckOutCopyMode = "replace") {
     setRollbackErr(null);
-    const r = await checkOut.run(target, mode);
+    // Taken before the lock is asked for: a save that lands meanwhile stays.
+    const dest = mode === "keep" ? null : localTarget(target);
+    const hold = dest ? await holdStill(dest) : null;
+    const r = await checkOut.run({ ...target, stillOk: hold ?? undefined }, mode);
     if (!r.ok) {
       if (r.stage === "lock") {
         // The red "Retry" tint + hover title is easy to miss — say it out loud.
         toast(`Couldn't check out ${fileName ?? "file"}`, "error");
+      } else if (r.stage === "disk") {
+        toast(`Couldn't check out ${fileName ?? "file"}. ${r.error}`, "error");
+        setRollbackErr(r.error);
       } else {
         toast(`Check-out of ${fileName ?? "file"} failed — couldn't download the latest version`, "error");
         setRollbackErr(r.error);
@@ -83,6 +107,12 @@ export function CheckOutButton({
 
   async function handleClick(e: React.MouseEvent) {
     e.stopPropagation();
+    // Before the first scan a writable edited copy looks like no copy at all,
+    // and the check-out would download over it without asking.
+    if (vaultRoot && scanReady === false) {
+      toast(STILL_SCANNING, "info");
+      return;
+    }
     // Guard against rapid double-clicks: the button is only disabled while
     // checkOut.loading (still false during the fetchWhereUsed await), so
     // without this a second click would re-enter and double-fire doCheckOut().
@@ -512,6 +542,11 @@ interface GetLatestButtonProps {
    *  asks before overwriting — it used to clobber local work silently, unlike
    *  Get Version / bulk download which already guard this. */
   localModified?: boolean;
+  /** False: a vault folder is set and its scan has not landed (see ActionProps). */
+  scanReady?: boolean;
+  /** Whether the scan gave a copy for this row. False with something at the
+   *  path means it could not be read, so what it holds is not known. */
+  localSeen?: boolean;
   /**
    * Visual + behavioral variant.
    *
@@ -537,6 +572,8 @@ export function GetLatestButton({
   onDone,
   variant = "auto",
   localModified = false,
+  scanReady,
+  localSeen,
 }: GetLatestButtonProps) {
   const get = useGetFile();
   const [confirming, setConfirming] = useState(false);
@@ -548,6 +585,11 @@ export function GetLatestButton({
 
   function handleClick(e: React.MouseEvent) {
     e.stopPropagation();
+    // Not scanned yet: `localModified` cannot be known, so nothing is overwritten.
+    if (vaultRoot && scanReady === false) {
+      toast(STILL_SCANNING, "info");
+      return;
+    }
     if (vaultRoot && localModified) {
       setConfirming(true);
       return;
@@ -559,7 +601,15 @@ export function GetLatestButton({
     setConfirming(false);
     let r;
     if (vaultRoot) {
-      r = await get.toVault({ vaultRoot, folderId, fileName, folders, vaultId }, latestSha!);
+      const ctx = { vaultRoot, folderId, fileName, folders, vaultId };
+      const dest = localTarget(ctx);
+      // Taken now and asked again right before the bytes land: a save in between stays.
+      const hold = dest ? await holdStill(dest) : undefined;
+      if (dest && (hold === null || (localSeen === false && (await unknownAt(dest, latestSha))))) {
+        toast(`Couldn't download ${fileName}. ${UNREADABLE_HERE}`, "error");
+        return;
+      }
+      r = await get.toVault(ctx, latestSha!, hold ?? undefined);
       if (r.kind === "no-path") {
         // Folder snapshot doesn't resolve this file's folder yet — writing to
         // the collapsed root path would strand (or overwrite) a root file.
@@ -736,6 +786,14 @@ interface RestoreVersionButtonProps {
    *  requires the caller's own active lock, so a caller that knows the user
    *  doesn't hold it passes the reason here instead of letting the click fail. */
   disabledReason?: string;
+  /** What the scan read here. The disk must still hold that: the scan is paused
+   *  while auto sync runs, so a save may be newer than it. */
+  localSha?: string | null;
+  /** Whether the scan gave a copy for this file. The restored bytes replace the
+   *  working copy, so: false with something at the path means it could not be
+   *  read and nothing is restored; left out means not known yet, and the
+   *  question says that changes here would go. */
+  localSeen?: boolean;
 }
 
 /**
@@ -746,14 +804,27 @@ interface RestoreVersionButtonProps {
  * History is never destroyed: the previous latest stays as an older version.
  */
 export function RestoreVersionButton({
-  version, fileId, fileName, folderId, vaultRoot, folders, vaultId, onDone, disabledReason,
+  version, fileId, fileName, folderId, vaultRoot, folders, vaultId, onDone, disabledReason, localSeen, localSha,
 }: RestoreVersionButtonProps) {
   const restore = useRestoreVersionFlow();
   const [confirming, setConfirming] = useState(false);
   if (!version.sha256) return null;
 
   async function doRestore() {
-    const restored = await restore.run({ fileId, vaultRoot, folderId, fileName, folders, vaultId }, version.id);
+    const ctx = { fileId, vaultRoot, folderId, fileName, folders, vaultId };
+    const dest = localTarget(ctx);
+    // Taken before the server is asked: a save after this is seen right before
+    // the restored bytes land, and the copy is then left as it is.
+    const hold = dest ? await holdStill(dest) : undefined;
+    if (dest && (hold === null || (localSeen === false && (await onDisk(dest))))) {
+      toast(`Couldn't restore ${fileName}. ${UNREADABLE_HERE}`, "error");
+      return;
+    }
+    if (dest && localSeen && localSha && !(await bytesAre(dest, localSha))) {
+      toast(`Couldn't restore ${fileName}. Your copy on this computer changed since it was read, or it is open in another program. Try again in a moment.`, "error");
+      return;
+    }
+    const restored = await restore.run(ctx, version.id, hold ?? undefined);
     if (!restored) return;
     onDone?.();
   }
@@ -785,7 +856,7 @@ export function RestoreVersionButton({
       {confirming && (
         <ConfirmDialog
           title={`Restore version ${version.version_num}?`}
-          body={`This checks ${fileName} back in with version ${version.version_num}'s content, making it the new latest version. Nothing is deleted — the current latest stays in history. Requires the file to be checked out by you; your checkout is released when it completes.`}
+          body={`This checks ${fileName} back in with version ${version.version_num}'s content, making it the new latest version. Nothing is deleted: the current latest stays in history. Requires the file to be checked out by you; your checkout is released when it completes.${vaultRoot && localSeen === undefined ? " The copy on this computer has not been read yet: if it has changes that are not checked in, they are replaced." : ""}`}
           confirmLabel="Restore as latest"
           confirmTone="danger"
           cancelLabel="Cancel"

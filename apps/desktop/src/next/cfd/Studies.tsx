@@ -163,7 +163,9 @@ function StudyBody({ study, strip }: { study: OptimizationStudy; strip: JSX.Elem
 
   const pickedId = only(sel);
   const trial = (pickedId !== null ? live.trials.find((t) => String(t.trialIdx) === pickedId) : null) ?? ranked[0]?.trial ?? null;
-  const pickTrial = useCallback((i: number) => setSel(handSelection(String(i))), []);
+  // What a trial is for is in the pane at the right.
+  const { setInspector } = frame;
+  const pickTrial = useCallback((i: number) => { setSel(handSelection(String(i))); setInspector(true); }, [setInspector]);
 
   // The design now, and the trial put into it.
   const design = hub.open?.draft ?? study.config ?? null;

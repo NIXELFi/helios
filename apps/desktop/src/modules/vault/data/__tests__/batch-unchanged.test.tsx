@@ -11,6 +11,8 @@ vi.mock("../useRecordRefs", () => ({ useRecordRefs: () => ({ run: h.refs }) }));
 vi.mock("../useRecordProperties", () => ({ useRecordProperties: () => ({ run: h.props }) }));
 import { useVaultBatchOps, type BatchCtx } from "../useVaultBatchOps";
 import type { VaultFile, Version } from "../types";
+import { useCheckIn } from "../useCheckIn";
+import { busyReasons } from "../../../../shell/busy";
 
 const sha = (i: number) => String(i).padStart(64, "a");
 const version = (i: number): Version => ({ id: `v${i}`, file_id: `f${i}`, version_num: 3, sha256: sha(i), size_bytes: 10, author_id: "x", comment: null, parent_version_id: null, revision: null, created_at: "2026-01-01" }) as Version;
@@ -99,4 +101,32 @@ it("undoing check-outs goes side by side", async () => {
   const r = await go("cancel");
   expect(r.ok).toBe(N);
   expect(most).toBe(6);
+});
+
+describe("the automatic update", () => {
+  const real = () => h.rpc.getMockImplementation()!;
+  it("waits while a batch runs, and is let go after it", async () => {
+    const seen: number[] = [];
+    const rpc = real();
+    h.rpc.mockImplementation(async (...a: unknown[]) => {
+      seen.push(busyReasons().length);
+      return rpc(...a);
+    });
+    await go("checkin", { includeUnchangedMine: true });
+    expect(new Set(seen)).toEqual(new Set([1]));
+    expect(busyReasons()).toEqual([]);
+  });
+
+  it("waits while one file is checked in, also when that fails", async () => {
+    const { result } = renderHook(() => useCheckIn());
+    const seen: number[] = [];
+    h.rpc.mockImplementation(async (fn: string) => {
+      seen.push(busyReasons().length);
+      return fn === "pdm_object_exists" ? { data: true, error: null } : { data: null, error: { message: "no" } };
+    });
+    await act(async () => void (await result.current.run("f0" as never, new Uint8Array([1, 2]).buffer, null)));
+    await act(async () => void (await result.current.runSame("f0" as never, { sha256: sha(0), size_bytes: 10 }, null)));
+    expect(seen).toEqual([1, 1, 1]);
+    expect(busyReasons()).toEqual([]);
+  });
 });

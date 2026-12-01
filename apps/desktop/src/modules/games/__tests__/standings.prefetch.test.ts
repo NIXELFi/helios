@@ -7,7 +7,8 @@ import { prefetchBoards } from "../components/standings";
 // (b) asked the auth SERVER who the user was once per board, while holding
 // supabase-auth's global session lock — the same lock every plinko_drop RPC
 // needs for its bearer token. These pin the two halves of the fix: identity
-// comes from the local session, and a money bump refetches one game's boards.
+// comes from the local session, and a bump that lands on a read already in
+// flight reads again. (A money bump no longer prefetches: see useGameSession.)
 
 function stubClient() {
   const getUser = vi.fn(async () => {
@@ -49,7 +50,7 @@ describe("standings prefetch", () => {
     expect(getSession).toHaveBeenCalled();
   });
 
-  it("warms every board when no game is named", async () => {
+  it("warms every board", async () => {
     const { client, from } = stubClient();
     prefetchBoards(client, token);
     await settle();
@@ -57,11 +58,12 @@ describe("standings prefetch", () => {
     expect(from).toHaveBeenCalledTimes(16);
   });
 
-  it("re-pulls only the named game's boards on a money bump", async () => {
+  it("a read already in flight does not answer a newer token", async () => {
     const { client, from } = stubClient();
-    prefetchBoards(client, token, "plinko");
+    prefetchBoards(client, token);
+    prefetchBoards(client, token + 1);
     await settle();
-    // plinko all-time + plinko weekly + the casino subteams board.
-    expect(from).toHaveBeenCalledTimes(3);
+    await settle();
+    expect(from).toHaveBeenCalledTimes(32);
   });
 });

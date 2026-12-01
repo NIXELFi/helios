@@ -28,6 +28,7 @@ import { UNREADABLE_HERE } from "./useCheckOutFile";
 import { runPool, makeGate, recordLater } from "../lib/pool";
 import { sha256Of } from "./disk-guard";
 import { toast } from "./toast";
+import { holdVault } from "../../../shell/busy";
 import type { FileId, Folder, Lock, UserId, VaultFile, Version } from "./types";
 import type { LocalFile } from "./useLocalFolderScan";
 
@@ -216,6 +217,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
     lockByFile,
     currentUserId: ctx.currentUserId,
     known: ctx.known,
+    locksKnown: ctx.locksKnown,
   };
 
   /** Tell an open SOLIDWORKS session about a read-only change. The flip
@@ -270,6 +272,7 @@ export function useVaultBatchOps(ctx: BatchCtx) {
     const fail = (id: FileId, reason: string) => outcomes.push({ id, name: nameOf(id), kind: "failed", reason });
     const skip = (id: FileId, reason: string) => outcomes.push({ id, name: nameOf(id), kind: "skipped", reason });
 
+    const release = holdVault();
     setBusy(true);
     setProgress({ verb: VERB[op], done: 0, total, current: null });
     // This machine's sync ledger tells an untouched older copy from an edit
@@ -312,6 +315,8 @@ export function useVaultBatchOps(ctx: BatchCtx) {
       // A worker throw is a bug; never leave every batch button disabled.
       console.error("[vault] batch worker threw", e);
       if (mountedRef.current) toast("A bulk action hit an unexpected error. Some files may not have been processed.", "error");
+    } finally {
+      release();
     }
 
     const aborted = signal.aborted;

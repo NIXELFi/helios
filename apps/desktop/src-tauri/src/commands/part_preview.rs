@@ -25,8 +25,9 @@ use std::time::SystemTime;
 use base64::Engine;
 use pdm_sw_parser::preview_image::{downscale, encode_png, trim_preview, PreviewKind};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tauri::Manager;
+
+use super::sha256::Sha256;
 
 /// Longest edge of the small copy: 96 px captions on a 2x display.
 const THUMB_EDGE: u32 = 192;

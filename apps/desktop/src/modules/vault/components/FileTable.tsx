@@ -19,7 +19,9 @@ interface Props {
   currentUserId: UserId;
   canEdit?: boolean;
   onSelect: (id: FileId) => void;
-  onActionComplete?: () => void;
+  /** A row action finished. With the file's id only that row changed; without
+   *  one the catalog itself did (a never-checked-in draft was discarded). */
+  onActionComplete?: (fileId?: FileId) => void;
   // Multi-select
   selectedIds?: Set<FileId>;
   onToggleSelect?: (id: FileId) => void;
@@ -324,6 +326,10 @@ export function FileTable({
   }, [files, localFiles, localMatchById]);
   const localVersionNums = useLocalVersionNums(modifiedPairs);
 
+  // A vault folder is set and its scan has not landed (null, not left out):
+  // the row actions that write bytes wait for it.
+  const scanReady = !(vaultRoot && localFiles === null);
+
   // Lock-holder name resolution is supplied by the parent (BrowseScreen wires
   // useVaultUsers). When absent we use an empty map, which falls through to the
   // generic "Checked out by someone else" label in deriveRowState.
@@ -601,7 +607,7 @@ Click to reveal in ${FILE_MANAGER}`}
                   {info.state !== "locked-me" && info.state !== "locked-me-modified" && info.state !== "locked-other" && canEdit && (
                     <CheckOutButton
                       fileId={f.id}
-                      onDone={onActionComplete}
+                      onDone={() => onActionComplete?.(f.id)}
                       vaultRoot={vaultRoot ?? null}
                       folderId={f.folder_id}
                       fileName={f.name}
@@ -609,6 +615,7 @@ Click to reveal in ${FILE_MANAGER}`}
                       vaultId={vaultId ?? null}
                       latestSha={versionsMap.get(f.id)?.[0]?.sha256 ?? null}
                       localFile={localMatch?.local}
+                      scanReady={scanReady}
                     />
                   )}
                   {(info.state === "locked-me" || info.state === "locked-me-modified") && (
@@ -616,7 +623,7 @@ Click to reveal in ${FILE_MANAGER}`}
                       <CheckInButton
                         fileId={f.id}
                         localFile={localMatch?.local}
-                        onDone={onActionComplete}
+                        onDone={() => onActionComplete?.(f.id)}
                         vaultRoot={vaultRoot ?? null}
                         folderId={f.folder_id}
                         fileName={f.name}
@@ -626,7 +633,8 @@ Click to reveal in ${FILE_MANAGER}`}
                       />
                       <CancelButton
                         fileId={f.id}
-                        onDone={onActionComplete}
+                        // Cancel on a draft soft-deletes the file: the row leaves the catalog.
+                        onDone={() => onActionComplete?.(f.latest_version_id == null ? undefined : f.id)}
                         vaultRoot={vaultRoot ?? null}
                         folderId={f.folder_id}
                         fileName={f.name}
@@ -662,13 +670,15 @@ Click to reveal in ${FILE_MANAGER}`}
                         vaultRoot={vaultRoot ?? null}
                         folders={folders}
                         vaultId={vaultId ?? null}
-                        onDone={onActionComplete}
+                        onDone={() => onActionComplete?.(f.id)}
                         variant={downloadMode}
                         // Only a WRITABLE differing copy can hold edits: a read-only
                         // copy that just lags a teammate's newer version is clean
                         // (reconciliation only ever freezes synced copies), so
                         // pulling the update shouldn't warn about lost changes.
                         localModified={localMatch?.status === "modified" && localMatch.local?.readonly !== true}
+                        scanReady={scanReady}
+                        localSeen={localMatch && localMatch.status !== "no-folder" ? !!localMatch.local : undefined}
                       />
                     );
                   })()}

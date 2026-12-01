@@ -4,7 +4,7 @@ import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { IconArrowLeft, IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList } from "@tabler/icons-react";
 import {
   Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
-  dateText, plural, prune, readStored, sizeText, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
+  dateText, plural, prune, readStored, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
   type DataListHandle, type ListGroup, type MenuItem, type NoteSpec, type Selection,
 } from "../kit";
 import { ModuleBar, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
@@ -18,9 +18,9 @@ import type { FileId, FolderId, VaultFile } from "../../modules/vault/data/types
 import { BrowserContext, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
 import { engineDead } from "./engineDead";
 import { LISTS, ROOT, fileOfPlace, readPlace, type VaultPlace } from "./place";
-import { DEFAULT_SORT, GROUP_BY, bytesOf, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
+import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
 import { hasEdits } from "./state";
-import { checkInWhy, checkOutWhy, deleteWhy, getWhy, serverWhy, writeWhy } from "./guards";
+import { checkInWhy, checkOutWhy, deleteWhy, serverWhy, writeWhy } from "./guards";
 import { useRows, RECENT_DAYS } from "./useRows";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
@@ -44,7 +44,7 @@ import { VaultSettings } from "./VaultSettings";
 import { Compare, PartViewer } from "./Viewer";
 import { FirstRun, welcomed } from "./FirstRun";
 import { Places } from "./Places";
-import { addLocals, backText, fileCommands, fileMenu, hereMenu, rowMenu } from "./menus";
+import { addLocals, backText, fileCommands, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
 import { filesText, getResult, named } from "./words";
 import { jobsStore, useOwn } from "./services/jobs";
 import { useVaultServices, vaultStore, type VaultServices } from "./services/store";
@@ -212,6 +212,8 @@ function BrowserView({ v }: { v: VaultServices }) {
   }, [go]);
 
   const pendingReveal = useRef<string | null>(null);
+  /** Opened to be checked out: its button gets the keyboard, and the person presses it. */
+  const [arm, setArm] = useState<string | null>(null);
   const openFile = useCallback<Browser["openFile"]>((id, o = {}) => {
     if (o.vaultId && o.vaultId !== vaultId) {
       const no = v.setVault(o.vaultId);
@@ -236,7 +238,8 @@ function BrowserView({ v }: { v: VaultServices }) {
     }
     if (o.then === "versions") setNotes(true);
     else if (o.then === "checkin") setLine({ kind: "checkin", fileId: id });
-  }, [vaultId, v, go, goRaw, rows, showNote, setNotes]);
+    else if (o.then === "checkout") { setInsp(true); setArm(id); }
+  }, [vaultId, v, go, goRaw, rows, showNote, setNotes, setInsp]);
 
   // Somebody opened a file from elsewhere.
   useEffect(() => {
@@ -263,6 +266,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     setInsp(true);
     go({ kind: "folder", folderId: f.folder_id, file: f.id }, { replace: true });
     if (place.then === "checkin") setLine({ kind: "checkin", fileId: f.id });
+    if (place.then === "checkout") setArm(f.id);
     if (place.then === "versions") setNotes(true);
   }, [place, v, vaultId, go, showNote, setInsp, setNotes]);
 
@@ -373,13 +377,28 @@ function BrowserView({ v }: { v: VaultServices }) {
   }, [v.files, v.folders, v.fileById]);
 
   const say = useCallback((n: NoteSpec | string) => showNote(typeof n === "string" ? { text: n } : n), [showNote]);
-  const getFiles = useCallback((ids: readonly FileId[]) => {
+  const bNow = useRef<Browser | null>(null);
+  /** What was left: the rows when they are listed here, else a list of them. Selects, does nothing to them. */
+  const showThem = useCallback((ids: readonly FileId[]) => {
+    const now = bNow.current;
+    const have = ids.filter((id) => vaultStore.get()?.fileById.has(id));
+    if (!now || !have.length) return;
+    if (have.length === 1) return now.openFile(have[0]!);
+    if (!LISTS.has(now.place.kind) || !have.every((id) => now.rowById(id))) return now.setPlan({ op: "get", name: "Left as they are", ids: have });
+    setInsp(true);
+    setSel({ ids: new Set(have), anchor: have[0]!, lead: have[0]!, hand: true });
+    requestAnimationFrame(() => list.current?.reveal(have[0]!, "center"));
+  }, [setInsp, setSel]);
+  const getFiles = useCallback((ids: readonly FileId[], edited: readonly FileId[] = []) => {
     void v.verbs.get(ids).then((r) => {
       if (!r) return;
       const f = ids.length === 1 && r.done?.length ? vaultStore.get()?.fileById.get(ids[0]!) : undefined;
-      showNote(f ? { text: `v${f.latest?.version_num ?? ""} of ${f.name} is here.` } : getResult(r));
+      const left = [...new Set([...r.outcomes.map((o) => o.id), ...edited])];
+      const said = f && !edited.length ? { text: `v${f.latest?.version_num ?? ""} of ${f.name} is here.` } : getResult(r, edited.length);
+      // One that was asked for on its own is in front of the person.
+      showNote(left.length && (ids.length > 1 || edited.length) ? { ...said, action: { label: "Show them", run: () => showThem(left) } } : said);
     });
-  }, [v.verbs, showNote]);
+  }, [v.verbs, showNote, showThem]);
   const [pick, setPick] = useState<{ op: PlanOp | null; key: string; n: number } | null>(null);
 
   const inspOpen = useRef(false);
@@ -398,7 +417,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       if (r.ok) {
         const said = (text: string) => showNote({
           text,
-          action: { label: "Give back", run: () => void v.verbs.giveBack(id).then((x) => showNote(x.ok ? { text: `${f.name} is given back.` } : { text: named(f.name, x.text), tone: "error" })) },
+          action: { label: "Give back", run: () => { if (bNow.current) giveBackOne(bNow.current, id); } },
           still: () => {
             const s = vaultStore.get()?.states.get(id);
             return !!s && (s.who === "me" ? !hasEdits(s) : !!vaultStore.get()?.asked.has(id));
@@ -430,6 +449,8 @@ function BrowserView({ v }: { v: VaultServices }) {
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
   };
 
+  bNow.current = b;
+
   /* ---------- layout ---------- */
   const narrow = useMedia("(max-width: 1099px)");
   const short = useMedia("(max-height: 799px)");
@@ -445,6 +466,16 @@ function BrowserView({ v }: { v: VaultServices }) {
   inspOpen.current = showInsp;
   const stripOn = (isList || (place.kind === "everyone" && !!file)) && !!rows;
   const stripMode = notes ? "notes" : short || narrow ? "ticks" : "pictures";
+
+  const armed = arm !== null && arm === leadId && !!st && showInsp;
+  useEffect(() => {
+    if (!armed) return;
+    const t = requestAnimationFrame(() => {
+      setArm(null);
+      root.current?.querySelector<HTMLElement>('[data-t="file-checkout"]')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(t);
+  }, [armed, root]);
 
   /* ---------- drop from Explorer or Finder ---------- */
   const [bringBack, setBringBack] = useState<{ names: string[]; answer: (yes: boolean) => void } | null>(null);
@@ -493,13 +524,16 @@ function BrowserView({ v }: { v: VaultServices }) {
         const ids = g.items.flatMap((r) => (r.kind === "file" && checkInWhy(v, r.st) === null && (hasEdits(r.st) || r.st.draft) ? [r.id] : []));
         return ids.length ? <Command why={writeWhy(v)} testId="group-checkin" onClick={() => (ids.length === 1 ? openLine({ kind: "checkin", fileId: ids[0]! }) : b.setPlan({ op: "checkin", name: "Checked out by you", ids: g.items.map((r) => r.id) }))}>Check in {ids.length}...</Command> : null;
       }
-      if (g.state === "differs" || g.state === "newer" || g.state === "notHere") {
-        const fs = g.items.flatMap((r) => (r.kind === "file" && (r.st.here === "behind" || (r.st.here === "notHere" && r.file.latest)) && !v.leaveOut?.test?.(r.file) ? [r.file] : []));
+      // The list of updates is by folder: every group of it is one.
+      if (g.state === "differs" || g.state === "newer" || g.state === "notHere" || place.kind === "newer") {
+        const gets = getsOf(b, g.items.flatMap((r) => (r.kind === "file" ? [r.file] : [])), g.title ?? "Get", 200);
+        const act = gets.act ?? gets.leftAct;
         const add = g.items.flatMap((r) => (r.kind === "local" && (r.why === "unmatched" || r.why === "failed") ? [r.local] : []));
         return (
           <>
             {add.length > 0 && v.mode === "manual" && <Command why={writeWhy(v)} onClick={() => void addLocals(b, add)}>Add {add.length}</Command>}
-            {fs.length > 0 && <Command why={getWhy(v)} testId="group-get" onClick={() => (fs.length > 200 ? b.setPlan({ op: "get", name: g.title ?? "Get", ids: fs.map((f) => f.id) }) : getFiles(fs.map((f) => f.id)))}>Get {fs.length.toLocaleString("en-US")}, {sizeText(bytesOf(fs))}</Command>}
+            {gets.left.length > 0 && <span className="nx-q">{gets.left.length.toLocaleString("en-US")} left out</span>}
+            {act && <Command why={act.why} testId="group-get" onClick={act.run}>{act.label}</Command>}
           </>
         );
       }
@@ -507,7 +541,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     };
     return heldGroups.map((g) => ({ id: g.id, title: g.title, count: g.items.length, items: g.items, command: cmd(g), collapsed: g.title !== undefined && closed[`${groupBy}:${g.id}`] === true }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, heldGroups, closed, groupBy, v, setSel, openLine, say]);
+  }, [rows, heldGroups, closed, groupBy, place.kind, v, setSel, openLine, say]);
 
   const toggleGroup = (id: string, c: boolean) => setClosed({ ...closed, [`${groupBy}:${id}`]: c });
   const onSort = (id: string) => {

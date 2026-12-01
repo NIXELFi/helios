@@ -4,9 +4,7 @@
  * The loader names a matched column after the registry and gives it the
  * registry's unit whatever the file said (a `Ground Speed` in km/h arrives as
  * 36 "m/s"). It also strips the preamble. Both are in the first lines of the
- * file, so they are read here, and only there. */
-
-import { readFile, stat } from "@tauri-apps/plugin-fs";
+ * file, which the loader hands over as text. */
 
 export interface FileHead {
   kind: "motec" | "link" | "plain";
@@ -15,11 +13,6 @@ export interface FileHead {
   /** Preamble facts by their own label, such as `Venue`. */
   facts: Record<string, string>;
 }
-
-/** Enough for any preamble plus a 400 column header and units row. */
-const HEAD_BYTES = 256 * 1024;
-/** Beyond this, reading the file a second time costs too much; the units stay unknown. */
-export const MAX_REREAD_BYTES = 96 * 1024 * 1024;
 
 export function splitRow(line: string, delim: string): string[] {
   const out: string[] = [];
@@ -104,14 +97,11 @@ export function parseFileHead(text: string): FileHead {
   return { kind, units, facts };
 }
 
-/** Null when it could not be read: the file's units are then unknown, and said so. */
-export async function readFileHead(path: string): Promise<FileHead | null> {
+/** Null when there is no text: the file's units are then unknown, and said so. */
+export function fileHead(text: string | undefined): FileHead | null {
+  if (!text) return null;
   try {
-    const info = await stat(path);
-    if (typeof info?.size === "number" && info.size > MAX_REREAD_BYTES) return null;
-    const bytes = await readFile(path);
-    if (!bytes || typeof (bytes as Uint8Array).subarray !== "function" || bytes.length === 0) return null;
-    return parseFileHead(new TextDecoder("utf-8").decode(bytes.subarray(0, HEAD_BYTES)));
+    return parseFileHead(text);
   } catch {
     return null;
   }

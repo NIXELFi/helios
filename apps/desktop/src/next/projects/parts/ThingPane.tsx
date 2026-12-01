@@ -11,6 +11,7 @@ import { useUi } from "../state";
 import { shortDay, when } from "../text";
 import { Row } from "./fields";
 import type { GcalEvent } from "@pm/lib/useGcalEvents";
+import { TeamGlyph } from "./TeamGlyph";
 
 const close = () => useUi.getState().showThing(null);
 const err = () => {
@@ -239,7 +240,7 @@ export function EventPane({ e, date, rights, defaultSubteamId }: { e: CalendarEv
         {series && <Row label="Until"><DateField value={until} onCommit={(v) => f.set({ recurrence_end: v })} label="Until" min={on} /></Row>}
         {series && e && <p className="nx-q nx-s12">Changes every one of them, past and coming.</p>}
         <Checkbox checked={all} onChange={(v) => f.set({ all_subteams: v })}>Everyone</Checkbox>
-        {!all && <TokenField label="Subteams" placeholder="Subteams" value={teams} onChange={(v) => f.set({ subteam_ids: v })} options={subteams.map((s) => ({ id: s.id, label: s.name, lead: <SubteamGlyph code={s.code} size={14} /> }))} />}
+        {!all && <TokenField label="Subteams" placeholder="Subteams" value={teams} onChange={(v) => f.set({ subteam_ids: v })} options={subteams.map((s) => ({ id: s.id, label: s.name, lead: <TeamGlyph code={s.code} size={14} /> }))} />}
         <Row label="Tags"><TextField value={tags} onChange={(v) => f.set({ type_tags: v })} placeholder="With commas" label="Tags" /></Row>
         <TextArea value={text} onChange={(description) => f.set({ description })} placeholder="Notes" rows={2} />
         <Clashes f={f} words={(k, v) => EVENT_WORDS[k](v, (id) => subteams.find((s) => s.id === id)?.name ?? "a subteam")} />

@@ -1,6 +1,6 @@
 /** The lines that reach someone, and the dialogs for what nothing can undo. */
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, ConfirmDialog, MOD, ReachLine, TextField, WORDS, ageText, buttonOrder, dateText, plural, sizeText, readDraft, useDraft, writeDraft } from "../kit";
+import { Button, Checkbox, Command, ConfirmDialog, MOD, ReachLine, TextField, WORDS, ageText, buttonOrder, dateText, plural, sizeText, readDraft, useDraft, writeDraft } from "../kit";
 import { nameProblem } from "../../modules/vault/data/name-rules";
 import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useWhereUsed, type WhereUsedRow } from "../../modules/vault/data/useReferences";
@@ -10,7 +10,7 @@ import { hasEdits, isCad, type FileState } from "./state";
 import { jobWhy, useFileJob } from "./services/jobs";
 import { vaultStore } from "./services/store";
 import { useSavedAt } from "./useSavedAt";
-import { putBackWhy } from "./guards";
+import { getVersionWhy, putBackWhy } from "./guards";
 import type { BatchResult } from "../../modules/vault/data/useVaultBatchOps";
 import { nextNum } from "./plan";
 import { named, refusal } from "./words";
@@ -47,9 +47,9 @@ function OneLine({ l, file, st }: { l: Extract<Line, { fileId: string }>; file: 
     case "keep":
       return <KeepLine file={file} st={st} />;
     case "replace":
-      return <ReplaceLine file={file} />;
-    case "putvault":
-      return <PutVaultLine file={file} />;
+      return <ReplaceLine file={file} st={st} />;
+    case "getversion":
+      return <GetVersionLine file={file} st={st} version={l.version} />;
     case "release":
       return <ReleaseLine file={file} lock={l.lock} />;
     case "message":
@@ -76,11 +76,12 @@ function useSend() {
 }
 
 /** What is not known to be saved, and the one tick that says the saved copy is the one. */
-function UnsavedTick({ file, st, savedAt, on, onChange }: { file: VaultFile; st: FileState; savedAt: Date | null; on: boolean; onChange: (v: boolean) => void }) {
+function UnsavedTick({ file, st, savedAt, on, onChange, act = "checkin" }: { file: VaultFile; st: FileState; savedAt: Date | null; on: boolean; onChange: (v: boolean) => void; act?: "checkin" | "giveback" | "get" }) {
+  const at = savedAt ? dateText(savedAt, { time: true }) : null;
   return (
     <div className="nx-vault-unsaved">
       <span>{st.saved === "unsaved" ? (isCad(file.name) ? "It is open in SolidWorks and may hold newer changes." : "It is open in another program and may hold newer changes.") : "SolidWorks may hold newer changes."}</span>
-      <Checkbox checked={on} onChange={onChange}>{savedAt ? `Check in as saved ${dateText(savedAt, { time: true })}` : "Check in what is saved"}</Checkbox>
+      <Checkbox checked={on} onChange={onChange}>{act === "get" ? `The saved copy is the one${at ? `, ${at}` : ""}` : act === "giveback" ? (at ? `Give back as saved ${at}` : "Give it back anyway") : at ? `Check in as saved ${at}` : "Check in what is saved"}</Checkbox>
     </div>
   );
 }
@@ -108,7 +109,7 @@ function CheckInLine({ file, st }: { file: VaultFile; st: FileState }) {
   const from = st.draft ? `Everyone will see it as ${next}${size}.${first ? " A note can be added with the next version." : ""}`
     : st.noBase ? `${why} Helios asks about v${file.latest?.version_num ?? 0} before it sends.`
     : fork ? `Yours was made from v${st.baseNum ?? "an older version"}. Helios asks about v${file.latest?.version_num ?? 0} before it sends.`
-    : hasEdits(st) ? `v${file.latest?.version_num ?? 0} to ${next}${size}.` : "Nothing changed here. It is given back, with no new version.";
+    : hasEdits(st) ? `v${file.latest?.version_num ?? 0} to ${next}${size}.` : `${st.here === "current" ? "Nothing changed here. " : ""}It is given back, with no new version.`;
   const where = usedText(used.data);
   const same = !hasEdits(st) && !st.draft;
   const { yearOf } = useSwYears();
@@ -116,7 +117,8 @@ function CheckInLine({ file, st }: { file: VaultFile; st: FileState }) {
   const commit = async (note: string) => {
     // It was never made from the newest: the question comes before anything is sent.
     if (fork) return b.openLine({ kind: "stale", fileId: file.id, note: note || null, why, asSaved });
-    const r = await s.send(() => (same && !unsaved ? v.verbs.giveBack(file.id) : v.verbs.checkIn(file.id, note || null, { asSaved, expectUnchanged: same || first })));
+    // Bytes that are not the newest are nothing to send: only the lock goes.
+    const r = await s.send(() => (same && (!unsaved || st.here !== "current") ? v.verbs.giveBack(file.id, { asSaved }) : v.verbs.checkIn(file.id, note || null, { asSaved, expectUnchanged: same || first })));
     if (r.ok) {
       // Words typed while it still had edits were not sent with this one.
       if (!first) writeDraft(noteKey(file.id), "");
@@ -142,7 +144,7 @@ function CheckInLine({ file, st }: { file: VaultFile; st: FileState }) {
       raw={raw}
       status={s.busy ? (job?.text ?? "Looking at the file") : undefined}
       why={unsaved && !asSaved ? saveWhy(file) : null}
-      extra={unsaved ? <UnsavedTick file={file} st={st} savedAt={savedAt} on={asSaved} onChange={setAsSaved} /> : null}
+      extra={unsaved ? <UnsavedTick file={file} st={st} savedAt={savedAt} on={asSaved} onChange={setAsSaved} act={same ? "giveback" : "checkin"} /> : null}
       onCommit={(t) => void commit(t)}
       onClose={() => b.openLine(null)}
       testId="checkin-confirm"
@@ -259,7 +261,7 @@ function TakeBackLine({ file, version }: { file: VaultFile; version: import("../
 function PutBackLine({ file, st, version }: { file: VaultFile; st: FileState; version: import("../../modules/vault/data/types").Version }) {
   const b = useBrowser();
   const s = useSend();
-  const why = putBackWhy(b.v, st);
+  const why = putBackWhy(b.v, st, file);
   return (
     <ReachLine
       commit={`Put v${version.version_num} back`}
@@ -307,8 +309,9 @@ function KeepLine({ file, st }: { file: VaultFile; st: FileState }) {
 }
 
 /** Mod E on a loose file: the copy is not what the vault has. Ask before anything is written over. */
-function ReplaceLine({ file }: { file: VaultFile }) {
+function ReplaceLine({ file, st }: { file: VaultFile; st: FileState }) {
   const b = useBrowser();
+  const n = file.latest?.version_num;
   const s = useSend();
   return (
     <ReachLine
@@ -324,29 +327,61 @@ function ReplaceLine({ file }: { file: VaultFile }) {
       }}
     >
       <div className="nx-vault-break">{file.name} was edited here and is not checked out, so nothing was put over it. Checking it out keeps your copy as it is.</div>
-      <div className="nx-q">To start from the vault's v{file.latest?.version_num} instead, put that back first. Helios keeps your copy where you say.</div>
+      {n !== undefined && (
+        <>
+          <div className="nx-q">To start from the vault's v{n} instead, get that first. Helios keeps your copy where you say.</div>
+          <div><Command why={getVersionWhy(b.v, st, false)} testId="replace-get" onClick={() => b.openLine({ kind: "getversion", fileId: file.id, version: null })}>Get v{n}...</Command></div>
+        </>
+      )}
     </ReachLine>
   );
 }
 
-function PutVaultLine({ file }: { file: VaultFile }) {
+/** The bytes of one version here, whatever is here now. What was edited is kept first, unless the person says otherwise. */
+function GetVersionLine({ file, st, version }: { file: VaultFile; st: FileState; version: import("../../modules/vault/data/types").Version | null }) {
   const b = useBrowser();
+  const { v } = b;
   const s = useSend();
+  const edits = hasEdits(st);
+  const [keep, setKeep] = useState(true);
+  const [seen] = useState(st.local?.sha256 ?? null);
+  const [asSaved, setAsSaved] = useState(false);
+  const unsure = st.saved === "unknown" && !!st.local;
+  const savedAt = useSavedAt(unsure ? st.local!.absolutePath : null, seen);
+  const num = version?.version_num ?? file.latest?.version_num;
+  const newest = file.latest?.version_num;
+  const older = !!version && version.id !== file.latest_version_id;
+  const why = getVersionWhy(v, st, older);
   return (
     <ReachLine
-      commit={`Keep my copy and put v${file.latest?.version_num} back`}
+      commit={edits ? (keep ? `Keep mine, get v${num}` : `Throw mine away, get v${num}`) : `Get v${num}`}
+      extra={
+        <>
+          {unsure && <UnsavedTick file={file} st={st} savedAt={savedAt} on={asSaved} onChange={setAsSaved} act="get" />}
+          {edits && <Checkbox checked={keep} onChange={setKeep}>Keep a copy of mine first. You choose where.</Checkbox>}
+        </>
+      }
       busy={s.busy}
       error={s.error}
+      why={why ?? (unsure && !asSaved ? saveWhy(file) : null)}
+      testId="get-version"
       onClose={() => b.openLine(null)}
       onCommit={async () => {
-        const r = await s.send(() => b.v.verbs.putVaultCopyBack(file.id));
+        const r = await s.send(() => v.verbs.getVersion(file.id, version, { asSaved: asSaved && unsure, ...(edits ? { mine: keep ? "keep" as const : "discard" as const, seen } : {}) }));
         if (r.cancelled) return;
         if (!r.ok) return s.setError(r.text);
         b.openLine(null);
+        b.setScrub(null);
         b.say(named(file.name, r.text));
       }}
     >
-      <div className="nx-vault-break">Put the vault's v{file.latest?.version_num} of {file.name} on this computer. You choose where your edited copy is kept first; nothing is replaced until it is there.</div>
+      <div className="nx-vault-break">
+        {edits ? `Your edited copy${st.baseNum !== null ? `, made from v${st.baseNum},` : ""} is replaced by v${num} on this computer. ` : `The copy of ${file.name} on this computer becomes v${num}. `}
+        {st.who === "me" ? "It stays checked out to you. " : ""}Nothing changes for anyone else.
+        {edits && !keep ? " Nothing brings your edits back." : ""}
+      </div>
+      {older && <div>The newest stays v{newest}.{v.mode === "auto" ? ` Helios gets new versions by itself here, so v${newest} comes back the next time it syncs. To look at v${num} longer, save a copy instead.` : ""}</div>}
+      {why && <div className="nx-q">{why}</div>}
     </ReachLine>
   );
 }

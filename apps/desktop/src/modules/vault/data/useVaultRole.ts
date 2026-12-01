@@ -10,7 +10,35 @@ import type { VaultId } from "./types";
  *
  * `null` vaultId (no active vault yet) resolves to false.
  */
-function useVaultPermission(rpc: "pdm_is_admin_in" | "pdm_can_edit_in", vaultId: VaultId | null): boolean {
+type PermissionRpc = "pdm_is_admin_in" | "pdm_can_edit_in";
+
+// The rail, the session and the screen on show ask the same thing in the same
+// moment when a vault opens: one request answers them all. Nothing is kept once
+// it has answered, so a role that changed is seen by the next mount as before.
+const asking = new WeakMap<object, Map<string, Promise<boolean>>>();
+function ask(client: ReturnType<typeof useSupabaseClient>, rpc: PermissionRpc, vaultId: VaultId, userId: string): Promise<boolean> {
+  let mine = asking.get(client);
+  if (!mine) {
+    mine = new Map();
+    asking.set(client, mine);
+  }
+  const key = `${rpc}|${vaultId}|${userId}`;
+  const out = mine.get(key);
+  if (out) return out;
+  const m = mine;
+  const p = (async () => {
+    const { data } = await client.rpc(rpc, { p_vault_id: vaultId });
+    return Boolean(data);
+  })();
+  m.set(key, p);
+  const done = () => { if (m.get(key) === p) m.delete(key); };
+  p.then(done, done);
+  // One that hangs must not answer for a mount minutes later.
+  setTimeout(done, 5_000);
+  return p;
+}
+
+function useVaultPermission(rpc: PermissionRpc, vaultId: VaultId | null): boolean {
   const client = useSupabaseClient();
   const user = useUser();
   const [allowed, setAllowed] = useState(false);
@@ -22,8 +50,8 @@ function useVaultPermission(rpc: "pdm_is_admin_in" | "pdm_can_edit_in", vaultId:
     }
     let mounted = true;
     (async () => {
-      const { data } = await client.rpc(rpc, { p_vault_id: vaultId });
-      if (mounted) setAllowed(Boolean(data));
+      const ok = await ask(client, rpc, vaultId, user.id);
+      if (mounted) setAllowed(ok);
     })();
     return () => {
       mounted = false;

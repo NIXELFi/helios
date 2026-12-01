@@ -5,6 +5,7 @@ import { useFolders } from "../data/useFolders";
 import { useLocks } from "../data/useLocks";
 import { useVaultUsers } from "../data/useVaultUsers";
 import { useIsVaultAdmin } from "../data/useVaultRole";
+import { useIsAdmin } from "../data/useIsAdmin";
 import { useSetSpotlight } from "../data/useSetSpotlight";
 import { folderPath } from "../data/folder-paths";
 import { computeVaultInsights } from "../lib/vaultStats";
@@ -32,7 +33,9 @@ export function InsightsScreen() {
   const { data: files, loading: filesLoading, error: filesError } = useVaultFiles();
   const { data: folders } = useFolders(vaultId ?? undefined);
   const { data: locks } = useLocks();
-  const { data: users } = useVaultUsers(); // admin-gated; errors ignored (fallback below)
+  // The global list, for global admins only: it raises for everyone else.
+  const globalAdmin = useIsAdmin();
+  const { data: users } = useVaultUsers(undefined, { enabled: globalAdmin });
   // Org directory names so members (no admin list) still see who did what.
   const peopleNames = usePeopleNames();
   // Spotlight writes go through the vaults UPDATE policy (bridged, PER-VAULT

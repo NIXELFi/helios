@@ -409,7 +409,10 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
 }) {
   const shown = value ? dateText(value.slice(0, 10)) : "";
   const full = value ? toDate(value.slice(0, 10)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+  // Only what was typed. The long form while focused is not a draft: committing it would undo a newer value.
   const [draft, setDraft] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const dropped = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLSpanElement>(null);
   const put = useCallback((v: string | null) => {
@@ -431,13 +434,13 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
     <span ref={box} className="nx-datefield" data-tip={why ?? undefined}>
       <TextField
         small={small}
-        value={draft ?? shown}
+        value={draft ?? (focused ? full : shown)}
         label={label}
         disabled={off}
         error={error}
         placeholder="No date"
         onFocus={(e) => {
-          if (full && draft === null) setDraft(full);
+          setFocused(true);
           const el = e.currentTarget;
           requestAnimationFrame(() => el.select());
         }}
@@ -445,17 +448,23 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
           setDraft(v);
           setError(null);
         }}
-        onBlur={commit}
+        onBlur={() => {
+          setFocused(false);
+          if (!dropped.current) commit();
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             commit();
-          } else if (e.key === "Escape" && draft !== null) {
+          } else if (e.key === "Escape" && (draft !== null || full)) {
             e.preventDefault();
             e.stopPropagation();
             setDraft(null);
             setError(null);
+            // The blur runs before the draft is gone.
+            dropped.current = true;
             e.currentTarget.blur();
+            dropped.current = false;
           } else if (e.key === "ArrowDown" && e.altKey) {
             e.preventDefault();
             box.current?.querySelector<HTMLButtonElement>("button")?.click();

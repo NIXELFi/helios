@@ -200,6 +200,37 @@ describe("<FileTable>", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("with a vault folder set and its scan not landed yet, a row Check Out takes no lock", async () => {
+    // localFiles null = still scanning: an edited copy would read as no copy.
+    const lockInsert = vi.fn();
+    const client = mockClient();
+    const from = client.from.bind(client);
+    (client as any).from = (t: string) => { if (t === "locks") lockInsert(); return from(t); };
+    render(
+      wrap(
+        client,
+        <FileTable files={files} selected={null} locks={[]} currentUserId="u1" onSelect={() => {}} vaultRoot="/v" localFiles={null} />,
+      ),
+    );
+    const btns = await screen.findAllByRole("button", { name: /check out/i });
+    fireEvent.click(btns[0]!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lockInsert).not.toHaveBeenCalled();
+  });
+
+  it("a finished row action names its file, so only that row is re-read", async () => {
+    const done = vi.fn();
+    render(
+      wrap(
+        mockClient(),
+        <FileTable files={files} selected={null} locks={[]} currentUserId="u1" onSelect={() => {}} onActionComplete={done} />,
+      ),
+    );
+    const btns = await screen.findAllByRole("button", { name: /check out/i });
+    fireEvent.click(btns[0]!);
+    await waitFor(() => expect(done).toHaveBeenCalledWith("f1"));
+  });
+
   it("renders checkboxes when selectedIds prop is provided", () => {
     render(
       wrap(

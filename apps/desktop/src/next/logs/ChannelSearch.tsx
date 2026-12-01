@@ -40,8 +40,10 @@ interface Row { id: string; title: string; fact: string; mark: string; run: () =
 const LANES: readonly (readonly [string, string])[] = [
   ["Wheel speed, four corners", "drivetrain.wheel_speed"], ["Suspension travel, four corners", "suspension.travel"], ["Tire surface temperature, four corners", "tire.surface_temp"], ["Strain, four corners", "chassis.strain"],
 ];
-const SHOWN: readonly WidgetType[] = ["xy_plot", "histogram", "fft", "values_table", "channel_report", "time_report", "sector_table", "zone_stats", "gps_track"];
-const MORE: readonly WidgetType[] = ["strip_chart", "lap_panel", "numeric_readout", "round_gauge", "bar_gauge", "engine_bar", "steering_wheel", "tire_grid"];
+const SHOWN: readonly WidgetType[] = ["histogram", "xy_plot", "gps_track", "round_gauge", "bar_gauge", "fft", "values_table", "channel_report", "time_report", "sector_table", "zone_stats"];
+/** Histogram, XY, map and the gauges: shown before the channels while nothing is typed. */
+const FIRST = 5;
+const MORE: readonly WidgetType[] = ["strip_chart", "lap_panel", "numeric_readout", "engine_bar", "steering_wheel", "tire_grid"];
 
 /** A widget's own start, pointed at what this run really has. */
 function startConfig(type: WidgetType): unknown {
@@ -97,12 +99,12 @@ function ChannelSearch({ opts, close }: { opts: SearchOptions; close: () => void
       const score = t ? matchScore(t, `${title} ${fact}`) : 1;
       if (score > 0) extra.push({ id: `x:${title}`, title, fact, mark: "", score, run: () => addPane(pane(), `Added ${title}.`) });
     };
+    for (const type of [...SHOWN, ...(t ? MORE : [])]) add(widgetWord(type), "Pane", () => ({ id: paneId(), kind: "widget", type, config: startConfig(type) as Extract<Pane, { kind: "widget" }>["config"], h: widgetHeight(type) }));
     if (!currentLayout().panes.some((p) => p.kind === "delta")) add("Delta", "Two laps", () => ({ id: paneId(), kind: "delta", h: 84 }));
     for (const [title, stem] of LANES) {
       const ids = ["fl", "fr", "rl", "rr"].map((c) => `${stem}_${c}`);
       if (run && ids.some((id) => colOf(run.store, id))) add(title, "One scale", () => ({ id: paneId(), kind: "lanes", name: title.replace(", four corners", ""), channels: ids, h: 168 }));
     }
-    for (const type of [...SHOWN, ...(t ? MORE : [])]) add(widgetWord(type), "Pane", () => ({ id: paneId(), kind: "widget", type, config: startConfig(type) as Extract<Pane, { kind: "widget" }>["config"], h: widgetHeight(type) }));
     const math: Row = {
       id: "x:math", title: t && !out.length ? `New math channel "${t}"...` : "New math channel...", fact: "", mark: "", score: 0,
       run: () => {
@@ -112,9 +114,10 @@ function ChannelSearch({ opts, close }: { opts: SearchOptions; close: () => void
         setUi({ panel: true, panelTab: "math", mathAt: list.length });
       },
     };
-    if (t) extra.sort((a, b) => b.score - a.score);
-    if (extra.length) extra[0] = { ...extra[0]!, head: "Panes" };
-    return [...out, ...extra, math];
+    const headed = (head: string, list: Row[]) => list.map((r, i) => (i ? r : { ...r, head }));
+    if (t) return [...out, ...headed("Panes", extra.sort((a, b) => b.score - a.score)), math];
+    // Nothing typed: nobody finds a histogram or a map by the name of a channel, so the first few come first.
+    return [...headed("Panes", extra.slice(0, FIRST)), ...headed("Channels", out), ...headed("More panes", extra.slice(FIRST)), math];
   }, [q, run, opts, used]);
 
   // Nothing matched: making a math channel is a choice, never what Enter happens to do.

@@ -44,9 +44,12 @@ interface Props {
   onToggleWatch?: (fileId: FileId) => void;
   /** The copy on this computer, when the scan found one. */
   localFile?: { absolutePath: string; sha256: string } | null;
+  /** True once the local scan has landed, so no `localFile` means no copy.
+   *  Left out or false: not known (Restore then says changes here would go). */
+  scanReady?: boolean;
 }
 
-export function FileDetailPanel({ localFile, fileId, files, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch }: Props) {
+export function FileDetailPanel({ localFile, scanReady, fileId, files, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch }: Props) {
   if (!fileId) {
     // The placeholder is hidden on narrow windows (it carries no content and
     // the space matters more — SQUEEZE). BrowseScreen's DetailPane does that,
@@ -89,6 +92,7 @@ export function FileDetailPanel({ localFile, fileId, files, vaultRoot, folders, 
       isWatched={isWatched}
       onToggleWatch={onToggleWatch}
       localFile={localFile ?? null}
+      scanReady={scanReady === true}
       latestSha={selected?.latest?.sha256 ?? null}
     />
   );
@@ -100,7 +104,7 @@ function isAssembly(name: string | null): boolean {
 }
 
 function FileDetailLoader({
-  fileId, fileName, folderId, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch, localFile, latestSha,
+  fileId, fileName, folderId, vaultRoot, folders, canEdit, heldByMe, vaultId, isWatched, onToggleWatch, localFile, scanReady, latestSha,
 }: {
   fileId: FileId;
   fileName: string | null;
@@ -113,6 +117,7 @@ function FileDetailLoader({
   isWatched?: boolean;
   onToggleWatch?: (fileId: FileId) => void;
   localFile: { absolutePath: string; sha256: string } | null;
+  scanReady: boolean;
   latestSha: string | null;
 }) {
   const [showBom, setShowBom] = useState(false);
@@ -142,6 +147,16 @@ function FileDetailLoader({
   // rollback) appears for editors on every NON-latest row — restoring the
   // latest is a no-op; useVersions orders descending, so data[0] is latest.
   const latestId = data?.[0]?.id ?? null;
+  // Restore writes the old version over the working copy. Edits in a checked-out
+  // copy were never a version, so they would be gone with nothing in history.
+  const newestSha = data?.[0]?.sha256 ?? latestSha;
+  const editedHere = !!localFile && !!newestSha && localFile.sha256.toLowerCase() !== newestSha.toLowerCase();
+  const restoreBlocked =
+    heldByMe === false
+      ? "Check the file out first: restoring a version checks it in with that version's content"
+      : editedHere
+        ? "Your copy on this computer has changes that are not checked in, and restoring would replace them. Check it in first, or undo the check-out to discard them."
+        : undefined;
   const renderActions = fileName
     ? (v: Version) => (
         <span className="flex items-center gap-1">
@@ -154,7 +169,9 @@ function FileDetailLoader({
               vaultRoot={vaultRoot}
               folders={folders}
               vaultId={vaultId}
-              disabledReason={heldByMe === false ? "Check the file out first: restoring a version checks it in with that version's content" : undefined}
+              disabledReason={restoreBlocked}
+              localSeen={scanReady ? !!localFile : undefined}
+              localSha={localFile?.sha256 ?? null}
               onDone={refetch}
             />
           )}

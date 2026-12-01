@@ -29,7 +29,8 @@ import { useVaultCursor } from "./useVaultCursor";
 import { useVaultUsers } from "./useVaultUsers";
 import { usePeopleNames } from "./usePeopleNames";
 import { useAutoAddDrafts } from "./useAutoAddDrafts";
-import { applyFileEvent, applyVersionEvent, type RowEvent } from "./apply-events";
+import { applyFileEvent, applyVersionEvent, lacksLatest, REFETCH, type RowEvent } from "./apply-events";
+import { useCheckInDelta } from "./useCheckInDelta";
 import { findUnmatchedLocal, vaultSnapshotConsistent } from "./find-unmatched";
 import { partitionSolverOutput } from "./ansys-solver-output";
 import type { VaultCursor } from "./vault-cursor";
@@ -54,6 +55,10 @@ const VAULT_POLL_MS = 15_000;
 const VAULT_INCREMENTAL_APPLY = true;
 
 const NOTHING: LocalFile[] = [];
+
+// Rows that arrived without their version are re-read together after this long,
+// so a teammate's bulk first check-in is a few requests, not one per file.
+const LATEST_FILL_MS = 500;
 
 export interface VaultSessionOptions {
   /**
@@ -208,7 +213,7 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
   // got an empty map and saw the generic "someone else" label for their own teammates. Both
   // raise for non-members; we ignore the error and fall back to the generic
   // label, so a viewer still sees the screen.
-  const { data: vaultUsers } = useVaultUsers(vaultId);
+  const { data: vaultUsers } = useVaultUsers(vaultId, { enabled: perms.isVaultAdmin });
   // Org directory names as the fallback base so a non-admin member (for whom
   // the vault user RPC raises) still sees "Checked out by Jane".
   const peopleNames = usePeopleNames(vaultUsers);
@@ -294,6 +299,26 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     patchAllFiles((rows) => applyVersionEvent(rows, ev));
   }, [refetchAllFiles, patchAllFiles]);
   const onLock = useCallback(() => { refetchLocks(); }, [refetchLocks]);
+  // Files whose row came in pointing at a version the catalog has no embed for.
+  const allFilesRef = useRef(allFiles);
+  allFilesRef.current = allFiles;
+  const fillRef = useRef<{ ids: Set<FileId>; timer: ReturnType<typeof setTimeout> | null }>({ ids: new Set(), timer: null });
+  useEffect(() => () => {
+    if (fillRef.current.timer) clearTimeout(fillRef.current.timer);
+    fillRef.current = { ids: new Set(), timer: null };
+  }, [vaultId]);
+  const fillLatest = useCallback((id: FileId) => {
+    const fill = fillRef.current;
+    fill.ids.add(id);
+    if (fill.timer) return;
+    fill.timer = setTimeout(() => {
+      fill.timer = null;
+      // The version event may have filled it in meanwhile.
+      const ids = [...fill.ids].filter((x) => lacksLatest(allFilesRef.current ?? [], x));
+      fill.ids.clear();
+      if (ids.length > 0) refreshIds(ids);
+    }, LATEST_FILL_MS);
+  }, [refreshIds]);
   const onFile = useCallback((payload?: unknown) => {
     if (!VAULT_INCREMENTAL_APPLY || !payload || !vaultId) {
       refetchAllFiles(); refetchDeleted(); refetchDeletedFolders(); return;
@@ -303,11 +328,17 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     // soft-delete UPDATE thus drops the row from `allFiles` AND adds it to
     // `deletedFiles` (and vice-versa on restore). The folder view follows for
     // free because it filters the same list.
-    patchAllFiles((rows) => applyFileEvent(rows, ev, { vaultId, belongs: (f) => f.deleted_at == null }));
+    let bare = false;
+    patchAllFiles((rows) => {
+      const next = applyFileEvent(rows, ev, { vaultId, belongs: (f) => f.deleted_at == null });
+      bare = next !== REFETCH && lacksLatest(next, ev.new?.id);
+      return next;
+    });
+    if (bare && ev.new) fillLatest(ev.new.id);
     patchDeleted((rows) => applyFileEvent(rows, ev, { vaultId, belongs: (f) => f.deleted_at != null }));
     // A folder-cascade delete soft-deletes child files (fires file events,
     // handled above) but the deleted FOLDERS list is refreshed by onFolder.
-  }, [vaultId, refetchAllFiles, refetchDeleted, refetchDeletedFolders, patchAllFiles, patchDeleted]);
+  }, [vaultId, refetchAllFiles, refetchDeleted, refetchDeletedFolders, patchAllFiles, patchDeleted, fillLatest]);
   // Folder create/rename/move/delete by anyone. The folder set is small, so a
   // refetch feels instant — no incremental apply needed. Without this, folder
   // changes weren't realtime at all (folders weren't subscribed), and a rename
@@ -315,23 +346,8 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
   const onFolder = useCallback(() => { refetchFolders(); refetchDeletedFolders(); }, [refetchFolders, refetchDeletedFolders]);
   useVaultRealtime(vaultId ?? undefined, { onVersion, onLock, onFile, onFolder });
 
-  // Newest version timestamp this client has seen, used to ask the server for
-  // ONLY the check-ins that happened since. Tracked off the catalog's embedded
-  // `latest` rows, so it advances by itself as merges land.
-  // Version watermarks are per-vault; carrying SDM25's newest timestamp into
-  // SDM26 would make the delta query skip real check-ins.
-  const lastVersionSeenRef = useRef<string>("");
-  useEffect(() => {
-    lastVersionSeenRef.current = "";
-  }, [vaultId]);
-  useEffect(() => {
-    let max = lastVersionSeenRef.current;
-    for (const f of allFiles ?? []) {
-      const t = f.latest?.created_at;
-      if (t && t > max) max = t;
-    }
-    lastVersionSeenRef.current = max;
-  }, [allFiles]);
+  // A version count that moved: which files, if any, the catalog is behind on.
+  const { run: readCheckIns, covered: checkInsCovered } = useCheckInDelta({ client: supabase, vaultId, files: allFiles, refetchAll: refetchAllFiles, refreshIds });
 
   // Full reconcile of the vault metadata — the heavy path that re-pulls the
   // file catalog, locks and recycle-bin lists. The safety net of last resort:
@@ -344,24 +360,6 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     refetchDeletedFolders();
   }, [refetchAllFiles, refetchFolders, refetchLocks, refetchDeleted, refetchDeletedFolders]);
 
-  // A version count moved: someone checked in. Ask which files, then re-read
-  // exactly those rows instead of the whole catalog. A failure, or a count that
-  // moved with nothing newer visible, falls back to the full pull.
-  const refreshCheckedInFiles = useCallback(async () => {
-    const since = lastVersionSeenRef.current;
-    if (!since) { refetchAllFiles(); return; }
-    try {
-      const { data, error } = await (supabase.from("versions") as any)
-        .select("file_id,created_at")
-        .gt("created_at", since);
-      const rows = (data ?? []) as Array<{ file_id: FileId }>;
-      if (error || rows.length === 0) { refetchAllFiles(); return; }
-      refreshIds(rows.map((r) => r.file_id));
-    } catch {
-      refetchAllFiles();
-    }
-  }, [supabase, refetchAllFiles, refreshIds]);
-
   // Targeted reconcile: the cursor tells us WHICH of the four signals moved, so
   // refresh only the list behind it. Before this, any single change re-pulled
   // all six lists — the catalog page alone was 30% of prod database time.
@@ -369,13 +367,14 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
   const reconcile = useCallback(
     (prev: VaultCursor | null, next: VaultCursor | null) => {
       setProbeFailed(next === null);
-      if (!prev || !next) { reconcileAll(); return; } // probe failed — reconcile everything
-      if (prev.liveFiles !== next.liveFiles) { refetchAllFiles(); refetchDeleted(); }
-      if (prev.versions !== next.versions) { void refreshCheckedInFiles(); }
+      if (!prev || !next) { reconcileAll(); checkInsCovered(); return; } // probe failed: reconcile everything
+      // The full pull brings every version with it, so the count needs no second look.
+      if (prev.liveFiles !== next.liveFiles) { refetchAllFiles(); refetchDeleted(); checkInsCovered(); }
+      else if (prev.versions !== next.versions) { void readCheckIns(next.versions - prev.versions); }
       if (prev.liveFolders !== next.liveFolders) { refetchFolders(); refetchDeletedFolders(); }
       if (prev.activeLocks !== next.activeLocks) { refetchLocks(); }
     },
-    [reconcileAll, refetchAllFiles, refetchDeleted, refreshCheckedInFiles, refetchFolders, refetchDeletedFolders, refetchLocks],
+    [reconcileAll, refetchAllFiles, refetchDeleted, readCheckIns, checkInsCovered, refetchFolders, refetchDeletedFolders, refetchLocks],
   );
   // Periodic safety net behind realtime, but WITHOUT a per-cycle full re-pull.
   // If realtime's channel drops, the app was backgrounded, or an event is

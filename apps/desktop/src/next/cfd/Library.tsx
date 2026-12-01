@@ -37,6 +37,8 @@ export function newDesignMenu(hub: ReturnType<typeof useHub>): MenuItem[] {
     o && "-",
     { head: "From a template" },
     ...TEMPLATES.map((t): MenuItem => ({ label: `${t.name}...`, run: () => void hub.saveCopy(structuredClone(t.raw) as Record<string, unknown>, t.file) })),
+    "-",
+    { label: "Open a design...", keys: "Mod+O", run: () => void hub.pickFile() },
   ];
 }
 

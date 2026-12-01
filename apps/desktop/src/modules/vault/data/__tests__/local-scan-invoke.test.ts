@@ -266,3 +266,134 @@ describe("useLocalFolderScan shadow check", () => {
     expect(invoke).toHaveBeenCalledTimes(invokeCalls);
   });
 });
+
+// One file opened in SOLIDWORKS (or saved, or held by another program) while
+// the first scan of a session ran used to send every later scan down the JS
+// walk, which read every file whole through the webview.
+describe("useLocalFolderScan: a one-off difference does not give the native scan up", () => {
+  const HEX = "a".repeat(64);
+  const entry = (name: string) => ({
+    basename: name, relativePath: name, absolutePath: `${ROOT}/${name}`, sha256: "abc123", sizeBytes: 42, readonly: false,
+  });
+  const scans = () => invoke.mock.calls.filter((x) => x[0] === "scan_vault_folder").length;
+  function wire(listing: () => ReturnType<typeof file>[], native: () => string[]) {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "scan_vault_folder") return { rootExists: true, entries: native().map(entry), openInSw: [] };
+      if (cmd === "file_sha256") return HEX;
+      return null;
+    });
+    readDir.mockImplementation(async () => listing());
+    stat.mockImplementation(async (path: string) =>
+      path === ROOT ? { isDirectory: true, size: 0, mtime: new Date(0) } : { size: 5, mtime: new Date(1_700_000_000_000), readonly: false },
+    );
+    readFile.mockResolvedValue(new Uint8Array([1]));
+  }
+
+  it("a file that appeared while the scan ran: the JS walk answers once, the next scan is native again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let onDisk = ["a.sldprt", "big.wbpz", "saved-meanwhile.sldprt"];
+    let nativeSaw = ["a.sldprt", "big.wbpz"];
+    wire(() => onDisk.map(file), () => nativeSaw);
+
+    const useLocalFolderScan = await freshHook();
+    const { result } = renderHook(() => useLocalFolderScan(ROOT));
+    await waitFor(() => expect(result.current.files).not.toBeNull());
+    // The native answer that differed is not published: the JS walk's is.
+    expect(result.current.files?.map((f) => f.relativePath)).toEqual(["a.sldprt", "big.wbpz", "saved-meanwhile.sldprt"]);
+    // And the JS walk hashed through the app: no file's bytes came through the webview.
+    expect(readFile).not.toHaveBeenCalled();
+    expect(result.current.files?.every((f) => f.sha256 === HEX)).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    // Next scan: native sees the new file too. It is used, and trusted from here on.
+    nativeSaw = [...onDisk];
+    await act(async () => { result.current.refetch(); });
+    await waitFor(() => expect(scans()).toBe(2));
+    await waitFor(() => expect(result.current.files?.[0]?.sha256).toBe("abc123"));
+    const listings = readDir.mock.calls.length;
+    await act(async () => { result.current.refetch(); });
+    await waitFor(() => expect(scans()).toBe(3));
+    expect(readDir.mock.calls.length).toBe(listings); // verified: no more shadow listings
+  });
+
+  it("the same path differing again at the next scan gives the native scan up for the session", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // 20 files agree; one is held by another program: native skips it every time.
+    const names = Array.from({ length: 20 }, (_, i) => `p${i}.sldprt`);
+    wire(() => [...names, "held.sldprt"].map(file), () => names);
+
+    const useLocalFolderScan = await freshHook();
+    const { result } = renderHook(() => useLocalFolderScan(ROOT));
+    await waitFor(() => expect(result.current.files).not.toBeNull());
+    expect(errorSpy).not.toHaveBeenCalled();
+    await act(async () => { result.current.refetch(); });
+    await waitFor(() => expect(scans()).toBe(2));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    await act(async () => { result.current.refetch(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(scans()).toBe(2);
+    expect(result.current.files?.map((f) => f.relativePath)).toContain("held.sldprt");
+  });
+});
+
+// A cold hash of a big vault takes minutes. Every 30 s tick used to start
+// another full scan on top of the running one, each hashing everything.
+describe("useLocalFolderScan: one scan at a time", () => {
+  it("requests made while a scan runs start nothing, and exactly one scan follows it", async () => {
+    const entry = { basename: "a.sldprt", relativePath: "a.sldprt", absolutePath: `${ROOT}/a.sldprt`, sha256: "abc123", sizeBytes: 42, readonly: false };
+    const open: Array<(v: unknown) => void> = [];
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd !== "scan_vault_folder") return Promise.resolve(null);
+      return new Promise((resolve) => { open.push(resolve); });
+    });
+    readDir.mockResolvedValue([file("a.sldprt")]);
+    const answer = { rootExists: true, entries: [entry], openInSw: [] };
+
+    const useLocalFolderScan = await freshHook();
+    const { result } = renderHook(() => useLocalFolderScan(ROOT));
+    await waitFor(() => expect(open.length).toBe(1));
+    // Three ticks while the cold scan is still hashing.
+    let last = 0;
+    await act(async () => { result.current.refetch(); });
+    await act(async () => { result.current.refetch(); });
+    await act(async () => { last = result.current.refetch(); });
+    expect(open.length).toBe(1);
+
+    // It ends. Its answer began before those requests, so it is not theirs:
+    // one more scan runs, and that one is published under the latest number.
+    await act(async () => { open[0]!(answer); });
+    await waitFor(() => expect(open.length).toBe(2));
+    expect(result.current.files).toBeNull();
+    await act(async () => { open[1]!(answer); });
+    await waitFor(() => expect(result.current.files).not.toBeNull());
+    expect(result.current.lastScan).toEqual({ id: last, outcome: "committed" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(open.length).toBe(2);
+  });
+
+  it("a scan asked for before a pause but begun after it publishes nothing mid-download", async () => {
+    const open: Array<(v: unknown) => void> = [];
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd !== "scan_vault_folder") return Promise.resolve(null);
+      return new Promise((resolve) => { open.push(resolve); });
+    });
+    readDir.mockResolvedValue([]);
+    const answer = { rootExists: true, entries: [], openInSw: [] };
+    const useLocalFolderScan = await freshHook();
+    const { result, rerender } = renderHook((p: { paused: boolean }) => useLocalFolderScan(ROOT, { paused: p.paused }), { initialProps: { paused: false } });
+    await waitFor(() => expect(open.length).toBe(1));
+    await act(async () => { result.current.refetch(); });
+    rerender({ paused: true });
+    await act(async () => { open[0]!(answer); });
+    await waitFor(() => expect(open.length).toBe(2));
+    await act(async () => { open[1]!(answer); });
+    await waitFor(() => expect(result.current.lastScan?.outcome).toBe("dropped"));
+    expect(result.current.files).toBeNull();
+    // The pause lifts: the scan that was dropped runs.
+    rerender({ paused: false });
+    await waitFor(() => expect(open.length).toBe(3));
+  });
+});
+

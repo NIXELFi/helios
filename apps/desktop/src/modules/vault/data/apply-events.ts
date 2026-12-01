@@ -89,6 +89,18 @@ export function applyFileEvent(
 }
 
 /**
+ * A row that points at a version the list does not hold. A files payload has no
+ * embed, so this is how a teammate's first check-in of a draft arrives (the
+ * draft and its version event were hidden until now): the row shows with no
+ * version and nothing downloads until it is re-read by id.
+ */
+export function lacksLatest(files: VaultFile[], id: string | null | undefined): boolean {
+  if (!id) return false;
+  const f = files.find((x) => x.id === id);
+  return !!f && f.latest_version_id != null && f.latest == null;
+}
+
+/**
  * Patch a file's embedded latest-version from a versions INSERT (a check-in), so
  * the new version/sha shows with zero round trips. Monotonic on version_num so a
  * duplicate, reordered, or own-echoed event is a safe no-op.

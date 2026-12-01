@@ -21,10 +21,10 @@ describe("check in plan", () => {
   }), nameOf);
   it("sends only what is yours, edited and known to be saved", () => expect(ids(p.will)).toEqual(["edited", "draft"]));
   it("gives back only what is equal and known to be saved", () => expect(ids(p.back)).toEqual(["same"]));
-  it("asks one by one about the rest", () => expect(p.needs.map((n) => [n.file.id, n.tick])).toEqual([["unsaved", "saved"], ["unknown", "saved"], ["loose", "lock"]]));
+  it("asks one by one about the rest", () => expect(p.needs.map((n) => [n.file.id, n.tick])).toEqual([["unsaved", "saved"], ["unknown", "saved"], ["loose", "lock"], ["sameUnknown", "back"]]));
   it("leaves everything else, each with its reason", () => {
     expect(Object.fromEntries(p.stays.map((x) => [x.file.id, x.why]))).toEqual({
-      fork: "two versions", behind: "newer in the vault", theirs: "Diego has it", gone: "no copy on this computer", plain: "nothing to check in", sameUnknown: "not edited, kept: it may be open in SolidWorks", asking: "the vault has not said who has it",
+      fork: "two versions", behind: "newer in the vault", theirs: "Diego has it", gone: "no copy on this computer", plain: "nothing to check in", asking: "the vault has not said who has it",
     });
   });
 });

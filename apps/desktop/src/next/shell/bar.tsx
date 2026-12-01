@@ -1,7 +1,7 @@
 import { dragProps, useWindowState, windowMenu } from "./Window";
 import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { IconChevronRight, IconFilter, IconLayoutSidebarRight, type TablerIcon } from "@tabler/icons-react";
+import { IconChevronRight, IconFilter, IconLayoutSidebarRight, IconX, type TablerIcon } from "@tabler/icons-react";
 import { useModuleActive } from "../../shell/module-activity";
 import { arrive, Icon, KEYS, keysUsed, Segmented, TextField, ToolButton, cx, nameTail, openContextMenu, openMenu, type MenuItem, type SegmentItem } from "../kit";
 import type { ShellPlace } from "../../shell/useShellServices";
@@ -121,15 +121,19 @@ export interface PlaceProps {
   why?: string | null;
   menu?: () => MenuItem[];
   testId?: string;
+  /** Takes it off the list: a cross at the end of the row. */
+  onClose?: () => void;
   /** Files or tasks dragged onto it. */
   onDrop?: (e: React.DragEvent) => void;
+  /** Rows of one list that can be reordered by hand: give each a `reorder.id` and one `onMove`. Menus still offer the same. */
+  reorder?: { id: string; onMove: (from: string, to: string) => void };
 }
 
 /** One row under the open module's heading in the sidebar. */
 export function Place(p: PlaceProps) {
   const lead = p.lead ?? (p.icon ? <Icon as={p.icon} /> : null);
   const id = useContext(ModuleIdContext);
-  return (
+  const row = (
     <button
       type="button"
       className={cx("nx-srow nx-pl", p.level === 1 && "nx-lv1")}
@@ -152,9 +156,11 @@ export function Place(p: PlaceProps) {
         });
       }}
       onContextMenu={p.menu ? (e) => openContextMenu(e, p.menu!()) : undefined}
-      onDragOver={p.onDrop ? (e) => { e.preventDefault(); e.currentTarget.classList.add("nx-droprow"); } : undefined}
-      onDragLeave={p.onDrop ? (e) => e.currentTarget.classList.remove("nx-droprow") : undefined}
-      onDrop={p.onDrop ? (e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove("nx-droprow"); p.onDrop!(e); } : undefined}
+      draggable={p.reorder ? true : undefined}
+      onDragStart={p.reorder ? (e) => { e.dataTransfer.setData("application/x-nx-place", p.reorder!.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
+      onDragOver={p.reorder ? (e) => { if (e.dataTransfer.types.includes("application/x-nx-place")) { e.preventDefault(); e.currentTarget.classList.add("nx-droprow"); } } : p.onDrop ? (e) => { e.preventDefault(); e.currentTarget.classList.add("nx-droprow"); } : undefined}
+      onDragLeave={p.onDrop || p.reorder ? (e) => e.currentTarget.classList.remove("nx-droprow") : undefined}
+      onDrop={p.reorder ? (e) => { const from = e.dataTransfer.getData("application/x-nx-place"); e.currentTarget.classList.remove("nx-droprow"); if (from) { e.preventDefault(); p.reorder!.onMove(from, p.reorder!.id); } } : p.onDrop ? (e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove("nx-droprow"); p.onDrop!(e); } : undefined}
     >
       {lead}
       <span className="nx-cut">{p.label}</span>
@@ -162,6 +168,8 @@ export function Place(p: PlaceProps) {
       {p.count !== undefined && p.count !== null && <span className="nx-ct">{p.count.toLocaleString("en-US")}</span>}
     </button>
   );
+  if (!p.onClose) return row;
+  return <div className="nx-plx">{row}<ToolButton icon={IconX} label={`Close ${p.label}`} tip="Close" size={13} onClick={p.onClose} /></div>;
 }
 
 /** A second heading among places, such as `Layouts`. */

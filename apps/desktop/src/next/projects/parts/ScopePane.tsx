@@ -8,6 +8,7 @@ import { whyNotMilestone, type Rights } from "../model/rules";
 import { useUi } from "../state";
 import { shortDay } from "../text";
 import { NoFace } from "./bits";
+import { TeamGlyph } from "./TeamGlyph";
 
 /** Nothing selected: what is ahead of this scope, and who carries it. */
 export function ScopePane({ work, title, rights, onMilestone, onTeam, onWho }: { work: Work; title: string; rights: Rights; onMilestone: (m: Milestone) => void; onTeam: (id: string) => void; onWho: (id: string) => void }) {
@@ -63,7 +64,7 @@ export function ScopePane({ work, title, rights, onMilestone, onTeam, onWho }: {
       {wide && byTeam.length > 0 && (
         <Section title="Late by subteam">
           <div className="nx-pj-meters">
-            {byTeam.map(([id, v]) => <Meter key={id} lead={<SubteamGlyph code={v.code} />} label={v.name} n={v.n} of={topTeam} color={subteamColor(v.code, "solid")} onClick={() => onTeam(id)} />)}
+            {byTeam.map(([id, v]) => <Meter key={id} lead={<TeamGlyph code={v.code} />} label={v.name} n={v.n} of={topTeam} color={subteamColor(v.code, "solid")} onClick={() => onTeam(id)} />)}
           </div>
         </Section>
       )}

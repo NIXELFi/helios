@@ -29,6 +29,7 @@ import {
   type EdgeChange,
   type Node,
   type NodeProps,
+  type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconEye, IconEyeOff, IconFilter, IconPlus, IconRefresh } from "@tabler/icons-react";
@@ -45,6 +46,7 @@ import {
   recallGraphSettings,
   rememberGraphSettings,
   type GraphLayout,
+  type GraphSettings,
 } from "@pm/lib/graphSettings";
 import {
   usePmStore,
@@ -52,9 +54,9 @@ import {
 } from "@pm/lib/pmStore";
 
 import { tc, tca } from "@helios/ui";
-type GraphSort = "criticality" | "upcoming" | "subteam_asc" | "subteam_desc";
+export type GraphSort = "criticality" | "upcoming" | "subteam_asc" | "subteam_desc";
 
-const SORT_LABEL: Record<GraphSort, string> = {
+export const GRAPH_SORT_LABEL: Record<GraphSort, string> = {
   criticality: "Highest priority",
   upcoming: "Upcoming deadline",
   subteam_asc: "Subteam A→Z",
@@ -85,10 +87,10 @@ function criticalityScore(t: TaskRow, critical: Set<string>): number {
   return (critical.has(t.id) ? 100 : 0) + (PRIORITY_RANK[t.priority] ?? 0);
 }
 
-const NODE_WIDTH = 220;
-const NODE_HEIGHT = 80;
+export const NODE_WIDTH = 220;
+export const NODE_HEIGHT = 80;
 
-interface TaskNodeData extends Record<string, unknown> {
+export interface TaskNodeData extends Record<string, unknown> {
   task: TaskRow;
   isCritical: boolean;
   inSelectedChain: boolean;
@@ -106,19 +108,19 @@ type TaskNodeType = Node<TaskNodeData, "task">;
 type GraphNodeType = TaskNodeType | LaneNodeType | ClusterNodeType;
 type FilterMode = "dim" | "hide";
 
-interface GraphFilters {
+export interface GraphFilters {
   subteamIds: Set<string>;
   types: Set<TaskType>;
   mode: FilterMode;
 }
 
-const EMPTY_FILTERS: GraphFilters = {
+export const EMPTY_GRAPH_FILTERS: GraphFilters = {
   subteamIds: new Set(),
   types: new Set(),
   mode: "dim",
 };
 
-interface LaneNodeData extends Record<string, unknown> {
+export interface LaneNodeData extends Record<string, unknown> {
   label: string;
   color: string;
   dashed: boolean;
@@ -163,7 +165,7 @@ interface ClusterTaskRow {
   status: TaskStatus;
   owner: string;
 }
-interface ClusterNodeData extends Record<string, unknown> {
+export interface ClusterNodeData extends Record<string, unknown> {
   name: string;
   color: string;
   total: number;
@@ -177,7 +179,7 @@ interface ClusterNodeData extends Record<string, unknown> {
 }
 type ClusterNodeType = Node<ClusterNodeData, "cluster">;
 
-const CLUSTER_W = 280;
+export const CLUSTER_W = 280;
 const CLUSTER_H = 150;
 const CLUSTER_TASK_ROW = 22;
 const CLUSTER_EXPAND_MAX = 420;
@@ -1119,19 +1121,41 @@ function transitiveReduction<E extends { predecessor_id: string; successor_id: s
   });
 }
 
+/**
+ * The new look draws its own toolbar, filters and legend and hands the settings in.
+ * With `embed` the engine draws only the canvas: no header, no floating boxes,
+ * no new-task dialog.
+ * Without it nothing changes.
+ */
+export interface GraphEmbed {
+  colors: GraphSettings;
+  sort: GraphSort;
+  highlight: boolean;
+  filters: GraphFilters;
+  /** Bumps when "Reset positions" is pressed outside. */
+  reset: number;
+  /** The new look draws its own boxes; the engine still owns layout, pins, handles and authoring. */
+  nodeTypes?: NodeTypes;
+  /** The colour of a box on the small map, in the new look's palette. Null is a lane or a cluster. */
+  miniColor?: (task: TaskRow | null) => string;
+  /** Drawn from one box to another: the outside checks and writes it. Without it the engine writes. */
+  connect?: (predecessorId: string, successorId: string) => void;
+}
+
 export interface GraphViewClientProps {
   teamSlug?: string | null;
+  embed?: GraphEmbed;
 }
 
 export function GraphViewClient(props: GraphViewClientProps) {
   return (
     <ReactFlowProvider>
-      <GraphInner teamSlug={props.teamSlug ?? null} />
+      <GraphInner teamSlug={props.teamSlug ?? null} embed={props.embed} />
     </ReactFlowProvider>
   );
 }
 
-function GraphInner({ teamSlug }: { teamSlug: string | null }) {
+function GraphInner({ teamSlug, embed }: { teamSlug: string | null; embed?: GraphEmbed }) {
   const rf = useReactFlow();
   // Two-finger scroll pans (panOnScroll). Pinch / ctrl+scroll = ZOOM toward the
   // cursor, via a NON-passive, CAPTURE-phase wheel listener that runs before (and
@@ -1258,7 +1282,7 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
   // the node array isn't rebuilt mid-drag (which blanked the canvas).
   const [pinned, setPinned] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<GraphNodeType>([]);
-  const [filters, setFilters] = useState<GraphFilters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<GraphFilters>(EMPTY_GRAPH_FILTERS);
   const [sort, setSort] = useState<GraphSort>("criticality");
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -1279,6 +1303,13 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
     }
     rememberGraphSettings(teamSlug, colorSettings);
   }, [teamSlug, colorSettings]);
+
+  // Embedded: the outside owns these settings.
+  useEffect(() => { if (embed) setColorSettings(embed.colors); }, [embed?.colors]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (embed) setSort(embed.sort); }, [embed?.sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (embed) setHighlightCritical(embed.highlight); }, [embed?.highlight]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (embed) setFilters(embed.filters); }, [embed?.filters]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (embed && embed.reset > 0) setPinned(new Map()); }, [embed?.reset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Apply filters: returns set of task IDs considered "in scope" by filters.
   // Empty filter selection means "all in scope".
@@ -1480,7 +1511,27 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
   // After the nodes for a new layout have been pushed, fit the view once.
   useEffect(() => {
     if (!pendingFit.current) return;
+    // Embedded, the first run has no nodes yet: wait for them, then open as without it.
+    if (embed && rfNodes.length === 0) return;
     pendingFit.current = false;
+    if (embed) {
+      // The new look opens at a size a box can be read at, from the top of the graph: the first lane's
+      // name and its boxes are whole. Across, all of it when that fits at this size, otherwise from its left.
+      const fit = () => {
+        const ns = rf.getNodes();
+        const box = document.querySelector('[data-t="graph"]')?.getBoundingClientRect();
+        if (!ns.length || !box || !box.width) return rf.fitView({ padding: 0.2, duration: 0 });
+        const b = rf.getNodesBounds(ns);
+        const pad = 20;
+        const zoom = Math.max(0.85, Math.min(1, (box.width - pad * 2) / Math.max(1, b.width)));
+        const x = b.width * zoom <= box.width - pad * 2 ? (box.width - b.width * zoom) / 2 - b.x * zoom : pad - b.x * zoom;
+        void rf.setViewport({ x, y: pad - b.y * zoom, zoom }, { duration: 0 });
+      };
+      // Not cancelled by the next render: the boxes keep arriving while this waits.
+      setTimeout(fit, 300);
+      setTimeout(fit, 900);
+      return;
+    }
     const raf = requestAnimationFrame(() => rf.fitView({ padding: 0.2, duration: 300 }));
     return () => cancelAnimationFrame(raf);
   }, [rfNodes, rf]);
@@ -1568,9 +1619,11 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
     ];
   }, [autoPositions]);
 
+  const connect = embed?.connect;
   const onConnect = useCallback(
     (c: Connection) => {
       if (!c.source || !c.target) return;
+      if (connect) return connect(c.source, c.target);
       addDependency({
         predecessor_id: c.source,
         successor_id: c.target,
@@ -1578,7 +1631,7 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
         lag_days: 0,
       });
     },
-    [addDependency],
+    [addDependency, connect],
   );
 
   // react-flow owns the LIVE drag (via useNodesState's onNodesChange). We only
@@ -1607,7 +1660,7 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
 
   return (
     <>
-      <ViewHeader
+      {embed ? null : <ViewHeader
         title={currentTeam ? `${currentTeam.name} · Graph` : "Dependency graph"}
         description={
           selected
@@ -1648,9 +1701,9 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
                   setSort(v as GraphSort);
                   setPinned(new Map());
                 }}
-                options={(Object.keys(SORT_LABEL) as GraphSort[]).map((k) => ({
+                options={(Object.keys(GRAPH_SORT_LABEL) as GraphSort[]).map((k) => ({
                   value: k,
-                  label: SORT_LABEL[k],
+                  label: GRAPH_SORT_LABEL[k],
                 }))}
               />
             </label>
@@ -1715,13 +1768,13 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
             </button>
           </div>
         }
-      />
+      />}
 
-      <div ref={zoomPaneRef} className="relative" style={{ height: "calc(100vh - 73px)" }}>
+      <div ref={zoomPaneRef} className="relative" style={{ height: embed ? "100%" : "calc(100vh - 73px)" }}>
         <ReactFlow
           nodes={rfNodes}
           edges={edges}
-          nodeTypes={nodeTypes}
+          nodeTypes={embed?.nodeTypes ?? nodeTypes}
           onConnect={onConnect}
           onNodesChange={onNodesChange}
           onNodeDragStop={onNodeDragStop}
@@ -1771,28 +1824,29 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
             zoomable
             nodeColor={(n) => {
               const d = (n.data as TaskNodeData | undefined)?.task;
+              if (embed?.miniColor) return embed.miniColor(d ?? null);
               return d ? STATUS_DOT[d.status] : tc("dim");
             }}
             maskColor={tca("base", 0.7)}
-            style={{ backgroundColor: tc("panel"), border: "1px solid #2A2C32" }}
+            style={embed ? undefined : { backgroundColor: tc("panel"), border: "1px solid #2A2C32" }}
           />
 
-          <Panel position="top-left" className="!m-3">
+          {embed ? null : <Panel position="top-left" className="!m-3">
             <FilterPanel
               filters={filters}
               subteams={subteams}
               onChange={setFilters}
-              onClear={() => setFilters(EMPTY_FILTERS)}
+              onClear={() => setFilters(EMPTY_GRAPH_FILTERS)}
             />
-          </Panel>
+          </Panel>}
 
-          <Panel position="top-right" className="!m-3">
+          {embed ? null : <Panel position="top-right" className="!m-3">
             <Legend />
-          </Panel>
+          </Panel>}
         </ReactFlow>
       </div>
 
-      <CreateTaskDialog
+      {embed ? null : <CreateTaskDialog
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         onCreate={(task, extra) => {
@@ -1814,7 +1868,7 @@ function GraphInner({ teamSlug }: { teamSlug: string | null }) {
         subsystems={subsystems}
         users={users}
         defaultSubteamId={currentTeam?.id ?? null}
-      />
+      />}
     </>
   );
 }
