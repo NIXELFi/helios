@@ -1,21 +1,31 @@
 import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent } from "react";
-import { IconBrandGoogle, IconChevronLeft, IconChevronRight, IconFlag, IconFocusCentered, IconRepeat } from "@tabler/icons-react";
+import { IconArrowRight, IconBrandGoogle, IconChevronLeft, IconChevronRight, IconFlag, IconFocusCentered, IconRepeat } from "@tabler/icons-react";
+import { CALENDAR_BODY_PROPS, CALENDAR_BORDER_PROPS, calendarMarkerColors, recallCalendarSettings, rememberCalendarSettings, type CalendarBorderProperty } from "@pm/lib/calendarSettings";
+import { TASK_COLOR_PROPERTY_LABEL, type TaskColorProperty } from "@helios/pm-ui";
 import type { CalendarEvent, Milestone, TaskRow } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
 import { dayIso, dayNumber } from "@pm/lib/taskGraph";
+import { useEffect } from "react";
 import type { GcalEvent } from "@pm/lib/useGcalEvents";
-import { Icon, OS, Segmented, ToolButton, click, contextClick, cx, firstName, openContextMenu, openPopover, subteamColor, useSize, type MenuItem } from "../../kit";
+import { Icon, OS, ToolButton, click, contextClick, cx, firstName, openContextMenu, openMenu, openPopover, subteamColor, useSize, type MenuItem } from "../../kit";
 import { getRights, personName, setDates } from "../actions";
-import type { Work } from "../data";
+import { useScoped, type Work } from "../data";
 import { goodDate, isLate, ownerIds } from "../model/tasks";
 import { occurrences, sunday } from "../model/calendar";
+import { CalendarChips } from "./CalendarChips";
+import { toneStyle, tones } from "../parts/tint";
+import { Bar, KeyButton, KeyGroup, KeyRow, Pick } from "../parts/Bar";
+import { PropKey, fillWord, outlineWord } from "../parts/Key";
+import type { TaskSort } from "@pm/lib/filters";
 import { spanOf } from "../model/timeline";
 import { whyNotCreate, whyNotEdit, whyNotEvent, whyNotMilestone } from "../model/rules";
 import { useUi, type NewTaskDefaults } from "../state";
 import { shortDay, spanText } from "../text";
+import { plural } from "../../kit";
 import { listKey } from "../parts/keys";
 import { taskMenu } from "../parts/menu";
 
+const DAY_SORT: Partial<Record<TaskSort["key"], string>> = { due_date: "By due", title: "By name", status: "By status", priority: "By priority", owner: "By owner", subsystem: "By subsystem" };
 const HEAD = 30;
 const LANE = 20;
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -30,7 +40,20 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
   const select = useUi((s) => s.select);
   const weeks = useUi((s) => s.weeks);
   const setWeeks = useUi((s) => s.setWeeks);
+  const months = useUi((s) => s.months);
+  const setMonths = useUi((s) => s.setMonths);
+  const years = useUi((s) => s.years);
+  const setYears = useUi((s) => s.setYears);
   const mode = useUi((s) => s.prefs.calendarMode);
+  const showEvents = useUi((s) => s.prefs.events);
+  const showMilestones = useUi((s) => s.prefs.milestones);
+  const showGcal = useUi((s) => s.gcal);
+  const setGcal = useUi((s) => s.setGcal);
+  // Body and border colour per mode and scope, in the key Classic uses.
+  const slug = work.subteam?.slug ?? null;
+  const [colors, setColors] = useState(() => recallCalendarSettings(slug, work.subteam === null));
+  useEffect(() => rememberCalendarSettings(slug, colors), [slug, colors]);
+  const col = colors[mode];
   const setPrefs = useUi((s) => s.setPrefs);
   const trial = useUi((s) => s.trial);
   const setTrial = useUi((s) => s.setTrial);
@@ -43,9 +66,13 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
   const wide = work.scope.kind !== "subteam";
 
   const now = dayNumber(today);
-  const n = mode === "week" ? 1 : Math.max(4, Math.min(6, Math.floor((size.h || 700) / 112)));
-  const first = sunday(now) + weeks * 7;
+  // Month is a true calendar month, as Classic draws it; week is one week; year is shown by Year below.
+  const mStart = monthStart(now, months);
+  const mDays = daysIn(mStart);
+  const n = mode === "week" ? 1 : Math.ceil(((mStart - sunday(mStart)) + mDays) / 7);
+  const first = mode === "week" ? sunday(now) + weeks * 7 : sunday(mStart);
   const last = first + n * 7 - 1;
+  const inMonth = (d: number) => mode === "week" || (d >= mStart && d < mStart + mDays);
   const rowH = Math.max(84, (size.h || n * 120) / n);
   const maxLanes = Math.max(1, Math.floor((rowH - HEAD - 4) / LANE));
 
@@ -60,25 +87,34 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
     return out;
   }, [tasks, byId, trial]);
   const undated = useMemo(() => tasks.filter((t) => !spanOf(t)), [tasks]);
+  // Days shows a chip on each start and due day; a task is undated only with neither. Spans needs both.
+  const show = useUi((s) => s.prefs.calShow);
+  const chips = mode !== "year" && show === "days";
+  const noDate = useMemo(() => (chips ? tasks.filter((t) => !goodDate(t.start_date) && !goodDate(t.due_date)) : undated), [chips, tasks, undated]);
+  const [sort, setSort] = useState<TaskSort>({ key: "due_date", dir: "asc" });
+  const scoped = useScoped(work.scope, today);
+  const external = useMemo(() => new Set([...scoped.relationById].filter(([, r]) => r !== "owned").map(([id]) => id)), [scoped]);
 
   const rows = useMemo(() => {
+    // Not on screen: nothing to lay out, and nothing drawn twice.
+    if (chips || mode === "year") return [];
     const scopeIds = work.scope.kind === "subteam" ? work.scope.id : null;
     return Array.from({ length: n }, (_, w) => {
       const a = first + w * 7;
       const b = a + 6;
       const marks: Mark[][] = Array.from({ length: 7 }, () => []);
-      for (const e of events) {
+      for (const e of showEvents ? events : []) {
         if (scopeIds && !e.all_subteams && !e.subteam_ids.includes(scopeIds)) continue;
         for (const d of occurrences(e, a, b)) marks[d - a]!.push({ key: `e:${e.id}`, kind: "event", e });
       }
-      for (const g of gcal) {
+      for (const g of showGcal ? gcal : []) {
         const s = dayNumber(local(g.startsAt));
         // An all day event of several days fills each of them; its end is the day after the last.
         const end = g.endsAt ? dayNumber(local(g.allDay ? new Date(g.endsAt.getTime() - 1) : g.endsAt)) : s;
         for (let d = Math.max(s, a); d <= Math.min(Math.max(s, end), b); d++) marks[d - a]!.push({ key: `g:${g.uid}:${s}`, kind: "gcal", g });
       }
       const flags: Milestone[][] = Array.from({ length: 7 }, () => []);
-      for (const m of milestones) {
+      for (const m of showMilestones ? milestones : []) {
         if (!goodDate(m.target_date)) continue;
         const d = dayNumber(m.target_date) - a;
         if (d >= 0 && d < 7) flags[d]!.push(m);
@@ -96,14 +132,15 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
         const d = Math.min(x.d, b) - a;
         let lane = 0;
         while (lane < 60 && !free(lane, s, d)) lane++;
-        for (let k = s; k <= d; k++) used[lane]![k] = 1;
+        const l = (used[lane] ??= new Array<number>(7).fill(0));
+        for (let k = s; k <= d; k++) l[k] = 1;
         return { t: x.t, a: s, b: d, lane, left: x.s >= a, right: x.d <= b };
       });
       const put: { m: Mark; day: number; lane: number }[] = [];
       marks.forEach((list, day) => list.forEach((m) => {
         let lane = 0;
         while (lane < 60 && !free(lane, day, day)) lane++;
-        used[lane]![day] = 1;
+        (used[lane] ??= new Array<number>(7).fill(0))[day] = 1;
         put.push({ m, day, lane });
       }));
       // A day with more than fits keeps its last line to say how many more there are.
@@ -124,7 +161,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       });
       return { a, segs, marks, set, flags, over };
     });
-  }, [n, first, spans, events, gcal, milestones, maxLanes, work.scope]);
+  }, [n, first, spans, events, gcal, milestones, maxLanes, work.scope, showEvents, showGcal, showMilestones, chips, mode]);
 
   const order = useMemo(() => [...spans].sort((p, q) => p.s - q.s || p.d - q.d).filter((x) => x.d >= first && x.s <= last).map((x) => x.t.id).concat(undated.map((t) => t.id)), [spans, undated, first, last]);
   const labels = order.map((id) => byId.get(id)?.title ?? "");
@@ -142,11 +179,12 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
     if (e.button !== 0) return;
     e.stopPropagation();
     const m = { shift: e.shiftKey, mod: OS === "mac" ? e.metaKey : e.ctrlKey };
-    select(click(selection, order, t.id, m));
-    root.current?.focus({ preventScroll: true });
-    if (m.shift || m.mod || whyNotEdit(getRights())) return;
     const from = dayAt(e.clientX, e.clientY);
-    if (from === null) return;
+    // A plain press picks when it is let go: picking opens the details, and the days move under the pointer.
+    const still = m.shift || m.mod || !!whyNotEdit(getRights()) || from === null;
+    if (still) select(click(selection, order, t.id, m));
+    root.current?.focus({ preventScroll: true });
+    if (still) return;
     const s0 = goodDate(t.start_date) ? dayNumber(t.start_date) : null;
     const d0 = goodDate(t.due_date) ? dayNumber(t.due_date) : null;
     let moved = false;
@@ -155,7 +193,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       const d = dayAt(ev.clientX, ev.clientY);
       if (d === null) return;
       moved = true;
-      const by = d - from;
+      const by = d - from!;
       let s = s0;
       let du = d0;
       if (mode2 === "move") {
@@ -174,6 +212,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       const cur = usePmStore.getState().tasks.find((x) => x.id === t.id);
       if (commit && moved && tr?.id === t.id && cur) setDates(cur, tr.start, tr.due);
       else if (tr?.id === t.id && tr.live) setTrial(null);
+      if (commit && !moved) select(click(useUi.getState().selection, order, t.id, {}));
     };
     const up = () => end(true);
     const cancel = () => end(false);
@@ -192,18 +231,22 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
   const newOn = useCallback((day: string): MenuItem[] => {
     const r = getRights();
     return [
-      { label: "New task...", why: whyNotCreate(r), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { ...defaults, due: day } }) },
+      { label: "New task due this day...", why: whyNotCreate(r), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { ...defaults, due: day } }) },
+      { label: "New task starting this day...", why: whyNotCreate(r), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { ...defaults, start: day } }) },
       { label: "New event...", why: whyNotEvent(r), run: () => useUi.getState().showThing({ kind: "newEvent", date: day }) },
       { label: "New milestone...", why: whyNotMilestone(r), run: () => useUi.getState().showThing({ kind: "newMilestone", date: day }) },
     ];
   }, [defaults]);
 
+  /** Earlier or later by what the mode shows: a week, a month or a year. */
+  const nav = useCallback((d: -1 | 1) => (mode === "week" ? setWeeks(weeks + d) : mode === "month" ? setMonths(months + d) : setYears(years + d)), [mode, weeks, months, years, setWeeks, setMonths, setYears]);
+  const toToday = () => { setWeeks(0); setMonths(0); setYears(0); };
   const onKeyDown = (e: RKeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === "PageDown" || e.key === "PageUp") {
       e.preventDefault();
       e.stopPropagation();
-      return setWeeks(weeks + (e.key === "PageDown" ? n : -n));
+      return nav(e.key === "PageDown" ? 1 : -1);
     }
     listKey(e, {
       order, labels, selection, select,
@@ -213,7 +256,10 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       },
       reveal: (id) => {
         const x = spans.find((s) => s.t.id === id);
-        if (x && (x.d < first || x.s > last)) setWeeks(Math.floor((sunday(x.s) - sunday(now)) / 7));
+        if (x && (x.d < first || x.s > last)) {
+          if (mode === "week") setWeeks(Math.floor((sunday(x.s) - sunday(now)) / 7));
+          else if (mode === "month") setMonths(monthsBetween(now, x.s));
+        }
       },
       onEnter: (id) => {
         const t = byId.get(id);
@@ -225,17 +271,78 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
 
   return (
     <div className={cx("nx-pj-cal", whyNotEdit(getRights()) && "nx-pj-look", hasFocus && "nx-haskeys")}>
-      <div className="nx-pj-calhead">
-        <span className="nx-b6">{spanText(dayIso(first), dayIso(last))}</span>
-        <Segmented label="Weeks shown" items={[{ id: "month", label: "Month" }, { id: "week", label: "Week" }] as const} value={mode} onChange={(m) => setPrefs({ calendarMode: m })} />
-        <span className="nx-pj-tools">
-          <ToolButton icon={IconChevronLeft} size={14} label="Earlier" onClick={() => setWeeks(weeks - (mode === "week" ? 1 : n - 1))} />
-          <ToolButton icon={IconFocusCentered} size={14} label="Today" onClick={() => setWeeks(0)} />
-          <ToolButton icon={IconChevronRight} size={14} label="Later" onClick={() => setWeeks(weeks + (mode === "week" ? 1 : n - 1))} />
+      <Bar
+        label="Calendar"
+        testId="calendar-bar"
+        right={
+          <KeyButton width={340}>
+            {() => (
+              <>
+                <KeyGroup title="On a day">
+                  <KeyRow swatch={<Icon as={IconArrowRight} size={12} />}>Starts that day</KeyRow>
+                  <KeyRow swatch={<i className="nx-pj-dot nx-pj-duedot" />}>Due that day</KeyRow>
+                  <KeyRow swatch={<Icon as={IconFlag} size={12} />}>Milestone</KeyRow>
+                  <KeyRow swatch={<i className="nx-pj-edot" />}>Event</KeyRow>
+                  <KeyRow swatch={<Icon as={IconRepeat} size={12} />}>Event that repeats</KeyRow>
+                  <KeyRow swatch={<Icon as={IconBrandGoogle} size={12} />}>Google Calendar</KeyRow>
+                </KeyGroup>
+                <PropKey role="Fill" prop={col.body} as="fill" />
+                <PropKey role="Outline" prop={col.border} as="edge" />
+                <p className="nx-pj-keynote">A chip in italics belongs to another subteam. Drag a chip to another day to move that date; press a day to add to it.</p>
+              </>
+            )}
+          </KeyButton>
+        }
+      >
+        <span className="nx-pj-fbn">
+          <b className="nx-pj-fbw" role="status">{mode === "year" ? String(Number(dayIso(now).slice(0, 4)) + years) : mode === "month" ? monthName(mStart) : spanText(dayIso(first), dayIso(last))}</b>
+          <span className="nx-pj-fbt">
+            <ToolButton icon={IconChevronLeft} size={14} label={mode === "week" ? "Earlier week" : mode === "month" ? "Earlier month" : "Earlier year"} onClick={() => nav(-1)} />
+            <ToolButton icon={IconFocusCentered} size={14} label="Today" onClick={toToday} />
+            <ToolButton icon={IconChevronRight} size={14} label={mode === "week" ? "Later week" : mode === "month" ? "Later month" : "Later year"} onClick={() => nav(1)} />
+          </span>
         </span>
-      </div>
+        <Pick
+          name="Layers" testId="layers" on={!(showEvents && showGcal && showMilestones)}
+          value={showEvents && showGcal && showMilestones ? "All layers" : [showEvents && "Events", showGcal && "Google", showMilestones && "Milestones"].filter(Boolean).join(", ") || "Tasks only"}
+          items={() => [
+            { head: "On the calendar, with the tasks" },
+            { label: "Events", checked: showEvents, run: () => setPrefs({ events: !showEvents }) },
+            { label: "Google Calendar", checked: showGcal, run: () => setGcal(!showGcal) },
+            { label: "Milestones", checked: showMilestones, run: () => setPrefs({ milestones: !showMilestones }) },
+          ]}
+        />
+        <Pick
+          name="Milestones" testId="milestones-menu" value={`Milestones, ${milestones.length}`}
+          items={() => [
+            ...(milestones.length ? [...milestones].sort((x, y) => x.target_date.localeCompare(y.target_date)).map((m): MenuItem => ({ label: m.name, fact: shortDay(m.target_date), run: () => { useUi.getState().showThing({ kind: "milestone", id: m.id }); setPrefs({ details: true }); } })) : [{ label: "No milestones", why: "Nothing to show" } as MenuItem]),
+            "-",
+            { label: "New milestone...", why: whyNotMilestone(getRights()), run: () => { useUi.getState().showThing({ kind: "newMilestone", date: today }); setPrefs({ details: true }); } },
+          ]}
+        />
+        <Pick name="Fill" testId="fill-by" value={fillWord(col.body)} items={() => CALENDAR_BODY_PROPS.map((p): MenuItem => ({ label: fillWord(p), checked: col.body === p, run: () => setColors((c) => ({ ...c, [mode]: { ...c[mode], body: p } })) }))} />
+        <Pick name="Outline" testId="outline-by" value={outlineWord(col.border)} items={() => CALENDAR_BORDER_PROPS.map((p): MenuItem => ({ label: outlineWord(p), checked: col.border === p, run: () => setColors((c) => ({ ...c, [mode]: { ...c[mode], border: p } })) }))} />
+        {mode !== "year" && (
+          <Pick name="Tasks as" testId="show-as" on={show === "spans"} value={show === "days" ? "Start and due days" : "Spans"} items={() => [
+            { label: "Start and due days", checked: show === "days", run: () => setPrefs({ calShow: "days" }) },
+            { label: "Spans, start to due", checked: show === "spans", run: () => setPrefs({ calShow: "spans" }) },
+          ]} />
+        )}
+        {chips && (
+          <Pick name="Order in a day" testId="sort-by" on={sort.key !== "due_date" || sort.dir === "desc"} value={`${DAY_SORT[sort.key] ?? "By due"}${sort.dir === "desc" ? ", reversed" : ""}`} items={() => [
+            ...(Object.keys(DAY_SORT) as TaskSort["key"][]).map((key): MenuItem => ({ label: DAY_SORT[key]!, checked: sort.key === key, run: () => setSort({ ...sort, key }) })),
+            "-",
+            { label: "Reverse the order", checked: sort.dir === "desc", run: () => setSort({ ...sort, dir: sort.dir === "asc" ? "desc" : "asc" }) },
+          ]} />
+        )}
+      </Bar>
+      {mode === "year" ? (
+        <Year year={Number(dayIso(now).slice(0, 4)) + years} now={now} spans={spans} events={showEvents ? events : []} milestones={showMilestones ? milestones : []} gcal={showGcal ? gcal : []} onDay={(d) => { setMonths(monthsBetween(now, d)); setPrefs({ calendarMode: "month" }); }} />
+      ) : null}
+      {chips && <CalendarChips work={work} tasks={tasks} first={first} rows={n} mode={mode as "week" | "month"} inMonth={inMonth} colors={col} sort={sort} events={showEvents ? events : []} gcal={showGcal ? gcal : []} milestones={showMilestones ? milestones : []} external={external} newOn={newOn} onOpenTask={onOpenTask} />}
       <div
         ref={root}
+        hidden={mode === "year" || chips}
         className="nx-pj-calgrid"
         role="grid"
         aria-label={`Calendar, ${spanText(dayIso(first), dayIso(last))}`}
@@ -255,7 +362,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
           const el = e.currentTarget;
           if (wheelAt.current > performance.now() - 120 || el.scrollHeight > el.clientHeight + 2) return;
           wheelAt.current = performance.now();
-          setWeeks(weeks + Math.sign(e.deltaY));
+          nav(Math.sign(e.deltaY) as -1 | 1);
         }}
       >
         {rows.map((r) => (
@@ -269,11 +376,11 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
                 <div
                   key={k}
                   role="gridcell"
-                  className={cx("nx-pj-day", isToday && "nx-pj-istoday", (k === 0 || k === 6) && "nx-pj-wkday")}
+                  className={cx("nx-pj-day", isToday && "nx-pj-istoday", (k === 0 || k === 6) && "nx-pj-wkday", !inMonth(d) && "nx-pj-outmonth")}
                   data-day={iso}
-                  onDoubleClick={(e) => !(e.target as Element).closest("[data-id], button") && !whyNotCreate(getRights()) && useUi.getState().showSheet({ kind: "newTask", defaults: { ...defaults, due: iso } })}
                   onContextMenu={(e) => !(e.target as Element).closest("[data-id], button") && openContextMenu(e, newOn(iso))}
                   onPointerDown={(e) => !(e.target as Element).closest("[data-id], button") && e.button === 0 && select({ ...selection, ids: new Set(), anchor: null, hand: true })}
+                  onClick={(e) => { if (!(e.target as Element).closest("[data-id], button")) openMenu(e.currentTarget, newOn(iso), { label: shortDay(iso) }); }}
                 >
                   <span className={cx("nx-pj-dom nx-num", isToday && "nx-b6")}>{isToday ? "Today" : dom === 1 || (d === first && k === 0) ? shortDay(iso) : dom}</span>
                   {r.flags[k]!.map((m) => (
@@ -302,6 +409,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
               const late = isLate(t, today);
               const kind = t.status === "done" ? "done" : t.status === "blocked" ? "blocked" : nobody && t.status === "not_started" ? "nobody" : t.status === "not_started" ? "todo" : "going";
               const who = t.owner?.name ?? null;
+              const mk = tones(t, col.body, col.border);
               return (
                 <div
                   key={t.id}
@@ -312,8 +420,8 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
                   aria-selected={sel}
                   aria-colspan={s.b - s.a + 1}
                   aria-label={`${t.title}, ${spanText(t.start_date, t.due_date)}`}
-                  className={cx("nx-pj-span", `nx-pj-${kind}`, sel && "nx-pj-onbar", sel && !selection.hand && "nx-cold", !s.left && "nx-pj-clipl", !s.right && "nx-pj-clipr", trial?.id === t.id && "nx-pj-trial", late && "nx-pj-late")}
-                  style={{ left: `calc(${(s.a / 7) * 100}% + ${s.left ? 3 : 0}px)`, width: `calc(${((s.b - s.a + 1) / 7) * 100}% - ${(s.left ? 3 : 0) + (s.right ? 4 : 0)}px)`, top: HEAD + s.lane * LANE, "--c": subteamColor(t.subteam?.code, "solid"), "--s": subteamColor(t.subteam?.code, "soft") } as CSSProperties}
+                  className={cx("nx-pj-span nx-pj-resolved", `nx-pj-${kind}`, sel && "nx-pj-onbar", sel && !selection.hand && "nx-cold", !s.left && "nx-pj-clipl", !s.right && "nx-pj-clipr", trial?.id === t.id && "nx-pj-trial", late && "nx-pj-late")}
+                  style={{ left: `calc(${(s.a / 7) * 100}% + ${s.left ? 3 : 0}px)`, width: `calc(${((s.b - s.a + 1) / 7) * 100}% - ${(s.left ? 3 : 0) + (s.right ? 4 : 0)}px)`, top: HEAD + s.lane * LANE, "--c": subteamColor(t.subteam?.code, "solid"), "--s": subteamColor(t.subteam?.code, "soft"), ...toneStyle(mk) } as CSSProperties}
                   data-tip={`${t.title}. ${spanText(t.start_date, t.due_date)}${who ? `, ${who}` : ", no owner"}`}
                   onPointerDown={(e) => start(e, t, "move")}
                   onDoubleClick={() => onOpenTask(t)}
@@ -336,26 +444,21 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
         ))}
       </div>
       </div>
-      {undated.length > 0 && (
+      {noDate.length > 0 && (
         <div className="nx-pj-undated">
-          <span className="nx-q nx-pj-undatedh">No date</span>
-          <div className="nx-pj-undatedrow">
-            {undated.slice(0, 40).map((t) => {
-              const sel = selection.ids.has(t.id);
-              return (
-                <button key={t.id} type="button" data-id={t.id} className={cx("nx-pj-span nx-pj-loose", `nx-pj-${t.status === "done" ? "done" : t.status === "blocked" ? "blocked" : ownerIds(t).length ? "todo" : "nobody"}`, sel && "nx-pj-onbar")} style={{ "--c": subteamColor(t.subteam?.code, "solid"), "--s": subteamColor(t.subteam?.code, "soft") } as CSSProperties} data-tip={`${t.title}${t.owner_id ? `, ${personName(t.owner_id)}` : ", no owner"}`} onClick={() => select(click(selection, order, t.id, {}))} onDoubleClick={() => onOpenTask(t)} onContextMenu={(e) => { const c = contextClick(selection, t.id); select(c); openContextMenu(e, taskMenu(tasksOf(c.ids), { open: onOpenTask })); }}>
-                  <span className="nx-pj-spanin"><span className="nx-cut nx-s12">{t.title}</span>{t.owner?.name && <span className="nx-s12 nx-pj-spanwho">{firstName(t.owner.name)}</span>}</span>
-                </button>
-              );
-            })}
-            {undated.length > 40 && <span className="nx-q nx-s12">and {undated.length - 40} more</span>}
-          </div>
+          <button type="button" className="nx-cmd" aria-haspopup="dialog" data-t="no-date" onClick={(e) => openPopover(e.currentTarget, (close) => (
+            <div className="nx-pj-daylist nx-scroll">
+              <h2 className="nx-b6">{plural(noDate.length, "task")} with no date</h2>
+              {noDate.map((t) => <button key={t.id} type="button" className="nx-pj-dayrow" onClick={() => { close(); onOpenTask(t); }}><i className="nx-pj-swatch" style={{ background: subteamColor(t.subteam?.code, "solid") }} /><span className="nx-cut">{t.title}</span><span className="nx-q nx-s12 nx-pj-right">{t.owner?.name ?? "No owner"}</span></button>)}
+            </div>
+          ), { label: "Tasks with no date", width: 360, align: "start" })}>{noDate.length} with no date</button>
         </div>
       )}
     </div>
   );
 });
 const wheelAt = { current: 0 };
+
 
 const local = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -371,6 +474,72 @@ function DayList({ day, tasks, marks, onPick }: { day: string; tasks: readonly T
           <span className="nx-q nx-s12 nx-pj-right">{t.owner?.name ?? "No owner"}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+/* ---------- months and years ---------- */
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** The first day of the month `offset` months from the one `day` is in, as a day number. */
+function monthStart(day: number, offset: number): number {
+  const iso = dayIso(day);
+  return dayNumber(dayIso(Math.round(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + offset, 1) / 86_400_000)));
+}
+function daysIn(start: number): number {
+  const iso = dayIso(start);
+  return new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)), 0)).getUTCDate();
+}
+const monthName = (start: number): string => `${MONTHS[Number(dayIso(start).slice(5, 7)) - 1]} ${dayIso(start).slice(0, 4)}`;
+/** How many months `to` is from the month `from` is in. */
+function monthsBetween(from: number, to: number): number {
+  const a = dayIso(from);
+  const b = dayIso(to);
+  return (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+}
+
+/** The whole year at a glance: a small month each, a dot for each day with work due, a flag for a milestone. Press a day to open its month. */
+function Year({ year, now, spans, events, milestones, gcal, onDay }: { year: number; now: number; spans: { t: TaskRow; s: number; d: number }[]; events: readonly CalendarEvent[]; milestones: readonly Milestone[]; gcal: readonly GcalEvent[]; onDay: (d: number) => void }) {
+  const due = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const x of spans) m.set(x.d, (m.get(x.d) ?? 0) + 1);
+    return m;
+  }, [spans]);
+  const flags = useMemo(() => new Set(milestones.filter((m) => goodDate(m.target_date)).map((m) => dayNumber(m.target_date))), [milestones]);
+  const first = dayNumber(`${year}-01-01`);
+  const last = dayNumber(`${year}-12-31`);
+  const evs = useMemo(() => {
+    const set = new Set<number>();
+    for (const e of events) for (const d of occurrences(e, first, last)) set.add(d);
+    for (const g of gcal) set.add(dayNumber(local(g.startsAt)));
+    return set;
+  }, [events, gcal, first, last]);
+  return (
+    <div className="nx-pj-year nx-scroll" role="grid" aria-label={`Calendar, ${year}`}>
+      {MONTHS.map((name, mi) => {
+        const start = dayNumber(`${year}-${String(mi + 1).padStart(2, "0")}-01`);
+        const count = daysIn(start);
+        const lead = start - sunday(start);
+        return (
+          <section key={name} className="nx-pj-ymonth" aria-label={name}>
+            <h3 className="nx-b6">{name}</h3>
+            <div className="nx-pj-ygrid">
+              {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => <span key={i} className="nx-q nx-s11 nx-pj-ydow" aria-hidden>{d}</span>)}
+              {Array.from({ length: lead }, (_, i) => <span key={`l${i}`} />)}
+              {Array.from({ length: count }, (_, i) => {
+                const d = start + i;
+                const n = due.get(d) ?? 0;
+                return (
+                  <button key={d} type="button" className={cx("nx-pj-yday nx-num", d === now && "nx-pj-ytoday")} aria-label={`${shortDay(dayIso(d))}${n ? `, ${n} due` : ""}${flags.has(d) ? ", milestone" : ""}`} data-tip={n ? `${n} due` : undefined} onClick={() => onDay(d)}>
+                    {i + 1}
+                    {(n > 0 || evs.has(d) || flags.has(d)) && <i className={cx("nx-pj-ydot", flags.has(d) && "nx-pj-yflag", n === 0 && !flags.has(d) && "nx-pj-yev")} style={n > 2 ? { width: 8, height: 8 } : undefined} />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

@@ -14,8 +14,9 @@
 //!  3. Sleeps briefly between spawn and exit so LaunchServices has time
 //!     to register the launch before the parent process disappears.
 //!
-//! Windows and Linux fall through to the standard self-spawn path which
-//! works fine on those platforms.
+//! Linux also waits for this process to go (single instance, see below) and
+//! starts the AppImage itself. Windows falls through to the standard self-spawn
+//! path; its updater exits inside the install call and never gets here.
 //!
 //! SECURITY TODO (ultrareview-2026-05-11, finding M19): this command is
 //! registered via `invoke_handler!` and is therefore invocable from any
@@ -74,21 +75,42 @@ fn perform_relaunch(_app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     // the "update did nothing" symptom on macOS. Hand the launch to a
     // detached shell that waits for us to exit, clears any quarantine xattr
     // the download left on the bundle, then opens it fresh.
-    let script = "sleep 1.5; xattr -cr \"$0\" 2>/dev/null; open -na \"$0\"";
+    run_after_exit(
+        "sleep 1.5; xattr -cr \"$0\" 2>/dev/null; open -na \"$0\"",
+        &bundle,
+    )?;
+    Ok(())
+}
+
+/// Same race as on macOS. `current_binary` is the AppImage file when there is
+/// one: current_exe points inside the old mount, so it would be the old version.
+#[cfg(target_os = "linux")]
+fn perform_relaunch(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::Manager;
+    run_after_exit(LINUX_SCRIPT, &tauri::process::current_binary(&app.env())?)?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+const LINUX_SCRIPT: &str = "sleep 1.5; exec \"$0\"";
+
+/// Hand `script` (`$0` is `target`) to a detached shell that outlives us.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_after_exit(script: &str, target: &std::path::Path) -> std::io::Result<()> {
     Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
-        .arg(&bundle)
+        .arg(target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-    // Give the shell a moment to start before we exit; it outlives us.
+    // Give the shell a moment to start before we exit.
     thread::sleep(Duration::from_millis(150));
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn perform_relaunch(_app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     Command::new(exe).spawn()?;
@@ -107,4 +129,31 @@ fn bundle_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
         .and_then(|p| p.parent()) // Helios.app
         .ok_or("could not derive bundle path from current_exe")?;
     Ok(bundle.to_path_buf())
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_linux_relaunch_starts_the_target_only_after_the_wait() {
+        let dir = std::env::temp_dir().join(format!("helios relaunch {}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let app = dir.join("Helios 6.AppImage");
+        std::fs::write(&app, "#!/bin/sh\ntouch \"$0.started\"\n").expect("write app");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let started = dir.join("Helios 6.AppImage.started");
+
+        let before = std::time::Instant::now();
+        run_after_exit(LINUX_SCRIPT, &app).expect("spawn");
+        while !started.exists() && before.elapsed() < Duration::from_secs(20) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(started.exists());
+        // helios_relaunch exits right after the spawn; the target must start well
+        // after that. Measured, not sampled, so a busy machine cannot fail it.
+        assert!(before.elapsed() >= Duration::from_millis(1500), "{:?}", before.elapsed());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

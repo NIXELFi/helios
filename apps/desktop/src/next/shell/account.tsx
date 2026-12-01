@@ -19,6 +19,7 @@ export function AccountButton() {
   // There is no menu bar: what is in this menu is found by its name too.
   useCommands(() => [
     ...([["system", "As the system", "automatic"], ["light", "Light", "bright day"], ["dark", "Dark", "night mode"]] as const).map(([id, label, also]) => ({ id: `account:theme-${id}`, title: `Appearance, ${label.toLowerCase()}`, also: `theme ${id} ${also}`, fact: theme === id ? "Now" : undefined, quiet: true, run: () => s.updatePrefs({ theme: id }) })),
+    { id: "account:classic", title: "Switch to the classic look...", also: "classic old look interface", quiet: true, run: () => s.setSettingsTab("general") },
     !!s.user && { id: "account:password", title: "Change password...", also: "account security", quiet: true, run: () => s.setChangePwOpen(true) },
     !!s.user && { id: "account:signout", title: "Sign out", also: "log out logout leave", quiet: true, run: signOut },
     !s.user && !s.authLoading && { id: "account:signin", title: "Sign in", also: "log in login", quiet: true, run: () => s.setAuthModalOpen(true) },
@@ -26,6 +27,7 @@ export function AccountButton() {
   const tail: MenuItem[] = [
     { label: "Settings...", keys: "Mod+,", run: () => s.setSettingsTab("general") },
     appearance,
+    { label: "Switch to the classic look...", run: () => s.setSettingsTab("general") },
     { label: "Help", keys: "F1", run: () => openHelp() },
     { label: "Report a problem...", run: () => s.setReportKind("bug") },
   ];

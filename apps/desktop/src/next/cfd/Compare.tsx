@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { attributeGap, fuelMapFromSweep, type EventScores, type GapStep } from "../../modules/cfd/lib/performance";
 import { useCfd } from "../../modules/cfd/state/CfdContext";
 import type { Study, SweepPoint } from "../../modules/cfd/state/types";
-import { Button, Command, Empty, Inspector, NoteBar, Popup, RadioList, Section, openMenu, useMedia, useStored, type MenuItem } from "../kit";
+import { Button, Command, Empty, Inspector, NoteBar, Popup, RadioList, Section, openMenu, plural, useMedia, useStored, type MenuItem } from "../kit";
 import { useHub } from "./hub";
 import { changes, type Raw } from "./model/fields";
 import { BAND, designName, metric, peak, pointsOf, rpmText, runNumbers, series, summary, valueAt, type Pt } from "./model/runs";
@@ -136,6 +136,7 @@ export function Compare() {
       </div>
     );
   }
+  const addWhy = live.length >= MAX ? "Four at most" : sources.length === live.length ? "There are no others" : null;
   const short = (p: Pin) => (p.study.name ? p.name : `${p.name}, ${p.what}`);
   const TQ = metric("tq");
   const KW = metric("kw");
@@ -178,6 +179,14 @@ export function Compare() {
         <Panes label="Curves of every run" traces={(narrow ? [trace("tq"), gain] : [trace("tq"), gain, trace("kw")]).filter((t): t is Trace => !!t)} lo={lo} hi={hi} xLabel="rpm" tag={rpmText} cursor={x} onCursor={setX} minPane={84} />
       </div>
       <div className="nx-cf-cmpbody">
+        {narrow && (
+          <div className="nx-cf-cmpcmds">
+            <span className="nx-cut nx-q">{plural(live.length, "run")}, against the first</span>
+            <Command aria-haspopup="menu" why={addWhy} onClick={(e) => openMenu(e.currentTarget, addMenu(), { align: "end", label: "Add" })}>Add...</Command>
+            <Command aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, live.map((p): MenuItem => ({ label: short(p), run: () => drop(p.id) })), { align: "end", label: "Remove" })}>Remove...</Command>
+            <Command onClick={() => openReport(live.map((p) => p.id))}>Report...</Command>
+          </div>
+        )}
         <div className="nx-cf-cmptable nx-scroll" data-pane>
           <table>
             <thead>
@@ -205,7 +214,7 @@ export function Compare() {
                   {live.length > 2 && <Section title="Explain"><RadioList label="Explain" value={b.id} options={live.slice(1).map((p) => ({ id: p.id, label: short(p) }))} onChange={setGapB} /></Section>}
                 </>
               ) : <p className="nx-q">Add another run to see where the difference comes from.</p>}
-              <Section title="Runs" count={live.length} command={<Command aria-haspopup="menu" why={live.length >= MAX ? "Four at most" : sources.length === live.length ? "There are no others" : null} onClick={(e) => openMenu(e.currentTarget, addMenu(), { align: "end" })}>Add...</Command>}>
+              <Section title="Runs" count={live.length} command={<Command aria-haspopup="menu" why={addWhy} onClick={(e) => openMenu(e.currentTarget, addMenu(), { align: "end" })}>Add...</Command>}>
                 {live.map((p, i) => <div key={p.id} className="nx-cf-chg"><span className="nx-cf-nm"><i style={{ background: `var(--nx-${HUES[i]})` }} /><span className="nx-cut">{short(p)}</span></span><span className="nx-cf-chv">{i > 0 && <Command onClick={() => setPins([p.id, ...live.filter((q) => q.id !== p.id).map((q) => q.id)])}>First</Command>}<Command onClick={() => drop(p.id)}>Remove</Command></span></div>)}
                 <p className="nx-q nx-s12">Differences are against the first.</p>
               </Section>

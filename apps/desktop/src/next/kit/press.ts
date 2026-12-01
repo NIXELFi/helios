@@ -1,4 +1,9 @@
-import { useRef } from "react";
+import { useRef, type MouseEvent } from "react";
+
+/** For `onClick` around rows or tiles: a press on one of them, not a key that walks over it. With Details hidden it brings them back. */
+export const onRowPress = (show: () => void, rows = "[data-id]") => (e: MouseEvent): void => {
+  if ((e.target as Element).closest?.(rows)) show();
+};
 
 const PAIR_MS = 500;
 const PAIR_PX = 6;

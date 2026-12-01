@@ -43,12 +43,14 @@ export function useRestoreVersionFlow() {
   const ref = useRef({ restore, get });
   ref.current = { restore, get };
 
-  const run = useCallback(async (t: LocalCtx & { fileId: FileId }, versionId: VersionId): Promise<Version | null> => {
+  /** `stillOk`: taken by the caller before the server was asked. When it says
+   *  no, the copy here was saved meanwhile and is left as it is. */
+  const run = useCallback(async (t: LocalCtx & { fileId: FileId }, versionId: VersionId, stillOk?: () => Promise<boolean>): Promise<Version | null> => {
     const restored = await ref.current.restore.run(t.fileId, versionId);
     if (!restored) return null;
     // Best-effort: the vault row is already correct; a failed download
     // self-heals on the next sync.
-    if (restored.sha256 && localTarget(t)) await ref.current.get.toVault(t, restored.sha256);
+    if (restored.sha256 && localTarget(t)) await ref.current.get.toVault(t, restored.sha256, stillOk);
     return restored;
   }, []);
 

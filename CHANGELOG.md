@@ -27,6 +27,38 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.8.1] - 2026-12-01
+
+### Added
+- New look, Vault: get any version of a file, and get the newest on a conflict, from the side panel, the right-click menu or the version strip. Your edited copy is kept first unless you say otherwise, and a check-out stays.
+- New look, Vault: Give back several files at once, Get buttons for files that are not downloaded or left out, and "Show them" for files a Get left alone.
+- New look: "Switch to the classic look..." in the account menu and in Search.
+- New look, Logs: compare two whole runs, also when they have no counted laps.
+
+### Changed
+- **New look, Projects has the views and layout of Classic again:** Dashboard, Table, Board, Calendar, Gantt, Graph, Activity and Productivity, All subteams, visible filters, a table you edit in place, and the same shared dashboards. Timeline stays, as a view of its own after Gantt.
+- SolidWorks add-in: Cancel Check-Out is refused when the file has saved changes, and keeps them. Discard them in Helios with Undo check-out, which asks first.
+- A file you last checked in from the SolidWorks pane may once say a newer version was checked in, when it is your own. Check it in from the Helios window; nothing is lost. The SolidWorks add-in changes were not tried on a real SolidWorks computer before this release.
+- New look, Agora: one approval is sent with one press of Send. Declines and several votes still ask first.
+- New look, Logs: Save is called Export. Math channels, panes, removing a plot, resetting the zoom and closing a run are in plain sight.
+- Games: leaderboards refresh every 10 seconds while you play, for the tab you look at.
+- Projects: a window nobody touches for 10 minutes asks the server less often, and catches up when you come back.
+- New look: Admin has its own row in the sidebar, for those who can see it.
+
+### Fixed
+- SolidWorks add-in: checking out gets the newest version first or says why not, and checking in an older copy is refused, so nobody's newer version is replaced. Slow check-ins finish on their own.
+- Classic, Vault: emptying or moving the vault folder no longer deletes the files you had checked out for everyone.
+- Classic, Vault: Check Out, Get Latest and Restore no longer write over edits without asking.
+- Vault: a new file's first check-in reaches everyone at once. A copy that is exactly an older version is no longer shown as a conflict. Auto sync updates untouched older copies it used to skip.
+- New look, Vault: a check-out can be given back while SolidWorks runs.
+- New look, CFD: "What to run" no longer stops Helios, and a pop-up that fails never takes the window with it.
+- New look: hiding Details no longer takes away the main actions in Market, Admin, Sim and CFD.
+- New look, Projects: a week of the calendar with more than 60 overlapping tasks no longer closes Projects.
+- The turning assembly on Today keeps turning after full screen on a Mac, and recovers when the graphics card drops it.
+- Updates and the look switch wait for a running check-in in Classic.
+- Downloads are tried again after a dropped connection. Half downloaded files are cleaned up.
+- Less traffic: Projects, the Vault and the SolidWorks bridge ask only for what changed. Hashing is faster on Apple silicon.
+
 ## [6.8.0] - 2026-11-30
 
 ### Added

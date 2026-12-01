@@ -208,7 +208,7 @@ export function TimeStrip({ items, value, onChange, onSettle, title, command, la
 }
 
 /** The strip at its smallest, 44 high: filled has a note, hollow has none, square is a released revision. */
-export function TickLine({ items, value, onChange, label }: { items: readonly TimeItem[]; value: string | null; onChange: (id: string) => void; label: string }) {
+export function TickLine({ items, value, onChange, label, menu }: { items: readonly TimeItem[]; value: string | null; onChange: (id: string) => void; label: string; menu?: (id: string, e: React.MouseEvent) => void }) {
   const live = items.filter((i) => !i.gap);
   const [hover, setHover] = useState<string | null>(null);
   const at = live.findIndex((i) => i.id === value);
@@ -228,7 +228,7 @@ export function TickLine({ items, value, onChange, label }: { items: readonly Ti
         {live.map((i) => (
           <button key={i.id} type="button" role="option" aria-selected={i.id === value} aria-label={i.describe} data-key={i.id} tabIndex={i.id === value || (at < 0 && i === live[live.length - 1]) ? 0 : -1}
             className={cx("nx-tickm", i.tag ? "nx-square" : i.note ? "nx-full" : "nx-open", i.id === value && "nx-sel")}
-            onClick={() => onChange(i.id)} onPointerEnter={() => setHover(i.id)} onPointerLeave={() => setHover(null)}><i /></button>
+            onClick={() => onChange(i.id)} onContextMenu={menu ? (e) => menu(i.id, e) : undefined} onPointerEnter={() => setHover(i.id)} onPointerLeave={() => setHover(null)}><i /></button>
         ))}
       </div>
       {shown && (

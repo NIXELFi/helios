@@ -77,12 +77,15 @@ pub async fn get_versions(
     parse_json(resp).await
 }
 
-/// `GET /rest/v1/versions?id=eq.<id>` — one version row by id. Used by `/status`
-/// to resolve a file's latest version/sha on demand (kept out of the snapshot).
-pub async fn get_version_by_id(
+/// `GET /rest/v1/versions?file_id=eq.<id>&order=version_num.desc&limit=1`: the
+/// newest version of a file as the server has it now, or Null when it has none.
+/// Asked by file, not by the pushed `latest_version_id`: that pointer is as old
+/// as the last full pull of the file list, so Get Latest could fetch the version
+/// before the newest one and call it the latest.
+pub async fn get_newest_version(
     http: &reqwest::Client,
     s: &Session,
-    version_id: &str,
+    file_id: &str,
 ) -> SupaResult {
     let url = format!("{}/rest/v1/versions", s.supabase_url.trim_end_matches('/'));
     let mut headers = base_headers(s)?;
@@ -96,8 +99,9 @@ pub async fn get_version_by_id(
         .get(&url)
         .headers(headers)
         .query(&[
-            ("id", format!("eq.{version_id}")),
-            ("select", "version_num,sha256,revision".to_string()),
+            ("file_id", format!("eq.{file_id}")),
+            ("order", "version_num.desc".to_string()),
+            ("select", "id,version_num,sha256,revision".to_string()),
             ("limit", "1".to_string()),
         ])
         .send()

@@ -49,9 +49,14 @@ function UserProbe() {
 const readFileMock = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
 // stat() feeds the saved-again mtime guard; default = a constant mtime.
 const statMock = vi.fn(async (_p: string) => ({ mtime: new Date(1000) }));
+// The row asks the disk before a check-out writes bytes: what is at a path the
+// scan gave no file for. Empty = nothing there (what these tests meant before
+// the row asked).
+const onDiskPaths = vi.hoisted(() => new Set<string>());
 vi.mock("@tauri-apps/plugin-fs", () => ({
   readFile: (...args: unknown[]) => readFileMock(...(args as [])),
   stat: (p: string) => statMock(p),
+  exists: (p: string) => Promise.resolve(onDiskPaths.has(p)),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn().mockResolvedValue("/tmp/fake.sldprt"),
@@ -128,7 +133,51 @@ function wrap(client: SupabaseClient, children: React.ReactNode) {
 }
 
 describe("RowActions real-vault read-only transitions", () => {
-  beforeEach(() => { capturedRpc = null; roCalls.length = 0; dlCalls.length = 0; dlResult.ok = true; vi.mocked(flipSwReadonly).mockClear(); });
+  beforeEach(() => { capturedRpc = null; roCalls.length = 0; dlCalls.length = 0; dlResult.ok = true; onDiskPaths.clear(); vi.mocked(flipSwReadonly).mockClear(); });
+
+  it("check-out before the folder scan has landed takes no lock and downloads nothing", async () => {
+    // No local file is known yet, so an edited writable copy would read as "no
+    // copy" and be downloaded over without the keep / replace question.
+    const insert = vi.fn();
+    const client = mockClient();
+    const from = client.from.bind(client);
+    (client as any).from = (t: string) => { if (t === "locks") insert(); return from(t); };
+    render(wrap(client, <><CheckOutButton fileId={"f1" as any} vaultRoot="/v" folderId={null} fileName="a.bin" folders={[]} latestSha="sha-x" scanReady={false} /><UserProbe /></>));
+    await waitFor(() => expect(screen.getByTestId("uid")).toHaveTextContent("u1"));
+    fireEvent.click(screen.getByRole("button", { name: /check out/i }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(insert).not.toHaveBeenCalled();
+    expect(dlCalls).toEqual([]);
+    expect(roCalls).toEqual([]);
+    // Not held: the next click, after the scan, works.
+    expect(screen.getByRole("button", { name: /check out/i })).not.toBeDisabled();
+  });
+
+  it("check-out of a file the scan missed but that IS on disk downloads nothing over it", async () => {
+    onDiskPaths.add("/v/a.bin");
+    const insert = vi.fn();
+    const client = mockClient();
+    const from = client.from.bind(client);
+    (client as any).from = (t: string) => { if (t === "locks") insert(); return from(t); };
+    render(wrap(client, <><CheckOutButton fileId={"f1" as any} vaultRoot="/v" folderId={null} fileName="a.bin" folders={[]} latestSha="sha-x" scanReady /><UserProbe /></>));
+    await waitFor(() => expect(screen.getByTestId("uid")).toHaveTextContent("u1"));
+    fireEvent.click(screen.getByRole("button", { name: /check out/i }));
+    const btn = await screen.findByRole("button", { name: /retry/i });
+    expect(btn).toHaveAttribute("title", expect.stringContaining("could not be read"));
+    expect(insert).not.toHaveBeenCalled();
+    expect(dlCalls).toEqual([]);
+    expect(roCalls).toEqual([]);
+  });
+
+  it("check-out of the latest version that auto sync just put there (not scanned yet) goes through", async () => {
+    onDiskPaths.add("/v/a.bin");
+    const digest = await crypto.subtle.digest("SHA-256", new Uint8Array([1, 2, 3, 4]));
+    const sha = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    render(wrap(mockClient(), <><CheckOutButton fileId={"f1" as any} vaultRoot="/v" folderId={null} fileName="a.bin" folders={[]} latestSha={sha} scanReady /><UserProbe /></>));
+    await waitFor(() => expect(screen.getByTestId("uid")).toHaveTextContent("u1"));
+    fireEvent.click(screen.getByRole("button", { name: /check out/i }));
+    await waitFor(() => expect(roCalls).toContainEqual({ path: "/v/a.bin", readonly: false }));
+  });
 
   it("check-out downloads the file if missing, then makes it writable", async () => {
     render(wrap(mockClient(), <><CheckOutButton fileId={"f1" as any} vaultRoot="/v" folderId={null} fileName="a.bin" folders={[]} latestSha="sha-x" /><UserProbe /></>));

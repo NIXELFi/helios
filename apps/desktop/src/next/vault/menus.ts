@@ -9,9 +9,10 @@ import { KEYS, WORDS, plural, sizeText, type MenuItem } from "../kit";
 import type { Command } from "../shell";
 import type { Browser } from "./ctx";
 import type { AddedBack } from "./services/verbs";
-import { checkInWhy, checkOutWhy, deleteWhy, getFileWhy, getWhy, giveBackWhy, jobWhy, moveWhy, serverWhy, writeWhy } from "./guards";
+import { checkInWhy, checkOutWhy, deleteWhy, getFileWhy, getVersionWhy, getWhy, giveBackWhy, jobWhy, moveWhy, serverWhy, writeWhy } from "./guards";
 import { bytesOf, type LocalWhy, type Row } from "./rows";
-import { hasEdits, isCad } from "./state";
+import { hasEdits, isCad, type FileState } from "./state";
+import { vaultStore } from "./services/store";
 import { IS_WINDOWS } from "../../lib/platform";
 import { named } from "./words";
 
@@ -22,6 +23,44 @@ const copy = (b: Browser, text: string, what: string) => void navigator.clipboar
 export function openPart(b: Browser, path: string, name: string): void {
   b.say(`Opening ${name} in SolidWorks.`);
   void b.v.verbs.openPart(path, name).then((r) => { if (!r.ok) b.say({ text: r.text, tone: "error" }); });
+}
+
+/** Done at once when everything is known to be saved. Else the check in line asks: its tick says the saved copy is the one. */
+export function giveBackOne(b: Pick<Browser, "v" | "say" | "place" | "openFile" | "openLine">, id: string): void {
+  const s = vaultStore.get()?.states.get(id) ?? b.v.states.get(id);
+  const f = b.v.fileById.get(id);
+  const ask = () => {
+    // These have no details to ask in.
+    if (b.place.kind === "settings" || b.place.kind === "about" || b.place.kind === "deleted") b.openFile(id);
+    b.openLine({ kind: "checkin", fileId: id });
+  };
+  if (s?.saved === "unknown" && !hasEdits(s)) return ask();
+  void b.v.verbs.giveBack(id).then((r) => {
+    if (r.ok) return b.say(`${f?.name ?? "It"} is given back.`);
+    // SolidWorks began to talk meanwhile: that is a question, not a failure.
+    const now = vaultStore.get()?.states.get(id);
+    if (r.needs === "unsaved" && now?.saved === "unknown" && !hasEdits(now)) return ask();
+    b.say({ text: named(f?.name ?? "It", r.text), tone: "error" });
+  });
+}
+/** Mine, with nothing edited and nothing known to be open: giving these back loses nothing. */
+export const canGoBack = (s: FileState | undefined): boolean => !!s && s.who === "me" && !s.draft && !hasEdits(s) && s.saved !== "unsaved";
+/** Several. What only a tick can answer, or more than is decided in passing, is a plan first. Never throws an edit away. */
+export function giveBackAll(b: Browser, ids: readonly string[]): void {
+  const { ask, go } = givesBack(b, ids);
+  if (ask) return b.setPlan({ op: "checkin", name: "Give back", ids: go });
+  void b.v.verbs.giveBackMany(ids).then((r) => b.say(r.text ? { text: `Gave back ${r.ok} of ${ids.length}. ${r.text}`, tone: "error" } : `Gave back ${plural(r.ok, "file")}.`));
+}
+function givesBack(b: Browser, ids: readonly string[]): { ask: boolean; go: string[] } {
+  const states = vaultStore.get()?.states ?? b.v.states;
+  const can = ids.filter((id) => canGoBack(states.get(id)));
+  const ask = can.length > 20 || can.some((id) => states.get(id)!.saved !== "saved");
+  // A plan gives back what equals the vault's. The others go one by one.
+  return { ask, go: ask ? can.filter((id) => states.get(id)!.here === "current") : can };
+}
+function giveBackItem(b: Browser, ids: readonly string[]): MenuItem {
+  const { ask, go } = givesBack(b, ids);
+  return go.length ? { label: `Give back ${go.length.toLocaleString("en-US")}${ask ? "..." : ""}`, why: writeWhy(b.v) ?? (b.v.vaultPath && b.v.rootMissing ? "The Helios folder cannot be reached" : null), run: () => giveBackAll(b, go) } : null;
 }
 
 export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
@@ -38,7 +77,8 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   return [
     path && IS_WINDOWS && isCad(f.name) ? { label: WORDS.openPart, why: busy, run: () => openPart(b, path, f.name) } : null,
     path ? { label: WORDS.show, run: () => void v.verbs.show(path) } : null,
-    s.here === "behind" || s.here === "notHere" ? { label: `Get ${f.latest ? `v${f.latest.version_num}` : "it"}`, why: busy ?? getFileWhy(v, s), run: () => b.get([f.id]) } : null,
+    s.here === "behind" || s.here === "notHere" || (s.here === "notStored" && f.latest) ? { label: `Get ${f.latest ? `v${f.latest.version_num}` : "it"}`, why: busy ?? getFileWhy(v, s), run: () => b.get([f.id]) } : null,
+    (s.here === "edited" || s.here === "twoVersions") && !s.draft && f.latest ? { label: `Get v${f.latest.version_num} instead of mine...`, why: busy ?? getVersionWhy(v, s, false), run: () => b.openLine({ kind: "getversion", fileId: f.id, version: null }) } : null,
     s.here === "current" && s.who !== "me" && f.latest ? { label: "Get it again", why: busy ?? getWhy(v), run: () => b.get([f.id]) } : null,
     f.latest ? { label: "Save a copy of the newest...", why: v.offlineSince ? "Needs the server" : null, run: () => void v.verbs.openCopy(f, f.latest!).then((r) => r.text && b.say(r.ok ? r.text : { text: named(f.name, r.text), tone: "error" })) } : null,
     f.latest ? { label: "Versions", run: () => { b.setNotes(true); } } : null,
@@ -46,7 +86,7 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
     "-",
     s.who === "nobody" ? { label: "Check out", keys: "Mod+E", why: busy ?? checkOutWhy(v, f, s, true), run: () => b.checkOut(f.id) } : null,
     s.who === "me" ? { label: "Check in...", keys: "Mod+Shift+E", why: busy ?? checkInWhy(v, s), run: () => b.openLine({ kind: "checkin", fileId: f.id }) } : null,
-    s.who === "me" && !s.draft ? { label: "Give back", why: busy ?? giveBackWhy(v, s), run: () => void v.verbs.giveBack(f.id).then((r) => b.say(r.ok ? `${f.name} is given back.` : { text: named(f.name, r.text), tone: "error" })) } : null,
+    s.who === "me" && !s.draft ? { label: "Give back", why: busy ?? giveBackWhy(v, s), run: () => giveBackOne(b, f.id) } : null,
     s.who === "me" && !s.draft && (hasEdits(s) || s.saved !== "saved") ? { label: "Throw away my changes...", why: busy ?? writeWhy(v) ?? getWhy(v), run: () => b.setAsk({ kind: "throwaway", fileId: f.id }) } : null,
     s.draft && f.created_by !== undefined && (f.created_by === null || f.created_by === v.me) ? { label: "Throw away...", why: busy ?? writeWhy(v), run: () => b.setAsk({ kind: "discard", fileId: f.id }) } : null,
     s.who === "other" && lock ? { label: `Ask ${v.nameOf(lock.user_id).split(/\s+/)[0]}...`, run: () => b.openLine({ kind: "message", fileId: f.id }) } : null,
@@ -68,9 +108,10 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
   return [
     { head: plural(files.length, "file") },
-    get.length ? { label: `Get ${get.length}, ${sizeText(bytesOf(get))}`, why: getWhy(v), run: () => b.get(get.map((f) => f.id)) } : null,
+    get.length ? { label: `Get ${get.length}, ${sizeText(bytesOf(get))}`, why: getWhy(v), run: () => b.get(get.map((f) => f.id), editedOf(b, files)) } : null,
     { label: "Check out...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: null, ids: files.map((f) => f.id) }) },
     { label: "Check in...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: null, ids: files.map((f) => f.id) }) },
+    giveBackItem(b, files.map((f) => f.id)),
     "-",
     { label: "Copy names", run: () => copy(b, files.map((f) => f.name).join("\n"), "Names") },
     "-",
@@ -83,6 +124,21 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
 export function splitLeftOut(b: Browser, files: readonly VaultFile[]): { now: VaultFile[]; left: VaultFile[] } {
   const test = b.v.leaveOut?.test;
   return { now: test ? files.filter((f) => !test(f)) : [...files], left: test ? files.filter((f) => test(f)) : [] };
+}
+
+const editedOf = (b: Browser, files: readonly VaultFile[]): string[] => files.filter((f) => { const s = b.v.states.get(f.id); return !!s && hasEdits(s); }).map((f) => f.id);
+
+/** Get of what is older or not here among these: a plan above `most`, and what is left out on its own. */
+export function getsOf(b: Browser, files: readonly VaultFile[], name: string | null, most = 20): { now: VaultFile[]; left: VaultFile[]; act: { label: string; why: string | null; run: () => void } | null; leftAct: { label: string; why: string | null; run: () => void } | null } {
+  const all = files.filter((f) => { const h = b.v.states.get(f.id)?.here; return h === "behind" || (h === "notHere" && !!f.latest); });
+  const { now, left } = splitLeftOut(b, all);
+  const edited = editedOf(b, files);
+  const run = (list: readonly VaultFile[]) => () => (list.length > most ? b.setPlan({ op: "get", name, ids: list.map((f) => f.id) }) : b.get(list.map((f) => f.id), edited));
+  return {
+    now, left,
+    act: now.length ? { label: `Get ${now.length.toLocaleString("en-US")}, ${sizeText(bytesOf(now))}${now.length > most ? "..." : ""}`, why: getWhy(b.v), run: run(now) } : null,
+    leftAct: left.length ? { label: `Get the left out too${all.length > most ? "..." : ""}`, why: getWhy(b.v), run: run(all) } : null,
+  };
 }
 
 const getLeft = (b: Browser, left: readonly VaultFile[], all: readonly VaultFile[], name: string | null): MenuItem =>
@@ -122,11 +178,12 @@ export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
     { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folderPath(folder.id, v.folders ?? []); if (v.vaultPath && p) void v.verbs.show(`${v.vaultPath}/${p}`); } },
     { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") },
     "-",
-    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything in it is here"), run: () => b.get(get.map((f) => f.id)) },
+    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything in it is here"), run: () => b.get(get.map((f) => f.id), editedOf(b, files)) },
     getLeft(b, left, all, folder.name),
     leaveOutItem(b, folder),
     { label: "Check out everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids }) },
     { label: "Check in everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkin", name: folder.name, ids }) },
+    giveBackItem(b, ids),
     "-",
     { label: "New folder in it...", why: writeWhy(v), run: () => { b.openFolder(folder.id); b.openLine({ kind: "newFolder", parent: folder.id }); } },
     { label: WORDS.moveToTrash, why: writeWhy(v) ?? (files.length === 0 || v.perms.isVaultAdmin ? null : "It holds files. An admin of this vault can delete it."), run: () => b.openLine({ kind: "deleteFolder", folder }) },

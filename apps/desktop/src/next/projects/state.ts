@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { NO_SELECTION, readStored, writeStored, type NoteSpec, type Selection } from "../kit";
 import { NO_FILTER, type GroupBy, type SortId, type TaskFilter } from "./model/tasks";
 import { EIGHT_WEEKS } from "./model/timeline";
-import type { ViewId } from "./place";
+import type { View } from "./place";
 
 /** A line that reaches someone. One at a time, under what asked for it. */
 export interface ReachSpec {
@@ -48,7 +48,7 @@ export type PaneThing =
   | { kind: "newMilestone"; date: string }
   | { kind: "gcal"; uid: string };
 
-export type SheetSpec = { kind: "newTask"; defaults: NewTaskDefaults } | { kind: "season" } | { kind: "renameSeason" } | { kind: "deadlines" };
+export type SheetSpec = { kind: "newTask"; defaults: NewTaskDefaults } | { kind: "season" } | { kind: "renameSeason" } | { kind: "deadlines" } | { kind: "subteam"; edit: string | null } | { kind: "removeSubteam"; id: string } | { kind: "subsystems" };
 
 export interface DeleteSpec {
   ids: string[];
@@ -56,32 +56,67 @@ export interface DeleteSpec {
   busy?: boolean;
 }
 
-interface Prefs {
-  group: Record<"timeline" | "list" | "board" | "calendar", GroupBy>;
+export type GroupView = "table" | "board" | "calendar" | "gantt" | "timeline";
+/** What the Table draws, in Classic's order. Title is always there. */
+export const TABLE_COLUMNS = ["type", "subteam", "subsystem", "owner", "status", "priority", "start", "due", "days", "estimate"] as const;
+/** What a fresh Table shows: Classic's columns. Start and Estimate are there to turn on (the first look's list had them). */
+export const DEFAULT_TABLE_COLUMNS: readonly TableColumn[] = ["type", "subteam", "subsystem", "owner", "status", "priority", "due", "days"];
+export type TableColumn = (typeof TABLE_COLUMNS)[number];
+
+export interface Prefs {
+  group: Record<GroupView, GroupBy>;
   sort: SortId;
   dir: "asc" | "desc";
-  dayPx: number;
+  /** The season and the chain above the Timeline. */
   chain: boolean;
+  ganttPx: number;
+  /** The plan view's scale (the first new look's timeline), kept for the Gantt's plan option. */
+  dayPx: number;
+  /** The details pane opens when something is picked; this is only whether it may. */
   details: boolean;
   others: boolean;
   shut: Record<string, true>;
+  /** The Done group at the foot of the flat Table: closed until somebody opens it. */
+  doneOpen: boolean;
   kids: Record<string, true>;
-  columns: string[];
-  calendarMode: "month" | "week";
+  tableColumns: TableColumn[];
+  calendarMode: "month" | "week" | "year";
+  /** Calendar layers. Google has its own key, shared with Classic. */
+  events: boolean;
+  milestones: boolean;
+  /** Days: a chip on each start and due day (Classic). Spans: one bar per task. */
+  calShow: "days" | "spans";
+  /** Gantt: milestone cursors turned off, rows (px) and the critical path dim. */
+  cursorsOff: Record<string, true>;
+  rowPx: number;
+  dimOthers: boolean;
+  /** Productivity. */
+  range: string;
+  people: boolean;
 }
 const PREFS_KEY = "helios:next:pm:view";
 const PREFS: Prefs = {
-  group: { timeline: "milestone", list: "milestone", board: "status", calendar: "milestone" },
+  group: { table: "none", board: "status", calendar: "none", gantt: "none", timeline: "milestone" },
+  chain: true,
   sort: "due",
   dir: "asc",
+  ganttPx: 14,
   dayPx: EIGHT_WEEKS,
-  chain: true,
   details: true,
   others: true,
-  shut: { done: true },
+  shut: {},
+  doneOpen: false,
   kids: {},
-  columns: ["status", "owner", "priority", "type"],
+  tableColumns: [...DEFAULT_TABLE_COLUMNS],
   calendarMode: "month",
+  events: true,
+  milestones: true,
+  calShow: "days",
+  cursorsOff: {},
+  rowPx: 30,
+  dimOthers: false,
+  range: "week",
+  people: false,
 };
 
 export interface ProjectsUi {
@@ -112,12 +147,19 @@ export interface ProjectsUi {
   /** Days the plot is moved from its resting place. */
   pan: number;
   setPan: (n: number) => void;
-  /** Weeks the calendar is moved. */
+  /** Weeks the calendar is moved (week mode), months (month mode), years (year mode). */
   weeks: number;
   setWeeks: (n: number) => void;
+  months: number;
+  setMonths: (n: number) => void;
+  years: number;
+  setYears: (n: number) => void;
   /** The Google layer of the calendar. The classic calendar's key, so both looks agree. */
   gcal: boolean;
   setGcal: (v: boolean) => void;
+  /** What the toolbar's filter field holds while Activity is shown. */
+  activityQ: string;
+  setActivityQ: (q: string) => void;
 }
 
 const GCAL_KEY = "helios:pm:calendarShowGcal";
@@ -136,6 +178,9 @@ const initial = () => ({
   deleting: null,
   pan: 0,
   weeks: 0,
+  months: 0,
+  years: 0,
+  activityQ: "",
 });
 
 export const useUi = create<ProjectsUi>((set, get) => ({
@@ -167,11 +212,18 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     // Nothing to undo and nothing wrong: it leaves by itself, as everywhere.
     if (n && !n.action && n.tone !== "error") setTimeout(() => get().note?.id === id && set({ note: null }), 9000);
   },
-  showThing: (thing) => set({ thing, ...(thing ? { selection: NO_SELECTION } : {}) }),
+  showThing: (thing) => {
+    set({ thing, ...(thing ? { selection: NO_SELECTION } : {}) });
+    // It is drawn in the details and nowhere else: with them hidden a press on an event did nothing.
+    if (thing && !get().prefs.details) get().setPrefs({ details: true });
+  },
   showSheet: (sheet) => set({ sheet }),
   setDeleting: (deleting) => set({ deleting }),
   setPan: (pan) => set({ pan }),
   setWeeks: (weeks) => set({ weeks }),
+  setMonths: (months) => set({ months }),
+  setYears: (years) => set({ years }),
+  setActivityQ: (activityQ) => set({ activityQ }),
   gcal: readStored<number>(GCAL_KEY, 1) !== 0,
   setGcal: (gcal) => {
     set({ gcal });
@@ -179,9 +231,52 @@ export const useUi = create<ProjectsUi>((set, get) => ({
   },
 }));
 
+/**
+ * What the first new look saved (`group.timeline|list`, a `columns` list for the
+ * old List, `shut.done`, a 9 px/day plot) is mended into today's shape. Unknown
+ * or damaged values fall back to the default; nothing here throws.
+ */
+export function migratePrefs(raw: unknown): Prefs {
+  const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const old = (p.group && typeof p.group === "object" ? p.group : {}) as Record<string, unknown>;
+  const groups: GroupBy[] = ["milestone", "person", "status", "subsystem", "none"];
+  const pick = (v: unknown, d: GroupBy): GroupBy => (groups.includes(v as GroupBy) ? (v as GroupBy) : d);
+  const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+  const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && v >= lo && v <= hi ? v : d);
+  const rec = (v: unknown): Record<string, true> => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x === true)) as Record<string, true> : {});
+  const cols = Array.isArray(p.tableColumns) ? (p.tableColumns as unknown[]).filter((c): c is TableColumn => (TABLE_COLUMNS as readonly unknown[]).includes(c)) : null;
+  const shut = rec(p.shut);
+  // The old plan folded "done" by default; a table has no such group.
+  delete shut.done;
+  const sorts: SortId[] = ["due", "start", "priority", "owner", "name", "status", "manual", "subteam", "type", "subsystem"];
+  return {
+    // Board keeps its own choice. Table, calendar and gantt are flat in Classic.
+    // The first look grouped its List by milestone by default and saved that; a Table is flat unless the person chose another grouping.
+    group: { table: pick(old.table ?? (old.list !== "milestone" ? old.list : undefined), "none"), board: pick(old.board, "status"), calendar: pick(old.calendar, "none"), gantt: pick(old.gantt, "none"), timeline: pick(old.timeline, "milestone") },
+    chain: bool(p.chain, true),
+    sort: sorts.includes(p.sort as SortId) ? (p.sort as SortId) : "due",
+    dir: p.dir === "desc" ? "desc" : "asc",
+    dayPx: num(p.dayPx, EIGHT_WEEKS, 2, 40),
+    ganttPx: num(p.ganttPx, PREFS.ganttPx, 4, 40),
+    details: bool(p.details, true),
+    others: bool(p.others, true),
+    shut,
+    doneOpen: bool(p.doneOpen, false),
+    kids: rec(p.kids),
+    tableColumns: cols && cols.length ? cols : [...DEFAULT_TABLE_COLUMNS],
+    calendarMode: p.calendarMode === "week" || p.calendarMode === "year" ? p.calendarMode : "month",
+    events: bool(p.events, true),
+    milestones: bool(p.milestones, true),
+    calShow: p.calShow === "spans" ? "spans" : "days",
+    cursorsOff: rec(p.cursorsOff),
+    rowPx: num(p.rowPx, PREFS.rowPx, 24, 60),
+    dimOthers: bool(p.dimOthers, false),
+    range: typeof p.range === "string" ? p.range : "week",
+    people: bool(p.people, false),
+  };
+}
 function loadPrefs(): Prefs {
-  const p = readStored<Partial<Prefs>>(PREFS_KEY, {});
-  return { ...PREFS, ...p, group: { ...PREFS.group, ...(p?.group ?? {}) } };
+  return migratePrefs(readStored<unknown>(PREFS_KEY, {}));
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -203,4 +298,7 @@ export function resetProjectsUi(): void {
   useUi.setState(initial());
 }
 
-export const groupByOf = (view: ViewId, p: Prefs): GroupBy => p.group[view === "list" || view === "board" || view === "calendar" ? view : "timeline"];
+/** Is this group closed? The Done group of a flat list is, until it is opened; the others are open until closed. */
+export const groupShut = (g: { id: string; fold?: boolean }, p: Pick<Prefs, "shut" | "doneOpen">): boolean => (g.fold ? !p.doneOpen : !!p.shut[g.id]);
+
+export const groupByOf = (view: View, p: Prefs): GroupBy => (view === "table" || view === "board" || view === "calendar" || view === "gantt" || view === "timeline" ? p.group[view] : "none");

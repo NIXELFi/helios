@@ -30,6 +30,8 @@ export interface EnvelopeHeader {
   rate_groups: RateGroupHeader[];
   warnings: string[];
   duration_us: number;
+  /** The first lines of the file, as text. */
+  head?: string;
 }
 
 export interface DecodedEnvelope {
@@ -152,6 +154,7 @@ export function extractTimeColumn(col: Vector, numRows: number): BigInt64Array {
 export interface LoadResult {
   warnings: string[];
   durationUs: number;
+  head?: string;
 }
 
 /** Decode an envelope buffer and add its rate groups to the store. Pure with
@@ -175,7 +178,7 @@ export function applyEnvelopeToStore(store: ChannelStore, buffer: ArrayBuffer): 
       g.channel_metas,
     );
   }
-  return { warnings: env.header.warnings, durationUs: env.header.duration_us };
+  return { warnings: env.header.warnings, durationUs: env.header.duration_us, head: env.header.head };
 }
 
 export async function loadCsvIntoStore(

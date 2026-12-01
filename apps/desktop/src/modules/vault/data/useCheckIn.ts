@@ -5,6 +5,7 @@ import { gzipBytes } from "./compression";
 import { friendlyPgError, friendlyUploadError } from "./pg-errors";
 import { notifyLockChange } from "./lock-events";
 import { setLockOverlay } from "./lock-overlay";
+import { holdVault } from "../../../shell/busy";
 import { checkHugeUpload, type UploadSource } from "./huge-file-guard";
 
 const BUCKET = "vault-objects";
@@ -204,6 +205,7 @@ export function useCheckIn() {
       setLoading(true);
       setError(null);
       errorRef.current = null;
+      let release: (() => void) | null = null;
       try {
         const sha = await sha256Hex(bytes);
         const path = `${sha.slice(0, 2)}/${sha}`;
@@ -222,6 +224,8 @@ export function useCheckIn() {
           if (!gate.ok) throw new Error(gate.error);
         }
 
+        // After the question above: an unanswered dialog must not hold updates.
+        release = holdVault();
         // "unknown" falls through to the upload attempt — the duplicate handling
         // below makes that safe even when the content was in fact already there.
         if (!same && (await objectExists(client, sha)) !== "present") {
@@ -279,6 +283,7 @@ export function useCheckIn() {
         opts.onError?.(err);
         return null;
       } finally {
+        release?.();
         setLoading(false);
       }
     },
@@ -297,11 +302,14 @@ export function useCheckIn() {
       comment: string | null,
       opts: { onError?: (err: Error) => void } = {},
     ): Promise<Version | null> => {
+      const release = holdVault();
       try {
         return await commit(client, file_id, latest.sha256.toLowerCase(), latest.size_bytes, comment, latest.sha256);
       } catch (e) {
         opts.onError?.(e instanceof Error ? e : new Error(String(e)));
         return null;
+      } finally {
+        release();
       }
     },
     [client],

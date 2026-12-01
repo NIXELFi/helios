@@ -5,10 +5,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { GENERATED_EVENTS, PLATFORM_NAMES, PROFILES, TRACKS, VEHICLE_MODELS, deviceClass, hasTelemetry, normaliseSeed, parseGeneratedId, randomSeed, simSetExePath, thisPlatform, type SimBuild, type VehicleModel } from "../../modules/sim/api";
 import { courseFor, generatedChoice, generatedEventOf, useAvailableBuild, useFeedPlatforms, useInstaller, useLaunchForm, writePrefs, readLaunchPrefs, type CourseChoice } from "../../modules/sim/state/launchForm";
 import { installedVersion } from "../../modules/sim/components/useSimAutoUpdate";
-import { plainError, Button, Checkbox, Command, Face, Inspector, OS, RadioList, Section, TextField, cx, openPopover, plural, sizeText, useStored } from "../kit";
+import { plainError, Button, Checkbox, Command, Face, Inspector, OS, RadioList, Section, TextField, cx, openPopover, Popup, plural, sizeText, useStored } from "../kit";
 import { ModuleBar } from "../shell";
 import { useHub, best } from "./hub";
-import { Frame } from "./parts/Frame";
+import { Frame, useStripDropped } from "./parts/Frame";
 import { CoursePic } from "./parts/CoursePic";
 import { SyncFoot } from "./Sync";
 import { boardFor, courseLabel, modelName } from "./model/boards";
@@ -71,15 +71,19 @@ function Form() {
     if (was) hub.note.show({ text: "Sent to the simulator that is open." });
   };
   const installing = update.installing || inst.installing;
+  const dropped = useStripDropped();
+  const setCourse = (v: CourseChoice) => { set("track", v); if (generatedEventOf(v) && !normaliseSeed(prefs.seed)) set("seed", randomSeed()); };
+  const setSeed = (s: string) => set("seed", s);
 
   const head = c.running ? "In the simulator" : courseLabel(track);
   const facts = c.running ? c.running : [parseGeneratedId(track) ? "A new course from a seed" : DETAIL[track], rec ? `record ${time(best(rec))}, ${who(rec, hub.isMe)}` : b.runs.length ? null : "nobody has driven it"].filter(Boolean).join(". ").replace(/\. record/, ". Record").replace(/\. nobody/, ". Nobody");
 
   return (
     <>
-      <ModuleBar title="Launch" sub={courseLabel(track)} inspector={{ shown: hub.inspector, onChange: hub.setInspector }} />
+      <ModuleBar title="Launch" sub={courseLabel(track)} inspector={{ shown: true, onChange: hub.setInspector, why: "The run is set up here, so it stays" }} />
       <Frame
         className="nx-sm-launch"
+        keep
         body={
           <section className="nx-stage nx-sm-rig" aria-label="Launch">
             <div className="nx-sm-rigart"><img className="nx-sm-lightart" src={rigLight} alt="" draggable={false} /><img className="nx-sm-darkart" src={rigDark} alt="" draggable={false} /></div>
@@ -108,6 +112,12 @@ function Form() {
         side={
           <Inspector className="nx-sm-form" label="The run">
             {c.running && <p className="nx-sm-plate nx-s12">Changes here apply to the next run.</p>}
+            {dropped && (
+              <Section level={2} title="Course">
+                <Popup<CourseChoice> label="Course" width="100%" value={prefs.track} options={COURSES.map((t) => ({ id: t.id, label: t.name }))} onChange={setCourse} />
+                {generatedEventOf(prefs.track) && <Seed seed={prefs.seed} onSeed={setSeed} />}
+              </Section>
+            )}
             <Section level={2} title="Driver">
               {driver ? <div className="nx-sm-who"><Face name={driver.name} size={24} /><span className="nx-cut">{driver.name}</span></div> : <p className="nx-q">Nobody is signed in.</p>}
               <TextField label="Session" value={prefs.session} onChange={(v) => set("session", v)} placeholder="Session, such as rear bar stiff" maxLength={96} />
@@ -135,7 +145,7 @@ function Form() {
             <Simulator pick={() => void form.pickExe()} />
           </Inspector>
         }
-        strip={<Courses choice={prefs.track} seed={prefs.seed} onChoice={(v) => { set("track", v); if (generatedEventOf(v) && !normaliseSeed(prefs.seed)) set("seed", randomSeed()); }} onSeed={(s) => set("seed", s)} />}
+        strip={<Courses choice={prefs.track} seed={prefs.seed} onChoice={setCourse} onSeed={setSeed} />}
         foot={<SyncFoot />}
       />
     </>
@@ -205,12 +215,18 @@ function RigRule(): ReactNode {
   );
 }
 
+interface CourseItem { id: CourseChoice; name: string; detail: string; track: string }
+const COURSES: readonly CourseItem[] = [
+  ...TRACKS.map((t) => ({ id: t.id as CourseChoice, name: courseLabel(t.id), detail: DETAIL[t.id] ?? t.detail, track: t.id as string })),
+  ...GENERATED_EVENTS.map((g) => ({ id: generatedChoice(g.event), name: `Generated ${g.name.toLowerCase()}`, detail: g.event === "autocross" ? "0.8 km from a seed" : "Lapped, from a seed", track: `gen:${g.event}` })),
+];
+
+function Seed({ seed, onSeed }: { seed: string; onSeed: (s: string) => void }) {
+  return <span className="nx-sm-seed"><TextField label="Seed" small value={seed} onChange={onSeed} onBlur={() => onSeed(normaliseSeed(seed) || randomSeed())} maxLength={12} spellCheck={false} placeholder="K7Q2" /><Command onClick={() => onSeed(randomSeed())}>New seed</Command></span>;
+}
 
 function Courses({ choice, seed, onChoice, onSeed }: { choice: CourseChoice; seed: string; onChoice: (c: CourseChoice) => void; onSeed: (s: string) => void }) {
-  const items: { id: CourseChoice; name: string; detail: string; track: string }[] = [
-    ...TRACKS.map((t) => ({ id: t.id as CourseChoice, name: courseLabel(t.id), detail: DETAIL[t.id] ?? t.detail, track: t.id as string })),
-    ...GENERATED_EVENTS.map((g) => ({ id: generatedChoice(g.event), name: `Generated ${g.name.toLowerCase()}`, detail: g.event === "autocross" ? "0.8 km from a seed" : "Lapped, from a seed", track: `gen:${g.event}` })),
-  ];
+  const items = COURSES;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [choice]);
   const key = (e: KeyboardEvent) => {
@@ -233,9 +249,7 @@ function Courses({ choice, seed, onChoice, onSeed }: { choice: CourseChoice; see
               <b className="nx-cut">{t.name}</b>
               {!(on && generatedEventOf(t.id)) && <span className="nx-q nx-s12 nx-cut">{t.detail}</span>}
             </button>
-            {on && generatedEventOf(t.id) && (
-              <span className="nx-sm-seed"><TextField label="Seed" small value={seed} onChange={onSeed} onBlur={() => onSeed(normaliseSeed(seed) || randomSeed())} maxLength={12} spellCheck={false} placeholder="K7Q2" /><Command onClick={() => onSeed(randomSeed())}>New seed</Command></span>
-            )}
+            {on && generatedEventOf(t.id) && <Seed seed={seed} onSeed={onSeed} />}
           </div>
         );
       })}

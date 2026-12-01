@@ -26,6 +26,8 @@ import type { LeaveOutTest } from "./leave-out";
 import { continueSyncingToday, isOverBudget, isRepeatBlocked, loadGuard, recordSuccessfulFetch, REPEAT_LIMIT } from "./auto-sync-guard";
 import { toast } from "./toast";
 
+export interface SyncFile { id: string; name: string }
+
 export interface AutoSyncStatus {
   /** True while the sync pass is running. */
   busy: boolean;
@@ -39,6 +41,10 @@ export interface AutoSyncStatus {
    *  changes and weren't checked out — left untouched so unsaved work isn't
    *  clobbered. Surfaced so the user can check them in or discard. */
   lastHeldBack: number;
+  /** Which ones those were. */
+  heldBack: readonly SyncFile[];
+  /** The ones that did not arrive, the ones still backing off included. */
+  failedFiles: readonly SyncFile[];
   /** ISO timestamp of the last completed pass. */
   lastRunAt: string | null;
   /** Circuit breaker (auto-sync-guard.ts): today's downloads passed the
@@ -95,6 +101,15 @@ export function nextRetryInMs(map: FailedDownloads, now: number): number | null 
     if (earliest === null || nextAttemptAt < earliest) earliest = nextAttemptAt;
   }
   return earliest === null ? null : Math.max(0, earliest - now);
+}
+
+/** The vault folder the last pass on this computer ran against, per vault. */
+const SYNC_ROOT_PREFIX = "helios.vault.autoSyncRoot.";
+function lastSyncRoot(vaultId: string): string | null {
+  try { return localStorage.getItem(SYNC_ROOT_PREFIX + vaultId); } catch { return null; }
+}
+function rememberSyncRoot(vaultId: string, root: string): void {
+  try { localStorage.setItem(SYNC_ROOT_PREFIX + vaultId, root); } catch { /* best-effort */ }
 }
 
 /** Trailing quiet window before an auto-sync pass starts (see the trigger
@@ -175,16 +190,20 @@ export function useAutoSync(input: {
   /** Which version these bytes are, or null. With it read-only bytes that are
    *  neither what this computer got nor a known version are left alone. */
   known?: ((fileId: string, sha: string) => number | null) | null;
+  /** Vault-relative paths that are open here: a writable older copy that is open is left alone. */
+  openInSw?: ReadonlySet<string>;
 }): AutoSyncStatus & { resume: () => void } {
   const {
     enabled, files, localFiles, versionsByFileId, locks,
-    currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes = true, leaveOut = null, onComplete, disk, known: knownNow,
+    currentUserId, vaultRoot, folders, vaultId, rootMissing, propagateDeletes = true, leaveOut = null, onComplete, disk, known: knownNow, openInSw: openNow,
   } = input;
   // Through a ref: an answer about versions must not restart a running pass.
   const knownRef = useRef(knownNow);
   knownRef.current = knownNow;
+  const openRef = useRef(openNow);
+  openRef.current = openNow;
   /** What the last pass asked when it left something alone for want of an answer. */
-  const unproven = useRef<typeof knownNow>(null);
+  const unproven = useRef<{ known: typeof knownNow; open: typeof openNow } | null>(null);
   const download = useDownloadVersion();
   // Used to propagate local deletions of checked-out files (pdm_delete_file).
   const client = useSupabaseClient();
@@ -213,7 +232,7 @@ export function useAutoSync(input: {
   const taskIdSeq = useRef(0);
 
   const [status, setStatus] = useState<AutoSyncStatus>({
-    busy: false, lastDownloaded: 0, lastSkipped: 0, lastFailed: 0, lastHeldBack: 0, lastRunAt: null,
+    busy: false, lastDownloaded: 0, lastSkipped: 0, lastFailed: 0, lastHeldBack: 0, heldBack: [], failedFiles: [], lastRunAt: null,
     pausedOverBudget: false, repeatBlocked: [],
     totalTasks: 0, completedTasks: 0, totalBytes: 0, completedBytes: 0,
     activeFiles: [], startedAt: null,
@@ -308,6 +327,7 @@ export function useAutoSync(input: {
     await ensureLocalFolderTree(folders, vaultRoot);
 
     let downloaded = 0, skipped = 0, failed = 0, deferredFailed = 0;
+    const failedFiles: SyncFile[] = [];
     // Download keys this pass still needs; failure memory for anything else
     // (synced some other way, deleted, superseded by a new version) is dropped.
     const stillWanted = new Set<string>();
@@ -321,14 +341,16 @@ export function useAutoSync(input: {
     );
     // Files we won't overwrite because the local copy could be unsaved work
     // (writable + unlocked + differs from latest). Surfaced via lastHeldBack.
-    const heldBack: string[] = [];
+    const heldBack: SyncFile[] = [];
 
     // Local-deletion ledger, loaded ONCE per pass (best-effort; empty when no
     // vaultId or on any IO error). Drives the third partition bucket below.
     const ledger = vaultId ? await loadLedger(vaultId) : emptyLedger();
     // Live (non-tombstone) ledger entries = files THIS machine has materialized
     // and not intentionally deleted. Used by the two absence-sanity guards below.
-    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt && !e.away).length;
+    // The ones marked away count too: this pass may mark some, and the next must
+    // not be a weaker breaker (or probe the disk less) because of it.
+    const liveLedgerCount = Object.values(ledger.entries).filter((e) => !e.deletedAt).length;
     // CIRCUIT BREAKER for deletion inference. Two triggers:
     //  - rootMissing: the scan couldn't even see the root — its emptiness is
     //    an observation failure, not a deletion (unplugged drive, renamed
@@ -339,10 +361,14 @@ export function useAutoSync(input: {
     //    problem than the user intentionally deleting everything one by one.
     //    (A single-entry ledger stays eligible so the one-file-vault local
     //    delete flow keeps working.)
+    //  - the vault folder is not where the last pass ran: the ledger is kept
+    //    per vault, so what it says "was here" was at the other place.
     // Suppression only skips the deletion buckets — downloads still run, so
     // the worst case of a false trigger is a redundant re-materialization.
+    const lastRoot = vaultId ? lastSyncRoot(vaultId) : null;
+    const movedRoot = lastRoot !== null && lastRoot !== vaultRoot;
     const suppressDeletions =
-      rootMissing === true || (localFiles.length === 0 && liveLedgerCount > 1);
+      rootMissing === true || movedRoot || (localFiles.length === 0 && liveLedgerCount > 1);
     if (suppressDeletions && liveLedgerCount > 0) {
       console.warn(
         `[vault] local scan is empty/unreachable but the sync ledger has ${liveLedgerCount} live entr(ies) — ` +
@@ -380,12 +406,21 @@ export function useAutoSync(input: {
       id: number; fileId: string; sha: string; dest: string; name: string; size: number;
       relPath: string; vaultId: string | null;
       was: { path: string; sha: string; readonly: boolean } | null;
+      /** A writable copy no ledger entry names: the server says it is an older version. */
+      older: boolean;
     };
     const tasks: Task[] = [];
+    const isOpen = (rel: string): boolean => {
+      const key = normalizePathForCompare(rel);
+      for (const p of openRef.current ?? []) if (normalizePathForCompare(p) === key) return true;
+      return false;
+    };
+    // False: a check-out of mine was not looked at here, so this folder is not remembered yet.
+    let heldLookedAt = true;
     // This computer had it, it is gone, and that is no deletion: remembered, or the
     // next pass of a Helios with another rule reads it as one and deletes it for everyone.
-    const markAway = async (file: VaultFile) => {
-      if (!vaultId || !vaultRoot || suppressDeletions) return;
+    const markAway = async (file: VaultFile, held = false) => {
+      if (!vaultId || !vaultRoot || (suppressDeletions && !held)) return;
       const rel = vaultRelativePath(file, folders);
       if (matchLocal(file, localFiles, versionsByFileId, folders).local || classifyMissing(ledger, rel, false) !== "locally-deleted") return;
       let there = true;
@@ -393,6 +428,7 @@ export function useAutoSync(input: {
         there = await exists(localDestPath(vaultRoot, file.folder_id, file.name, folders));
       } catch {
         there = true;
+        heldLookedAt = heldLookedAt && !held;
       }
       if (!there && isCurrent()) await ledgerMarkAway(vaultId, rel);
     };
@@ -402,6 +438,7 @@ export function useAutoSync(input: {
       // need the path, and the collapsed-to-root fallback targets the WRONG
       // file. The pass that follows the folder refetch picks it up.
       if (file.folder_id !== null && !knownFolderIds.has(file.folder_id)) {
+        if (myLocks.has(file.id)) heldLookedAt = false;
         skipped++;
         continue;
       }
@@ -411,8 +448,12 @@ export function useAutoSync(input: {
       // which means the user deleted their checked-out copy: propagate it as a
       // soft-delete (spec 2c). Either way the file is skipped from downloading.
       if (myLocks.has(file.id)) {
-        if (!propagateDeletes || leaveOut?.(file)) await markAway(file);
-        else if (vaultId && !suppressDeletions) {
+        // The breaker holds for this pass only, and this pass's downloads make
+        // the next scan look whole: that pass (or the other look's) read my
+        // check-out as deleted here and deleted it for everyone. Remembered as
+        // away, the verdict lasts.
+        if (suppressDeletions || !propagateDeletes || leaveOut?.(file)) await markAway(file, true);
+        else if (vaultId) {
           const m0 = matchLocal(file, localFiles, versionsByFileId, folders);
           const rel = vaultRelativePath(file, folders);
           if (!m0.local && classifyMissing(ledger, rel, false) === "locally-deleted") {
@@ -491,18 +532,30 @@ export function useAutoSync(input: {
       //     so it's safe to refresh same as the read-only case. No ledger
       //     entry for the path keeps the old behaviour (hold back). A missing
       //     file (no m.local) always downloads.
+      const known = knownRef.current;
+      let older = false;
       if (m.local) {
-        const ledgerSha = ledger.entries[normalizePathForCompare(vaultRelativePath(file, folders))]?.sha256;
-        if (shouldHoldBack(m.local, ledgerSha)) {
-          heldBack.push(file.name);
-          skipped++;
-          continue;
+        const rel = vaultRelativePath(file, folders);
+        const entry = ledger.entries[normalizePathForCompare(rel)];
+        if (shouldHoldBack(m.local, entry?.sha256)) {
+          // Nothing here says what it was, the server does: bytes of an older
+          // version (the rule of isUntouchedCopy). They are hashed again before
+          // the write; without the disk to ask, or open here, it is left.
+          if (disk && known && m.local.sha256 && !(entry && !entry.deletedAt && entry.sha256)) {
+            const n = known(file.id, m.local.sha256);
+            if (n !== null && n < ver.version_num) older = !isOpen(rel);
+            if (!older) unproven.current = { known, open: openRef.current };
+          }
+          if (!older) {
+            heldBack.push({ id: file.id, name: file.name });
+            skipped++;
+            continue;
+          }
         }
       }
-      const known = knownRef.current;
       // The ledger is no proof by itself (see isUntouchedCopy): these bytes must be a version.
       if (known && m.local?.sha256) {
-        if (known(file.id, m.local.sha256) === null) { unproven.current = known; skipped++; continue; }
+        if (known(file.id, m.local.sha256) === null) { unproven.current = { known, open: openRef.current }; skipped++; continue; }
       }
       // Recently failed and still backing off: count it as failed (it is) but
       // don't fetch it again yet. The retry timer below comes back for it.
@@ -526,7 +579,7 @@ export function useAutoSync(input: {
       }
       stillWanted.add(failKey);
       const backoff = failedDownloadsRef.current.get(failKey);
-      if (backoff && Date.now() < backoff.nextAttemptAt) { deferredFailed++; continue; }
+      if (backoff && Date.now() < backoff.nextAttemptAt) { deferredFailed++; failedFiles.push({ id: file.id, name: file.name }); continue; }
       tasks.push({
         id: ++taskIdSeq.current,
         fileId: file.id,
@@ -537,7 +590,15 @@ export function useAutoSync(input: {
         relPath: vaultRelativePath(file, folders),
         vaultId,
         was: m.local ? { path: m.local.absolutePath, sha: m.local.sha256, readonly: m.local.readonly === true } : null,
+        older,
       });
+    }
+
+    // Every check-out was looked at against this folder: later passes may trust the ledger here.
+    // The marks first: a quit in between must not leave the folder known without them.
+    if (vaultId && lastRoot !== vaultRoot && heldLookedAt && isCurrent()) {
+      await flushLedger(vaultId);
+      if (isCurrent()) rememberSyncRoot(vaultId, vaultRoot);
     }
 
     for (const key of failedDownloadsRef.current.keys()) {
@@ -594,7 +655,7 @@ export function useAutoSync(input: {
         // queued download would clobber their fresh copy with this pass's
         // (possibly stale) idea of latest, then freeze it. Skip it; the lock
         // change has already re-triggered a pass that will reconcile.
-        if (myLocksLiveRef.current.has(t.fileId)) { skipped++; continue; }
+        if (myLocksLiveRef.current.has(t.fileId) || (t.older && isOpen(t.relPath))) { skipped++; continue; }
         let still: (() => Promise<boolean>) | undefined;
         let refused = false;
         if (disk) {
@@ -603,7 +664,7 @@ export function useAutoSync(input: {
           const same = hold !== null && (t.was === null ? !(await disk.onDisk(t.dest)) : t.was.readonly || (await disk.bytesAre(t.was.path, t.was.sha)));
           if (!same) { skipped++; continue; }
           still = async () => {
-            const fine = !myLocksLiveRef.current.has(t.fileId) && (await hold!());
+            const fine = !myLocksLiveRef.current.has(t.fileId) && !(t.older && isOpen(t.relPath)) && (await hold!());
             if (!fine) refused = true;
             return fine;
           };
@@ -637,7 +698,7 @@ export function useAutoSync(input: {
         // saved): not a failed download. The next pass looks at what is there.
         if (ok) downloaded++;
         else if (refused) skipped++;
-        else failed++;
+        else { failed++; failedFiles.push({ id: t.fileId, name: t.name }); }
         // A superseded pass's "failure" is just the abort, not a bad file.
         if (ok || (!myAbort.signal.aborted && !refused)) {
           const key = failedDownloadKey(t.sha, t.dest);
@@ -764,7 +825,7 @@ export function useAutoSync(input: {
       if (isCurrent()) {
         if (heldBack.length > 0) {
           console.warn(
-            `[vault] ${heldBack.length} local file(s) had unsaved changes and weren't checked out; left untouched (check in or discard): ${heldBack.join(", ")}`,
+            `[vault] ${heldBack.length} local file(s) had unsaved changes and weren't checked out; left untouched (check in or discard): ${heldBack.map((f) => f.name).join(", ")}`,
           );
         }
         setStatus((s) => ({
@@ -776,6 +837,8 @@ export function useAutoSync(input: {
           pausedOverBudget,
           repeatBlocked,
           lastHeldBack: heldBack.length,
+          heldBack,
+          failedFiles,
           lastRunAt: new Date().toISOString(),
           activeFiles: [],
         }));
@@ -898,10 +961,10 @@ export function useAutoSync(input: {
   // The server has said more about what is here: what a finished pass left
   // alone for want of that is looked at again. Never while a pass runs.
   useEffect(() => {
-    if (status.busy || !unproven.current || unproven.current === knownNow) return;
+    if (status.busy || !unproven.current || (unproven.current.known === knownNow && unproven.current.open === openNow)) return;
     unproven.current = null;
     setRetryTick((t) => t + 1);
-  }, [knownNow, status.busy]);
+  }, [knownNow, openNow, status.busy]);
 
   /** "Continue syncing" after a budget pause: lift today's pause for this
    *  vault and run a pass now. */

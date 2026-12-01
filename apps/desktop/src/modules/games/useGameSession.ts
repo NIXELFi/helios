@@ -16,10 +16,10 @@ import { GAMES, type GameCategory, type GameDef } from "./registry";
  * the subteam's chips. Both interfaces draw this; neither has its own rules.
  */
 
-/** Trailing-edge window for coalescing money-driven board refreshes. Long
- *  enough that rapid-fire plinko drops refetch once; short enough that the
- *  standings visibly answer the chips you just spent. */
-const BOARD_REFRESH_MS = 2000;
+/** Trailing-edge window for coalescing money-driven board refreshes. The
+ *  player's own chips come back on every bet, so the standings can be slower:
+ *  the money boards add up every bet ever made on each read. */
+const BOARD_REFRESH_MS = 10_000;
 const LAST_GAME_KEY = "helios:games:lastGame";
 const LAST_SECTION_KEY = "helios:games:lastSection";
 
@@ -92,15 +92,17 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
   // Warm every standings board on mount (and re-warm after each submit) so
   // the first click on any tab or game chip renders instantly from cache
   // instead of cold-loading.
-  // A money-driven bump (chips moved on the open cabinet) only re-pulls that
-  // game's boards; everything else re-warms the lot. The scope rides on a ref
-  // set by whoever bumps the token, so this effect stays keyed on the token.
-  const refreshScope = useRef<GameId | null>(null);
+  // A money-driven bump (chips moved on the open cabinet) warms nothing: the
+  // board on screen reads itself on the new token, and any other one when it is
+  // looked at. Everything else, leaving the cabinet included, re-warms the lot.
+  // The scope rides on a ref set by whoever bumps the token, so this effect
+  // stays keyed on the token.
+  const visibleOnly = useRef(false);
   useEffect(() => {
     if (!client) return;
-    const only = refreshScope.current;
-    refreshScope.current = null;
-    prefetchBoards(client, refreshToken, only ?? undefined);
+    const skip = visibleOnly.current;
+    visibleOnly.current = false;
+    if (!skip) prefetchBoards(client, refreshToken);
   }, [client, refreshToken]);
 
   /** Lobby board game switch - persisted like play() so the choice sticks. */
@@ -180,6 +182,12 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
     setActive(null);
     setOver(null);
     setHand(null);
+    if (!boardBump.current.moved) return;
+    // Chips moved on this visit: the lobby shows every board, now.
+    if (boardBump.current.timer) clearTimeout(boardBump.current.timer);
+    boardBump.current = { last: Date.now(), timer: null, moved: false };
+    visibleOnly.current = false;
+    setRefreshToken((n) => n + 1);
   }
 
   function restart() {
@@ -198,8 +206,8 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
     // blackjack cash-out button dead. Close the cabinet and let the boards
     // pick up the chips that moved.
     if (isMoney(active.id) && !isRated(active.id)) {
+      boardBump.current.moved = true;
       leave();
-      refreshBoards();
       return;
     }
     // Lazily mint the nonce the first time this game-over fires, then reuse it
@@ -241,18 +249,21 @@ export function useGameSession(client: SupabaseClient | null, paused: boolean) {
   // path that bumps refreshToken for every other game, which is why the
   // standings only changed on a full app reload. Coalesced on a trailing edge
   // so a burst of plinko drops refetches the boards once, not once per ball.
-  const boardBump = useRef<{ last: number; timer: ReturnType<typeof setTimeout> | null }>({
+  const boardBump = useRef<{ last: number; timer: ReturnType<typeof setTimeout> | null; moved: boolean }>({
     last: 0,
     timer: null,
+    moved: false,
   });
+  const playing = useRef(false);
+  playing.current = active !== null;
   function refreshBoards() {
+    boardBump.current.moved = true;
     if (boardBump.current.timer) return; // a trailing refresh is already due
     const wait = Math.max(0, BOARD_REFRESH_MS - (Date.now() - boardBump.current.last));
-    const game = active?.id ?? null;
     boardBump.current.timer = setTimeout(() => {
-      boardBump.current = { last: Date.now(), timer: null };
-      // Chips only move on the cabinet that's open, so only its boards changed.
-      refreshScope.current = game;
+      // An answer that came after leaving: the lobby is on screen, warm it all.
+      boardBump.current = { last: Date.now(), timer: null, moved: playing.current };
+      visibleOnly.current = playing.current;
       setRefreshToken((n) => n + 1);
     }, wait);
   }

@@ -338,7 +338,9 @@ button.nx-cf-bar:hover { background: var(--nx-hover); }
 .nx-cf-cmpcharts { min-height: 0; display: flex; border-bottom: var(--nx-hair) solid var(--nx-line); }
 .nx-cf-cmpbody { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 368px; }
 @media (max-width: 1399px) { .nx-cf-cmpbody { grid-template-columns: minmax(0, 1fr) 304px; } }
-@media (max-width: 1099px) { .nx-cf-cmpbody { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1099px) { .nx-cf-cmpbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } }
+.nx-cf-cmpcmds { display: flex; align-items: center; gap: 14px; height: 36px; padding: 0 12px 0 20px; min-width: 0; border-bottom: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); }
+.nx-cf-cmpcmds > :first-child { flex: 1; }
 .nx-cf-cmptable { overflow: auto; min-width: 0; }
 .nx-cf-cmptable table { border-collapse: collapse; width: 100%; min-width: 620px; table-layout: fixed; }
 .nx-cf-cmptable th { text-align: left; font-weight: 400; padding: 0 12px 0 20px; height: 28px; }

@@ -64,7 +64,7 @@ export function PaidPage({ a, place, go, cold, stale, shown, setShown }: PagePro
           </div>
         ) : (
           <div className="nx-ag-listwrap">
-            <DataList ref={listRef} label="Paid by you" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.reason} describe={(x) => `${reimbText(x)}, ${moneyText(x.amount_cents)}`} columns={columns} rowHeight={44} multi={false} pad={6} selection={place.form ? NO_SELECTION : sel} onSelect={(s) => { setSelRaw(s); go({ at: "paid", sel: only(s) ?? undefined }, { replace: true }); }}
+            <DataList ref={listRef} onOpen={() => setShown(true)} label="Paid by you" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.reason} describe={(x) => `${reimbText(x)}, ${moneyText(x.amount_cents)}`} columns={columns} rowHeight={44} multi={false} pad={6} selection={place.form ? NO_SELECTION : sel} onSelect={(s) => { setSelRaw(s); go({ at: "paid", sel: only(s) ?? undefined }, { replace: true }); }}
               empty={q ? <Empty action={<Button onClick={() => setQ("")}>Show all</Button>}>Nothing here matches that.</Empty> : <Empty note="Bought something for the team with your own money? An exec checks the receipt and you are paid back by check or in cash." action={<Button onClick={open}>Ask to be paid back...</Button>}>You have not asked for anything.</Empty>} />
           </div>
         ))}

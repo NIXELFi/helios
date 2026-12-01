@@ -192,7 +192,7 @@ export function StudySetup({ onStarted, onCancel, stage }: { onStarted: (id: str
       {bad.length > 1 && <Section title="Fix first" count={bad.length}>{bad.map((b) => <p key={b.text} className="nx-cf-pt">{b.text}</p>)}</Section>}
     </Inspector>
   );
-  return none ? frame.layout({ stage, body, tall: true }) : frame.layout({ stage, body, side });
+  return none ? frame.layout({ stage, body, tall: true }) : frame.layout({ stage, body, side, keep: true });
 }
 const rangeOf = (xs: readonly number[]): string => { const a = Math.min(...xs), b = Math.max(...xs); return a === b ? a.toLocaleString("en-US") : `${a.toLocaleString("en-US")} to ${b.toLocaleString("en-US")}`; };
 /** Fills the form from a study that was run. */

@@ -5,7 +5,7 @@ import type { HelpTopic } from "../../modules/marketplace/authoring/helpContent"
 import { permissionDiff } from "../../modules/marketplace/publish/permissionDiff";
 import type { PreflightFinding, PreflightReport } from "../../modules/marketplace/publish/preflight";
 import { approveBlocked, isDrifted } from "../../modules/marketplace/review/rules";
-import { Button, Command, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, ReachLine, Section, coldSelection, dateText, handSelection, only, plural, readDraft, sizeText, useDraft, useNote, useStored, writeDraft, type Column, type ListGroup } from "../kit";
+import { Button, Command, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, ReachLine, Section, coldSelection, dateText, handSelection, only, onRowPress, plural, readDraft, sizeText, useDraft, useNote, useStored, writeDraft, type Column, type ListGroup } from "../kit";
 import { ModuleBar, useModuleKeys } from "../shell";
 import { PluginArt, PluginMini } from "./art";
 import { Permissions } from "./Consent";
@@ -81,9 +81,9 @@ export function Review({ on, selected, cold, onSelect, onRun, onCount, onHelp }:
         <div className="nx-store-rv" data-details={details}>
           <div className="nx-store-q">
             {q.error && <div className="nx-store-line nx-store-bad" role="alert"><span className="nx-cut">Reading it again failed. Scans and notes are kept.</span><Button small onClick={refetch}>Try again</Button></div>}
-            <div className="nx-store-fill">
+            <div className="nx-store-fill" onClick={onRowPress(() => setDetails(true))}>
               <DataList<ReviewItem> label="Waiting to be read" head={false} rowHeight={44} groups={groups} columns={columns} getId={keyOf} getLabel={(r) => r.name} pad={8}
-                selection={oneKey ? (cold || oneKey !== selected ? coldSelection(oneKey) : handSelection(oneKey)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) onSelect(id); }} empty={<Empty>Nothing to read.</Empty>} />
+                selection={oneKey ? (cold || oneKey !== selected ? coldSelection(oneKey) : handSelection(oneKey)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) onSelect(id); }} onOpen={() => setDetails(true)} empty={<Empty>Nothing to read.</Empty>} />
             </div>
           </div>
           <Submission key={`s${oneKey}`} r={one} team={team} report={ins.reports[oneKey!]?.report ?? null} scanning={ins.inspecting === oneKey} scanError={ins.inspecting === null && !ins.reports[oneKey!] && scanned.current.has(oneKey!) ? ins.error : null} onScan={() => void inspect(one)} onRun={onRun} onHelp={onHelp} />

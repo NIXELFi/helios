@@ -44,6 +44,7 @@ export interface ReportsProps {
   selected: string | null;
   cold: boolean;
   onSelect: (id: string) => void;
+  onOpen: () => void;
   onAll: () => void;
   details: boolean;
   /** Nothing stands beside the report (it has no picture): there is no pane to show or hide. */
@@ -116,7 +117,7 @@ export function Reports(p: ReportsProps) {
         {q.error && <div className="nx-ad-line nx-ad-bad" role="alert"><span className="nx-cut">{say(q.error)}</span><Button small onClick={() => void q.refetch()}>Try again</Button></div>}
         <div className="nx-ad-fill">
           <DataList<ReportRow> ref={list} label="Reports" head={false} rowHeight={44} groups={groups} columns={columns} getId={(r) => r.id} getLabel={(r) => r.title} describe={(r) => STATUS.find((s) => s.id === statusOf(r))!.label}
-            selection={one ? (p.cold || p.selected !== one.id ? coldSelection(one.id) : handSelection(one.id)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) p.onSelect(id); }} menu={menu}
+            selection={one ? (p.cold || p.selected !== one.id ? coldSelection(one.id) : handSelection(one.id)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) p.onSelect(id); }} onOpen={p.onOpen} menu={menu}
             empty={<Empty action={p.filter !== "all" || kind !== "all" ? <Button onClick={() => { setKind("all"); p.onAll(); }}>Show all reports</Button> : undefined}>{q.reports.length === 0 ? "Nobody has reported anything." : w ? "No report has those words." : p.filter === "open" ? "Nothing is open." : "None here."}</Empty>} />
         </div>
       </div>

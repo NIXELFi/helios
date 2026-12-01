@@ -18,11 +18,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-use sha2::{Digest, Sha256};
 use sw_mesh::view::Mask;
 use sw_mesh::{Detail, Kind, Limits, Model, Status};
 use tauri::ipc::Response;
 use tauri::Manager;
+
+use super::sha256::Sha256;
 
 /// Cache ceiling. A median part is 100 KB, the whole car about 11 MB (fast) and
 /// 38 MB (fine).

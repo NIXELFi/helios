@@ -93,7 +93,7 @@ export function ReimbursePage({ a, place, go, cold, stale, shown, setShown }: Pa
         shown={shown || !!place.form || !!line} strip={strip} stripId="owed" stripHeight={132}
         list={
           <div className="nx-ag-listwrap">
-            <DataList ref={listRef} label="Reimbursements" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.person_name} describe={(x) => `${x.reason}, ${reimbText(x)}, ${moneyText(x.amount_cents)}`} columns={columns} rowHeight={44} pad={6} selection={place.form ? NO_SELECTION : sel} onSelect={setSel} menu={menu} onToggleGroup={(id, c) => setClosed({ ...closed, [id]: c })}
+            <DataList ref={listRef} onOpen={() => setShown(true)} label="Reimbursements" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.person_name} describe={(x) => `${x.reason}, ${reimbText(x)}, ${moneyText(x.amount_cents)}`} columns={columns} rowHeight={44} pad={6} selection={place.form ? NO_SELECTION : sel} onSelect={setSel} menu={menu} onToggleGroup={(id, c) => setClosed({ ...closed, [id]: c })}
               empty={q ? <Empty action={<Button onClick={() => setQ("")}>Show all</Button>}>Nothing here matches that.</Empty> : <Empty>Nobody is owed anything.</Empty>} />
           </div>
         }

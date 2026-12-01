@@ -21,7 +21,7 @@
 mod server;
 mod supabase;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -145,6 +145,68 @@ pub(crate) fn clean_sw_docs(mut docs: Vec<SwDoc>) -> Vec<SwDoc> {
     docs
 }
 
+/// How long a newest-version row answers `/status` before it is asked for again.
+/// The pane asks every 4 s for as long as a document is open, and each answer
+/// was one more request for a row that had not changed.
+const VERSION_CACHE_MS: u64 = 60_000;
+
+/// The newest version row of a file, by file id, with when it was read. Only
+/// what is shown reads from here; whatever acts on a version asks the server.
+#[derive(Default)]
+pub(crate) struct VersionCache(HashMap<String, (Value, u64)>);
+
+impl VersionCache {
+    pub(crate) fn get(&self, file_id: &str, now: u64) -> Option<Value> {
+        let (row, at) = self.0.get(file_id)?;
+        (now.saturating_sub(*at) < VERSION_CACHE_MS).then(|| row.clone())
+    }
+
+    pub(crate) fn put(&mut self, file_id: &str, row: Value, now: u64) {
+        // Nobody removes a file that was only looked at once.
+        if self.0.len() >= 4096 {
+            self.0.retain(|_, (_, at)| now.saturating_sub(*at) < VERSION_CACHE_MS);
+        }
+        self.0.insert(file_id.to_string(), (row, now));
+    }
+
+    pub(crate) fn forget(&mut self, file_id: &str) {
+        self.0.remove(file_id);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// Files with a write under way (check-out, check-in, cancel, get latest, add).
+type BusySet = Arc<Mutex<HashSet<String>>>;
+
+/// Held while one runs; the file is free again when it is dropped.
+pub(crate) struct Busy {
+    set: BusySet,
+    key: String,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
+}
+
+/// None: another one is still running for this file. The add-in gives up
+/// waiting after 15 s while Helios works on, and a second press used to start
+/// the same upload again.
+pub(crate) fn claim_busy(set: &BusySet, key: &str) -> Option<Busy> {
+    let fresh = set.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string());
+    fresh.then(|| Busy { set: set.clone(), key: key.to_string() })
+}
+
+/// SOLIDWORKS holds this path with changes that are not on disk.
+fn unsaved_among(docs: &[SwDoc], path: &str) -> bool {
+    let target = norm_path(path);
+    docs.iter().any(|d| d.dirty && norm_path(&d.path) == target)
+}
+
 /// An optimistic, bridge-originated change to a file that the frontend's pushed
 /// snapshot hasn't caught up to yet. Held per file_id so a concurrent
 /// `bridge_set_snapshot` (the UI's periodic full-snapshot push) can't revert a
@@ -239,20 +301,80 @@ pub struct BridgeState {
     last_activity: AtomicU64,
     /// What SOLIDWORKS last said it holds, and when (wall-clock millis).
     sw_docs: Mutex<(Vec<SwDoc>, u64)>,
+    versions: Mutex<VersionCache>,
+    busy: BusySet,
+    /// Copies replaced here while SOLIDWORKS may hold the older bytes (a Get
+    /// Latest on an open document). The next check-out has it load them again:
+    /// unlocked in place, the older model could be saved over the newer one.
+    reload_owed: Mutex<HashSet<String>>,
     inner: RwLock<Inner>,
+}
+
+/// How long one native Supabase call may take. They are single rows. Without a
+/// limit a request that is never answered (a dead connection after sleep or a
+/// network change) kept its file claimed (`claim_busy`) for as long as Helios
+/// ran, now that the work no longer stops when the add-in hangs up: every later
+/// check-out, check-in or cancel of that file answered "still working".
+const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn http_client(timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 impl BridgeState {
     pub fn new() -> Self {
         Self {
             token: random_token(),
-            http: reqwest::Client::new(),
+            http: http_client(HTTP_TIMEOUT),
             app: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             last_activity: AtomicU64::new(0),
             sw_docs: Mutex::new((Vec::new(), 0)),
+            versions: Mutex::new(VersionCache::default()),
+            busy: BusySet::default(),
+            reload_owed: Mutex::new(HashSet::new()),
             inner: RwLock::new(Inner::default()),
         }
+    }
+
+    /// The newest version row last read for this file, while it is young enough.
+    pub(crate) fn cached_version(&self, file_id: &str) -> Option<Value> {
+        self.versions.lock().unwrap_or_else(|e| e.into_inner()).get(file_id, now_ms())
+    }
+
+    pub(crate) fn remember_version(&self, file_id: &str, row: Value) {
+        self.versions.lock().unwrap_or_else(|e| e.into_inner()).put(file_id, row, now_ms());
+    }
+
+    /// A check-in through the bridge made a newer one.
+    pub(crate) fn forget_version(&self, file_id: &str) {
+        self.versions.lock().unwrap_or_else(|e| e.into_inner()).forget(file_id);
+    }
+
+    fn forget_versions(&self) {
+        self.versions.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// See [`claim_busy`].
+    pub(crate) fn claim(&self, key: &str) -> Option<Busy> {
+        claim_busy(&self.busy, key)
+    }
+
+    /// See `reload_owed`.
+    pub(crate) fn owe_reload(&self, path: &str) {
+        self.reload_owed.lock().unwrap_or_else(|e| e.into_inner()).insert(norm_path(path));
+    }
+
+    pub(crate) fn take_reload(&self, path: &str) -> bool {
+        self.reload_owed.lock().unwrap_or_else(|e| e.into_inner()).remove(&norm_path(path))
+    }
+
+    /// See [`unsaved_among`]. Up to 8 s old: the add-in reports that often.
+    pub(crate) fn unsaved_in_sw(&self, path: &str) -> bool {
+        unsaved_among(&self.sw_docs(), path)
     }
 
     /// Keep the latest report. True when it says something else than before, or when
@@ -356,6 +478,10 @@ impl BridgeState {
     /// it (that would deadlock the RwLock) — call it after the mutating method
     /// returns.
     pub(crate) fn write_shell_state(&self) {
+        // No bridge (not Windows): nothing reads it.
+        if !cfg!(any(windows, debug_assertions)) {
+            return;
+        }
         self.write_shell_state_to(&discovery_dir());
     }
 
@@ -707,6 +833,11 @@ fn random_id() -> String {
 /// change so the Rust side always holds a live access token.
 #[tauri::command]
 pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) {
+    // Somebody else signed in: what the last person could see does not carry over.
+    let other = state.read().session.as_ref().map(|s| s.user_id != session.user_id).unwrap_or(true);
+    if other {
+        state.forget_versions();
+    }
     state.write().session = Some(session);
 }
 
@@ -714,6 +845,7 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
 #[tauri::command]
 pub fn bridge_clear_session(state: State<'_, Arc<BridgeState>>) {
     state.write().session = None;
+    state.forget_versions();
 }
 
 /// Push the current vault snapshot (vault root + per-file path/latest/lock), so
@@ -774,6 +906,66 @@ mod tests {
         assert!(sw_docs_news(&was, &d, 1_001 + SW_DOCS_STALE_MS));
         assert!(sw_docs_news(&was, &[], 1_000));
         assert!(sw_docs_stale(0, 1 + SW_DOCS_STALE_MS));
+    }
+
+    #[test]
+    fn a_version_row_answers_for_a_minute_and_no_longer() {
+        let mut c = VersionCache::default();
+        assert!(c.get("f1", 1_000).is_none());
+        c.put("f1", serde_json::json!({ "version_num": 7 }), 1_000);
+        assert_eq!(c.get("f1", 1_000 + VERSION_CACHE_MS - 1).unwrap()["version_num"], 7);
+        assert!(c.get("f1", 1_000 + VERSION_CACHE_MS).is_none(), "asked again after a minute");
+        assert!(c.get("f2", 1_000).is_none(), "another file has its own row");
+        // A file without a version is remembered as that, not asked every 4 s.
+        c.put("f3", Value::Null, 1_000);
+        assert_eq!(c.get("f3", 2_000), Some(Value::Null));
+        // A check-in through the bridge made a newer version.
+        c.forget("f1");
+        assert!(c.get("f1", 1_001).is_none());
+        c.clear();
+        assert!(c.get("f3", 1_001).is_none());
+    }
+
+    #[test]
+    fn a_server_that_never_answers_is_given_up_on() {
+        // Not through BridgeState (see the_same_report_is_news_after_a_silence).
+        // Takes the request and says nothing for far longer than the limit.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/rest/v1/versions", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held = listener.accept();
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            drop(held);
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = http_client(std::time::Duration::from_millis(300));
+        let err = rt
+            .block_on(async { client.get(&url).send().await })
+            .expect_err("no answer is an error, not a wait");
+        assert!(err.is_timeout(), "{err}");
+    }
+
+    #[test]
+    fn a_second_write_on_a_file_waits_for_the_first() {
+        // Not through BridgeState (see the_same_report_is_news_after_a_silence).
+        let set = BusySet::default();
+        let first = claim_busy(&set, "f1");
+        assert!(first.is_some());
+        assert!(claim_busy(&set, "f1").is_none(), "one check-in of a file at a time");
+        assert!(claim_busy(&set, "f2").is_some(), "another file is not held up");
+        drop(first);
+        assert!(claim_busy(&set, "f1").is_some(), "free again once the first is done");
+    }
+
+    #[test]
+    fn unsaved_in_solidworks_is_matched_by_path_whatever_its_form() {
+        let docs = vec![
+            SwDoc { path: r"C:\Vault\SDM27\Part.SLDPRT".into(), dirty: true, ..Default::default() },
+            SwDoc { path: "C:/Vault/SDM27/Clean.SLDPRT".into(), dirty: false, ..Default::default() },
+        ];
+        assert!(unsaved_among(&docs, "c:/vault/sdm27/part.sldprt"));
+        assert!(!unsaved_among(&docs, "C:/Vault/SDM27/Clean.SLDPRT"));
+        assert!(!unsaved_among(&docs, "C:/Vault/SDM27/Other.SLDPRT"));
     }
 
     #[test]

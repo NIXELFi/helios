@@ -1,6 +1,6 @@
 import "./logs.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconAdjustmentsHorizontal, IconFileOff, IconFileText, IconFlag, IconFolderOpen, IconLayoutRows, IconRoute, IconX } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconFileExport, IconFileOff, IconFileText, IconFlag, IconFolderOpen, IconLayoutRows, IconRoute, IconX } from "@tabler/icons-react";
 import { Button, Command, Icon, Mark, NoteBar, OS, Pie, ReachLine, ToolButton, cx, dateText, openMenu, openPopover, keyText, useLate, useMedia, useSize, type MenuItem } from "../kit";
 import { ModuleBar, ModulePlaces, Place, PlaceHead, useCommands, useModuleActive, useModuleKeys, useModuleLive, useModulePlace, useOpenFiles, useSearchSource, useShell, useWantsWidth, matchScore, type SearchHit } from "../shell";
 import { logs, useLogs, type RunEntry } from "../../lib/logs/logs-store";
@@ -31,7 +31,7 @@ import { lapName } from "./compute/lap";
 import { channelName, cutMiddle, durationText, lapTime, pairName, shortRunName } from "./names";
 import {
   axisFor, currentLayout, currentPair, did, dismissUndo, lapsUsable, moveLayout, moveTo, newLayout, nudge, openLayout, openRun, pickUnderCursor, removeLayout, renameLayout, resetLayout,
-  setMain, setRef, setUi, showOpened, showWhole, stepLap, swapPair, takeBack, ui, undoLast, usePair, useUi, useUndoNote, useViewState, windowOf, zoomBy, type Pair,
+  clearRef, compareWhole, setMain, setRef, setUi, showOpened, showWhole, stepLap, swapPair, takeBack, ui, undoLast, usePair, useUi, useUndoNote, useViewState, wholeMenu, windowOf, zoomBy, type Pair,
 } from "./model";
 
 interface LogsPlace { run?: string | null; path?: string; layout?: string }
@@ -194,6 +194,7 @@ export function View() {
     { id: "logs.import", title: "Open layouts from a file...", also: "import workspace helios bundle", module: "logs", run: () => void importLayouts() },
     { id: "logs.math", title: "New math channel...", also: "formula expression", module: "logs", run: newMath },
     ...(none ? [] : [
+      { id: "logs.mathlist", title: "Math channels...", also: "formula expression edit list", module: "logs" as const, run: () => setUi({ panel: true, panelTab: "math" }) },
       { id: "logs.channel", title: "Add a channel...", also: "trace pane tile", keys: "a", module: "logs" as const, run: () => openChannelSearch(document.querySelector(".nx-logs-rl .nx-tb:last-child") ?? document.body) },
       { id: "logs.moment", title: "Name this moment...", also: "marker datum annotate", keys: "n", module: "logs" as const, run: () => setUi({ naming: logs.cursor.get() }) },
       { id: "logs.marker", title: "Put a marker at the cursor", also: "datum", keys: "d", module: "logs" as const, run: () => addMarker(logs.cursor.get()) },
@@ -205,11 +206,12 @@ export function View() {
       { id: "logs.kml", title: "Save the track as KML...", also: "export google earth", module: "logs" as const, run: () => pair.run && void exportKml(pair.run) },
       { id: "logs.line", title: "Set the start line...", also: "lap detection beacon", module: "logs" as const, run: () => setUi({ picking: true, fold: false }) },
       { id: "logs.setup", title: "How laps are found...", also: "lap detection config", module: "logs" as const, run: () => setUi({ panel: true, panelTab: "run" }) },
-      { id: "logs.swap", title: "Swap main and reference", module: "logs" as const, why: pair.refRef ? null : "No reference lap", run: swapPair },
-      { id: "logs.noref", title: "Clear the reference", also: "hide delta", module: "logs" as const, why: pair.refRef ? null : "No reference lap", run: () => setRef(null) },
+      { id: "logs.swap", title: "Swap main and reference", module: "logs" as const, why: pair.ref ? null : pair.mainRef ? "No reference lap" : "No reference", run: swapPair },
+      { id: "logs.noref", title: "Clear the reference", also: "hide delta", module: "logs" as const, why: pair.ref ? null : pair.mainRef ? "No reference lap" : "No reference", run: clearRef },
+      ...sessions.filter((x) => x.id !== pair.run?.id).slice(0, 12).map((x) => ({ id: `logs.whole.${x.id}`, title: `Compare the whole run with ${x.label}`, also: "overlay reference", module: "logs" as const, run: () => compareWhole(x.id) })),
       ...lapCommands(pair),
     ]),
-  ], [u.layouts, u.layoutId, u.whole, none, pair]);
+  ], [u.layouts, u.layoutId, u.whole, none, pair, sessions]);
   useSearchSource({
     id: "logs-channels", label: "Channels", scope: "In the run on screen",
     search: (q) => (logs.current()?.store.list() ?? []).map((m): SearchHit => ({
@@ -246,6 +248,7 @@ export function View() {
           <span className="nx-logs-cmds" data-no-window-drag>
             <Button className="nx-logs-nmb" onClick={() => setUi({ naming: logs.cursor.get() })}>Name moment...</Button>
             <span className="nx-logs-nmi"><ToolButton icon={IconFlag} label="Name moment..." onClick={() => setUi({ naming: logs.cursor.get() })} /></span>
+            <span className="nx-logs-exp"><ToolButton icon={IconFileExport} label="Export" menu onClick={(e) => openMenu(e.currentTarget, exportMenu(pair), { align: "end", label: "Export" })} /></span>
             <ToolButton icon={IconAdjustmentsHorizontal} label="More" menu onClick={(e) => openMenu(e.currentTarget, moreMenu(pair, shell.appVersion), { align: "end" })} />
           </span>
         ) : undefined}
@@ -279,6 +282,7 @@ export function View() {
             ) : <FoldLine pair={pair} />}
             {u.picking && folded && <p className="nx-logs-line2 nx-q">The track is folded away. <Command onClick={() => setUi({ fold: false })}>Show it</Command></p>}
             <Traces pair={pair} laid={laid} layout={layout} compact={short} />
+            {pair.ref && !pair.mainRef && <WholeLine pair={pair} />}
             {layout.skipped?.length ? <Skipped n={layout.skipped} id={layout.id} /> : null}
           </>
         ) : null}
@@ -326,12 +330,18 @@ function titleMenu(run: LoadedSession, all: readonly LoadedSession[]): MenuItem[
   ];
 }
 
-function runMenu(x: LoadedSession, sessions: readonly LoadedSession[]): MenuItem[] {
+export function runMenu(x: LoadedSession, sessions: readonly LoadedSession[]): MenuItem[] {
   const cur = logs.get().primaryId === x.id;
   const best = x.laps && x.laps.bestLapIndex >= 0 ? { sessionId: x.id, lapIndex: x.laps.bestLapIndex } : null;
+  const now = currentPair();
+  // Laps are compared by lap. Without one on both sides, the whole runs are laid over each other by time.
+  const hasLap = lapsUsable(now.run);
+  const byLap = !!best && hasLap;
+  const on = !now.mainRef && now.ref?.session.id === x.id;
   return [
     { label: "Open", run: () => openRun(x.id) },
-    { label: best ? `Compare with its ${lapName(x.laps!.laps, best.lapIndex).toLowerCase()}` : "Compare", why: !best ? "It has no counted lap" : cur ? "It is on screen" : null, run: () => best && setRef(best) },
+    (byLap || cur) && { label: best ? `Compare with its ${lapName(x.laps!.laps, best.lapIndex).toLowerCase()}` : "Compare", why: !best ? "It has no counted lap" : cur ? "It is on screen" : null, run: () => best && setRef(best) },
+    !cur && (!byLap || !now.mainRef) && { label: byLap || now.mainRef ? "Compare the whole runs" : "Compare", checked: on, run: () => compareWhole(on ? null : x.id) },
     "-",
     { label: "Details", run: () => { openRun(x.id); setUi({ panel: true, panelTab: "run" }); } },
     { label: "Save as CSV...", run: () => void exportCsv(x, false) },
@@ -344,10 +354,10 @@ function RunPlaces({ sessions, runs, primaryId }: { sessions: readonly LoadedSes
   return (
     <>
       {sessions.map((x) => (
-        <Place key={x.id} label={cutMiddle(x.label, OS === "win" ? 16 : 19)} icon={IconRoute} current={x.id === primaryId} onOpen={() => openRun(x.id)} menu={() => runMenu(x, sessions)} testId="run" />
+        <Place key={x.id} label={cutMiddle(x.label, OS === "win" ? 14 : 17)} icon={IconRoute} current={x.id === primaryId} onOpen={() => openRun(x.id)} menu={() => runMenu(x, sessions)} testId="run" onClose={() => removeRun(x.id)} />
       ))}
       {runs.map((r) => (
-        <Place key={r.id} label={cutMiddle(r.label, OS === "win" ? 16 : 19)} lead={r.status === "loading" ? <Pie value={null} label="Reading" /> : <Icon as={r.status === "missing" || r.status === "failed" ? IconFileOff : IconFileText} />}
+        <Place key={r.id} label={cutMiddle(r.label, OS === "win" ? 14 : 17)} lead={r.status === "loading" ? <Pie value={null} label="Reading" /> : <Icon as={r.status === "missing" || r.status === "failed" ? IconFileOff : IconFileText} />}
           why={r.status === "loading" ? "It is being read" : null}
           onOpen={() => (r.status === "missing" ? void findRun(r.id) : void loadRun(r.id))}
           menu={() => [
@@ -355,7 +365,7 @@ function RunPlaces({ sessions, runs, primaryId }: { sessions: readonly LoadedSes
             (r.status === "missing" || r.status === "failed") && { label: "Try again", run: () => void loadRun(r.id) },
             "-",
             { label: "Remove from this list", run: () => removeRun(r.id) },
-          ]} />
+          ]} onClose={() => removeRun(r.id)} />
       ))}
     </>
   );
@@ -394,17 +404,26 @@ function RenameBox({ value, onDone }: { value: string; onDone: (v: string | null
   );
 }
 
+function exportMenu(pair: Pair): MenuItem[] {
+  return [
+    { label: "The run as CSV...", run: () => pair.run && void exportCsv(pair.run, false) },
+    { label: "The zoomed part as CSV...", why: logs.view.get().zoomRange ? null : "Nothing is zoomed", run: () => pair.run && void exportCsv(pair.run, true) },
+    { label: "The track as KML...", why: pair.run && cleanTrack(pair.run) ? null : "No position in this run", run: () => pair.run && void exportKml(pair.run) },
+  ];
+}
+
 function moreMenu(pair: Pair, version: string): MenuItem[] {
   appVersion = version;
   const s = ui.getState();
-  const z = logs.view.get().zoomRange;
   const marks = logs.view.get().datums.length;
   return [
     { label: "Open a log...", keys: "Mod+O", run: () => void openLog() },
     { label: "Add a channel...", keys: "a", run: () => openChannelSearch(document.querySelector(".nx-logs-rl .nx-tb:last-child") ?? document.body) },
     { label: "New math channel...", run: newMath },
+    { label: "Math channels...", run: () => setUi({ panel: true, panelTab: "math" }) },
     "-",
     { label: "Whole run", checked: s.whole, run: () => showWhole(!s.whole) },
+    { label: "Compare the whole run with", items: logs.get().sessions.length > 1 ? wholeMenu(pair) : undefined, why: logs.get().sessions.length > 1 ? null : "Open another run first" },
     { label: "Distance across", checked: s.axis === "distance" && !s.whole, why: s.whole ? "The whole run is by time" : pair.main?.dist ? null : "No channel here gives a speed", run: () => setUi({ axis: s.axis === "distance" ? "time" : "distance" }) },
     { label: "Fold the track and laps", keys: "f", checked: s.sun || (s.fold ?? window.innerHeight < 800), run: () => setUi({ fold: !(s.fold ?? window.innerHeight < 800) }) },
     { label: "For bright sun", keys: "Shift+S", checked: s.sun, run: () => setUi({ sun: !s.sun }) },
@@ -414,11 +433,7 @@ function moreMenu(pair: Pair, version: string): MenuItem[] {
     { label: "Remove all markers", why: marks ? null : "No markers", run: clearMarkers },
     "-",
     { label: "Copy picture", run: () => void copyPicture(pair) },
-    { label: "Save", items: [
-      { label: "The run as CSV...", run: () => pair.run && void exportCsv(pair.run, false) },
-      { label: "The zoomed part as CSV...", why: z ? null : "Nothing is zoomed", run: () => pair.run && void exportCsv(pair.run, true) },
-      { label: "The track as KML...", why: pair.run && cleanTrack(pair.run) ? null : "No position in this run", run: () => pair.run && void exportKml(pair.run) },
-    ] },
+    { label: "Export", items: exportMenu(pair) },
     { label: "Layouts", items: [
       { label: "Open from a file...", run: () => void importLayouts() },
       { label: "Save this one...", run: () => void exportLayouts([currentLayout()], version) },
@@ -549,6 +564,23 @@ function FoldLine({ pair }: { pair: Pair }) {
         {laps.length === 0 && <span className="nx-q">No laps</span>}
       </div>
       <Command className={cx("nx-logs-foldf", red && "nx-danger")} onClick={() => setUi({ fold: false, sun: false, tab: "findings" })}>{red && <Triangle />}{f?.list.length ? `${f.list.length} ${f.list.length === 1 ? "finding" : "findings"}` : "Findings"}</Command>
+    </div>
+  );
+}
+
+/** Two whole runs on screen: how they are lined up, and what that leaves out. */
+export function WholeLine({ pair }: { pair: Pair }) {
+  const sessions = useLogs((s) => s.sessions);
+  const { main, ref } = pair;
+  if (!main || !ref) return null;
+  const a = shortRunName(main.session, sessions), b = shortRunName(ref.session, sessions);
+  const more = ref.endUs - ref.startUs - (main.endUs - main.startUs);
+  const ends = more > 5e5 ? ` ${b} runs ${durationText(more)} longer; swap the two to see its end.` : more < -5e5 ? ` ${b} ends ${durationText(-more)} earlier.` : "";
+  return (
+    <div className="nx-logs-line2 nx-q nx-s12 nx-logs-whline" data-t="whole-line">
+      <span>{`${b} is laid over ${a} by time, both from their start.${ends} Distance and the delta need laps.`}</span>
+      <Command onClick={swapPair}>Swap</Command>
+      <Command onClick={clearRef}>Clear</Command>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { RawWorkspace } from "./data";
+import type { PmCursor } from "./workspace-cursor";
 
 /**
  * Incremental apply of Supabase realtime payloads to the cached RawWorkspace —
@@ -249,4 +250,45 @@ export function spliceTaskRows(
     changed = true;
   }
   return changed ? { ...raw, tasksRaw: next } : raw;
+}
+
+const ownersIn = (rows: Row[]): number =>
+  rows.reduce((n, t) => n + (Array.isArray(t.task_owners) ? t.task_owners.length : 0), 0);
+
+/**
+ * What the server's cursor should read once `events` took the cache from
+ * `before` to `after`. Counts move by what actually changed in the cache, so a
+ * re-delivered event adds nothing. A change the cache never received is not in
+ * the result, so the cursor the server answers then differs and the caller
+ * pulls everything.
+ */
+export function advancePmCursor(
+  cursor: PmCursor,
+  before: RawWorkspace,
+  after: RawWorkspace,
+  events: PmEvent[],
+): PmCursor {
+  let tasksUpdatedAt = cursor.tasksUpdatedAt;
+  // The feed is capped, so its length says nothing: count the rows it did not have.
+  const had = new Set(before.activity.map((a) => a.id));
+  const added = new Set<string>();
+  const removed = new Set<string>();
+  for (const e of events) {
+    if (e.table === "tasks" && e.eventType !== "DELETE") {
+      const at = e.new ? str(e.new.updated_at) : null;
+      if (at && at > tasksUpdatedAt) tasksUpdatedAt = at;
+    }
+    if (e.table === "activity") {
+      const id = byId(e.new ?? e.old ?? {});
+      if (id && e.eventType === "INSERT" && !had.has(id)) added.add(id);
+      if (id && e.eventType === "DELETE" && had.has(id)) removed.add(id);
+    }
+  }
+  return {
+    tasks: cursor.tasks + after.tasksRaw.length - before.tasksRaw.length,
+    tasksUpdatedAt,
+    activity: cursor.activity + added.size - removed.size,
+    taskOwners: cursor.taskOwners + ownersIn(after.tasksRaw) - ownersIn(before.tasksRaw),
+    taskLinks: cursor.taskLinks + after.links.length - before.links.length,
+  };
 }

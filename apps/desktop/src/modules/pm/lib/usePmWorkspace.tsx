@@ -8,7 +8,7 @@ import {
   type RawWorkspace,
   type Workspace,
 } from "./data";
-import { applyPmEvents, pmEventFrom, spliceTaskRows, type PmEvent } from "./pm-apply";
+import { advancePmCursor, applyPmEvents, pmEventFrom, spliceTaskRows, type PmEvent } from "./pm-apply";
 import { fetchPmCursor, pmCursorChanged, type PmCursor } from "./workspace-cursor";
 import { subscribePmRealtime, type PmRealtimeEvent } from "./pm-realtime";
 import { loadSnapshotWithMeta, saveSnapshot } from "./workspace-snapshot";
@@ -32,6 +32,13 @@ const PM_PROBE_MS = 20_000;
 // was re-pulling the whole workspace 20 times an hour per idle client for
 // nothing (load audit 2026-09-09). It only ticks while PM is live.
 const PM_BACKSTOP_MS = 600_000;
+// Nobody has touched the window for this long: the two timers slow down. They
+// do not stop and realtime still applies, so a screen left on the wall stays
+// current. The first input after it catches up at once.
+const PM_IDLE_MS = 600_000;
+const PM_IDLE_PROBE_MS = 300_000;
+const PM_IDLE_BACKSTOP_MS = 3_600_000;
+const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "focus"] as const;
 // Coalesce a burst of realtime events (e.g. a multi-row edit, or tasks +
 // task_subteams firing together) into one re-hydrate. Short enough to still feel
 // instant.
@@ -384,8 +391,23 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
     // can't just drop that refresh — the change that triggered it (a probe/
     // realtime/focus signal) would be lost until the next cycle. Instead we
     // re-arm one retry the moment all in-flight writes drain (see the store
-    // subscription below), so the pending change lands promptly.
+    // subscription below), so the pending change lands promptly. The next probe
+    // honours it too: a read that failed, or lost to a write that had already
+    // finished, has no drain to wait for.
     let retryPending = false;
+    // Events that arrived while a read was running, applied when it ends.
+    let queued: PmEvent[] = [];
+    // A full pull asked for while a read was running, run when it ends.
+    let again = false;
+    // The channel dropped since the server was last compared with: events may
+    // be missing, so the ones that do arrive prove nothing about the rest.
+    // Counted, so a comparison that began before a drop does not clear it.
+    let gaps = 0;
+    let gapsSeen = 0;
+    // A pull that keeps failing must not be repeated on every probe.
+    let failures = 0;
+    let retryAt = 0;
+    let lastPull = Date.now();
 
     // Push a freshly built workspace into the store, preserving the active
     // project and any pending write-error toast. Shared by the full refresh and
@@ -412,11 +434,42 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
       saveSnapshotDebounced(ws, uid);
     };
 
-    async function refresh() {
+    // A read just ended: take up what arrived during it.
+    const settle = () => {
+      running = false;
+      if (!active) return;
+      const batch = queued;
+      queued = [];
+      const full = again;
+      again = false;
+      if (!liveRef.current) {
+        if (full) staleWhileHiddenRef.current = true;
+        bufferEarlier(batch);
+        return;
+      }
+      if (full) {
+        queued = batch;
+        void refresh();
+      } else {
+        void applyIncremental(batch);
+      }
+    };
+
+    /** `cursor` was read before this pull, so it is the baseline once adopted. */
+    async function refresh(cursor: PmCursor | null = null) {
       const st = usePmStore.getState();
-      if (!st.hydrated || st.inFlightWrites > 0 || running) return;
+      if (running) {
+        again = true;
+        return;
+      }
+      if (!st.hydrated || st.inFlightWrites > 0) {
+        retryPending = true;
+        queued = []; // the owed pull covers them
+        return;
+      }
       running = true;
       const epochBefore = st.writeEpoch;
+      const gapsBefore = gaps;
       try {
         const raw = await fetchWorkspaceRaw(c);
         // Sign-out / client swap while the pull was in flight.
@@ -432,13 +485,23 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
         rawRef.current = { raw, epoch: cur.writeEpoch };
         hydrateBackground(ws);
         retryPending = false; // this refresh succeeded — nothing left to re-arm
+        prevCursor = cursor;
+        gapsSeen = gapsBefore;
+        failures = 0;
+        retryAt = 0;
+        lastPull = Date.now();
         put({ source: "network", cachedAt: null });
         answered();
       } catch (e) {
         // transient refresh failure — the next focus/interval retries
-        if (active) unanswered(e);
+        if (active) {
+          unanswered(e);
+          retryPending = true;
+          failures += 1;
+          retryAt = Date.now() + Math.min(PM_PROBE_MS * 2 ** (failures - 1), PM_BACKSTOP_MS);
+        }
       } finally {
-        running = false;
+        settle();
       }
     }
 
@@ -456,8 +519,12 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
       if (events.length === 0) return;
       const st = usePmStore.getState();
       // Same guards as refresh(). Unlike a probe-driven refresh, dropping these
-      // events would LOSE the change, so re-arm a retry instead of returning.
-      if (!st.hydrated || st.inFlightWrites > 0 || running) {
+      // events would LOSE the change, so keep them or re-arm a retry.
+      if (running) {
+        queued.push(...events);
+        return;
+      }
+      if (!st.hydrated || st.inFlightWrites > 0) {
         retryPending = true;
         return;
       }
@@ -467,7 +534,7 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
       // UNPUBLISHED tables never echoes back, so rebuilding from the cache
       // would revert it on screen. One full pull re-syncs both.
       if (!cached || cached.epoch !== st.writeEpoch) {
-        void refresh();
+        fullRefresh();
         return;
       }
       const applied = applyPmEvents(cached.raw, events);
@@ -483,8 +550,11 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
           const rows = await fetchTaskRowsByIds(c, applied.refetchTaskIds);
           if (!active) return;
           const cur = usePmStore.getState();
-          if (cur.inFlightWrites > 0 || cur.writeEpoch !== epochBefore) {
-            retryPending = true;
+          // A write, or another pull (the first load, a forced reload), got in
+          // first. These rows are older than what is on screen.
+          if (cur.inFlightWrites > 0 || cur.writeEpoch !== epochBefore || rawRef.current !== cached) {
+            if (cur.inFlightWrites > 0) retryPending = true;
+            else queued.unshift(...events);
             return;
           }
           next = spliceTaskRows(next, applied.refetchTaskIds, rows);
@@ -492,19 +562,19 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
         if (next === cached.raw) return; // nothing actually moved
         rawRef.current = { raw: next, epoch: epochBefore };
         hydrateBackground(buildWorkspace(next));
-        retryPending = false;
+        // Expect exactly what was applied. If the server has moved by more than
+        // that, something was missed and the next probe pulls everything.
+        if (prevCursor && gaps === gapsSeen) prevCursor = advancePmCursor(prevCursor, cached.raw, next, events);
       } catch {
-        // The task re-read failed. The cursor probe tracks exactly these tables
-        // (tasks/activity/owners/links), so its next tick sees the signature
-        // move and runs a full refresh; re-arm the write-drain retry too.
+        // The task re-read failed: the next probe pulls everything.
         if (active) retryPending = true;
       } finally {
-        running = false;
+        settle();
       }
     }
-    // Cheap baseline for the change-probe. A full refresh (focus/backstop)
-    // resets it to null so the next probe re-baselines instead of firing a
-    // redundant refresh for a change the full pull already captured.
+    // What the server's cursor should say if nothing was missed. A full pull
+    // resets it to null (re-baseline on the next probe) unless it came with the
+    // cursor that was read before it; applied events carry it forward.
     let prevCursor: PmCursor | null = null;
     async function probe() {
       // Hidden module / hidden window: nothing is on screen to keep fresh.
@@ -513,26 +583,27 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
       // Mirror refresh()'s guards: don't probe before hydration, mid-write, or
       // while a refresh is already running.
       if (!st.hydrated || st.inFlightWrites > 0 || running) return;
+      const gapsBefore = gaps;
       try {
         const next = await fetchPmCursor(c);
-        if (active) answered();
-        if (pmCursorChanged(prevCursor, next)) {
-          prevCursor = next;
-          void refresh();
+        if (!active) return;
+        answered();
+        if (running) return; // a read began meanwhile; the next tick compares
+        if (retryPending || pmCursorChanged(prevCursor, next)) {
+          // The baseline moves only when the pull is adopted.
+          if (Date.now() >= retryAt) void refresh(next);
         } else {
           prevCursor = next;
+          gapsSeen = gapsBefore;
         }
       } catch {
-        // Probe failed — fall back to a full refresh so the safety net holds,
-        // and re-baseline on the next good probe.
-        prevCursor = null;
-        void refresh();
+        // Probe failed: fall back to a full refresh so the safety net holds.
+        if (active) fullRefresh();
       }
     }
-    const fullRefresh = () => {
-      prevCursor = null;
+    function fullRefresh() {
       void refresh();
-    };
+    }
 
     // Publish the three entry points for the focus handler and the re-activation
     // effect at component scope (both live outside this effect's closure).
@@ -552,9 +623,26 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
     };
     window.addEventListener("online", onOnline);
 
-    const probeInterval = window.setInterval(() => void probe(), PM_PROBE_MS);
+    let lastInput = Date.now();
+    let lastProbe = Date.now();
+    const idle = () => Date.now() - lastInput >= PM_IDLE_MS;
+    const onInput = () => {
+      const wasIdle = idle();
+      lastInput = Date.now();
+      if (!wasIdle || !liveRef.current) return;
+      if (Date.now() - lastPull >= PM_BACKSTOP_MS) fullRefresh();
+      else void probe();
+    };
+    for (const e of INPUT_EVENTS) window.addEventListener(e, onInput, { capture: true, passive: true });
+
+    const probeInterval = window.setInterval(() => {
+      if (idle() && Date.now() - lastProbe < PM_IDLE_PROBE_MS) return;
+      lastProbe = Date.now();
+      void probe();
+    }, PM_PROBE_MS);
     const backstopInterval = window.setInterval(() => {
       if (!liveRef.current) return;
+      if (idle() && Date.now() - lastPull < PM_IDLE_BACKSTOP_MS) return;
       fullRefresh();
     }, PM_BACKSTOP_MS);
 
@@ -571,7 +659,7 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
     // Off screen: nothing would repaint, and every client in the org gets this
     // event at once. Hold the events and replay them on return. Past the cap,
     // one full pull is cheaper than the backlog, so drop it and mark stale.
-    const bufferWhileHidden = (events: PmEvent[]) => {
+    function bufferWhileHidden(events: PmEvent[]) {
       if (staleWhileHiddenRef.current) return; // already owed a full refresh
       const buffered = hiddenEventsRef.current;
       if (buffered.length + events.length > PM_HIDDEN_EVENT_CAP) {
@@ -580,7 +668,14 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
         return;
       }
       buffered.push(...events);
-    };
+    }
+    // For events from before the window was hidden: they go ahead of the ones
+    // buffered since, or an older row would be applied over a newer one.
+    function bufferEarlier(events: PmEvent[]) {
+      const later = hiddenEventsRef.current;
+      hiddenEventsRef.current = [];
+      bufferWhileHidden([...events, ...later]);
+    }
     const onRealtime = (e: PmRealtimeEvent) => {
       const event = pmEventFrom(e.table, e.payload);
       if (!liveRef.current) {
@@ -595,13 +690,15 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
         pendingEvents = [];
         // PM may have gone off screen inside the debounce window.
         if (!liveRef.current) {
-          bufferWhileHidden(batch);
+          bufferEarlier(batch);
           return;
         }
         void applyIncremental(batch);
       }, PM_REALTIME_DEBOUNCE_MS);
     };
-    const unsubscribeRealtime = subscribePmRealtime(c, onRealtime);
+    const unsubscribeRealtime = subscribePmRealtime(c, onRealtime, () => {
+      gaps += 1;
+    });
 
     // Re-arm a refresh that was aborted mid-fetch by an in-flight write: the
     // moment all writes drain (inFlightWrites → 0) and a retry is pending, run
@@ -626,6 +723,7 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
       hiddenEventsRef.current = [];
       staleWhileHiddenRef.current = false;
       window.removeEventListener("online", onOnline);
+      for (const e of INPUT_EVENTS) window.removeEventListener(e, onInput, { capture: true });
       window.clearInterval(probeInterval);
       window.clearInterval(backstopInterval);
       if (realtimeDebounce) clearTimeout(realtimeDebounce);

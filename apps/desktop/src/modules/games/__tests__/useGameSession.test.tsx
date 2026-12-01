@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../api", async (real) => ({ ...(await real<object>()), ...api }));
 vi.mock("../components/standings", () => ({ prefetchBoards: vi.fn() }));
+import { prefetchBoards } from "../components/standings";
 import { useGameSession } from "../useGameSession";
 
 const client = {} as never;
@@ -58,6 +59,39 @@ describe("useGameSession", () => {
     await act(async () => void (await result.current.money!.place(req, "second")));
     await act(async () => void (await result.current.money!.place(req, "third")));
     expect(api.dropBall.mock.calls.map((c) => c[2])).toEqual(["first", "first", "third"]);
+  });
+
+  it("play moves only the board on screen, every 10 s at most; leaving warms them all", async () => {
+    const { result } = renderHook(() => useGameSession(client, false));
+    act(() => result.current.play(game("plinko")));
+    await waitFor(() => expect(result.current.money).toBeTruthy());
+    vi.useFakeTimers();
+    try {
+      vi.mocked(prefetchBoards).mockClear();
+      const start = result.current.refreshToken;
+      api.dropBall.mockResolvedValue({ balance: 980, maxBet: 49 });
+      for (let s = 0; s < 19; s++) {
+        await act(async () => void (await result.current.money!.place({ rows: 12, risk: "med", stake: 25 } as never, `n${s}`)));
+        await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+      }
+      expect(result.current.refreshToken - start).toBe(2);
+      expect(prefetchBoards).not.toHaveBeenCalled();
+      act(() => result.current.leave());
+      expect(result.current.refreshToken - start).toBe(3);
+      expect(prefetchBoards).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)));
+      expect(result.current.refreshToken - start).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaving a game where no chips moved reads nothing again", async () => {
+    const { result } = renderHook(() => useGameSession(client, false));
+    act(() => result.current.play(game("snake")));
+    const token = result.current.refreshToken;
+    act(() => result.current.leave());
+    expect(result.current.refreshToken).toBe(token);
   });
 
   it("says why the chips did not load, and tries again", async () => {

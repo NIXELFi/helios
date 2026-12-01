@@ -17,10 +17,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
+use super::sha256::Sha256;
 
 /// Hard cap on recursion depth, mirroring `MAX_DEPTH` in the JS walk. A vault
 /// tree this deep is pathological; the cap is a backstop against cyclic
@@ -143,6 +144,7 @@ fn walk(
         // In-flight download temps (`<dest>.<uuid>.part`, see download.rs).
         // They used to be scanned as new local files and auto-added to the vault.
         if is_download_temp(&name) {
+            remove_if_abandoned(&entry);
             continue;
         }
         // SOLIDWORKS writes a `~$<name>` sidecar next to a file while it is
@@ -248,6 +250,22 @@ fn is_download_temp(name: &str) -> bool {
             8 | 13 | 18 | 23 => c == '-',
             _ => c.is_ascii_hexdigit(),
         })
+}
+
+/// How long after its last write a download temp counts as left behind. Far
+/// longer than any transfer runs: Windows may not move the mtime of a file
+/// that is still open, so a live temp can look as old as its start.
+const ABANDONED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A quit or crash mid-download leaves the temp next to the CAD for good, since
+/// every later attempt stages under a new uuid.
+fn remove_if_abandoned(entry: &fs::DirEntry) {
+    let Ok(meta) = entry.metadata() else { return };
+    // `elapsed` fails for an mtime in the future: keep those.
+    let age = meta.modified().ok().and_then(|t| t.elapsed().ok());
+    if meta.is_file() && age.is_some_and(|a| a > ABANDONED_AFTER) {
+        let _ = fs::remove_file(entry.path());
+    }
 }
 
 /// Streaming sha256 — never holds more than `HASH_BUF` of a file in memory.
@@ -435,6 +453,33 @@ mod tests {
         rels.sort();
         assert_eq!(rels, vec!["Part.SLDPRT", "engine.part"]);
         assert!(!is_download_temp("x.SLDPRT.not-a-uuid.part"));
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn removes_download_temps_left_behind_over_a_day_ago() {
+        let root = scratch("abandoned");
+        let age = |name: &str, hours: u64| {
+            let path = root.join(name);
+            write(&path, "x");
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(std::time::SystemTime::now() - Duration::from_secs(hours * 3600)))
+                .expect("set mtime");
+            path
+        };
+        let old = age("A.SLDPRT.b0935473-36dd-48e2-994a-f18cb1caf54a.part", 25);
+        let running = age("B.SLDPRT.b0935473-36dd-48e2-994a-f18cb1caf54a.part", 1);
+        // A person's own file that merely ends in .part, however old.
+        let theirs = age("engine.part", 24 * 365);
+
+        let mut cache = ShaCache::new();
+        scan_dir(root.to_str().unwrap(), &mut cache);
+        assert!(!old.exists());
+        assert!(running.exists());
+        assert!(theirs.exists());
 
         fs::remove_dir_all(&root).ok();
     }

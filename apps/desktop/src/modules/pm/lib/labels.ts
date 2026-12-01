@@ -6,7 +6,7 @@ import type { MilestoneType, TaskPriority, TaskStatus, TaskType } from "@helios/
 export const STATUS_WORD: Record<TaskStatus, string> = {
   not_started: "Not started",
   in_progress: "In progress",
-  needs_review: "In review",
+  needs_review: "Needs review",
   blocked: "Blocked",
   done: "Done",
 };

@@ -65,6 +65,22 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
+/**
+ * What a file holds, for the JS walk. Hashed by the app itself when it can be
+ * (`file_sha256` streams it from disk): read here, every file crosses the
+ * webview whole, and a vault holds single files of over 500 MB. Read here only
+ * when the app cannot (none, or an older one).
+ */
+async function hashFile(abs: string): Promise<string> {
+  try {
+    const hex = await invoke<unknown>("file_sha256", { path: abs });
+    if (typeof hex === "string" && /^[0-9a-f]{64}$/.test(hex)) return hex;
+  } catch {
+    // Not in the app, or not readable: the read below says which.
+  }
+  return sha256Hex(await readFile(abs));
+}
+
 // Stable empty Set returned before the first scan / when there's no root, so
 // consumers don't see a new identity (and re-render) on every render.
 const EMPTY_OPEN_IN_SW: Set<string> = new Set();
@@ -178,11 +194,14 @@ async function walk(
         const cached = statOk ? shaCache.get(abs) : null;
         if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
           sha = cached.sha256;
+        } else if (statOk) {
+          sha = await hashFile(abs);
+          shaCache.set(abs, { mtimeMs, size, sha256: sha });
         } else {
+          // No stat: the length can only come from the bytes themselves.
           const bytes = await readFile(abs);
           sha = await sha256Hex(bytes);
-          if (!statOk) size = bytes.length;
-          if (statOk) shaCache.set(abs, { mtimeMs, size, sha256: sha });
+          size = bytes.length;
         }
         out.push({
           basename: e.name,
@@ -244,16 +263,22 @@ async function scanViaNative(
 // first time a REAL machine runs the command we cross-check it anyway.
 //
 // The check is cheap (a `readDir` recursion with no stat and no hashing) and
-// runs once per root per session. Any difference is treated as a failure: this
-// is a canary, not a diff tool, and a real format regression makes the two
-// listings almost entirely disjoint. A one-off difference (a file that became
-// unreadable between the two passes) costs only a session on the JS path,
-// which is exactly the behaviour that shipped in 5.7.0.
+// runs until a root has matched once in the session. The JS listing is taken
+// AFTER the native scan ends, so on a cold hash (minutes) one difference is
+// ordinary: a part opened or closed in SOLIDWORKS, a file saved or exported, a
+// file another program holds (native skips it, the listing does not). A scan
+// that differs is never published (the JS walk answers that scan), but the
+// native scan is only given up for the session when the listings are mostly
+// disjoint (a format error) or the SAME path differs again at the next scan.
+// Giving it up on any single difference sent the whole vault through the JS
+// walk for the rest of the session.
 
 /** Roots whose native scan already matched the JS listing this session. */
 const shadowVerifiedRoots = new Set<string>();
-/** Latched on the first mismatch: no more native scans this session. */
+/** Latched: no more native scans this session. */
 let nativeScanDisabled = false;
+/** What differed at the last check of a root that has not matched yet. */
+const shadowDiffs = new Map<string, Set<string>>();
 
 async function listPathsJs(
   dir: string,
@@ -304,8 +329,9 @@ const sample = (values: Iterable<string>): string[] => [...values].slice(0, 5);
 /**
  * Compare a native scan against a JS listing of the same tree. Returns true
  * when they agree (or when the listing couldn't be produced at all — a failed
- * cross-check must not condemn the native path). On disagreement it logs,
- * records a breadcrumb, and latches the native scan off for the session.
+ * cross-check must not condemn the native path). False: this native result
+ * must not be published. The native scan is latched off for the session only
+ * for a mostly disjoint listing or a difference that repeats (see above).
  */
 async function shadowVerifyNativeScan(
   rootPath: string,
@@ -329,8 +355,19 @@ async function shadowVerifyNativeScan(
     onlyInJs.length === 0 && onlyInNative.length === 0 &&
     swOnlyInJs.length === 0 && swOnlyInNative.length === 0
   ) {
+    shadowDiffs.delete(rootPath);
     return true;
   }
+  // Markers are kept apart from files: `a.sldprt` open is not `a.sldprt` missing.
+  const differing = new Set<string>([
+    ...onlyInJs, ...onlyInNative,
+    ...swOnlyInJs.map((p) => `~$:${p}`), ...swOnlyInNative.map((p) => `~$:${p}`),
+  ]);
+  const shared = nativePaths.size - onlyInNative.length;
+  const disjoint = shared * 2 < Math.max(jsPaths.size, nativePaths.size);
+  const before = shadowDiffs.get(rootPath);
+  const repeats = before !== undefined && [...differing].some((p) => before.has(p));
+  shadowDiffs.set(rootPath, differing);
   const detail = {
     root: rootPath,
     jsCount: jsPaths.size,
@@ -340,6 +377,13 @@ async function shadowVerifyNativeScan(
     swOnlyInJs: sample(swOnlyInJs),
     swOnlyInNative: sample(swOnlyInNative),
   };
+  if (!disjoint && !repeats) {
+    console.warn(
+      `[vault] native folder scan differs from the JS listing for ${rootPath}: using the JS scan this once and checking again`,
+      detail,
+    );
+    return false;
+  }
   console.error(
     `[vault] native folder scan disagrees with the JS walk for ${rootPath} — using the JS scan for the rest of this session`,
     detail,
@@ -396,6 +440,18 @@ export function useLocalFolderScan(
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
   const asked = useRef(0);
+  // The walk in flight. A cold hash of a big vault takes minutes, and every
+  // 30 s tick, watcher event and focus used to start another full walk on top
+  // of it (ten at once were measured), each hashing everything.
+  const flight = useRef<{ root: string; stale: boolean; askedPaused: boolean } | null>(null);
+  // Whether the scan was paused when the walk that follows was asked for.
+  const followPaused = useRef<boolean | null>(null);
+  const [again, setAgain] = useState(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   // Set in the same commit as what it describes.
   const [lastScan, setLastScan] = useState<ScanEnd | null>(null);
 
@@ -432,6 +488,9 @@ export function useLocalFolderScan(
   useEffect(() => {
     shaCacheRef.current.clear();
     hadFilesRef.current = false;
+    // The walk of the previous root answers nobody now.
+    flight.current = null;
+    followPaused.current = null;
     // Drop the previous root's snapshot IMMEDIATELY on a root change. Keeping
     // it published while the new root's (slow — cold sha cache) walk runs let
     // a sync pass diff the OLD vault's disk against the NEW vault's rows:
@@ -455,14 +514,29 @@ export function useLocalFolderScan(
       setLastScan({ id: tick, outcome: "failed" });
       return;
     }
-    let mounted = true;
+    // One walk per root. A request made while one runs is not folded into it
+    // (`refetch` promises a scan that BEGAN after the call): as before, the
+    // running walk's answer is dropped, and one more walk follows when it ends.
+    const running = flight.current;
+    if (running && running.root === rootPath) {
+      running.stale = true;
+      running.askedPaused = pausedRef.current;
+      return;
+    }
+    const me = { root: rootPath, stale: false, askedPaused: false };
+    flight.current = me;
+    const mounted = () => alive.current && flight.current === me && !me.stale;
     // Capture the paused state at scan start. A scan kicked off while running
     // (paused=false) can still be in flight when auto-sync flips paused=true
     // mid-download. Committing its partial, mid-write results would churn the
     // file table with half-downloaded files — so if paused flipped true during
     // the walk, we drop the commit. The next unpaused scan publishes a clean
     // snapshot.
-    const startedPaused = pausedRef.current;
+    // A walk that had to wait counts from when it was asked for: one asked for
+    // before the pause must not publish a mid-download listing because it
+    // began after it.
+    const startedPaused = followPaused.current ?? pausedRef.current;
+    followPaused.current = null;
     // This scan answers any request made while we were paused.
     pendingRef.current = false;
     setLoading(true);
@@ -486,10 +560,10 @@ export function useLocalFolderScan(
         // Native path first: the Rust command reports `rootExists` itself, so
         // there is no separate stat() pre-check to pay for.
         let native = nativeScanDisabled ? null : await scanViaNative(rootPath);
-        // First native scan of this root: prove the path format matches the
+        // Until this root has matched once: prove the path format matches the
         // JS walk before anything downstream acts on it. Nulling `native`
-        // sends this scan (and, via the latch, every later one) down the JS
-        // path — the native result is never published once the check fails.
+        // sends this scan (and, once latched, every later one) down the JS
+        // path: a native result that failed the check is never published.
         if (native && native.rootExists && !shadowVerifiedRoots.has(rootPath)) {
           if (await shadowVerifyNativeScan(rootPath, native)) {
             shadowVerifiedRoots.add(rootPath);
@@ -508,7 +582,7 @@ export function useLocalFolderScan(
           try { await stat(rootPath); } catch { rootExists = false; }
         }
         if (!rootExists && hadFilesRef.current) {
-          if (mounted) {
+          if (mounted()) {
             // Surface the flag too: the kept snapshot is trustworthy for
             // presence-based consumers, but deletion inference must stop —
             // the disk state behind it can no longer be observed.
@@ -528,7 +602,7 @@ export function useLocalFolderScan(
         // Skip the commit if paused flipped true while we were walking (and it
         // wasn't already paused at start — that case never publishes anyway).
         const pausedNow = pausedRef.current && !startedPaused;
-        if (mounted && !pausedNow) {
+        if (mounted() && !pausedNow) {
           if (collected.length > 0) hadFilesRef.current = true;
           // Keep the old reference for an unchanged scan so downstream memos
           // (local-match index, auto-sync pass, table rows) don't all re-run.
@@ -548,7 +622,7 @@ export function useLocalFolderScan(
           );
           setLoading(false);
           setLastScan({ id: tick, outcome: "committed" });
-        } else if (mounted) {
+        } else if (mounted()) {
           // Clear the loading flag but leave `files` untouched — the rescan
           // queued here runs as soon as the pause lifts.
           pendingRef.current = true;
@@ -556,17 +630,23 @@ export function useLocalFolderScan(
           setLastScan({ id: tick, outcome: "dropped" });
         }
       } catch (e) {
-        if (mounted) {
+        if (mounted()) {
           setError(e instanceof Error ? e : new Error(String(e)));
           setLoading(false);
           setLastScan({ id: tick, outcome: "failed" });
         }
+      } finally {
+        if (flight.current === me) {
+          flight.current = null;
+          // The walk somebody asked for while this one ran.
+          if (me.stale && alive.current) {
+            followPaused.current = me.askedPaused;
+            setAgain((n) => n + 1);
+          }
+        }
       }
     })();
-    return () => {
-      mounted = false;
-    };
-  }, [rootPath, tick]);
+  }, [rootPath, tick, again]);
 
   // Periodic re-scan: fallback for environments where filesystem watch isn't
   // available, and a backstop in case the watcher drops events.

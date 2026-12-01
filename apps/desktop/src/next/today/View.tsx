@@ -121,11 +121,11 @@ export function View() {
   const openTask = useCallback((id: string) => open("pm", { task: id }), [open]);
   const vaultGet = vault.get;
   // What it was about before is over when this begins: the old note would look like the answer.
-  const getFiles = (ids: string[]) => {
+  const getFiles = useCallback((ids: string[]) => {
     if (!vaultGet) return;
     note.clear();
     void vaultGet(ids).then((r) => r && note.show(r));
-  };
+  }, [vaultGet, note]);
   const openLog = useCallback((path: string) => open("logs", { path }), [open]);
   const openThing = useCallback((t: Thing) => {
     if (t.kind === "file") showFile(t.file);
@@ -137,12 +137,13 @@ export function View() {
   const fileMenu = useCallback((f: TodayFile): MenuItem[] => [
     { label: "Show in Vault", keys: "Enter", run: () => showFile(f) },
     f.local ? { label: WORDS.show, run: () => void reveal(f) } : null,
+    f.state === "behind" || f.state === "notHere" ? { label: f.version ? `Get v${f.version}` : "Get it", why: vaultGet ? null : vault.getWhy, run: () => getFiles([f.id]) } : null,
     "-",
     f.holder?.me || f.state === "draft" ? { label: "Check in...", run: () => showFile(f, "checkin") } : f.state === "current" || f.state === "behind" || f.state === "notHere" ? { label: "Check out...", keys: "Mod+E", run: () => showFile(f, "checkout") } : null,
     "-",
     { label: "Copy name", run: () => void navigator.clipboard?.writeText(f.name) },
     { label: "Copy path", run: () => void navigator.clipboard?.writeText(f.local?.path ?? [f.where.replace(/ \/ /g, "/"), f.name].filter(Boolean).join("/")) },
-  ], [showFile, reveal]);
+  ], [showFile, reveal, vaultGet, vault.getWhy, getFiles]);
 
   /* ---------- tasks: what happened to the ones I touched here ---------- */
   const [finished, setFinished] = useState<ReadonlyMap<string, TaskRow>>(new Map());
@@ -492,6 +493,7 @@ export function View() {
         actions={
           <>
             {vault.noFolder || vault.rootMissing ? <Button onClick={() => s.setSettingsTab("data")}>Choose the folder...</Button> : null}
+            {f.state === "behind" && <Button kind="filled" busy={!!vault.getting} why={vault.get ? null : vault.getWhy} testId="file-get" onClick={() => getFiles([f.id])}>{f.version ? `Get v${f.version}` : "Get"}</Button>}
             {f.local ? <Button testId="file-open" onClick={() => void reveal(f)}>{WORDS.show}</Button>
               : f.state === "notHere" ? <Button kind="filled" busy={!!vault.getting} why={vault.get ? null : vault.getWhy} onClick={() => getFiles([f.id])}>{f.size ? `Get, ${sizeText(f.size)}` : "Get"}</Button> : null}
             {f.holder?.me || f.state === "draft"

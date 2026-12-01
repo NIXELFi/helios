@@ -10,17 +10,18 @@ import {
   type TablerIcon,
 } from "@tabler/icons-react";
 import { Select } from "@pm/components/ui/Select";
+import {
+  EMPTY_ACTIVITY_FILTERS,
+  FILTERABLE_ACTIONS,
+  activityFiltersActive,
+  activityMatchesFilters,
+  type ActivityFilters,
+} from "@pm/lib/activityFilters";
+
+export { EMPTY_ACTIVITY_FILTERS, FILTERABLE_ACTIONS, activityFiltersActive, activityMatchesFilters };
+export type { ActivityFilters };
 
 import { tc } from "@helios/ui";
-// Only the actions the app currently emits get filter chips. (The DB trigger now
-// logs 'deleted', so it joins created / status_changed / completed here.)
-export const FILTERABLE_ACTIONS = [
-  "created",
-  "status_changed",
-  "completed",
-  "deleted",
-] as const satisfies ReadonlyArray<ActivityAction>;
-
 const ACTION_CHIP_LABEL: Record<(typeof FILTERABLE_ACTIONS)[number], string> = {
   created: "Created",
   status_changed: "Status",
@@ -34,29 +35,6 @@ const ACTION_CHIP_ICON: Record<(typeof FILTERABLE_ACTIONS)[number], TablerIcon> 
   completed: IconCircleCheck,
   deleted: IconTrash,
 };
-
-export interface ActivityFilters {
-  actions: ReadonlyArray<ActivityAction>;
-  subteamIds: ReadonlyArray<string>;
-  actorId: string | null;
-  search: string;
-}
-
-export const EMPTY_ACTIVITY_FILTERS: ActivityFilters = {
-  actions: [],
-  subteamIds: [],
-  actorId: null,
-  search: "",
-};
-
-export function activityFiltersActive(f: ActivityFilters): boolean {
-  return (
-    f.actions.length > 0 ||
-    f.subteamIds.length > 0 ||
-    f.actorId !== null ||
-    f.search.trim() !== ""
-  );
-}
 
 export function ActivityFilterBar({
   filters,
@@ -204,32 +182,3 @@ const filterInput =
   "rounded border border-helios-line bg-helios-base px-2 py-1.5 text-sm text-helios-text " +
   "placeholder:text-helios-dim focus:border-asu-gold focus:outline-none";
 
-// Returns true if an activity row passes the filter predicate.
-// action match AND subteam-overlap AND actor match AND search-over-target_name.
-export function activityMatchesFilters(
-  row: {
-    action: ActivityAction;
-    subteam_ids: ReadonlyArray<string>;
-    actor_id: string | null;
-    target_name: string | null;
-    target_type: string;
-  },
-  filters: ActivityFilters,
-): boolean {
-  if (filters.actions.length > 0 && !filters.actions.includes(row.action)) {
-    return false;
-  }
-  if (filters.subteamIds.length > 0) {
-    const overlap = row.subteam_ids.some((id) => filters.subteamIds.includes(id));
-    if (!overlap) return false;
-  }
-  if (filters.actorId !== null && row.actor_id !== filters.actorId) {
-    return false;
-  }
-  const q = filters.search.trim().toLowerCase();
-  if (q !== "") {
-    const haystack = (row.target_name ?? row.target_type ?? "").toLowerCase();
-    if (!haystack.includes(q)) return false;
-  }
-  return true;
-}

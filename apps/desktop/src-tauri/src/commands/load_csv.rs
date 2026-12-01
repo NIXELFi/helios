@@ -1,5 +1,5 @@
 use helios_arrow::rate_group_to_ipc;
-use helios_csv::{load_csv as csv_load, ChannelRegistry};
+use helios_csv::{load_csv_bytes, ChannelRegistry};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -47,6 +47,16 @@ struct EnvelopeHeader {
     rate_groups: Vec<RateGroupHeader>,
     warnings: Vec<String>,
     duration_us: i64,
+    /// The top of the file as text: the parse strips the preamble and the units
+    /// row, and the UI needs both.
+    head: String,
+}
+
+/// Enough for any preamble plus a 400 column header and units row.
+const HEAD_BYTES: usize = 256 * 1024;
+
+fn head_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD_BYTES)]).into_owned()
 }
 
 /// Assemble the binary envelope from loaded rate groups. Pure — no I/O — so
@@ -55,6 +65,7 @@ pub fn envelope_from_groups(
     groups: Vec<LoadedRateGroup>,
     warnings: Vec<String>,
     duration_us: i64,
+    head: String,
 ) -> Result<Vec<u8>, String> {
     let mut rate_groups = Vec::with_capacity(groups.len());
     let blob_len: usize = groups.iter().map(|g| g.ipc.len()).sum();
@@ -71,7 +82,7 @@ pub fn envelope_from_groups(
             ipc_len,
         });
     }
-    let header = EnvelopeHeader { rate_groups, warnings, duration_us };
+    let header = EnvelopeHeader { rate_groups, warnings, duration_us, head };
     let header_json = serde_json::to_vec(&header).map_err(|e| format!("envelope header: {e}"))?;
     let header_len =
         u32::try_from(header_json.len()).map_err(|_| "envelope header exceeds u32".to_string())?;
@@ -88,8 +99,10 @@ pub fn envelope_from_groups(
 fn load_csv_blocking(path: &str, registry_path: &str) -> Result<Vec<u8>, String> {
     let registry = ChannelRegistry::from_path(&PathBuf::from(registry_path))
         .map_err(|e| format!("registry load: {e}"))?;
-    let result =
-        csv_load(&PathBuf::from(path), &registry).map_err(|e| format!("csv load: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("csv load: io: {e}"))?;
+    let head = head_text(&bytes);
+    let result = load_csv_bytes(&bytes, &registry).map_err(|e| format!("csv load: {e}"))?;
+    drop(bytes);
     let mut groups = Vec::new();
     for rg in result.rate_groups {
         let metas: Vec<_> = rg.channel_ids().into_iter()
@@ -107,7 +120,7 @@ fn load_csv_blocking(path: &str, registry_path: &str) -> Result<Vec<u8>, String>
             ipc,
         });
     }
-    envelope_from_groups(groups, result.warnings, result.duration_us)
+    envelope_from_groups(groups, result.warnings, result.duration_us, head)
 }
 
 /// Async command: the parse runs inside `spawn_blocking` so the native event
@@ -155,6 +168,7 @@ mod tests {
             vec![group("g1", vec![1, 2, 3]), group("g2", vec![4, 5, 6, 7])],
             vec!["w1".into()],
             42,
+            "Format".into(),
         )
         .unwrap();
 
@@ -167,6 +181,7 @@ mod tests {
         let header: serde_json::Value = serde_json::from_slice(&env[4..header_end]).unwrap();
         assert_eq!(header["warnings"][0], "w1");
         assert_eq!(header["duration_us"], 42);
+        assert_eq!(header["head"], "Format");
         let rgs = header["rate_groups"].as_array().unwrap();
         assert_eq!(rgs.len(), 2);
         assert_eq!(rgs[0]["id"], "g1");
@@ -185,8 +200,16 @@ mod tests {
     }
 
     #[test]
+    fn head_is_capped_and_survives_bad_bytes() {
+        let mut bytes = b"Speed,\xb0C\n".to_vec();
+        assert_eq!(head_text(&bytes), "Speed,\u{fffd}C\n");
+        bytes.resize(HEAD_BYTES + 10, b'x');
+        assert_eq!(head_text(&bytes).len(), HEAD_BYTES + 2);
+    }
+
+    #[test]
     fn envelope_empty_groups() {
-        let env = envelope_from_groups(vec![], vec![], 0).unwrap();
+        let env = envelope_from_groups(vec![], vec![], 0, String::new()).unwrap();
         let header_len = u32::from_le_bytes(env[0..4].try_into().unwrap()) as usize;
         assert_eq!(env.len(), 4 + header_len, "no blob bytes expected");
         let header: serde_json::Value = serde_json::from_slice(&env[4..]).unwrap();

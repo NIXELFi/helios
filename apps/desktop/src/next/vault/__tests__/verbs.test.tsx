@@ -452,9 +452,9 @@ describe("copies", () => {
   it("the vault's copy never goes over what SolidWorks may still hold", async () => {
     h.save.mockResolvedValue("/elsewhere/mine.SLDPRT");
     put({ here: "edited", saved: "unsaved" });
-    expect(await verbs.putVaultCopyBack("f")).toMatchObject({ ok: false, needs: "unsaved" });
+    expect(await verbs.getVersion("f", null, { mine: "keep" })).toMatchObject({ ok: false, needs: "unsaved" });
     put({ here: "edited" }, [], { freshScan: async () => false });
-    expect((await verbs.putVaultCopyBack("f")).ok).toBe(false);
+    expect((await verbs.getVersion("f", null, { mine: "keep" })).ok).toBe(false);
     expect(h.toVault).not.toHaveBeenCalled();
   });
   it("an open dialog holds no other Get up", async () => {
@@ -471,7 +471,7 @@ describe("copies", () => {
     vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("disk full"));
     put({ here: "edited" });
     h.save.mockResolvedValue("/elsewhere/mine.SLDPRT");
-    expect((await verbs.putVaultCopyBack("f")).ok).toBe(false);
+    expect((await verbs.getVersion("f", null, { mine: "keep" })).ok).toBe(false);
     expect(h.toVault).not.toHaveBeenCalled();
   });
 });
@@ -741,4 +741,108 @@ it("bytes nobody could look up are not called edited", async () => {
   put({ here: "behind", unproven: true });
   expect(await verbs.checkOut("f")).toMatchObject({ ok: false, needs: "unknown", text: expect.stringMatching(/which version/) });
   expect(h.checkOut).not.toHaveBeenCalled();
+});
+
+describe("get one version", () => {
+  const old = { id: "v4", sha256: "four", version_num: 4 };
+  const mineHere = { ...local, sha256: "mine", readonly: false };
+  beforeEach(() => h.toVault.mockResolvedValue({ kind: "done", dest: "/v/f.SLDPRT" }));
+  it("two versions: the newest, over the edits that were on screen, and the copy is kept first", async () => {
+    put({ here: "twoVersions", local: mineHere, baseNum: 1 });
+    h.save.mockResolvedValue("/elsewhere/mine.SLDPRT");
+    const r = await verbs.getVersion("f", null, { mine: "keep", seen: "mine" });
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain("Your copy is /elsewhere/mine.SLDPRT");
+    expect(h.toVault).toHaveBeenCalledWith(expect.anything(), "six", h.hold);
+    expect(anyBusy()).toBe(false);
+  });
+  it("edits are never let go without being asked for, nor others than were on screen", async () => {
+    put({ here: "twoVersions", local: mineHere, baseNum: 1 });
+    expect((await verbs.getVersion("f", null)).ok).toBe(false);
+    expect(await verbs.getVersion("f", null, { mine: "discard", seen: "before" })).toMatchObject({ ok: false, needs: "changed" });
+    h.bytesAre.mockResolvedValue(false);
+    expect(await verbs.getVersion("f", null, { mine: "discard", seen: "mine" })).toMatchObject({ ok: false, needs: "changed" });
+    expect(h.toVault).not.toHaveBeenCalled();
+  });
+  it("nothing is replaced when the copy cannot be kept, or the dialog is closed", async () => {
+    put({ here: "edited", local: mineHere });
+    h.save.mockResolvedValue(null);
+    expect(await verbs.getVersion("f", null, { mine: "keep" })).toMatchObject({ ok: false, cancelled: true });
+    h.save.mockResolvedValue("/elsewhere/mine.SLDPRT");
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error("disk full"));
+    expect((await verbs.getVersion("f", null, { mine: "keep" })).ok).toBe(false);
+    expect(h.toVault).not.toHaveBeenCalled();
+  });
+  it("an older one, also while somebody has it checked out", async () => {
+    put({ who: "other", lock: lockOf("lena") }, [lockOf("lena")]);
+    expect((await verbs.getVersion("f", old)).ok).toBe(true);
+    expect(h.toVault).toHaveBeenCalledWith(expect.anything(), "four", h.hold);
+    expect(h.acquire).not.toHaveBeenCalled();
+  });
+  it("mine: the newest comes and stays writable, an older one is refused", async () => {
+    put({ who: "me", here: "twoVersions", local: mineHere, baseNum: 1 }, [lockOf("me")]);
+    expect((await verbs.getVersion("f", old, { mine: "discard", seen: "mine" })).ok).toBe(false);
+    expect(h.toVault).not.toHaveBeenCalled();
+    const { setReadonly } = await import("../../../modules/vault/data/fs-readonly");
+    expect((await verbs.getVersion("f", null, { mine: "discard", seen: "mine" })).text).toContain("still checked out to you");
+    expect(setReadonly).toHaveBeenLastCalledWith("/v/f.SLDPRT", false);
+    expect(h.release).not.toHaveBeenCalled();
+  });
+  it("never over what is open", async () => {
+    for (const saved of ["unsaved", "unknown"] as const) {
+      put({ here: "twoVersions", local: mineHere, saved });
+      expect(await verbs.getVersion("f", null, { mine: "discard", seen: "mine" })).toMatchObject({ ok: false, needs: "unsaved" });
+    }
+    expect(h.toVault).not.toHaveBeenCalled();
+  });
+});
+
+describe("while nobody knows what SolidWorks holds, a tick is what lets go of it", () => {
+  const mineHere = { ...local, sha256: "mine", readonly: false };
+  const me = (o: Partial<FileState> = {}) => put({ who: "me", lock: lockOf("me"), saved: "unknown", ...o }, [lockOf("me")]);
+  const given = () => h.undo.mockImplementation(async () => { put({}, []); return { kind: "done" }; });
+  it("give back: refused without it, also never when it is open", async () => {
+    given();
+    me();
+    expect(await verbs.giveBack("f")).toMatchObject({ ok: false, needs: "unsaved" });
+    me({ saved: "unsaved" });
+    expect(await verbs.giveBack("f", { asSaved: true })).toMatchObject({ ok: false, needs: "unsaved" });
+    me({ here: "edited" });
+    expect(await verbs.giveBack("f", { asSaved: true })).toMatchObject({ ok: false, needs: "changed" });
+    me();
+    h.bytesAre.mockResolvedValueOnce(false);
+    expect(await verbs.giveBack("f", { asSaved: true })).toMatchObject({ ok: false, needs: "changed" });
+    expect(h.undo).not.toHaveBeenCalled();
+    expect((await verbs.giveBack("f", { asSaved: true })).ok).toBe(true);
+    expect(h.undo).toHaveBeenCalledWith(expect.objectContaining({ vaultRoot: null }));
+  });
+  it("get a version over an edit, or over an older copy", async () => {
+    h.toVault.mockResolvedValue({ kind: "done", dest: "/v/f.SLDPRT" });
+    h.save.mockResolvedValue("/elsewhere/mine.SLDPRT");
+    me({ here: "edited", local: mineHere });
+    expect(await verbs.getVersion("f", null, { mine: "keep", seen: "mine" })).toMatchObject({ needs: "unsaved" });
+    me({ here: "behind", local: mineHere, localNum: 5 });
+    expect(await verbs.getVersion("f", null)).toMatchObject({ needs: "unsaved" });
+    me({ here: "edited", local: mineHere, saved: "unsaved" });
+    expect(await verbs.getVersion("f", null, { mine: "keep", seen: "mine", asSaved: true })).toMatchObject({ needs: "unsaved" });
+    expect(h.toVault).not.toHaveBeenCalled();
+    me({ here: "edited", local: mineHere });
+    expect((await verbs.getVersion("f", null, { mine: "keep", seen: "mine", asSaved: true })).ok).toBe(true);
+    me({ here: "behind", local: mineHere, localNum: 5 });
+    expect((await verbs.getVersion("f", null, { asSaved: true })).ok).toBe(true);
+  });
+  it("many: the ticked ones that make no version go back, the open ones stay", async () => {
+    h.batch.mockResolvedValue({ op: "checkin", total: 1, ok: 1, aborted: false, stopped: false, status: "", failedCount: 0, outcomes: [], done: ["f"] });
+    const o = { asSaved: new Set(["f"]), unchanged: new Set(["f"]) };
+    me({ saved: "unsaved" });
+    expect((await verbs.checkInMany(["f"], null, o))!.outcomes).toHaveLength(1);
+    me();
+    expect((await verbs.checkInMany(["f"], null, { unchanged: new Set(["f"]) }))!.outcomes).toHaveLength(1);
+    put({ who: "me", saved: "unknown" }, [lockOf("me")], { freshScan: async () => false });
+    expect((await verbs.checkInMany(["f"], null, o))!.outcomes).toHaveLength(1);
+    expect(h.batch).not.toHaveBeenCalled();
+    me();
+    expect((await verbs.checkInMany(["f"], null, o))!.done).toEqual(["f"]);
+  });
 });

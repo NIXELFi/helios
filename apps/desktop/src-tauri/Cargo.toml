@@ -46,6 +46,10 @@ rayon = { workspace = true }
 plugin-host = { path = "../../../crates/plugin-host" }
 ulid = "1"
 
+# Already linked by rustls; hashes files on Apple silicon, see commands/sha256.rs.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+ring = "0.17"
+
 # Windows-only: the SOLIDWORKS add-in injector writes per-user (HKCU) registry
 # entries (no RegAsm/admin). winreg is a Windows crate, so it must not be pulled
 # in on macOS/Linux — the whole addin_injector module is #[cfg(windows)].

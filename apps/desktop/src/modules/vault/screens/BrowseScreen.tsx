@@ -348,11 +348,13 @@ export function BrowseScreen() {
     setPrompt({ kind });
   }
 
-  function handleActionComplete() {
+  function handleActionComplete(fileId?: FileId) {
     refetchLocks();
-    // Re-reads every live file in the vault, which covers the current folder —
-    // no separate folder query any more.
-    refetchAllFiles();
+    // One row changed (check out, check in, cancel, get latest): re-read that
+    // row. Each click used to pull every page of the vault's catalog.
+    if (fileId) refreshIds([fileId]);
+    // No id: the row itself went away (a discarded draft), so the whole list.
+    else refetchAllFiles();
     rescan();
   }
 
@@ -864,6 +866,7 @@ export function BrowseScreen() {
         isWatched={selectedFile ? isWatched(selectedFile) : false}
         onToggleWatch={toggleWatch}
         localFile={selectedLocal}
+        scanReady={localFiles != null}
       />
       </DetailPane>
       </div>

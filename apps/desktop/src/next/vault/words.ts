@@ -54,7 +54,7 @@ export function factLine(f: VaultFile, s: FileState, nameOf: (id: string) => str
       // Its bytes are in the vault, where nobody else sees them. A draft prints no version.
       return `Private to you until you check it in.${s.who === "nobody" ? " Not checked out." : ""}${s.saved === "unsaved" ? (isCad(f.name) ? " Unsaved in SolidWorks." : " Open in another program.") : ""}`;
     case "notStored":
-      return "Solver output. The vault does not store it.";
+      return v ? `Solver output, ${v} in the vault. Helios does not get it by itself.` : "Solver output. The vault does not store it.";
     default:
   }
   if (s.unproven) return `${s.who === "me" && since ? `Yours since ${since}. ` : ""}Not known yet which version is here.${v ? ` The vault has ${v}.` : ""}`;
@@ -115,15 +115,28 @@ export function refusal(message: string | null | undefined, nameOf?: string): st
   return nameOf ? m.replace(/\bfile [0-9a-f]{8}-[0-9a-f-]{27}\b/i, nameOf) : m;
 }
 
-/** How a Get went, also what was left alone and why. */
-export function getResult(r: BatchResult): { text: string; tone?: "error" } {
+/** `a, why`, `a and b, why` when they share it, and how many more. */
+function those(xs: BatchResult["outcomes"]): string {
+  const why = (o: BatchResult["outcomes"][number]) => lower(refusal(o.reason, o.name)).replace(/\.$/, "");
+  if (xs.every((o) => why(o) === why(xs[0]!))) {
+    const names = xs.slice(0, 3).map((o) => o.name);
+    const rest = xs.length - names.length;
+    return `${rest || names.length < 2 ? names.join(", ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`}${rest ? ` and ${rest} more` : ""}, ${why(xs[0]!)}`;
+  }
+  const rest = xs.length - 2;
+  return `${xs.slice(0, 2).map((o) => `${o.name}, ${why(o)}`).join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+}
+
+/** How a Get went, also what was left alone and why. `edited`: more in that place, not asked for because they are edited. */
+export function getResult(r: BatchResult, edited = 0): { text: string; tone?: "error" } {
+  const also = edited ? ` ${plural(edited, "edited file")} ${edited === 1 ? "was" : "were"} not touched.` : "";
   const n = r.done?.length ?? r.ok;
   const one = r.total === 1 ? r.outcomes[0] : undefined;
-  if (one) return { text: `${one.name}: ${lower(refusal(one.reason, one.name))}`, tone: one.kind === "failed" ? "error" : undefined };
+  if (one) return { text: `${one.name}: ${lower(refusal(one.reason, one.name))}${also ? `${/\.$/.test(refusal(one.reason, one.name)) ? "" : "."}${also}` : ""}`, tone: one.kind === "failed" ? "error" : undefined };
   const head = r.stopped ? `Stopped. Got ${n} of ${r.total}.` : n === r.total ? `Got ${plural(n, "file")}.` : `Got ${n} of ${r.total}.`;
   const bad = r.outcomes.filter((o) => o.kind === "failed");
   const kept = r.outcomes.filter((o) => o.kind === "skipped");
-  const say = (what: string, xs: typeof bad) => (xs.length ? ` ${plural(xs.length, "file")} ${what}: ${xs[0]!.name}, ${lower(refusal(xs[0]!.reason))}` : "");
-  return { text: `${head}${say("did not arrive", bad)}${say(kept.length === 1 ? "was left as it is" : "were left as they are", kept)}`.replace(/([^.])$/, "$1."), tone: bad.length ? "error" : undefined };
+  const say = (what: string, xs: typeof bad) => (xs.length ? ` ${plural(xs.length, "file")} ${what}: ${those(xs)}.` : "");
+  return { text: `${head}${say("did not arrive", bad)}${say(kept.length === 1 ? "was left as it is" : "were left as they are", kept)}${also}`, tone: bad.length ? "error" : undefined };
 }
 const lower = (t: string): string => (/^[A-Z][a-z]/.test(t) && !/^(Helios|SolidWorks)\b/.test(t) ? t[0]!.toLowerCase() + t.slice(1) : t);

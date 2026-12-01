@@ -21,7 +21,8 @@ use std::sync::OnceLock;
 
 use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
+use super::sha256::Sha256;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +73,25 @@ impl<W: Write> Write for HashingWriter<W> {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// Remembers whether the SOURCE failed, so a dropped connection under the gzip
+/// decoder is not mistaken for a body that is not gzip.
+struct SourceReader<R: Read> {
+    inner: R,
+    error: Option<String>,
+}
+
+impl<R: Read> Read for SourceReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let out = self.inner.read(buf);
+        if let Err(e) = &out {
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                self.error = Some(e.to_string());
+            }
+        }
+        out
     }
 }
 
@@ -138,9 +158,12 @@ fn fetch(
     let mut body = response;
     let mut magic = [0u8; 2];
     let magic_len = read_up_to(&mut body, &mut magic)
-        .map_err(|e| FetchError::Transport(format!("read response body: {e}")))?;
+        .map_err(|e| FetchError::Transport(format!("network error: read response body: {e}")))?;
     let is_gzip = !force_raw && magic_len == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
-    let mut source = std::io::Cursor::new(magic[..magic_len].to_vec()).chain(body);
+    let mut source = SourceReader {
+        inner: std::io::Cursor::new(magic[..magic_len].to_vec()).chain(body),
+        error: None,
+    };
 
     let file = fs::File::create(temp)
         .map_err(|e| FetchError::Transport(format!("create {}: {e}", temp.display())))?;
@@ -155,6 +178,10 @@ fn fetch(
     } else {
         std::io::copy(&mut source, &mut sink)
     };
+    // "network error" is what the JS retry loop recognises as transient.
+    if let Some(e) = &source.error {
+        return Err(FetchError::Transport(format!("network error: read response body: {e}")));
+    }
     if let Err(e) = copied {
         return Err(if is_gzip {
             FetchError::Decode(format!("gzip decode failed: {e}"))
@@ -245,6 +272,7 @@ pub async fn download_object_to_temp(req: DownloadRequest) -> Result<DownloadRes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::io::BufRead;
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -371,6 +399,35 @@ mod tests {
         let err = download_to_temp(&request(url, dest, HELLO_SHA)).expect_err("should fail");
         assert!(err.contains("504"), "{err}");
         server.join().ok();
+    }
+
+    /// A response whose connection drops halfway through the body.
+    fn cut_in_half(body: &[u8]) -> Vec<u8> {
+        let mut out = http(200, "OK", body);
+        out.truncate(out.len() - body.len() / 2);
+        out
+    }
+
+    #[test]
+    fn a_dropped_connection_is_a_network_error_and_is_not_fetched_again() {
+        // Not compressible, so the gzip body is well past the magic when it is cut.
+        let mut x = 1u32;
+        let payload: Vec<u8> = (0..400_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        for body in [gzip(&payload), payload.clone()] {
+            // A second response is on offer: taking it is the old bug.
+            let (url, _server) = serve(vec![cut_in_half(&body), http(200, "OK", &body)]);
+            let dest = scratch_dest("cut");
+            let err = download_to_temp(&request(url.clone(), dest.clone(), HELLO_SHA))
+                .expect_err("should fail");
+            assert!(err.contains("network error"), "{err}");
+            let parent = Path::new(&dest).parent().expect("parent").to_path_buf();
+            assert_eq!(fs::read_dir(&parent).expect("read dir").count(), 0);
+        }
     }
 
     #[test]

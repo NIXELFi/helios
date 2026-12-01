@@ -114,7 +114,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
               {on && <Command onClick={() => setF({ ...NO_LEDGER_FILTERS, q: f.q })}>Show all</Command>}
             </div>
             <div className="nx-ag-listwrap">
-              <DataList ref={listRef} label="Ledger" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.vendor || x.description} describe={(x) => `${dateText(x.date)}, ${signedMoney(x.amount_cents)}, ${x.category}`} columns={columns} rowHeight={44} multi={false} pad={4} selection={adding ? NO_SELECTION : sel} onSelect={pick}
+              <DataList ref={listRef} onOpen={() => setShown(true)} label="Ledger" groups={groups} getId={(x) => String(x.id)} getLabel={(x) => x.vendor || x.description} describe={(x) => `${dateText(x.date)}, ${signedMoney(x.amount_cents)}, ${x.category}`} columns={columns} rowHeight={44} multi={false} pad={4} selection={adding ? NO_SELECTION : sel} onSelect={pick}
                 menu={(x) => [{ label: "Show this week only", run: () => set({ start: weekOf(x.date), end: new Date(Date.parse(`${weekOf(x.date)}T12:00:00`) + 6 * 864e5).toISOString().slice(0, 10) }) }, !!x.vendor && { label: `Show ${x.vendor} only`, run: () => set({ q: x.vendor! }) }, { label: "Show its account only", run: () => set({ account: String(x.account_id) }) }]}
                 empty={fin.txns.length ? <Empty action={<Button onClick={() => setF(NO_LEDGER_FILTERS)}>Show all</Button>}>No line matches.</Empty> : <Empty action={<Button onClick={() => go({ at: "files" })}>Bring in files...</Button>}>The ledger is empty.</Empty>} />
             </div>

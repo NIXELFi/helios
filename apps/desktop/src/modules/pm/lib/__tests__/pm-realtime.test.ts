@@ -80,6 +80,16 @@ describe("subscribePmRealtime", () => {
     expect(h.removeChannel).toHaveBeenCalledTimes(1);
   });
 
+  it("says when the channel came back, not when it first joined", () => {
+    const h = realtimeClient();
+    const onGap = vi.fn();
+    subscribePmRealtime(h.client, vi.fn(), onGap);
+    h.fireStatus("SUBSCRIBED");
+    expect(onGap).not.toHaveBeenCalled();
+    h.fireStatus("SUBSCRIBED");
+    expect(onGap).toHaveBeenCalledTimes(1);
+  });
+
   it("gives each subscription a distinct channel name", () => {
     const h = realtimeClient();
     subscribePmRealtime(h.client, vi.fn());

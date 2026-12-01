@@ -206,6 +206,70 @@ describe("useAutoSync", () => {
     c.unmount();
   }, 25_000);
 
+  describe("a writable copy of a known older version that no ledger entry names", () => {
+    const files = [makeFile("f1", "x.bin")];
+    const versionsByFileId = new Map<string, Version[]>([["f1", [{ ...makeVersion("f1", "sha-new"), version_num: 5 }]]]);
+    const copy = [{ relativePath: "x.bin", absolutePath: "/v/x.bin", sha256: "sha-old", sizeBytes: 1, basename: "x.bin", readonly: false }] as LocalFile[];
+    const still = async () => true;
+    const disk = { onDisk: async () => true, bytesAre: vi.fn(async () => true), holdStill: vi.fn(async () => still) };
+    const known = (_: string, sha: string) => (sha === "sha-old" ? 3 : null);
+    const locks: Lock[] = [];
+    const base = { enabled: true, files, localFiles: copy, versionsByFileId, locks, currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: "v1", disk, known };
+    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, AUTO_SYNC_QUIET_MS + 80)); });
+    const pass = async (over: object) => {
+      disk.bytesAre.mockClear();
+      const o = { ...base, ...over };
+      const r = renderHook(() => useAutoSync(o), { wrapper });
+      await settle();
+      return r;
+    };
+    it("is brought up to date, and hashed again before the write", async () => {
+      const r = await pass({});
+      expect(downloadCalls.map((c) => c.sha)).toEqual(["sha-new"]);
+      expect(disk.bytesAre).toHaveBeenCalledWith("/v/x.bin", "sha-old");
+      await act(async () => { resolveDownload("sha-new", true); });
+      await waitFor(() => expect(r.result.current.busy).toBe(false));
+      expect(r.result.current.lastHeldBack).toBe(0);
+    });
+    it("is left when it is mine, was saved since, is open, is named by the ledger, or is not known to be older", async () => {
+      const mine: Lock[] = [{ id: "l", file_id: "f1", user_id: "u1", acquired_at: "t", released_at: null, force_released_by: null }];
+      const openHere = new Set(["X.bin"]);
+      const cases: [string, object, number][] = [
+        ["mine", { locks: mine }, 0], ["open", { openInSw: openHere }, 1], ["newest", { known: () => 5 }, 1], ["no version", { known: () => null }, 1], ["no disk to ask", { disk: undefined }, 1], ["nobody to ask", { known: undefined }, 1],
+      ];
+      for (const [name, over, n] of cases) {
+        const r = await pass(over);
+        expect([name, downloadCalls.length, r.result.current.lastHeldBack]).toEqual([name, 0, n]);
+        if (n) expect(r.result.current.heldBack).toEqual([{ id: "f1", name: "x.bin" }]);
+        r.unmount();
+      }
+      disk.bytesAre.mockResolvedValueOnce(false);
+      (await pass({})).unmount();
+      expect(downloadCalls).toHaveLength(0);
+      seedLedger("x.bin"); // names "x", another version
+      const r = await pass({});
+      expect([downloadCalls.length, r.result.current.lastHeldBack]).toEqual([0, 1]);
+      r.unmount();
+    }, 30_000);
+    it("is looked at again when the server answers, and when it is closed", async () => {
+      const r = renderHook((o: object) => useAutoSync({ ...base, ...o }), { wrapper, initialProps: { known: () => null, openInSw: new Set<string>() } as object });
+      await settle();
+      const openHere = new Set(["x.bin"]);
+      r.rerender({ known, openInSw: openHere });
+      await act(async () => { await new Promise((x) => setTimeout(x, 2900)); });
+      expect(downloadCalls).toHaveLength(0);
+      const none = new Set<string>();
+      r.rerender({ known, openInSw: none });
+      await waitFor(() => expect(downloadCalls).toHaveLength(1), { timeout: 5000 });
+    }, 15_000);
+    it("says which did not arrive", async () => {
+      const r = await pass({});
+      await act(async () => { resolveDownload("sha-new", false); });
+      await waitFor(() => expect(r.result.current.lastFailed).toBe(1));
+      expect(r.result.current.failedFiles).toEqual([{ id: "f1", name: "x.bin" }]);
+    });
+  });
+
   it("reconciles read-only bits to lock state (writable iff checked out by ME)", async () => {
     // All present files are synced (no downloads); the pass runs to reconcile.
     const files: VaultFile[] = [

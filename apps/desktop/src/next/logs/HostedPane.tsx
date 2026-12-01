@@ -39,7 +39,9 @@ function Hosted({ pane, pair }: { pane: WidgetPane; pair: Pair }) {
   const whole = useUi((s) => s.whole);
   const theme = useThemeVersion();
   const run = pair.run;
-  const other = pair.ref && pair.ref.session.id !== run?.id ? pair.ref.session : null;
+  // The shipped widgets read every run at the same clock: a whole run joins them only when both clocks begin together.
+  const apart = !!pair.ref && !pair.ref.lap && Math.abs(pair.ref.startUs - (pair.main?.startUs ?? 0)) > 1000;
+  const other = pair.ref && !apart && pair.ref.session.id !== run?.id ? pair.ref.session : null;
   const revision = (run?.store.revision ?? 0) + (other?.store.revision ?? 0);
   // The run on screen and the one it is compared with; more only as overlaid laps.
   const visible = useMemo(() => {

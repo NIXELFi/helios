@@ -212,3 +212,19 @@ describe("words", () => {
     expect([t.title, t.subteam.code, t.owners.map((o) => o.id), t.description]).toEqual(["Bracket", "CHA", ["maya", "wren"], null]);
   });
 });
+
+describe("the flat Table keeps finished work at its foot", () => {
+  const order = taskOrder("due");
+  const flat = (doneLast: boolean, keepDone?: ReadonlySet<string>) =>
+    groupTasks({ shown: [T("old", { status: "done", due_date: "2026-10-01" }), T("open", { due_date: "2026-12-01" }), T("late", { due_date: "2026-11-01" })], outside: [], by: "none", order, milestones: [], today: "2026-11-29", uid: "maya", dayText: (d) => d, usName: "us", doneLast, keepDone });
+  test("Classic's one list by due day, done among the rest, unless the Table asks for done last", () => {
+    expect(flat(false).map((g) => [g.id, g.tasks.map((t) => t.id)])).toEqual([["all", ["old", "late", "open"]]]);
+  });
+  test("with done last, open work is read first in Classic's order and Done is a group that folds", () => {
+    const g = flat(true);
+    expect(g.map((x) => [x.id, x.title, x.tasks.map((t) => t.id), !!x.fold])).toEqual([["all", "", ["late", "open"], false], ["done", "Done", ["old"], true]]);
+  });
+  test("a task ticked done a moment ago stays where it was", () => {
+    expect(flat(true, new Set(["old"])).map((g) => g.id)).toEqual(["all"]);
+  });
+});

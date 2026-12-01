@@ -181,7 +181,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
             }}
             onOpen={(i) => { if (i.node.children.length && !flat) { const n = new Set(open); if (n.has(i.key)) n.delete(i.key); else n.add(i.key); setOpen(n); } else if (i.row) onPeek(); }}
             onPeek={(i) => i.row && onPeek()}
-            menu={(i) => (i.row ? rowMenu(b, i.row, new Set([i.row.id])) : [])}
+            menu={(i, keys) => (i.row ? rowMenu(b, i.row, new Set(items.flatMap((x) => (x.row && (x.key === i.key || (keys.has(i.key) && keys.has(x.key))) ? [x.row.id] : [])))) : [])}
             empty={<Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
           />
         )}

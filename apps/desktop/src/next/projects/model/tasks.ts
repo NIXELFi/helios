@@ -115,14 +115,21 @@ export interface TaskFilter {
   type: readonly string[];
   subsystem: readonly string[];
   team: readonly string[];
+  /** Done tasks are listed. Classic lists them, so the bar starts there. */
   done: boolean;
+  /** Due on or after this day, `YYYY-MM-DD`. */
+  from: string | null;
+  /** Due on or before this day. */
+  to: string | null;
+  /** The subteam and type chips fade what they do not pick instead of hiding it (Classic's "dim others"). */
+  dim: boolean;
 }
-export const NO_FILTER: TaskFilter = { q: "", who: null, only: null, status: [], priority: [], type: [], subsystem: [], team: [], done: false };
+export const NO_FILTER: TaskFilter = { q: "", who: null, only: null, status: [], priority: [], type: [], subsystem: [], team: [], done: true, from: null, to: null, dim: true };
 
 /** Is anything hidden by hand? Showing done tasks hides nothing. */
-export const isFiltering = (f: TaskFilter): boolean => !!f.q.trim() || f.who !== null || f.only !== null || f.status.length + f.priority.length + f.type.length + f.subsystem.length + f.team.length > 0;
+export const isFiltering = (f: TaskFilter): boolean => !!f.q.trim() || f.who !== null || f.only !== null || !!f.from || !!f.to || f.status.length + f.priority.length + f.type.length + f.subsystem.length + f.team.length > 0;
 
-export const ONLY_WORD: Record<Only, string> = { late: "Late", week: "Next 7 days", blocked: "Blocked", unowned: "No owner", undated: "No date", review: "In review", longest: "Longest chain" };
+export const ONLY_WORD: Record<Only, string> = { late: "Late", week: "Next 7 days", blocked: "Blocked", unowned: "No owner", undated: "No date", review: "Needs review", longest: "Longest chain" };
 
 export function passesOnly(t: TaskRow, only: Only | null, today: string, longest: ReadonlySet<string>): boolean {
   switch (only) {
@@ -148,14 +155,19 @@ export function passesOnly(t: TaskRow, only: Only | null, today: string, longest
   }
 }
 
+/** The subteam and type chips. With `dim` a task that fails them stays, faded. */
+export const matchesScopeChips = (t: TaskRow, f: Pick<TaskFilter, "team" | "type">): boolean =>
+  (f.type.length === 0 || f.type.includes(t.type)) && (f.team.length === 0 || f.team.some((id) => inSubteam(t, id)));
+
 export function passesFilter(t: TaskRow, f: TaskFilter, today: string, longest: ReadonlySet<string>): boolean {
+  if (f.from && !(t.due_date && t.due_date.slice(0, 10) >= f.from)) return false;
+  if (f.to && !(t.due_date && t.due_date.slice(0, 10) <= f.to)) return false;
   if (f.who !== null && (f.who === "-" ? ownerIds(t).length > 0 : !owns(t, f.who))) return false;
   if (!passesOnly(t, f.only, today, longest)) return false;
   if (f.status.length && !f.status.includes(t.status)) return false;
   if (f.priority.length && !f.priority.includes(t.priority)) return false;
-  if (f.type.length && !f.type.includes(t.type)) return false;
+  if (!f.dim && !matchesScopeChips(t, f)) return false;
   if (f.subsystem.length && !f.subsystem.includes(t.subsystem_id ?? "-")) return false;
-  if (f.team.length && !f.team.some((id) => inSubteam(t, id))) return false;
   const q = f.q.trim().toLowerCase();
   if (q) {
     const hay = `${t.title} ${(t.owners ?? []).map((o) => o.name).join(" ")} ${t.owner?.name ?? ""} ${STATUS_WORD[t.status]} ${t.subteam?.name ?? ""} ${t.subsystem?.name ?? ""} ${t.description ?? ""}`.toLowerCase();
@@ -175,13 +187,14 @@ export function filterWords(f: TaskFilter, name: (uid: string) => string, sub: (
   if (f.type.length) w.push(f.type.length === 1 ? "type" : "types");
   if (f.subsystem.length) w.push(f.subsystem.map((s) => (s === "-" ? "no subsystem" : sub(s))).join(" or "));
   if (f.team.length) w.push(f.team.map(team).join(" or "));
+  if (f.from || f.to) w.push(f.from && f.to ? `due ${f.from} to ${f.to}` : f.from ? `due from ${f.from}` : `due by ${f.to}`);
   return w.length < 2 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`;
 }
 
 /* ---------- order ---------- */
 
-export type SortId = "due" | "start" | "priority" | "owner" | "name" | "status" | "manual";
-export const SORT_WORD: Record<SortId, string> = { due: "Due", start: "Start", priority: "Priority", owner: "Owner", name: "Name", status: "Status", manual: "By hand, on this computer" };
+export type SortId = "due" | "start" | "priority" | "owner" | "name" | "status" | "manual" | "subteam" | "type" | "subsystem";
+export const SORT_WORD: Record<SortId, string> = { due: "Due", start: "Start", priority: "Priority", owner: "Owner", name: "Name", status: "Status", manual: "By hand, on this computer", subteam: "Subteam", type: "Type", subsystem: "Subsystem" };
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 /** Nothing sorts after everything. */
@@ -196,6 +209,12 @@ export function taskOrder(sort: SortId, dir: "asc" | "desc" = "asc", manual: rea
         return names.compare(a.title, b.title);
       case "owner":
         return names.compare(last(a.owner?.name), last(b.owner?.name));
+      case "subteam":
+        return names.compare(last(a.subteam?.name), last(b.subteam?.name));
+      case "subsystem":
+        return names.compare(last(a.subsystem?.name), last(b.subsystem?.name));
+      case "type":
+        return names.compare(a.type, b.type);
       case "priority":
         return PRIORITY_ORDER.indexOf(a.priority) - PRIORITY_ORDER.indexOf(b.priority);
       case "status":
@@ -226,6 +245,8 @@ export interface TaskGroup {
   outside: ReadonlySet<string>;
   /** For the board: what dropping here would set. */
   set?: { status?: TaskStatus; owner_id?: string | null; subsystem_id?: string | null };
+  /** The finished tasks of a flat list, kept at its foot and closed until somebody opens them. */
+  fold?: boolean;
 }
 
 /** Milestones still ahead, soonest first. */
@@ -252,9 +273,11 @@ export interface GroupInput {
   dayText: (iso: string) => string;
   /** `us` or a subteam name, for work that waits on this scope. */
   usName: string;
+  /** A flat list keeps what is done at its foot, in a group of its own, so open work is what is read first. */
+  doneLast?: boolean;
 }
 
-export function groupTasks({ shown, outside, by, order, milestones, today, uid, keepDone, dayText, usName }: GroupInput): TaskGroup[] {
+export function groupTasks({ shown, outside, by, order, milestones, today, uid, keepDone, dayText, usName, doneLast }: GroupInput): TaskGroup[] {
   const map = new Map<string, TaskGroup & { o: number; out: Set<string> }>();
   const put = (id: string, title: string, o: number, t: TaskRow, isOutside: boolean, more: Partial<TaskGroup> = {}) => {
     let g = map.get(id);
@@ -294,6 +317,7 @@ export function groupTasks({ shown, outside, by, order, milestones, today, uid, 
     }
     if (by === "status") return put(`s:${t.status}`, STATUS_WORD[t.status], STATUS_ORDER.indexOf(t.status), t, !!c, { set: { status: t.status } });
     if (by === "subsystem") return put(`b:${t.subsystem_id ?? "-"}`, t.subsystem?.name ?? "No subsystem", t.subsystem_id ? 1 : 9, t, !!c, { set: { subsystem_id: t.subsystem_id } });
+    if (doneLast && t.status === "done" && !keepDone?.has(t.id)) return put("done", "Done", 99, t, !!c, { fold: true });
     return put("all", "", 0, t, !!c);
   };
   for (const c of outside) place(c.task, c);

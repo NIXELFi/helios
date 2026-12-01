@@ -18,6 +18,8 @@ export interface PeopleProps {
   selected: string | null;
   cold: boolean;
   onSelect: (id: string) => void;
+  /** Enter or a double press: their details. */
+  onOpen: () => void;
   onLine: (id: string, line: PersonLine) => void;
   onClear: () => void;
   onSubteam: (id: string) => void;
@@ -328,6 +330,7 @@ function PeopleList(p: PeopleProps & { teams: WallTeam[]; narrowed: boolean }) {
       describe={(r) => r.p.roles.map((x) => roleText(x, a.subteamName)).join(", ")}
       selection={selection}
       onSelect={(s) => { const id = only(s); const r = rows.find((x) => x.id === id); if (r) { picked.current = r.id; p.onSelect(r.p.user_id); } }}
+      onOpen={p.onOpen}
       onToggleGroup={(id, c) => setShut((x) => ({ ...x, [id]: c }))}
       sort={sort} onSort={(id) => setSort(sort?.id !== id ? { id, dir: "asc" } : sort.dir === "asc" ? { id, dir: "desc" } : null)}
       menu={(r) => [{ label: "Add a role...", why: a.grants.rolesFor(null).length ? null : "You cannot give any role.", run: () => p.onLine(r.p.user_id, { kind: "grant" }) }, { label: "Copy email", why: r.p.email ? null : "There is no email.", run: () => void navigator.clipboard?.writeText(r.p.email ?? "").catch((e) => a.note.show({ text: say(e), tone: "error" })) }]}

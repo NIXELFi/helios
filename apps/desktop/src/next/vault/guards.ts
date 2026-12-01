@@ -51,18 +51,18 @@ export function checkInWhy(v: VaultServices, s: FileState): string | null {
   if (w) return w;
   if (s.who !== "me") return s.who === "other" ? "Somebody else has it" : "Not checked out";
   if (!v.vaultPath) return "No Helios folder is chosen on this computer";
-  if (s.here === "notHere") return "There is no copy on this computer";
+  if (s.here === "notHere" || s.here === "notStored") return "There is no copy on this computer";
   if (s.unproven) return UNKNOWN_COPY;
   if (s.here === "behind") return "Your copy is an older version nobody edited. Get the new one first.";
   return bytesWhy(v);
 }
 
 /** Putting a version back writes over the copy here: never over edits, or what may not be saved. */
-export function putBackWhy(v: VaultServices, s: FileState): string | null {
+export function putBackWhy(v: VaultServices, s: FileState, f: VaultFile): string | null {
   const w = writeWhy(v);
   if (w) return w;
   if (s.who === "other" && s.lock) return `${v.nameOf(s.lock.user_id)} has it checked out`;
-  if (hasEdits(s)) return "It was edited here. Check that in, or throw it away first.";
+  if (hasEdits(s)) return s.who === "me" ? "It was edited here. Check that in, or throw it away first." : `It was edited here. Get v${f.latest?.version_num ?? ""} first.`;
   if (s.saved === "unsaved") return "It is open and may hold changes that are not saved. Save and close it first.";
   if (s.saved === "unknown") return "SolidWorks may hold newer changes. Check it in first, or close SolidWorks.";
   if (v.vaultPath) {
@@ -72,7 +72,7 @@ export function putBackWhy(v: VaultServices, s: FileState): string | null {
   return null;
 }
 
-/** Giving back is safe only when the bytes are the vault's and nothing is open. */
+/** Giving back is safe only when the bytes are the vault's and nothing is open. Where that is not known it is asked first. */
 export function giveBackWhy(v: VaultServices, s: FileState): string | null {
   const w = writeWhy(v);
   if (w) return w;
@@ -80,7 +80,6 @@ export function giveBackWhy(v: VaultServices, s: FileState): string | null {
   if (s.draft) return "It was never checked in. Check it in, or throw it away.";
   if (hasEdits(s)) return "It was edited here. Check it in, or throw the changes away.";
   if (s.saved === "unsaved") return "It is open and may not be saved";
-  if (s.saved === "unknown") return "SolidWorks may hold newer changes";
   if (v.vaultPath && v.rootMissing) return "The Helios folder cannot be reached";
   return null;
 }
@@ -94,6 +93,13 @@ export function getWhy(v: VaultServices): string | null {
 /** Bytes put under an open document are built over by the next save there. */
 export function getFileWhy(v: VaultServices, s: FileState): string | null {
   return getWhy(v) ?? (s.unproven ? UNKNOWN_COPY : null) ?? (s.local && s.saved === "unsaved" ? "It is open here and may hold changes that are not saved. Save and close it first" : null);
+}
+
+/** One version over the copy here, edits and all. What SolidWorks may hold is asked in the line. */
+export function getVersionWhy(v: VaultServices, s: FileState, older: boolean): string | null {
+  if (s.draft) return "It was never checked in";
+  if (older && s.who === "me") return "You have it checked out. Put that version back, or save a copy of it";
+  return getFileWhy(v, s);
 }
 
 /** A file can be deleted by whoever holds it, or an admin of the vault. */

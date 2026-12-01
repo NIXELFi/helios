@@ -20,8 +20,9 @@ import { MathPanel, openMath } from "./MathPanel";
 import { exportCsv, exportKml } from "./exports";
 import { paneId, type Pane, type WidgetPane } from "./layouts";
 import { hostedLabel, widgetWord } from "./HostedPane";
-import { addPane, currentLayout, did, patchPane, patchWidget, removeWidget, setUi, useUi, useViewState, type Pair } from "./model";
+import { addPane, currentLayout, did, patchPane, patchWidget, removePane, removeWidget, setUi, useUi, useViewState, type Pair } from "./model";
 import { removeRun } from "./runs";
+import { paneName } from "./Traces";
 import { plainUnit } from "../../lib/logs/source-units";
 
 export function Panel({ pair }: { pair: Pair }) {
@@ -231,6 +232,7 @@ function ChannelPanel({ pair }: { pair: Pair }) {
     <>
       {pane?.kind === "trace" && <PaneScale pane={pane} />}
       {ids.map((id) => <ChannelFacts key={id} id={id} pair={pair} />)}
+      {pane && pane.kind !== "delta" && ids === pane.channels && <div className="nx-logs-foot2"><Button onClick={() => removePane(pane.id, paneName(pane, pair))}>Remove</Button></div>}
     </>
   );
 }

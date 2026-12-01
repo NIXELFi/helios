@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IconChevronDown, IconChevronUp, IconExternalLink, IconX } from "@tabler/icons-react";
 import type { TaskRow } from "@helios/pm-ui";
+import { computeCriticalPath } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
 import { PRIORITY_ORDER, PRIORITY_WORD, STATUS_WORD, TYPE_ORDER, TYPE_WORD } from "@pm/lib/labels";
 import { MAX_ESTIMATE_DAYS } from "@pm/lib/estimateDays";
@@ -18,6 +19,7 @@ import { Due, NoFace, RingButton, statusItems } from "./bits";
 import { openField } from "./cellPick";
 import { InPlace, Row, Value } from "./fields";
 import { openPersonPick, openPick, openSubteamPick, openTaskPick } from "./pickers";
+import { TeamGlyph } from "./TeamGlyph";
 
 const P = { where: "pane" } as const;
 
@@ -88,7 +90,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
         </span>
       </div>
       <div className="nx-pj-under2">
-        <SubteamGlyph code={task.subteam?.code} size={14} />
+        <TeamGlyph code={task.subteam?.code} size={14} />
         <span className="nx-q nx-cut">{task.subteam?.name}{task.subsystem ? `, ${task.subsystem.name}` : ""}</span>
       </div>
       {parent && (
@@ -385,6 +387,9 @@ function MoreFields({ task, rights, why }: { task: TaskRow; rights: Rights; why:
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const co = ownerIds(task).filter((id) => id !== task.owner_id);
   const teams = (task.subteams ?? []).length ? task.subteams : task.subteam ? [task.subteam] : [];
+  const allDeps = usePmStore((x) => x.dependencies);
+  // Classic marks a task that is on the critical path.
+  const onChain = useMemo(() => computeCriticalPath(tasks, allDeps).has(task.id), [tasks, allDeps, task.id]);
   const choices = useMemo(() => {
     const list = subsystemsForSubteam(subsystems, task.subteam_id, recallSharing(projectId));
     return task.subsystem && !list.some((s) => s.id === task.subsystem_id) ? [task.subsystem, ...list] : list;
@@ -405,7 +410,7 @@ function MoreFields({ task, rights, why }: { task: TaskRow; rights: Rights; why:
         <div className="nx-pj-chips">
           {teams.map((s) => (
             <span key={s.id} className="nx-token">
-              <SubteamGlyph code={s.code} size={13} />
+              <TeamGlyph code={s.code} size={13} />
               <span className="nx-cut">{s.name}{s.id === task.subteam_id && teams.length > 1 ? <span className="nx-q">, leads</span> : null}</span>
               {!why && (
                 <button type="button" aria-label={`${s.name}, options`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
@@ -435,6 +440,7 @@ function MoreFields({ task, rights, why }: { task: TaskRow; rights: Rights; why:
       <Row label="Estimate">
         {why ? <span className="nx-pj-val nx-pj-still">{task.estimate_days === null ? "None" : plural(task.estimate_days, "day")}</span> : <NumberField small value={task.estimate_days} label="Estimate" unit="days" min={0} max={MAX_ESTIMATE_DAYS} allowEmpty width={96} placeholder="None" onCommit={(v) => act.setField([task], { estimate_days: v }, { commit: "Set the estimate", done: v === null ? "Estimate cleared." : `Estimated at ${plural(v, "day")}.` }, P)} />}
       </Row>
+      {onChain && <Row label="Chain"><span data-t="on-chain">On the critical path</span></Row>}
       <Row label="Readiness">
         <Value label="Manufacturing readiness" why={why} muted={task.mrl === null} onOpen={(e) => openMenu(e.currentTarget, [{ label: "None", checked: task.mrl === null, run: () => act.setField([task], { mrl: null }, { commit: "Clear the readiness", done: "Readiness cleared." }, P) }, "-", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ label: `MRL ${n}`, checked: task.mrl === n, run: () => act.setField([task], { mrl: n }, { commit: `Set MRL ${n}`, done: `${task.title}: MRL ${n}.` }, P) }))], { label: "Readiness" })}>
           <span>{task.mrl === null ? "None" : `MRL ${task.mrl}`}</span>

@@ -122,6 +122,9 @@ function mockClient(
             });
       }
       if (name === "pdm_is_admin") return Promise.resolve({ data: isAdmin, error: null });
+      // The vault's user list is only asked for by an admin of that vault
+      // (everyone else was refused by the server).
+      if (name === "pdm_is_admin_in") return Promise.resolve({ data: isAdmin, error: null });
       // Holder names now resolve via the vault-scoped pdm_list_vault_roles
       // (useVaultUsers(activeVaultId)); it returns display_name + email parity
       // with the global RPC. Empty list when no users are provided.

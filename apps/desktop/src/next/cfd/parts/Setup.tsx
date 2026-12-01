@@ -3,14 +3,16 @@ import { useState } from "react";
 import { PRESETS, findPreset } from "../../../modules/cfd/lib/presets";
 import type { JunctionKind } from "../../../modules/cfd/state/types";
 import { Checkbox, NumberField, Popup, RadioList, Segmented, TextField } from "../../kit";
-import { useHub } from "../hub";
-import { presetWord, rpms, runProblems } from "../model/setup";
+import { presetWord, rpms, runProblems, type RunPrefs } from "../model/setup";
 import { runPrefsNote } from "./words";
 
-export function RunSetup() {
-  const hub = useHub();
-  const p = hub.prefs;
-  const set = hub.setPrefs;
+/** A popover is drawn at the window's edge, outside CFD's providers: no hub here. What it was opened with does not follow either, so it keeps its own. */
+export function RunSetup({ prefs, setPrefs }: { prefs: RunPrefs; setPrefs: (p: Partial<RunPrefs>) => void }) {
+  const [p, setP] = useState(prefs);
+  const set = (next: Partial<RunPrefs>) => {
+    setP((was) => ({ ...was, ...next }));
+    setPrefs(next);
+  };
   const r = rpms(p);
   const bad = runProblems(p);
   const [list, setList] = useState(p.list ?? "");

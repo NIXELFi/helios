@@ -76,6 +76,18 @@ export function loadPersisted(): Persisted {
   }
 }
 
+/** Would both lists be written as the same bytes? Compares by reference, and
+ *  leaves out the cycles in flight, which are stripped before saving. */
+export function samePersisted(a: readonly Study[], b: readonly Study[]): boolean {
+  return a.length === b.length && a.every((x, i) => {
+    const y = b[i]!;
+    if (x === y) return true;
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    keys.delete("inFlight");
+    return [...keys].every((k) => (x as unknown as Record<string, unknown>)[k] === (y as unknown as Record<string, unknown>)[k]);
+  });
+}
+
 export function savePersisted(p: Persisted): SaveLevel {
   const baseStudies = p.studies.slice(0, MAX_STUDIES).map((s) => {
     // Strip transient in-flight buffer fields so we don't restore

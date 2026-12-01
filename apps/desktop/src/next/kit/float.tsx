@@ -1,8 +1,9 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  Component, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as RKeyboardEvent, type ReactNode,
 } from "react";
 import { IconCheck, IconChevronRight } from "@tabler/icons-react";
+import { recordBreadcrumb, recordLastError } from "../../lib/breadcrumbs";
 import { Portal } from "./scope";
 import { pushLayer } from "./layers";
 import { leave } from "./motion";
@@ -41,6 +42,8 @@ interface FloatState {
   width?: number;
   onClose?: () => void;
   back: Element | null;
+  /** The popover this menu was opened from: it stays, and is the open one again after. */
+  under?: FloatState;
   /** The row or tile a context menu belongs to: outlined while it is open. */
   mark?: Element | null;
   /** Opened by a press: nothing is highlighted until the pointer or a key says so. */
@@ -61,11 +64,13 @@ function setExpanded(at: FloatAt | undefined, v: boolean) {
   }
 }
 
-export function closeFloat(restoreFocus = true): void {
+/** A menu over a popover: going back (`restoreFocus`, or `menuOnly`) leaves the popover, anything else closes both. */
+export function closeFloat(restoreFocus = true, menuOnly = restoreFocus): void {
   if (!current) return;
+  if (current.under && !menuOnly) closeFloat(false, true);
   const f = current;
-  for (const el of document.querySelectorAll(".nx-floating:not(.nx-leaving)")) leave(el);
-  current = null;
+  for (const el of document.querySelectorAll(".nx-floating:not(.nx-leaving)")) if (!f.under || !el.classList.contains("nx-pop")) leave(el);
+  current = f.under ?? null;
   setExpanded(f.at, false);
   f.mark?.removeAttribute("data-menuopen");
   emit();
@@ -81,14 +86,15 @@ if (typeof document !== "undefined") {
 }
 
 function open(f: Omit<FloatState, "id" | "back" | "pointer">) {
-  if (current) closeFloat(false);
+  const from = f.items && current?.content && f.at instanceof Element && f.at.closest(".nx-pop") ? current : undefined;
+  if (current && !from) closeFloat(false);
   // The second press on the thing that opened it only closes it.
   if (f.at instanceof Element && swallowed === f.at && performance.now() - swallowedAt < 400) {
     swallowed = null;
     return;
   }
   f.mark?.setAttribute("data-menuopen", "");
-  current = { ...f, id: seq++, back: document.activeElement, pointer: pressed > keyed };
+  current = { ...f, under: from, id: seq++, back: document.activeElement, pointer: pressed > keyed };
   setExpanded(f.at, true);
   emit();
 }
@@ -202,15 +208,16 @@ function FloatLayer() {
     const pop = pushLayer(f.items ? "menu" : "popover", () => closeFloat());
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element;
-      if (t.closest?.(".nx-floating")) return;
+      const box = t.closest?.(".nx-floating");
+      if (box && !(f.under && box.classList.contains("nx-pop"))) return;
       if (f.at instanceof Element && f.at.contains(t)) {
         swallowed = f.at;
         swallowedAt = performance.now();
       }
-      closeFloat(false);
+      closeFloat(false, !!box);
     };
     const onResize = () => closeFloat(false);
-    const onBlur = () => f.items && closeFloat(false);
+    const onBlur = () => f.items && closeFloat(false, true);
     document.addEventListener("pointerdown", onDown, true);
     window.addEventListener("resize", onResize);
     window.addEventListener("blur", onBlur);
@@ -224,9 +231,26 @@ function FloatLayer() {
   if (!f) return null;
   return (
     <Portal>
+      {f.under && <PopBox key={f.under.id} f={f.under} />}
       {f.items ? <MenuBox key={f.id} f={f} items={f.items} /> : <PopBox key={f.id} f={f} />}
     </Portal>
   );
+}
+
+/** It is drawn outside the module that opened it: what fails in it stays in it. */
+class FloatBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: Error) {
+    console.error("[float]", error);
+    recordLastError({ label: "float", message: error.message || String(error) });
+    recordBreadcrumb("error", `next [float]: ${error.message || String(error)}`);
+  }
+  override render() {
+    return this.state.failed ? <p className="nx-q" role="alert">This could not be shown. The rest of Helios is fine.</p> : this.props.children;
+  }
 }
 
 function PopBox({ f }: { f: FloatState }) {
@@ -252,7 +276,7 @@ function PopBox({ f }: { f: FloatState }) {
       className="nx-floating nx-pop nx-in nx-scroll"
       style={{ width: f.width }}
     >
-      {f.content!(close)}
+      <FloatBoundary>{f.content!(close)}</FloatBoundary>
     </div>
   );
 }

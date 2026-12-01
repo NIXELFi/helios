@@ -8,7 +8,7 @@ import { MiniOf } from "./FileInspector";
 import { Roving } from "./Roving";
 import { FolderDeleteLine } from "./Lines";
 import { writeWhy } from "./guards";
-import { addLocals } from "./menus";
+import { addLocals, getsOf } from "./menus";
 import { addable, bytesOf } from "./rows";
 import { noteLine } from "./state";
 import { heldText } from "./words";
@@ -49,6 +49,8 @@ export function FolderInspector({ folderId, title, files, onlyHere = 0 }: { fold
   const adds = useMemo(() => (folderId === undefined ? [] : addable(v.unmatched, folderId, v.folders ?? [], v.deletedFiles, v.deletedFolders)), [folderId, v.unmatched, v.folders, v.deletedFiles, v.deletedFolders]);
   const bytes = bytesOf(scope);
   const folder = folderId ? (v.folderById.get(folderId) ?? null) : null;
+  const gets = folderId !== undefined ? getsOf(b, scope, folder?.name ?? v.vault?.name ?? null) : null;
+  const getAct = gets && (gets.act ?? gets.leftAct);
   const line = b.line?.kind === "deleteFolder" ? <FolderDeleteLine folder={b.line.folder} /> : null;
   return (
     <Inspector className="nx-vault-insp">
@@ -56,10 +58,11 @@ export function FolderInspector({ folderId, title, files, onlyHere = 0 }: { fold
         <h2 className="nx-h-obj nx-vault-break">{title}</h2>
         <div className="nx-q">{onlyHere ? `${scope.length} in the vault, ${onlyHere} only here` : plural(scope.length, "file")}{folderId !== undefined && scope.some((f) => f.folder_id !== folderId) ? " with its folders" : ""}{bytes ? `, ${sizeText(bytes)}` : ""}</div>
         {v.archived && <p className="nx-q">{v.vault?.name} is archived. Helios does not get its files by itself.</p>}
-        {folder && (
+        {(folder || getAct) && (
           <div className="nx-actions nx-vault-foldacts">
-            {b.place.kind !== "folder" || b.place.folderId !== folder.id ? <Button onClick={() => b.openFolder(folder.id)}>Open</Button> : null}
-            <Button onClick={() => b.setPin(folder.id, !b.pins.includes(folder.id))} tip={b.pins.includes(folder.id) ? "Take it out of the sidebar" : "Keep it in the sidebar"}>{b.pins.includes(folder.id) ? "Unpin" : "Pin"}</Button>
+            {getAct && <Button why={getAct.why} testId="folder-get" onClick={getAct.run}>{getAct.label}</Button>}
+            {folder && (b.place.kind !== "folder" || b.place.folderId !== folder.id) ? <Button onClick={() => b.openFolder(folder.id)}>Open</Button> : null}
+            {folder && <Button onClick={() => b.setPin(folder.id, !b.pins.includes(folder.id))} tip={b.pins.includes(folder.id) ? "Take it out of the sidebar" : "Keep it in the sidebar"}>{b.pins.includes(folder.id) ? "Unpin" : "Pin"}</Button>}
           </div>
         )}
       </div>

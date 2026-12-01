@@ -126,7 +126,7 @@ function DesignBody() {
   const R = useRuns();
   const { run } = R;
   const setView = (v: CfdView) => place && hub.go({ ...place, view: v });
-  useModuleKeys(Object.fromEntries(VIEWS.map((v) => [v.keys, () => void setView(v.id)])));
+  useModuleKeys({ ...Object.fromEntries(VIEWS.map((v) => [v.keys, () => void setView(v.id)])), "Mod+O": () => void hub.pickFile() });
   const nothing = useNothingToVary(hub.openPath) && view === "studies";
   const live = hub.running.find((s) => s.configPath === hub.openPath) ?? null;
   const wide = useMedia("(min-width: 1400px)");
@@ -170,11 +170,11 @@ function DesignBody() {
               )}
               <span className={live || !studying || place?.study === "new" || nothing ? "nx-cf-kept" : undefined}><Button onClick={() => place && hub.go({ ...place, study: "new" }, { replace: true })} aria-label="New study" tip={wide ? undefined : "New study"}>{wide ? "New study" : "New"}</Button></span>
             </span>
-            <ToolButton icon={IconAdjustmentsHorizontal} label="What to run" why={studying ? "A study says its own runs" : null} tip={`What to run: ${runLine(hub.prefs)}`} menu onClick={(e) => openPopover(e.currentTarget, () => <RunSetup />, { label: "What to run", width: 340 })} />
+            <ToolButton icon={IconAdjustmentsHorizontal} label="What to run" why={studying ? "A study says its own runs" : null} tip={`What to run: ${runLine(hub.prefs)}`} menu onClick={(e) => openPopover(e.currentTarget, () => <RunSetup prefs={hub.prefs} setPrefs={hub.setPrefs} />, { label: "What to run", width: 340 })} />
             <ToolButton icon={IconDots} label="More" menu onClick={(e) => openMenu(e.currentTarget, more())} />
           </>
         }
-        inspector={{ shown: frame.inspector, onChange: frame.setInspector, why: !frame.hasSide || (nothing && !hub.studies.some((x) => x.configPath === hub.openPath)) ? "Nothing to show here" : null }}
+        inspector={{ shown: frame.inspector || frame.kept, onChange: frame.setInspector, why: !frame.hasSide || (nothing && !hub.studies.some((x) => x.configPath === hub.openPath)) ? "Nothing to show here" : frame.kept ? "The study starts from it, so it stays" : null }}
       />
       {hub.openError ? (
         <Missing design={design ?? null} />

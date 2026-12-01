@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { Command, Mark, sizeText, type MarkName } from "../kit";
+import { Command, Mark, type MarkName } from "../kit";
 import type { FolderId, VaultFile } from "../../modules/vault/data/types";
 import { useBrowser } from "./ctx";
 import { SyncSwitch } from "./SyncSwitch";
-import { getWhy } from "./guards";
+import { getsOf } from "./menus";
 import { bytesOf } from "./rows";
 import { hasEdits, isDanger } from "./state";
 
@@ -46,7 +46,6 @@ export function StatusBar({ files, folder }: { files: readonly VaultFile[]; fold
   const { v } = b;
   const t = useMemo(() => totalsOf(files, (id) => v.states.get(id)), [files, v.states]);
   const test = v.leaveOut?.test;
-  const get = t.newer.filter((f) => !test?.(f));
   // Auto sync is for the whole vault, whichever folder is open.
   const gets = useMemo(() => {
     if (v.mode === "auto") return null;
@@ -54,6 +53,8 @@ export function StatusBar({ files, folder }: { files: readonly VaultFile[]; fold
     return { files: all.length, bytes: bytesOf(all) };
   }, [v.mode, v.files, v.states, test]);
   const name = (folder ? v.folderById.get(folder)?.name : v.vault?.name) ?? null;
+  const updates = getsOf(b, t.newer, name);
+  const missing = getsOf(b, t.missing, name);
   const item = (mark: MarkName, text: string, act?: { label: string; run: () => void; why?: string | null }, tone?: string, more?: boolean) => (
     <span className={more ? "nx-vault-stat nx-vault-statmore" : "nx-vault-stat"} key={text}>
       <Mark name={mark} />
@@ -67,12 +68,10 @@ export function StatusBar({ files, folder }: { files: readonly VaultFile[]; fold
     <div className="nx-vault-status" role="group" aria-label="Where this folder stands" data-t="vault-status">
       {t.asking && item("ask", "Looking")}
       {t.needs > 0 && item("loose", `${num(t.needs)} need${t.needs === 1 ? "s" : ""} attention`, { label: "Show", run: () => b.go({ kind: "differs" }) }, "nx-danger nx-b5")}
-      {t.newer.length > 0 && item("newer", `${num(t.newer.length)} update${t.newer.length === 1 ? "" : "s"} available`, get.length
-        ? { label: `Get ${num(get.length)}, ${sizeText(bytesOf(get))}${get.length > 20 ? "..." : ""}`, why: getWhy(v), run: () => (get.length > 20 ? b.setPlan({ op: "get", name, ids: get.map((f) => f.id) }) : b.get(get.map((f) => f.id))) }
-        : undefined)}
+      {t.newer.length > 0 && item("newer", updates.left.length ? `${num(t.newer.length)} update${t.newer.length === 1 ? "" : "s"}, ${num(updates.left.length)} left out` : `${num(t.newer.length)} update${t.newer.length === 1 ? "" : "s"} available`, updates.act ?? updates.leftAct ?? undefined)}
       {t.mine > 0 && item("gold", `${num(t.mine)} checked out by you${t.edited ? `, ${num(t.edited)} edited` : ""}`, { label: "Show", run: () => b.go({ kind: "yours" }) })}
       {t.others > 0 && item("blocked", `${num(t.others)} by others`, { label: "Show", run: () => b.go({ kind: "everyone" }) }, undefined, true)}
-      {t.missing.length > 0 && item("cloud", `${num(t.missing.length)} not downloaded`, undefined, undefined, true)}
+      {t.missing.length > 0 && item("cloud", `${num(t.missing.length)} not downloaded${missing.left.length ? `, ${num(missing.left.length)} left out` : ""}`, missing.act ?? missing.leftAct ?? undefined, undefined, true)}
       {item("check", allHere ? `All ${num(t.current)} up to date` : `${num(t.current)} up to date`)}
       {v.vault && <span className="nx-vault-statmode"><SyncSwitch vault={v.vault} why={v.root ? null : "Choose the Helios folder first"} gets={gets} /></span>}
     </div>

@@ -26,6 +26,7 @@ vi.mock("../renderer", async (original) => ({
 }));
 
 import { PartStage, type PartViewState } from "..";
+import { SPIN_IDLE_MS } from "../PartStage";
 import { __resetPartMeshes } from "../usePartMesh";
 import { __resetPartPreviews } from "../../../modules/vault/data/usePartPreview";
 import { reply } from "./fixture";
@@ -266,5 +267,80 @@ describe("PartStage", () => {
     await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "part_mesh")).toBe(true));
     await new Promise((res) => setTimeout(res, 200));
     expect(invoke.mock.calls.filter((c) => c[0] === "part_mesh")).toHaveLength(1);
+  });
+
+  describe("turning by itself", () => {
+    const ASM = `${ROOT}/SDM27/Car.SLDASM`;
+    let later = 0;
+    const hero = (live = true) => <PartStage path={ASM} sha={SHA} name="Car.SLDASM" spin live={live} turnButton />;
+    const turning = async () => {
+      const n = gpu.draws;
+      await new Promise((r) => setTimeout(r, 250));
+      return gpu.draws - n > 2;
+    };
+    beforeEach(() => {
+      const started = Date.now();
+      vi.spyOn(performance, "now").mockImplementation(() => 60_000 + later + Date.now() - started);
+      later = 0;
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("does not wait for the page to have the keyboard, and rests while hidden", async () => {
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      render(hero());
+      await waitFor(() => expect(showing()).toBe("model"));
+      expect(await turning()).toBe(true);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(await turning()).toBe(false);
+      hidden.mockRestore();
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(await turning()).toBe(true);
+    });
+
+    it("rests when nobody touches the window for long, until somebody does", async () => {
+      render(hero());
+      await waitFor(() => expect(showing()).toBe("model"));
+      expect(await turning()).toBe(true);
+      later = SPIN_IDLE_MS;
+      expect(await turning()).toBe(false);
+      fireEvent.pointerMove(window);
+      expect(await turning()).toBe(true);
+    });
+
+    it("tries a lost one again when it is looked at again, not for ever", async () => {
+      const r = render(hero());
+      for (let i = 0; i < 4; i++) {
+        await waitFor(() => expect(showing()).toBe("model"));
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        act(() => void view().querySelector("canvas")!.dispatchEvent(new Event("webglcontextlost", { cancelable: true })));
+        act(() => void vi.advanceTimersByTime(4100));
+        vi.useRealTimers();
+        await waitFor(() => expect(showing()).toBe("poster"));
+        r.rerender(hero(false));
+        r.rerender(hero(true));
+      }
+      await new Promise((res) => setTimeout(res, 120));
+      expect([showing(), gpu.made]).toEqual(["poster", 4]);
+    });
+
+    it("asks for the fine mesh again after it went off the screen", async () => {
+      mesh = () => reply(SHA, { hasFine: true, exact: false });
+      const r = render(hero());
+      const zoom = () => act(() => {
+        view().focus();
+        for (let i = 0; i < 12; i++) view().dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+      });
+      await waitFor(() => expect(showing()).toBe("model"));
+      zoom();
+      await waitFor(() => expect(gpu.models).toHaveLength(2));
+      r.rerender(hero(false));
+      await waitFor(() => expect(showing()).toBe("poster"));
+      r.rerender(hero(true));
+      await waitFor(() => expect(showing()).toBe("model"));
+      expect(gpu.models).toHaveLength(3);
+      zoom();
+      await waitFor(() => expect(gpu.models).toHaveLength(4));
+    });
   });
 });

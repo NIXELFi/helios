@@ -7,6 +7,8 @@ import { sanitizePathSegment } from "./folder-paths";
 import { sanitizeVaultName, useVaultFolder } from "./useVaultFolder";
 import { fetchAllRows } from "./paginate";
 import { subscribeLockChanges } from "./lock-events";
+import { subscribeVaultEvents } from "./vault-events";
+import { fetchVaultCursor } from "./vault-cursor";
 import { useInterval } from "./useInterval";
 import type { Folder, Lock, Vault, VaultFile } from "./types";
 
@@ -29,11 +31,48 @@ import type { Folder, Lock, Vault, VaultFile } from "./types";
  *   - The snapshot push is debounced and only merges lock state onto the
  *     memoized paths, so a check-out (which fires a lock change) does cheap work
  *     off the click path instead of rebuilding every path synchronously.
- *   - The heavy all-files fetch runs on a slow interval; locks (which change on
- *     every check-in/out) refresh on a fast, cheap interval + the in-app bus.
+ *   - The slow interval only ASKS each vault whether it changed (its counts,
+ *     one small call) and pulls the files and folders of a vault that did. It
+ *     used to pull every live file of every vault each time: 18 pages per
+ *     machine every 5 minutes, for a day in which 2 files were added.
+ *   - Locks (which change on every check-in/out) refresh on a fast, cheap
+ *     interval + the in-app bus.
  */
 const FILES_REFRESH_MS = 300_000; // 5 min — files/folders/vaults change rarely
 const LOCKS_REFRESH_MS = 30_000; // 30 s — locks change on every check-in/out
+/** A rename, a move or the publishing of a teammate's draft (its first check-in,
+ *  unchanged) moves no count. A vault that is not archived is pulled this often
+ *  anyway, so the add-in's paths are at most this old. An archived
+ *  vault (an old car) is pulled when its counts move, and once per session. */
+export const FULL_RELOAD_MS = 900_000;
+
+/** One vault's part of the snapshot, with the counts it was read at. */
+interface VaultPart {
+  files: VaultFile[];
+  folders: Folder[];
+  /** `liveFiles:versions:liveFolders`, or null when the counts could not be asked. */
+  key: string | null;
+  at: number;
+}
+
+/** Same rows in the same order (both pulls are ordered by id)? Then the pull
+ *  changed nothing and the snapshot is not built or pushed again. */
+function sameFiles(a: VaultFile[], b: VaultFile[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.id !== y.id || x.folder_id !== y.folder_id || x.name !== y.name || (x.latest_version_id ?? null) !== (y.latest_version_id ?? null)) return false;
+  }
+  return true;
+}
+function sameFolders(a: Folder[], b: Folder[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.id !== y.id || x.parent_id !== y.parent_id || x.name !== y.name) return false;
+  }
+  return true;
+}
 
 /** Slash-joined folder path via an O(1) id→folder map, with a depth guard so a
  *  malformed parent_id cycle can't stack-overflow (we run this over every
@@ -187,9 +226,28 @@ export function useBridgeSync(): void {
     }
   }, [client, onReloadError]);
 
-  const reloadStructure = useCallback(async () => {
-    if (!client || !signedInRef.current) return;
-    try {
+  // What was last read of each vault, for the signed-in person it was read as.
+  const parts = useRef(new Map<string, VaultPart>());
+  const partsFor = useRef<string | null>(null);
+  const userId = useRef<string | null>(user?.id ?? null);
+  userId.current = user?.id ?? null;
+  const vaultsRef = useRef<Vault[]>([]);
+  // Vaults the open Vault window heard a file or folder event for: a rename
+  // there moves no count, so it is pulled at the next look.
+  const touched = useRef(new Set<string>());
+  // One look at a time: mount, a reconnect and the interval can all ask at once.
+  // Whoever asks meanwhile gets one more look after it (a sign-in as somebody
+  // else must not be answered with the look that began before it).
+  const structureRun = useRef<Promise<void> | null>(null);
+  const structureAgain = useRef(false);
+
+  const reloadStructure = useCallback((): Promise<void> => {
+    if (!client || !signedInRef.current) return Promise.resolve();
+    if (structureRun.current) {
+      structureAgain.current = true;
+      return structureRun.current;
+    }
+    const run = (async () => {
       // Live files only: without the deleted_at filter the add-in's path map
       // treated recycle-bin files as live, and a bridge getLatest could
       // re-materialize a teammate's deleted file — auto-add then resurrected
@@ -200,17 +258,19 @@ export function useBridgeSync(): void {
       // (live, and published or the caller's own draft) but resolves vault
       // membership once instead of per row — this pull was 14 pages at a mean
       // of 207 ms each in prod. rpc() returns a PostgrestFilterBuilder and
-      // PostgREST honours limit/offset on POST /rpc, so fetchAllRows' range
-      // paging works unchanged.
-      const filesViaRpc = () => (client.rpc("bridge_live_files") as any)
+      // PostgREST honours filters and limit/offset on POST /rpc, so one vault
+      // can be asked for and fetchAllRows' range paging works unchanged.
+      const filesViaRpc = (vaultId: string) => () => (client.rpc("bridge_live_files") as any)
+        .eq("vault_id", vaultId)
         .order("id", { ascending: true });
-      const filesViaTable = () => (client.from("files") as any)
+      const filesViaTable = (vaultId: string) => () => (client.from("files") as any)
         .select("id,vault_id,folder_id,name,latest_version_id")
         .is("deleted_at", null)
+        .eq("vault_id", vaultId)
         .order("id", { ascending: true });
-      const loadFiles = async (): Promise<{ rows: VaultFile[]; error: Error | null }> => {
+      const loadFiles = async (vaultId: string): Promise<{ rows: VaultFile[]; error: Error | null }> => {
         if (!bridgeRpcMissing) {
-          const res = await fetchAllRows<VaultFile>(filesViaRpc);
+          const res = await fetchAllRows<VaultFile>(filesViaRpc(vaultId));
           if (!res.error) return res;
           // Anything other than "the migration isn't applied here" is a real
           // failure and must surface (backoff + session refresh), not silently
@@ -218,28 +278,91 @@ export function useBridgeSync(): void {
           if (!MISSING_FUNCTION_RE.test(res.error.message)) return res;
           bridgeRpcMissing = true;
         }
-        return fetchAllRows<VaultFile>(filesViaTable);
+        return fetchAllRows<VaultFile>(filesViaTable(vaultId));
       };
+      const loadFolders = (vaultId: string) => fetchAllRows<Folder>(() => (client.from("folders") as any)
+        .select("id,vault_id,parent_id,name").eq("vault_id", vaultId).order("id", { ascending: true }));
 
-      const [v, f, fo] = await Promise.all([
-        fetchAllRows<Vault>(() => (client.from("vaults") as any)
-          .select("id,name").order("id", { ascending: true })),
-        loadFiles(),
-        fetchAllRows<Folder>(() => (client.from("folders") as any)
-          .select("id,vault_id,parent_id,name").order("id", { ascending: true })),
-      ]);
-      // fetchAllRows resolves with an error field rather than rejecting — surface
-      // the first sub-error so the backoff/refresh path runs.
-      const firstErr = v.error ?? f.error ?? fo.error;
-      if (firstErr) throw firstErr;
-      setVaults(v.rows);
-      setFiles(f.rows);
-      setFolders(fo.rows);
-      skipTicks.current = 0;
-    } catch (e) {
-      onReloadError("vault structure", e);
-    }
+      const me = userId.current;
+      if (partsFor.current !== me) {
+        // Somebody else signed in: what the last person could see does not carry over.
+        parts.current.clear();
+        partsFor.current = me;
+      }
+      const held = parts.current;
+      let changed = false;
+      let firstErr: unknown = null;
+      try {
+        // `*`: four rows, and `archived` is not there on an older database.
+        const v = await fetchAllRows<Vault>(() => (client.from("vaults") as any)
+          .select("*").order("id", { ascending: true }));
+        // fetchAllRows resolves with an error field rather than rejecting.
+        if (v.error) throw v.error;
+        const was = vaultsRef.current;
+        if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name)) changed = true;
+        vaultsRef.current = v.rows;
+        for (const id of [...held.keys()]) {
+          if (!v.rows.some((x) => x.id === id)) { held.delete(id); changed = true; }
+        }
+        const now = Date.now();
+        const results = await Promise.allSettled(v.rows.map(async (vault) => {
+          const had = held.get(vault.id);
+          // Counts only, and not the lock count: locks have their own pull.
+          // Not answered means not known, which is pulled (see fetchVaultCursor).
+          let key: string | null = null;
+          try {
+            const c = await fetchVaultCursor(client as any, vault.id);
+            key = `${c.liveFiles}:${c.versions}:${c.liveFolders}`;
+          } catch {
+            key = null;
+          }
+          const due = !had || key === null || key !== had.key || touched.current.has(vault.id) ||
+            (vault.archived !== true && now - had.at >= FULL_RELOAD_MS);
+          if (!due) return;
+          const wasTouched = touched.current.delete(vault.id);
+          const [f, fo] = await Promise.all([loadFiles(vault.id), loadFolders(vault.id)]);
+          const err = f.error ?? fo.error;
+          if (err) {
+            // The event is not answered yet.
+            if (wasTouched) touched.current.add(vault.id);
+            throw err;
+          }
+          if (had && sameFiles(had.files, f.rows) && sameFolders(had.folders, fo.rows)) {
+            held.set(vault.id, { ...had, key, at: now });
+            return;
+          }
+          held.set(vault.id, { files: f.rows, folders: fo.rows, key, at: now });
+          changed = true;
+        }));
+        firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason ?? null;
+      } catch (e) {
+        firstErr = e;
+      }
+      // What did arrive is kept and shown, also when another vault's pull failed.
+      if (userId.current !== me) {
+        // Signed out or somebody else meanwhile: none of this is theirs.
+        held.clear();
+        partsFor.current = null;
+      } else if (changed) {
+        const all = [...held.values()];
+        setVaults(vaultsRef.current);
+        setFiles(all.flatMap((p) => p.files));
+        setFolders(all.flatMap((p) => p.folders));
+      }
+      if (firstErr) onReloadError("vault structure", firstErr);
+      else skipTicks.current = 0;
+    })().finally(() => {
+      structureRun.current = null;
+      if (structureAgain.current) {
+        structureAgain.current = false;
+        void reloadRef.current();
+      }
+    });
+    structureRun.current = run;
+    return run;
   }, [client, onReloadError]);
+  const reloadRef = useRef(reloadStructure);
+  reloadRef.current = reloadStructure;
 
   // Is the SOLIDWORKS add-in currently connected? The bridge snapshot (and its
   // locks) are consumed ONLY by the add-in, so with no add-in we skip the
@@ -304,6 +427,15 @@ export function useBridgeSync(): void {
     [reloadLocks, addinActive],
   );
 
+  // A file or folder event in the open Vault window: that vault is pulled at the
+  // next look whatever its counts say.
+  useEffect(() => {
+    const offs = vaults.map((v) => subscribeVaultEvents(v.id, (table) => {
+      if (table === "files" || table === "folders") touched.current.add(v.id);
+    }));
+    return () => { for (const off of offs) off(); };
+  }, [vaults]);
+
   // Periodic refreshes, but only while the add-in is connected — an idle session
   // (no SOLIDWORKS) does zero bridge network traffic. The cheap addinActive()
   // check is a local IPC call, not a network request. After a failed reload the
@@ -351,15 +483,25 @@ export function useBridgeSync(): void {
   }, [files, folders, vaults, root]);
 
   // Merge lock state onto the memoized paths and push — debounced, off the
-  // synchronous lock-change/click path. JSON-diffed so an identical snapshot
-  // doesn't re-cross the IPC boundary.
-  const lastPush = useRef<string>("");
+  // synchronous lock-change/click path. Compared first, so an identical snapshot
+  // doesn't re-cross the IPC boundary: by the paths (they only change identity
+  // when a pull changed something) and the locks. Not by the whole snapshot as
+  // JSON, which was megabytes on every lock refresh.
+  const lastPush = useRef<{ built: unknown; locks: string; me: string | null } | null>(null);
   useEffect(() => {
     if (!built) return;
     const handle = setTimeout(() => {
       const lockByFile = new Map<string, Lock>();
-      for (const l of locks) if (!l.released_at) lockByFile.set(l.file_id, l);
+      let lockSig = "";
+      for (const l of locks) {
+        if (l.released_at) continue;
+        lockByFile.set(l.file_id, l);
+        lockSig += `${l.file_id}:${l.user_id},`;
+      }
       const myId = user?.id ?? null;
+      const was = lastPush.current;
+      if (was && was.built === built && was.locks === lockSig && was.me === myId) return;
+      lastPush.current = { built, locks: lockSig, me: myId };
       const snapFiles = built.base.map((b) => {
         const lock = lockByFile.get(b.fileId) ?? null;
         return {
@@ -367,11 +509,7 @@ export function useBridgeSync(): void {
           lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId } : null,
         };
       });
-      const snapshot = { vaultRoot: built.cleanRoot, files: snapFiles };
-      const json = JSON.stringify(snapshot);
-      if (json === lastPush.current) return;
-      lastPush.current = json;
-      safeInvoke("bridge_set_snapshot", { snapshot });
+      safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles } });
     }, 400);
     return () => clearTimeout(handle);
   }, [built, locks, user?.id]);

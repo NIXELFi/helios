@@ -89,6 +89,9 @@ function mockClient(opts: Opts = {}): SupabaseClient {
     }),
     rpc: (name: string) => {
       if (name === "pdm_admin_list_users" || name === "pdm_list_vault_roles") return Promise.resolve({ data: users, error: null });
+      // The vault's user list is only asked for by an admin of that vault
+      // (everyone else was refused by the server): this user is one.
+      if (name === "pdm_is_admin_in") return Promise.resolve({ data: true, error: null });
       return Promise.resolve({ data: false, error: null });
     },
   } as any;

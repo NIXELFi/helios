@@ -1,8 +1,8 @@
 import { useMemo } from "react";
-import { Command, DataList, Face, PartPicture, Strip, TickLine, TimeStrip, dateText, openContextMenu, plural, sizeText, NO_SELECTION, coldSelection, type Column, type TimeItem } from "../kit";
+import { Command, DataList, Face, PartPicture, Strip, TickLine, TimeStrip, dateText, openContextMenu, plural, sizeText, NO_SELECTION, coldSelection, type Column, type MenuItem, type TimeItem } from "../kit";
 import type { VaultFile, Version } from "../../modules/vault/data/types";
 import { useBrowser } from "./ctx";
-import { putBackWhy } from "./guards";
+import { getVersionWhy, putBackWhy } from "./guards";
 import { usePictureDiff } from "./pictureDiff";
 import { useAnyPicture } from "./usePictured";
 import { hasEdits, noteText, type FileState } from "./state";
@@ -87,18 +87,24 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
   const before = st.draft ? null : value === HERE ? (byId.get(file.latest_version_id ?? "") ?? null) : prev(at);
   const compare = before ? { a: value!, b: before.id, text: value === HERE ? `Compare yours with v${before.version_num}` : `Compare v${before.version_num} with v${byId.get(at ?? "")?.version_num ?? ""}` } : null;
 
-  const menu = (id: string, e: React.MouseEvent) => {
+  const itemsOf = (id: string): MenuItem[] => {
     const x = byId.get(id);
-    if (!x || st.draft) return;
+    if (!x || st.draft) return [];
     const p = prev(id);
-    openContextMenu(e, [
+    const older = x.id !== file.latest_version_id;
+    return [
+      { label: `Get v${x.version_num}...`, why: st.local?.sha256.toLowerCase() === x.sha256.toLowerCase() ? "It is the one on this computer" : getVersionWhy(v, st, older), run: () => { b.setScrub(null); b.openLine({ kind: "getversion", fileId: file.id, version: older ? x : null }); } },
       { label: "Save a copy...", why: v.offlineSince ? "Needs the server" : null, run: () => void v.verbs.openCopy(file, x).then((r) => r.text && b.say(r.ok ? r.text : { text: r.text, tone: "error" })) },
-      x.id !== file.latest_version_id ? { label: `Put v${x.version_num} back...`, why: putBackWhy(v, st), run: () => { b.setScrub(x.id); b.openLine({ kind: "putback", fileId: file.id, version: x }); } } : null,
+      x.id !== file.latest_version_id ? { label: `Put v${x.version_num} back...`, why: putBackWhy(v, st, file), run: () => { b.setScrub(x.id); b.openLine({ kind: "putback", fileId: file.id, version: x }); } } : null,
       p ? { label: `Compare with v${p.version_num}`, run: () => b.openViewer({ kind: "compare", a: x.id, b: p.id }) } : null,
       "-",
       { label: "Copy note", why: line(x) ? null : "It has no note", run: () => void navigator.clipboard?.writeText(line(x) ?? "") },
       { label: "Copy SHA", run: () => void navigator.clipboard?.writeText(x.sha256) },
-    ]);
+    ];
+  };
+  const menu = (id: string, e: React.MouseEvent) => {
+    const list = itemsOf(id);
+    if (list.length) openContextMenu(e, list);
   };
 
   if (!versions && v.offlineSince) return <Strip label="Versions" className="nx-vault-stripline"><p className="nx-q">Versions need the server.</p></Strip>;
@@ -121,7 +127,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
   if (mode === "ticks") {
     return (
       <div className="nx-vault-ticks" data-t="file-history" onKeyDown={onKeyDown}>
-        <TickLine items={items} value={value} onChange={pickId} label={`Versions of ${file.name}`} />
+        <TickLine items={items} value={value} onChange={pickId} label={`Versions of ${file.name}`} menu={menu} />
         <span className="nx-vault-tickcmd">
           {compare && <Command onClick={() => b.openViewer({ kind: "compare", a: compare.a, b: compare.b })}>Compare</Command>}
           {!st.draft && <Command onClick={() => b.setNotes(true)}>All notes</Command>}
@@ -160,7 +166,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
           selection={value && value !== HERE ? { ...coldSelection(value), hand: true } : NO_SELECTION}
           onSelect={(s) => s.lead && pickId(s.lead)}
           multi={false}
-          menu={() => []}
+          menu={(x) => itemsOf(x.id)}
         />
       </section>
     );

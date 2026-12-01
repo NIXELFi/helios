@@ -10,11 +10,15 @@ const listeners = new Set<() => void>();
 let snapshot: readonly string[] = [];
 
 function emit() {
-  const next = [...reasons.values()];
+  const next = [...new Set(reasons.values())];
   if (next.length === snapshot.length && next.every((r, i) => r === snapshot[i])) return;
   snapshot = next;
   for (const l of listeners) l();
 }
+
+/** Hold a vault transfer. Several at once are said once. */
+let held = 0;
+export const holdVault = () => registerBusy(`vault:${++held}`, "The vault is sending or getting files");
 
 /** Hold. Call the returned function to let go (idempotent). */
 export function registerBusy(key: string, reason: string): () => void {

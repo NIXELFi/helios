@@ -30,6 +30,8 @@ export interface ClassifyCtx {
    *  an older version that the ledger does not name are an older copy, and bytes
    *  nobody knows are never replaced. */
   known?: ((fileId: FileId, sha: string) => number | null) | null;
+  /** False: the server has not said who has what, and `lockByFile` is empty for that reason only. */
+  locksKnown?: boolean;
 }
 
 /** True iff the local copy is exactly what this machine last materialized for
@@ -43,7 +45,9 @@ export function isUntouchedCopy(file: VaultFile, localSha: string | undefined, c
     // An entry alone proves nothing: older builds recorded what a person added
     // over a deleted name. Bytes that are no version are nobody's to replace.
     if (n === null) return false;
-    if (n < latest.version_num && !liveEntry(file, ctx)) return true;
+    // Also where the entry names another version, unless it is checked out to me:
+    // then older bytes may have been put back on purpose, as work.
+    if (n < latest.version_num && (!liveEntry(file, ctx) || (ctx.locksKnown !== false && lockKind(ctx, file.id) !== "me"))) return true;
   }
   if (!ctx.ledger) return false;
   const entry = ctx.ledger[normalizePathForCompare(vaultRelativePath(file, ctx.folders))];

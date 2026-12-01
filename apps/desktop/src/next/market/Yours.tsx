@@ -4,7 +4,7 @@ import { useUser } from "@helios/auth";
 import { useMyPlugins, type MyPlugin, type MyVersion, type ReviewStatus } from "../../modules/marketplace/manage/useMyPlugins";
 import type { HelpTopic } from "../../modules/marketplace/authoring/helpContent";
 import {
-  Button, Checkbox, Command, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, ReachLine, Section, SubteamGlyph, ToolButton, announce, coldSelection, dateText, handSelection, only, openMenu, plural, sizeText, useMedia, useNote, usePaneSize, useStored,
+  Button, Checkbox, Command, DataList, Empty, ErrorBlock, Facts, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, ReachLine, Section, SubteamGlyph, ToolButton, announce, coldSelection, dateText, handSelection, only, onRowPress, openMenu, plural, sizeText, useMedia, useNote, usePaneSize, useStored,
   type Column, type DataListHandle, type ListGroup, type MenuItem,
 } from "../kit";
 import { ModuleBar, useModuleKeys } from "../shell";
@@ -153,9 +153,9 @@ export function Yours({ on, selected, cold, onSelect, onSend, onHelp, onCount }:
           <div className="nx-store-main">
             {everLoaded && my.error && <div className="nx-store-line nx-store-bad" role="alert"><span className="nx-cut">Reading it again failed. {say(my.error)}</span><Button small onClick={refetch}>Try again</Button></div>}
             {!everLoaded ? (my.error ? <ErrorBlock detail={say(my.error)} onRetry={refetch}>Your plugins did not load.</ErrorBlock> : <LoadingRows label="Reading your plugins" />) : (
-              <div className="nx-store-fill">
+              <div className="nx-store-fill" onClick={onRowPress(() => setDetails(true))}>
                 <DataList<Row> ref={list} label="Your plugins" groups={groups} columns={columns} getId={(r) => r.id} getLabel={(r) => `${r.p.name} ${r.v.version}`} describe={(r) => STATE[r.v.status] ?? r.v.status} persist="market.yours"
-                  selection={one ? (cold || one.id !== selected ? coldSelection(one.id) : handSelection(one.id)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) { setLine(null); onSelect(id); } }} menu={menu} onToggleGroup={(id, c) => setShut((x) => ({ ...x, [id]: c }))}
+                  selection={one ? (cold || one.id !== selected ? coldSelection(one.id) : handSelection(one.id)) : NO_SELECTION} onSelect={(s) => { const id = only(s); if (id) { setLine(null); onSelect(id); } }} menu={menu} onOpen={() => setDetails(true)} onToggleGroup={(id, c) => setShut((x) => ({ ...x, [id]: c }))}
                   empty={<Empty action={<div className="nx-actions"><Button onClick={onSend}>Send a plugin...</Button><Button onClick={() => onHelp("getting-started")}>How to build one</Button></div>}>You have sent nothing yet.</Empty>} />
               </div>
             )}
