@@ -518,7 +518,8 @@ namespace HeliosVault.Tests
         public static void The_page_with_nothing_open()
         {
             var (c, b, sw) = New(Mine(File(here: "edited")), File(A, "behind", 5, 4));
-            sw.RecentDocs = new List<string> { P, "C:\\Users\\x\\Desktop\\Old.SLDPRT" };
+            // SolidWorks answers with each path and then the bare name of it.
+            sw.RecentDocs = new List<string> { P, "Tab.SLDPRT", "C:\\Users\\x\\Desktop\\Old.SLDPRT", "Old.SLDPRT", "", "C:relative.SLDPRT" };
             b.Team.Add(new { path = A, name = "Frame.SLDASM", folder = "CAR1/Chassis", tracked = true, versionNum = 5, author = "Ann Lee", at = "2026-12-01T18:00:00Z", note = "bulk check-in" });
             c.Poll().Wait();
             Yes(c.AtHome, "home");
