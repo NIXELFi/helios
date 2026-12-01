@@ -1719,6 +1719,10 @@ fn supa_words(e: &supabase::SupaError) -> (StatusCode, Option<&'static str>, Str
     }
 }
 
+#[cfg(all(test, feature = "bridge-e2e"))]
+#[path = "e2e.rs"]
+mod e2e;
+
 #[cfg(test)]
 mod tests {
     use super::*;

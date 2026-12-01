@@ -117,6 +117,9 @@ pub struct Snapshot {
     /// empty list is wrong.
     #[serde(default)]
     pub user_id: Option<String>,
+    /// Folders (under the root) of vaults that could not be read: nothing is known of what is in them.
+    #[serde(default)]
+    pub unread: Vec<String>,
 }
 
 /// A document SOLIDWORKS holds in memory.
@@ -509,7 +512,13 @@ pub struct BridgeState {
     /// The team's last check-ins, and when they were read.
     recent: Mutex<(Value, u64)>,
     inner: RwLock<Inner>,
+    /// Where a test hears what is said to the window.
+    #[cfg(test)]
+    pub(crate) ear: Mutex<Option<Ear>>,
 }
+
+#[cfg(test)]
+pub(crate) type Ear = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
 /// How long one native Supabase call may take. They are single rows. Without a
 /// limit a request that is never answered (a dead connection after sleep or a
@@ -545,6 +554,8 @@ impl BridgeState {
             years: Mutex::new(HashMap::new()),
             recent: Mutex::new((Value::Null, 0)),
             inner: RwLock::new(Inner::default()),
+            #[cfg(test)]
+            ear: Mutex::new(None),
         }
     }
 
@@ -881,6 +892,11 @@ impl BridgeState {
     /// Emit an event to the UI (used to forward blob ops). Errors if the app
     /// handle isn't set yet (shouldn't happen post-setup).
     pub(crate) fn emit(&self, event: &str, payload: &Value) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(ear) = self.ear.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            ear(event, payload);
+            return Ok(());
+        }
         let app = self.app.get().ok_or("bridge: app handle not ready")?;
         app.emit(event, payload).map_err(|e| e.to_string())
     }
@@ -1487,7 +1503,7 @@ mod tests {
         // then can't launch as a bare test exe (STATUS_ENTRYPOINT_NOT_FOUND) and
         // fails `cargo test --workspace` for the whole crate.
         let snapshot = Snapshot {
-            user_id: None, vault_root: Some("C:/Vault".into()),
+            user_id: None, unread: Vec::new(), vault_root: Some("C:/Vault".into()),
             files: vec![
                 sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
                 sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() })),
@@ -1552,7 +1568,7 @@ mod tests {
         // Stale UI push (still unlocked) — must be overridden back to locked-by-me.
         // All pushes here land inside the TTL window.
         let merged = merge_snapshot(
-            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1562,7 +1578,7 @@ mod tests {
         // UI catches up (now shows locked-by-me) — override confirmed + dropped.
         let merged = merge_snapshot(
             Snapshot {
-                user_id: None, vault_root: None,
+                user_id: None, unread: Vec::new(), vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1574,7 +1590,7 @@ mod tests {
         // A genuine later remote change (someone else takes it) now flows through.
         let merged = merge_snapshot(
             Snapshot {
-                user_id: None, vault_root: None,
+                user_id: None, unread: Vec::new(), vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1601,7 +1617,7 @@ mod tests {
 
         // Inside the TTL the override still wins (that's the race it exists for).
         let merged = merge_snapshot(
-            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS - 1,
         );
@@ -1610,7 +1626,7 @@ mod tests {
 
         // Past the TTL it expires and the coworker's real lock shows through.
         let merged = merge_snapshot(
-            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS,
         );
@@ -1639,7 +1655,7 @@ mod tests {
 
         // Push 1: lock agrees (both unlocked) → confirmed; version lags → pending.
         merge_snapshot(
-            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1650,7 +1666,7 @@ mod tests {
         // must flow through, not be re-cleared by the confirmed override.
         let merged = merge_snapshot(
             Snapshot {
-                user_id: None, vault_root: None,
+                user_id: None, unread: Vec::new(), vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1680,7 +1696,7 @@ mod tests {
     #[test]
     fn path_index_lookup_matches_linear_find() {
         let snapshot = Snapshot {
-            user_id: None, vault_root: Some("C:/Vault".into()),
+            user_id: None, unread: Vec::new(), vault_root: Some("C:/Vault".into()),
             files: vec![
                 sf("a", "C:/Vault/SDM26/Part.SLDPRT", None),
                 sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", None),
@@ -1710,12 +1726,12 @@ mod tests {
     #[test]
     fn path_index_stale_slot_falls_back_to_scan() {
         let old = Snapshot {
-            user_id: None, vault_root: None,
+            user_id: None, unread: Vec::new(), vault_root: None,
             files: vec![sf("a", "C:/V/a.sldprt", None), sf("b", "C:/V/b.sldprt", None)],
         };
         let index = build_path_index(&old);
         let new = Snapshot {
-            user_id: None, vault_root: None,
+            user_id: None, unread: Vec::new(), vault_root: None,
             files: vec![sf("b", "C:/V/b.sldprt", None), sf("a", "C:/V/a.sldprt", None)],
         };
         assert_eq!(lookup_by_path(&new, &index, "C:/V/a.sldprt").map(|f| f.file_id.as_str()), Some("a"));
@@ -1771,7 +1787,7 @@ mod tests {
         assert!(!i.ready(), "nobody is signed in");
         i.session = Some(person("a"));
         assert!(!i.ready(), "no list yet");
-        i.snapshot = Snapshot { vault_root: Some("C:/H".into()), files: Vec::new(), user_id: Some("a".into()) };
+        i.snapshot = Snapshot { vault_root: Some("C:/H".into()), files: Vec::new(), user_id: Some("a".into()), unread: Vec::new() };
         assert!(i.ready());
         // Somebody else: what the last one had checked out is not theirs.
         i.session = Some(person("b"));
