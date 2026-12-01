@@ -246,9 +246,9 @@ namespace HeliosVault.Tests
             sw.Meanwhile = () => sw.Dirty.Add(P);
             c.Poll().Wait();
             c.Get(new[] { P }).Wait();
-            Did(sw, "release Tab.SLDPRT", "reload-refused Tab.SLDPRT");
+            Did(sw, "release Tab.SLDPRT");
             Yes(sw.Dirty.Contains(P), "the edit is still there");
-            Yes(c.Note.Text.Contains("could not be read again"), c.Note.Text);
+            Yes(c.Note.Text.Contains("still shows the older one"), c.Note.Text);
         }
 
         public static void A_failed_get_still_gives_the_file_back_to_solidworks()

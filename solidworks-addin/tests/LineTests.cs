@@ -458,6 +458,13 @@ namespace HeliosVault.Tests
 
         // -- what nobody knows the end of -------------------------------------------
 
+        /// <summary>Until a list of check-outs read after it has come.</summary>
+        private static void Settle(PaneController c, FakeBridge b)
+        {
+            b.LocksAge = 500;
+            for (int i = 0; i < 4; i++) { Later += 4; c.Poll().Wait(); }
+        }
+
         private static BridgeResult Cut => new BridgeResult { Dropped = true, Error = "The line to Helios was cut." };
 
         /// <summary>Cut off in the middle of it, with Helios gone; then Helios is back.</summary>
@@ -478,8 +485,7 @@ namespace HeliosVault.Tests
             b.Running = true;
             int writes = Writes(b).Count;
             var settled = new TaskCompletionSource<bool>();
-            c.Poll().Wait();
-            c.Poll().Wait();
+            Settle(c, b);
             Is(Writes(b).Count, writes, "sent again");
             return (said, c.Note.Text, sw, b, c);
         }
@@ -542,7 +548,7 @@ namespace HeliosVault.Tests
             b2.Next["add"] = p => { b2.All.Add(Mine(File())); return Cut; };
             c2.Add().Wait();
             Yes(c2.Note.Text.Contains("may or may not"), c2.Note.Text);
-            c2.Poll().Wait();
+            Settle(c2, b2);
             Is(c2.Note.Text, "Tab.SLDPRT is in the vault, checked out to you: it went through.");
         }
 
@@ -589,7 +595,7 @@ namespace HeliosVault.Tests
             Is(c.Note.Text, "Checked in 2 of 5. Helios stopped while checking in Part3.SLDPRT. It may or may not have gone through. This says which as soon as Helios answers. Not started: Part4.SLDPRT, Part5.SLDPRT.");
             // What was not begun is asked again with the same note, when the person wants.
             Is(string.Join(",", c.Line.Paths.Select(VaultItem.FileName)) + " " + c.Line.Note, "Part4.SLDPRT,Part5.SLDPRT all of it");
-            c.Poll().Wait();
+            Settle(c, b);
             Is(c.Note.Text, "Part3.SLDPRT was not checked in. It is still checked out to you.");
             c.CommitLine().Wait();
             Is(Writes(b).Count, 5);
@@ -630,7 +636,7 @@ namespace HeliosVault.Tests
             f.Out = f.Mine = false;
             f.Latest = 4;
             f.Here = "current";
-            c.Poll().Wait();
+            Settle(c, b);
             Is(c.Note.Text, "Tab.SLDPRT was checked in as v4: it went through.");
             Did(sw, "readonly Tab.SLDPRT");
         }

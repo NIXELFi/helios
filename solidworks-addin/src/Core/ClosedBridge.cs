@@ -31,5 +31,6 @@ namespace HeliosVault
         public Task<BridgeResult> GetLatest(string path) => Nothing;
         public Task<BridgeResult> Add(string path) => Nothing;
         public void Stop() { }
+        public void Start() { }
     }
 }

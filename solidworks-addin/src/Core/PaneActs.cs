@@ -27,7 +27,7 @@ namespace HeliosVault
             .Where(p => p.Tracked && !p.Virtual && p.Sure && p.Who != Who.Me && p.Here == Here.Behind).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<string> PartsToAdd() => (Parts ?? new List<VaultItem>())
-            .Where(p => !p.Tracked && !p.Virtual && p.Match == Match.Exact && UnderRoot(p.Path) && (p.Load == Load.Loaded || p.OnDisk)).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
+            .Where(p => !p.Tracked && !p.Virtual && p.Match == Match.Exact && !p.Unread && UnderRoot(p.Path) && (p.Load == Load.Loaded || p.OnDisk)).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<VaultItem> PartsOutside() => (Parts ?? new List<VaultItem>()).Where(p => p.Outside).ToList();
 
@@ -56,6 +56,7 @@ namespace HeliosVault
             if (Guess(f) != null) return Guess(f);
             if (!UnderRoot(f.Path)) return f.Name + " is not in the Helios folder.";
             if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not added.";
+            Now_(Unsure.Kinds.Add, f);
             var r = await _b.Add(f.Path);
             if (!r.Ok) return NotKnown(r, Unsure.Kinds.Add, f) ?? Why(r);
             _done = "It is in the vault, checked out to you. Check it in so others see it.";
@@ -93,12 +94,7 @@ namespace HeliosVault
         {
             var p = Counterpart();
             if (p == null) Say(Doc != null && IsDrawing(Doc.Path) ? "Its part was not found on this computer." : "No drawing of it was found on this computer.", Tone.Bad);
-            else
-            {
-                if (SwBusy()) return;
-                var why = _sw.Open(p);
-                if (why != null) Say(why, Tone.Bad);
-            }
+            else Open(p);
             Draw();
         }
 
@@ -122,7 +118,13 @@ namespace HeliosVault
 
         public void Export(ExportKind kind)
         {
-            if (Doc?.Path == null || Busy != null || SwBusy()) return;
+            if (Doc?.Path == null || Busy != null) return;
+            _ = AtRest(() => ExportNow(kind));
+        }
+
+        private void ExportNow(ExportKind kind)
+        {
+            if (Doc?.Path == null || Busy != null) return;
             var dir = _sw.PickFolder("Export " + kind.Name + " to", _exportTo);
             if (dir == null) return; // not chosen: nothing was asked for
             _exportTo = dir;
@@ -139,7 +141,6 @@ namespace HeliosVault
             finally { Busy = null; }
             Say(why ?? "Exported to " + to + ".", why == null ? Tone.Good : Tone.Bad);
             if (why == null) LastExport = to;
-            Draw();
         }
 
         public string LastExport { get; private set; }

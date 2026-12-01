@@ -50,6 +50,7 @@ namespace HeliosVault
 
         public Verdict Verdict => Doc == null ? null
             : File != null && Live && StillUnsure(File) != null ? new Verdict { Kind = VerdictKind.Unknown, Title = "Not known yet", Sub = StillUnsure(File), Checks = { new Check(Mark.Dash, "Newest version here"), new Check(Mark.Dash, "Checked in"), new Check(Mark.Dash, "Who has it") } }
+            : !FileFresh && Live ? HeliosVault.Verdict.Of(File, Latest, InRoot, Link.Stale, FileAt, null, false, Now)
             : HeliosVault.Verdict.Of(File, Latest, InRoot, Link, Answered, Busy, Asking, Now);
 
         /// <summary>Being edited with nobody's name on it.</summary>
@@ -226,15 +227,18 @@ namespace HeliosVault
                     if (l.Ok) ReadLocal(list, l);
                 }
             }
-            foreach (var p in list) p.Outside = !p.Tracked && !UnderRoot(p.Path);
+            foreach (var p in list) p.Outside = !p.Tracked && !p.Unread && !UnderRoot(p.Path);
             Recents = list;
         }
 
+        private DateTime _teamAt = DateTime.MinValue;
         private async Task LookTeam()
         {
-            if (Api < 3) return;
+            // Ten minutes: it is a page of every vault, from the server.
+            if (Api < 3 || Now - _teamAt < TimeSpan.FromMinutes(10)) return;
             var r = await _b.Recent();
             if (!r.Ok) return;
+            _teamAt = Now;
             TeamCheckIns = Json.List(r.Json, "items").Select(d => new CheckInItem
             {
                 Item = VaultItem.From(d), Num = Json.Long(d, "versionNum") ?? 0, Author = Json.Str(d, "author"), At = Json.Date(d, "at"), Note = Words.Note(Json.Str(d, "note")),
@@ -389,10 +393,11 @@ namespace HeliosVault
         /// <summary>SolidWorks has to compute it, so only when asked.</summary>
         public void AskMass()
         {
-            if (SwBusy()) return;
-            MassAsked = true;
-            Mass = _sw.Mass() ?? "SolidWorks did not say";
-            Draw();
+            _ = AtRest(() =>
+            {
+                MassAsked = true;
+                Mass = _sw.Mass() ?? "SolidWorks did not say";
+            });
         }
     }
 }

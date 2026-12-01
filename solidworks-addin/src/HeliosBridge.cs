@@ -63,6 +63,8 @@ namespace HeliosVault
         Task<BridgeResult> Add(string path);
         /// <summary>The pane is closing: nothing is waited for any more.</summary>
         void Stop();
+        /// <summary>It did not close after all.</summary>
+        void Start();
     }
 
     /// <summary>
@@ -103,7 +105,7 @@ namespace HeliosVault
 
         private readonly string _discovery;
         private readonly Func<int, long?> _startedAt;
-        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+        private volatile CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly TimeSpan _healthLimit, _look;
         private int _heard;
 
@@ -123,6 +125,11 @@ namespace HeliosVault
         public void Stop()
         {
             try { _stop.Cancel(); } catch { /* it has been */ }
+        }
+
+        public void Start()
+        {
+            if (_stop.IsCancellationRequested) _stop = new CancellationTokenSource();
         }
 
         private struct Discovery { public int Port; public string Token; public int? Pid; public long? Started; }

@@ -70,6 +70,8 @@ namespace HeliosVault
 
         /// <summary>Not under the Helios folder: nobody else can get it.</summary>
         public bool Outside;
+        /// <summary>Its vault could not be read: nothing is known of it.</summary>
+        public bool Unread;
         /// <summary>Helios keeps its vault up to date by itself. Null: not said.</summary>
         public bool? AutoSync;
 
@@ -79,7 +81,7 @@ namespace HeliosVault
         public bool Loose => Tracked && Here == Here.Edited && Who != Who.Me;
 
         /// <summary>Somebody has to look at it.</summary>
-        public bool NeedsAttention => !Virtual && Load != Load.Suppressed && (!Tracked || TooNew || !Sure || Match == Match.Place || Here == Here.Behind || Loose || (Dirty && Who != Who.Me));
+        public bool NeedsAttention => !Virtual && !Unread && Load != Load.Suppressed && (!Tracked || TooNew || !Sure || Match == Match.Place || Here == Here.Behind || Loose || (Dirty && Who != Who.Me));
 
         public static VaultItem From(Dictionary<string, object> d)
         {
@@ -92,7 +94,8 @@ namespace HeliosVault
         /// <summary>`tracked` is left out of /files, whose rows all are.</summary>
         public void ReadState(Dictionary<string, object> d)
         {
-            Tracked = !d.ContainsKey("tracked") || Json.Bool(d, "tracked");
+            Unread = Json.Bool(d, "unread");
+            Tracked = !Unread && (!d.ContainsKey("tracked") || Json.Bool(d, "tracked"));
             Who = !Tracked ? Who.Unknown : !Json.Bool(d, "checkedOut") ? Who.Nobody : Json.Bool(d, "checkedOutByMe") ? Who.Me : Who.Other;
             var l = Json.Obj(d, "lock");
             Holder = Json.Str(l, "name");

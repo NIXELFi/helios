@@ -176,6 +176,7 @@ namespace HeliosVault.Ui
         public static string MarkOf(VaultItem i)
         {
             if (i.Virtual) return "";
+            if (i.Unread) return "unknown";
             if (i.Match == Match.None) return "cloudOff";
             if (i.TooNew) return "warn";
             if (i.Match == Match.Many || i.Match == Match.Name) return "unknown";
@@ -362,7 +363,7 @@ namespace HeliosVault.Ui
         public string Key => Item != null ? "f:" + (Item.Path ?? Item.Name).Replace('\\', '/').ToLowerInvariant() : "d:" + Folder.Dir.ToLowerInvariant();
 
         /// <summary>Everything it draws, so a list that says the same is not drawn again.</summary>
-        public string Sign => Key + "|" + Second + "|" + (Pictures == null || Pictures.Live) + "|" + (Item != null
+        public string Sign => Key + "|" + Second + "|" + (Pictures == null || Pictures.ListLive) + "|" + (Item != null
             ? Draw.MarkOf(Item) + "|" + Words.RowFact(Item, Now) + "|" + Item.Count + "|" + Item.Name + "|" + Item.Holder + "|" + Item.LocalVersion + "|" + Item.Load + Item.Match + Item.SavedIn
             : Folder.Files + "|" + Folder.Mine + "|" + Folder.Others + "|" + Folder.LeftOut);
     }

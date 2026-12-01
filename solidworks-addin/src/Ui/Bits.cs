@@ -331,7 +331,7 @@ namespace HeliosVault.Ui
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var mark = Draw.MarkOf(i);
             // A check stands for what is proven now.
-            if (mark == "check" && !c.Live) mark = "dash";
+            if (mark == "check" && !c.ListLive) mark = "dash";
             var fact = Words.RowFact(i, c.Now);
             bool person = mark == "blocked" && i.Holder != null;
             if (person) fact = Words.Held(i.Since, c.Now);

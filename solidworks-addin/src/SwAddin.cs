@@ -30,6 +30,8 @@ namespace HeliosVault
         private HeliosVaultControl _control;
         private SwHost _host;
         private bool _closing;
+        private bool _paused;
+        private DateTime _pausedAt;
 
         // -------------------------------------------------------------------
         // COM (un)registration — writes the keys SOLIDWORKS scans on startup to
@@ -152,17 +154,50 @@ namespace HeliosVault
         // sees the rest. In the middle of a close there is nothing to ask about it.
         private int OnActiveModelDocChange() { try { if (!_closing) _control?.DocChanged(); } catch { } return 0; }
         private int OnTheme(int theme, ref object colors) { try { if (!_closing) _control?.ThemeChanged(); } catch { } return 0; }
-        private int OnIdle() { try { if (!_closing) _host?.Idled(); } catch { } return 0; }
-        /// <summary>SOLIDWORKS begins to close: from here on nothing is asked of it.</summary>
-        private int OnDestroy() { try { Quiet(); } catch { } return 0; }
+        private int OnIdle()
+        {
+            try
+            {
+                if (_closing) return 0;
+                // The person pressed Cancel at the save question, say: SOLIDWORKS goes on, with its
+                // window there and nothing to do. Some seconds, as it may be between two of its own steps.
+                if (_paused)
+                {
+                    if ((DateTime.UtcNow - _pausedAt).TotalSeconds < 5 || _host == null || !_host.WindowThere) return 0;
+                    _paused = false;
+                    _host.Take();
+                    _control?.Resume();
+                }
+                _host?.Idled();
+            }
+            catch { /* never out into SOLIDWORKS */ }
+            return 0;
+        }
+
+        /// <summary>SOLIDWORKS begins to close: from here on nothing is asked of it. It may be told
+        /// so before its own save question, so it can be taken back (OnIdle).</summary>
+        private int OnDestroy()
+        {
+            try
+            {
+                if (_closing || _paused) return 0;
+                _paused = true;
+                _pausedAt = DateTime.UtcNow;
+                // The host first: what the pane still does while it stops finds nothing.
+                Let(() => _host?.Drop());
+                Let(() => _control?.Pause());
+            }
+            catch { /* never out into SOLIDWORKS */ }
+            return 0;
+        }
 
         private void Quiet()
         {
             if (_closing) return;
             _closing = true;
-            // The host first: what the pane still does while it stops finds nothing.
-            try { _control?.Quiet(); } catch { /* it is gone */ }
-            try { _host?.Drop(); } catch { /* it is gone */ }
+            // Switched off while SOLIDWORKS runs on, what it had let go of is given back first.
+            Let(() => _control?.Quiet());
+            Let(() => _host?.Drop());
         }
 
         private static void Let(Action a)

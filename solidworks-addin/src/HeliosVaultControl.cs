@@ -50,7 +50,7 @@ namespace HeliosVault
                 // Whether Helios is there, whatever else is being waited for.
                 _beat = Every(3000, () => { _ = _c.Beat(); });
                 // Only sizes are compared. No window of SolidWorks's is hooked for it.
-                _fit = Every(250, Fit);
+                _fit = Every(250, () => { Fit(); _c.Visible = Visible && IsHandleCreated && IsWindowVisible(Handle); });
                 // Opening an assembly announces a document many times over; looked at once.
                 _doc = Every(400, () => { _doc.Stop(); _ = _c.DocChanged(); });
                 _doc.Stop();
@@ -110,6 +110,7 @@ namespace HeliosVault
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref POINT p);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
         private const int GA_PARENT = 1, SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
         private const int WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGED = 0x47;
 
@@ -123,7 +124,7 @@ namespace HeliosVault
         /// <summary>Fill the parent. Cheap when it already does; never throws.</summary>
         internal void Fit()
         {
-            if (_fitting || !IsHandleCreated || IsDisposed) return;
+            if (_quiet || _fitting || !IsHandleCreated || IsDisposed) return;
             _fitting = true;
             try
             {
@@ -165,6 +166,7 @@ namespace HeliosVault
         /// <summary>Sized by somebody else. A rim of a few points is a layout; a corner is not.</summary>
         private void Placed()
         {
+            if (_quiet) return;
             var p = GetAncestor(Handle, GA_PARENT);
             if (p == IntPtr.Zero || !GetClientRect(p, out var area)) return;
             var now = Here(p);
@@ -182,7 +184,7 @@ namespace HeliosVault
             base.WndProc(ref m);
             try
             {
-                if (_fitting || IsDisposed || !IsHandleCreated) return;
+                if (_quiet || _fitting || IsDisposed || !IsHandleCreated) return;
                 if (m.Msg == WM_WINDOWPOSCHANGED)
                 {
                     var wp = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
@@ -248,16 +250,33 @@ namespace HeliosVault
             catch { /* it is being closed */ }
         }
 
-        private bool _quiet;
-        internal void Pause() => Quiet();
-        internal void Resume() { }
+        private bool _quiet, _final;
+
+        /// <summary>SolidWorks begins to close: no timer runs and nothing is asked of it. It can be taken back.</summary>
+        internal void Pause()
+        {
+            if (_quiet) return;
+            _quiet = true;
+            foreach (var t in new[] { _poll, _beat, _fit, _doc }) try { t?.Stop(); } catch { /* it has been */ }
+            try { _c?.Pause(); } catch { /* it has been */ }
+        }
+
+        /// <summary>It did not close.</summary>
+        internal void Resume()
+        {
+            if (!_quiet || _final || IsDisposed) return;
+            _quiet = false;
+            try { _c?.Resume(); } catch { /* the next look says */ }
+            if (_poll != null) _poll.Interval = 150;
+            foreach (var t in new[] { _poll, _beat, _fit }) try { t?.Start(); } catch { /* it stays as it is */ }
+        }
 
         /// <summary>First of all when it closes, whoever says so: no timer runs, nothing is waited for,
         /// nothing here asks SolidWorks anything again. Twice does nothing.</summary>
         internal void Quiet()
         {
-            if (_quiet) return;
-            _quiet = true;
+            if (_final) return;
+            _quiet = _final = true;
             foreach (var t in new[] { _poll, _beat, _fit, _doc })
                 try { t?.Stop(); t?.Dispose(); } catch { /* it has been */ }
             try { _c?.Close(); } catch { /* it has been */ }

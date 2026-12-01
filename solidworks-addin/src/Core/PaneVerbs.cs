@@ -9,9 +9,13 @@ namespace HeliosVault
     internal sealed partial class PaneController
     {
         private VaultItem Find(string path) =>
-            (File != null && Same(File.Path, path) ? File : null)
-            // Chosen in the vault itself, it is that file, whatever an assembly guessed.
-            ?? (Tab == Tab.Vault ? Hits?.FirstOrDefault(p => Same(p.Path, path)) ?? Files?.FirstOrDefault(p => Same(p.Path, path)) : null)
+            // Where it was pressed comes first: the file in front, or in the list on show. What an
+            // assembly guessed from a name says nothing of a file chosen elsewhere.
+            (Tab == Tab.Parts ? Parts?.FirstOrDefault(p => Same(p.Path, path))
+                : Tab == Tab.Yours ? Yours?.FirstOrDefault(p => Same(p.Path, path))
+                : Tab == Tab.Vault ? Hits?.FirstOrDefault(p => Same(p.Path, path)) ?? Files?.FirstOrDefault(p => Same(p.Path, path)) : null)
+            ?? (File != null && Same(File.Path, path) ? File : null)
+            ?? (Tab == Tab.File ? Yours?.FirstOrDefault(p => Same(p.Path, path)) : null)
             ?? Parts?.FirstOrDefault(p => Same(p.Path, path)) ?? Yours?.FirstOrDefault(p => Same(p.Path, path))
             ?? Hits?.FirstOrDefault(p => Same(p.Path, path)) ?? Files?.FirstOrDefault(p => Same(p.Path, path))
             ?? new VaultItem { Path = path, Name = VaultItem.FileName(path), Tracked = true };
@@ -68,8 +72,7 @@ namespace HeliosVault
             }
             finally
             {
-                Busy = null;
-                _busyPath = null;
+                Done_();
                 CanStop = false;
             }
             var said = Note; // a document SolidWorks could not read again comes before a success
@@ -116,20 +119,30 @@ namespace HeliosVault
         /// file again after, whichever way it went. Only for a document with no unsaved
         /// changes, which is looked at again right before it is read.
         /// </summary>
-        private async Task<BridgeResult> Replacing(VaultItem f, Func<Task<BridgeResult>> work, Func<BridgeResult, bool> readOnlyAfter)
+        private async Task<(BridgeResult R, bool Shown)> Replacing(VaultItem f, Func<Task<BridgeResult>> work, Func<BridgeResult, bool> readOnlyAfter)
         {
             bool let = _sw.IsOpen(f.Path) && _sw.IsDirty(f.Path) == false && _sw.ReleaseFile(f.Path);
             if (let) _released.Add(f.Path);
             BridgeResult r = null;
+            bool shown = false;
             try { r = await work(); }
             finally
             {
-                // Never in the middle of something of its own; closed meanwhile: there is nothing to read again.
-                if (let) await Settled();
-                if (let && _released.Remove(f.Path) && _sw.IsOpen(f.Path) && !_sw.Reload(f.Path, r == null || readOnlyAfter(r), discard: false))
-                    Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                // Never in the middle of something of its own.
+                await Settled();
+                // Not known whether it was done counts as done: the disk may be newer.
+                bool newer = r == null || r.Ok || r.Unsure;
+                if (!_closed)
+                {
+                    if (let) _released.Remove(f.Path);
+                    // Closed meanwhile: there is nothing to read again.
+                    bool open = _sw.IsOpen(f.Path);
+                    shown = !open || ((let || newer) && Reread(f, r == null || readOnlyAfter(r), discard: false));
+                    if (open && !shown && newer) Owe(f.Path);
+                    else if (open && !shown && let) Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                }
             }
-            return r;
+            return (r, shown);
         }
 
         /// <summary>
@@ -148,21 +161,32 @@ namespace HeliosVault
 
         private async Task<string> CheckOutOne(VaultItem f)
         {
+            var owes = await Owes(f);
+            if (owes != null) return owes;
             if (f.Here == Here.Behind && MayLoseOthers(f)) return SaveOthers(f);
             if (Guess(f) != null) return Guess(f);
             // Older here: the check-out gets the newest version first.
-            bool older = f.Here == Here.Behind;
-            var r = older ? await Replacing(f, () => _b.CheckOut(f.Path), x => !x.Ok) : await _b.CheckOut(f.Path);
+            bool older = f.Here == Here.Behind, shown = true;
+            BridgeResult r;
+            Now_(Unsure.Kinds.CheckOut, f);
+            if (older) (r, shown) = await Replacing(f, () => _b.CheckOut(f.Path), x => !x.Ok);
+            else r = await _b.CheckOut(f.Path);
             if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckOut, f) ?? Why(r);
             bool fetched = Json.Bool(r.Json, "fetched");
+            // `reload`: newer bytes were put here before, and SolidWorks may hold the older ones.
+            bool newer = older || fetched || Json.Bool(r.Json, "reload");
             await Settled();
-            if (fetched && !older && _sw.IsOpen(f.Path))
+            if (_closed) return null;
+            if (_sw.IsOpen(f.Path))
             {
-                // It was older and nobody had said so yet: what SolidWorks shows is the older one.
-                if (_sw.IsDirty(f.Path) != false || MayLoseOthers(f) || !_sw.Reload(f.Path, false, discard: false))
-                    return f.Name + " is checked out to you and the newest version is on disk, but SolidWorks still shows the older one. Close it without saving and open it again.";
+                if (newer && !older) shown = Reread(f, false, discard: false);
+                if (newer && !shown)
+                {
+                    Owe(f.Path);
+                    return TakenOlder(f);
+                }
+                if (older || !newer) _sw.SetWritable(f.Path, true);
             }
-            else if (_sw.IsOpen(f.Path)) _sw.SetWritable(f.Path, true);
             if (fetched) _done = "Got the newest version and checked it out.";
             return null;
         }
@@ -173,8 +197,10 @@ namespace HeliosVault
             if (_sw.IsOpen(f.Path) && _sw.IsDirty(f.Path) != false)
                 return f.Name + " has unsaved changes in SolidWorks, so it was left as it is.";
             if (MayLoseOthers(f)) return SaveOthers(f);
-            var r = await Replacing(f, () => _b.GetLatest(f.Path), _ => f.Who != Who.Me);
+            Now_(Unsure.Kinds.Get, f);
+            var (r, shown) = await Replacing(f, () => _b.GetLatest(f.Path), _ => f.Who != Who.Me);
             if (!r.Ok) return NotKnown(r, Unsure.Kinds.Get, f) ?? Why(r);
+            if (!shown) return "The newest version of " + f.Name + " is on disk, but SolidWorks still shows the older one. Close it without saving and open it again.";
             _done = "Got the newest version.";
             return null;
         }
@@ -184,21 +210,25 @@ namespace HeliosVault
             var f = File;
             if (f == null || !CanAdd || Blocked()) return;
             if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
-            await Settled();
-            if (_closed) return;
-            Note = null;
-            if (!_sw.Save(f.Path))
-            {
-                Say("SolidWorks could not save it, so it was not added.", Tone.Bad, f.Path);
-                Draw();
-                return;
-            }
+            // Before the first wait: pressed again meanwhile, it is under way.
             Busy = "Adding " + f.Name;
             _busyPath = f.Path;
+            Note = null;
             Draw();
             BridgeResult r;
-            try { r = await _b.Add(f.Path); }
-            finally { Busy = null; _busyPath = null; }
+            try
+            {
+                await Settled();
+                if (_closed) return;
+                if (!_sw.Save(f.Path))
+                {
+                    Say("SolidWorks could not save it, so it was not added.", Tone.Bad, f.Path);
+                    return;
+                }
+                Now_(Unsure.Kinds.Add, f);
+                r = await _b.Add(f.Path);
+            }
+            finally { Done_(); Draw(); }
             if (_closed) return;
             Say(r.Ok ? "It is in the vault, checked out to you. Check it in so others see it." : NotKnown(r, Unsure.Kinds.Add, f) ?? Why(r), r.Ok ? Tone.Good : Tone.Bad, f.Path);
             _all = null;
@@ -254,8 +284,11 @@ namespace HeliosVault
             return Over(line.Paths, "Checking in", "Checked in", async f =>
             {
                 if (Guess(f) != null) return Guess(f);
+                var owes = await Owes(f);
+                if (owes != null) return owes;
                 // A check-in reads the disk. Not saved means not in it, so that is no check-in.
                 if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not checked in.";
+                Now_(Unsure.Kinds.CheckIn, f, note);
                 var r = await _b.CheckIn(f.Path, note);
                 if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckIn, f, note) ?? Why(r);
                 await Settled();
@@ -277,73 +310,82 @@ namespace HeliosVault
             if (Blocked()) return;
             var f = Find(line.Paths[0]);
             if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
-            await Settled();
-            if (_closed || Busy != null) return;
-            bool losing = line.Kind == Line.Kinds.UndoLosing;
-            bool open = _sw.IsOpen(f.Path);
-            if (losing && MayLoseOthers(f))
-            {
-                Say(SaveOthers(f), Tone.Bad, f.Path);
-                Draw();
-                return;
-            }
-            // Asked before SolidWorks lets go of anything: a refusal then costs nothing.
-            if (losing && open && Api >= 3)
-            {
-                Busy = "Undoing the check-out of " + f.Name;
-                Draw();
-                var c = await _b.CancelCheckOut(f.Path, true, check: true);
-                Busy = null;
-                await Settled();
-                if (_closed) return;
-                if (!c.Ok)
-                {
-                    // Only asked: whatever came of that, nothing was done. The question stays
-                    // when it could not be answered.
-                    bool answered = !c.Unsure && !c.Unreachable && !c.Stranger;
-                    if (answered) Line = null;
-                    Say(answered ? Why(c) : "Helios did not answer, so nothing was done.", Tone.Bad, f.Path);
-                    Draw();
-                    return;
-                }
-            }
-            // Changed since the question was asked: that is another question.
-            if (!losing && open && _sw.IsDirty(f.Path) != false) { AskUndo(f.Path); return; }
-            Line = null;
-            Note = null;
+            bool losing = line.Kind == Line.Kinds.UndoLosing, open, let = false, shown = true, askAgain = false;
+            BridgeResult r = null;
+            // Before the first wait, and until the end: pressed again, or another one, it is under way.
             Busy = "Undoing the check-out of " + f.Name;
             _busyPath = f.Path;
             Draw();
-            // Yes was said to losing it, so SolidWorks lets go of it too. Otherwise nothing on disk changes.
-            bool let = losing && open && _sw.ReleaseFile(f.Path);
-            if (let) _released.Add(f.Path);
-            BridgeResult r = null;
-            try { r = await _b.CancelCheckOut(f.Path, losing); }
-            finally
+            try
             {
                 await Settled();
-                Busy = null;
-                _busyPath = null;
-                // Closed meanwhile: there is nothing to read again.
-                if (let) let = _released.Remove(f.Path) && _sw.IsOpen(f.Path);
-                bool gone = r != null && r.Ok && !Json.Bool(r.Json, "savedAgain");
-                // Discarded only what was agreed to, and only when it really went back.
-                if (let && (gone || _sw.IsDirty(f.Path) == false))
+                if (_closed) return;
+                open = _sw.IsOpen(f.Path);
+                if (losing && MayLoseOthers(f)) { Say(SaveOthers(f), Tone.Bad, f.Path); return; }
+                // Asked before SolidWorks lets go of anything: a refusal then costs nothing.
+                if (losing && open && Api >= 3)
                 {
-                    if (!_sw.Reload(f.Path, gone, discard: gone))
-                        Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                    var c = await _b.CancelCheckOut(f.Path, true, check: true);
+                    await Settled();
+                    if (_closed) return;
+                    if (!c.Ok)
+                    {
+                        // Only asked: whatever came of that, nothing was done. The question stays
+                        // when it could not be answered.
+                        bool answered = !c.Unsure && !c.Unreachable && !c.Stranger;
+                        if (answered) Line = null;
+                        Say(answered ? Why(c) : "Helios did not answer, so nothing was done.", Tone.Bad, f.Path);
+                        return;
+                    }
                 }
-                // Refused, with unsaved changes: saved, they are kept and SolidWorks has its file
-                // again. It is still checked out, so its copy is the person's to write.
-                else if (let && !_sw.Save(f.Path))
-                    Say(f.Name + " could not be saved again by SolidWorks. Save it under another name to keep your changes.", Tone.Bad, f.Path);
+                // Changed since the question was asked: that is another question.
+                if (!losing && open && _sw.IsDirty(f.Path) != false) { askAgain = true; return; }
+                Line = null;
+                Note = null;
+                // Yes was said to losing it, so SolidWorks lets go of it too. Otherwise nothing on disk changes.
+                let = losing && open && _sw.ReleaseFile(f.Path);
+                if (let) _released.Add(f.Path);
+                Now_(Unsure.Kinds.Undo, f);
+                try { r = await _b.CancelCheckOut(f.Path, losing); }
+                finally
+                {
+                    await Settled();
+                    if (!_closed)
+                    {
+                        if (let) _released.Remove(f.Path);
+                        // Closed meanwhile: there is nothing to read again.
+                        bool still = open && _sw.IsOpen(f.Path);
+                        bool gone = r != null && r.Ok && !Json.Bool(r.Json, "savedAgain");
+                        // Discarded only what was agreed to, and only when it really went back.
+                        if (still && losing && (gone || (let && _sw.IsDirty(f.Path) == false)))
+                        {
+                            shown = Reread(f, gone, discard: gone);
+                            if (!shown)
+                            {
+                                Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                                if (gone || r == null || r.Unsure) Owe(f.Path);
+                            }
+                        }
+                        // Refused, with unsaved changes: saved, they are kept and SolidWorks has its file
+                        // again. It is still checked out, so its copy is the person's to write.
+                        else if (still && let && !_sw.Save(f.Path))
+                            Say(f.Name + " could not be saved again by SolidWorks. Save it under another name to keep your changes.", Tone.Bad, f.Path);
+                    }
+                }
+            }
+            finally
+            {
+                Done_();
+                Draw();
+                if (askAgain) AskUndo(f.Path);
             }
             if (_closed) return;
             if (r.Ok)
             {
                 if (Json.Bool(r.Json, "savedAgain"))
                     Say(f.Name + " was saved again meanwhile. It is no longer checked out to you, and the newer edit is still writable here.", Tone.Bad, f.Path);
-                else if (open && !let) _sw.SetWritable(f.Path, false);
+                // Not read again, it shows what was undone: nobody may save that.
+                else if (open && (!losing || !shown) && _sw.IsOpen(f.Path)) _sw.SetWritable(f.Path, false);
                 if (Note == null) Say("The check-out is undone.", Tone.Good, f.Path);
             }
             else if (!losing && r.Code == "local_changes")
@@ -366,21 +408,30 @@ namespace HeliosVault
 
         // -- going somewhere -----------------------------------------------------
 
+        /// <summary>Only with SolidWorks at rest, which it is right after a press.</summary>
+        private Task AtRest(Action act) => Run(async () =>
+        {
+            if (!await Rest(1500)) { if (!_closed) { Say("SolidWorks is busy. Try again in a moment.", Tone.Bad); Draw(); } return; }
+            act();
+            Draw();
+        });
+
+        /// <summary>SolidWorks opens what is its own. Anything else in a vault is only shown where it is: never run.</summary>
         public void Open(string path)
         {
-            if (SwBusy()) return;
-            var why = _sw.Open(path);
-            if (why != null) Say(why, Tone.Bad);
-            Draw();
+            if (!Draws(path ?? "")) { _sw.ShowInExplorer(path); return; }
+            _ = AtRest(() =>
+            {
+                var why = _sw.Open(path);
+                if (why != null) Say(why, Tone.Bad);
+            });
         }
 
-        public void Insert(string path)
+        public void Insert(string path) => _ = AtRest(() =>
         {
-            if (SwBusy()) return;
             var why = _sw.Insert(path);
             Say(why ?? VaultItem.FileName(path) + " is in the assembly, at its origin.", why == null ? Tone.Good : Tone.Bad);
-            Draw();
-        }
+        });
 
         /// <summary>Why this cannot go in the open assembly, or null.</summary>
         public string InsertWhy(VaultItem i)

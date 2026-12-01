@@ -134,7 +134,7 @@ namespace HeliosVault.Ui
             bool none = rows == null || rows.Count == 0;
             _list.Visibility = none ? Visibility.Collapsed : Visibility.Visible;
             // Shown, and not live: seen at a glance.
-            _list.Opacity = _v.C.Live || _v.C.Busy != null ? 1 : 0.55;
+            _list.Opacity = _v.C.ListLive || _v.C.Busy != null ? 1 : 0.55;
             if (!none) { _empty.Content = null; _emptySign = null; }
             else if (_emptySign != emptySign)
             {
@@ -226,7 +226,7 @@ namespace HeliosVault.Ui
             var workers = _c.Workers();
             int need = all?.Count(p => p.NeedsAttention) ?? 0;
             bool on = _c.CanAct;
-            var sign = all == null ? "" : string.Join("|", _c.Live, ActualWidth > 0 && ActualWidth < 290, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, _c.PartsCut, t.TooNew, _c.PartsMode);
+            var sign = all == null ? "" : string.Join("|", _c.ListLive, ActualWidth > 0 && ActualWidth < 290, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, _c.PartsCut, t.TooNew, _c.PartsMode);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
@@ -247,7 +247,7 @@ namespace HeliosVault.Ui
                 DockPanel.SetDock(faces, Dock.Right);
                 line.Children.Add(faces);
             }
-            bool done = t.Total > 0 && t.Synced == t.Total && _c.Live, stale = !_c.Live;
+            bool done = t.Total > 0 && t.Synced == t.Total && _c.ListLive, stale = !_c.ListLive;
             var disc = stale ? Bits.Disc("unknown", "glyph", 24) : Bits.Disc(done ? "check" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "unknown" : "warn", done ? "ok" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "glyph" : "gold", 24);
             disc.Margin = new Thickness(0, 0, 9, 0);
             disc.VerticalAlignment = VerticalAlignment.Center;
@@ -333,13 +333,13 @@ namespace HeliosVault.Ui
             var changed = all?.Where(y => y.Dirty || y.Here == Here.Edited).OrderBy(y => y.Name).Select(y => y.Path).ToList();
             int unknown = all?.Count(y => y.Here == Here.Unknown && !y.Dirty) ?? 0;
             bool on = _c.CanAct;
-            var sign = all == null || all.Count == 0 ? "" : all.Count + "|" + changed.Count + "|" + unknown + "|" + on + _c.Live;
+            var sign = all == null || all.Count == 0 ? "" : all.Count + "|" + changed.Count + "|" + unknown + "|" + on + _c.ListLive;
             if (sign == _yoursHeadSign) return;
             _yoursHeadSign = sign;
             if (sign == "") { _yoursHead.Content = null; return; }
             var d = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
             bool none = changed.Count == 0 && unknown == 0;
-            var disc = !_c.Live ? Bits.Disc("unknown", "glyph", 24) : Bits.Disc(none ? "check" : changed.Count > 0 ? "warn" : "unknown", none ? "ok" : changed.Count > 0 ? "gold" : "glyph", 24);
+            var disc = !_c.ListLive ? Bits.Disc("unknown", "glyph", 24) : Bits.Disc(none ? "check" : changed.Count > 0 ? "warn" : "unknown", none ? "ok" : changed.Count > 0 ? "gold" : "glyph", 24);
             disc.VerticalAlignment = VerticalAlignment.Center;
             disc.Margin = new Thickness(0, 0, 9, 0);
             DockPanel.SetDock(disc, Dock.Left);
@@ -352,7 +352,7 @@ namespace HeliosVault.Ui
                 d.Children.Add(go);
             }
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            words.Children.Add(K.Text(!_c.Live ? "Not known now" : changed.Count > 0 ? changed.Count + " waiting" : unknown > 0 ? "Not known yet" : "Nothing waiting", "ink", 15, bold: true));
+            words.Children.Add(K.Text(!_c.ListLive ? "Not known now" : changed.Count > 0 ? changed.Count + " waiting" : unknown > 0 ? "Not known yet" : "Nothing waiting", "ink", 15, bold: true));
             words.Children.Add(K.Text(Words.Plural(all.Count, "file") + " checked out", "ink2", Nx.Small));
             d.Children.Add(words);
             var g = new Grid { Children = { d } };

@@ -325,6 +325,16 @@ namespace HeliosSwReadonly
             string path;
             try { path = doc.GetPathName(); } catch { path = fallbackPath; }
             if (string.IsNullOrEmpty(path)) path = fallbackPath;
+            // Right before, as that may have changed since this began.
+            var others = new List<bool?>();
+            try
+            {
+                if (sw.GetDocuments() is object[] now)
+                    foreach (var o in now)
+                        if (o is IModelDoc2 d && !ReferenceEquals(d, doc)) others.Add(SafeIsDirty(d));
+            }
+            catch (Exception ex) { Diag("  GetDocuments threw: " + ex.Message); others.Add(null); }
+            if (!Rules.MayReload(path, others)) { Diag("  not reloaded: others are unsaved"); return false; }
             int rc;
             try
             {

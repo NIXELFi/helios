@@ -180,7 +180,8 @@ namespace HeliosVault
                 if (i.TooNew) t.TooNew++;
                 if (i.Load == Load.Suppressed && i.Match == Match.Exact) { t.Suppressed++; continue; }
                 t.Total++;
-                if (i.Lost) t.NotFound++;
+                if (i.Unread) t.Unknown++;
+                else if (i.Lost) t.NotFound++;
                 else if (i.Match == Match.Name) t.ByName++;
                 else if (!i.Tracked && i.Load != Load.Loaded) t.NotLoaded++;
                 else if (!i.Tracked) { if (inRoot(i)) t.NotInVault++; else t.Outside++; }

@@ -461,7 +461,7 @@ namespace HeliosVault.Ui
             }
             if (i.Tracked && i.Who != Who.Me && (inList ? i.Here != Here.Current : i.Here == Here.Unknown))
                 yield return new MenuCmd("Get newest", () => _ = _c.Get(new[] { i.Path }), busy);
-            if (inList && !i.Tracked && i.Match == Match.Exact && i.Load == Load.Loaded && _c.IsInRoot(i)) yield return new MenuCmd("Add to the vault", () => _ = _c.AddMany(new[] { i.Path }), busy);
+            if (inList && !i.Tracked && !i.Unread && i.Match == Match.Exact && i.Load == Load.Loaded && _c.IsInRoot(i)) yield return new MenuCmd("Add to the vault", () => _ = _c.AddMany(new[] { i.Path }), busy);
             if (i.Tracked && i.Who == Who.Other)
                 yield return _c.IsWatched(i.Path) ? new MenuCmd("Stop waiting for it", () => _c.Watch(i.Path, false), null, true) : new MenuCmd("Tell me when it is free", () => _c.Watch(i.Path, true));
             yield return "-";

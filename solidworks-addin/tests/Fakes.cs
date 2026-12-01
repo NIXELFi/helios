@@ -53,6 +53,7 @@ namespace HeliosVault.Tests
         private bool Not(string p) => Unread != null && (p ?? "").StartsWith(Unread, StringComparison.OrdinalIgnoreCase);
         public bool Stopped;
         public void Stop() => Stopped = true;
+        public void Start() => Stopped = false;
 
         public F Find(string path) => All.FirstOrDefault(f => string.Equals(f.Path.Replace('\\', '/'), (path ?? "").Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
 

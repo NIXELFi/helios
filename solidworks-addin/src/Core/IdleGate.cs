@@ -6,19 +6,18 @@ namespace HeliosVault
     /// <summary>Whether SolidWorks has nothing to do, from what it says about that.</summary>
     internal sealed class IdleGate
     {
-        private readonly Func<DateTime> _now;
         private TaskCompletionSource<bool> _next = New();
-        private DateTime _at = DateTime.MinValue;
+        private bool _ever;
         private int _waits;
 
-        public IdleGate(Func<DateTime> now = null) { _now = now ?? (() => DateTime.UtcNow); }
+        public IdleGate(Func<DateTime> now = null) { _ = now; }
 
         private static TaskCompletionSource<bool> New() => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>SolidWorks has nothing to do. Very often: nothing is done here.</summary>
         public void Idled()
         {
-            _at = _now();
+            _ever = true;
             if (_waits == 0) return;
             _waits = 0;
             var was = _next;
@@ -28,7 +27,9 @@ namespace HeliosVault
 
         public Task Next()
         {
-            if (_now() - _at > TimeSpan.FromMinutes(2)) return Task.CompletedTask;
+            // One that never says so leaves nothing to go by. One that does, and does not now, is
+            // at something, however long that takes: a large assembly loads for many minutes.
+            if (!_ever) return Task.CompletedTask;
             _waits++;
             return _next.Task;
         }

@@ -27,10 +27,18 @@ namespace HeliosVault
         /// <summary>SolidWorks closes: everything below answers as if there were nothing.</summary>
         public void Drop()
         {
+            if (_sw != null) _kept = _sw;
             _sw = null;
             _lastActive = null;
-            Idled();
         }
+        private ISldWorks _kept;
+
+        /// <summary>It did not close after all.</summary>
+        public void Take() { if (_sw == null) _sw = _kept; }
+
+        /// <summary>SolidWorks's window is there to be seen.</summary>
+        public bool WindowThere => _frame != IntPtr.Zero && IsWindow(_frame) && IsWindowVisible(_frame);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
 
         /// <summary>
         /// What was got from SolidWorks and is done with. Left to the garbage collector it can
@@ -97,39 +105,61 @@ namespace HeliosVault
             return null;
         }
 
+        /// <summary>Do something with the open document of this path, and give it back. `or` when it is not open.</summary>
+        private T With<T>(string path, T or, Func<IModelDoc2, T> use)
+        {
+            IModelDoc2 d = null;
+            try
+            {
+                d = Find(path); // given back
+                return d == null ? or : use(d);
+            }
+            finally { Done(d); }
+        }
+
+        /// <summary>Do something with the document in front, and give it back. It may be null.</summary>
+        private T Front<T>(Func<IModelDoc2, T> use)
+        {
+            IModelDoc2 d = null;
+            try
+            {
+                d = _sw.IActiveDoc2; // given back
+                return use(d);
+            }
+            finally { Done(d); }
+        }
+
         private DocInfo _lastActive;
 
         /// <summary>Busy is not "nothing open": the last answer stands, or a note being typed would go.</summary>
         public DocInfo Active() => Try(() => _lastActive = LookActive(), _lastActive);
 
-        private DocInfo LookActive()
+        private DocInfo LookActive() => Front(d =>
         {
-            var d = _sw.IActiveDoc2;
             if (d == null) return null;
-            try
+            var path = d.GetPathName();
+            return new DocInfo
             {
-                var path = d.GetPathName();
-                return new DocInfo
-                {
-                    Path = string.IsNullOrEmpty(path) ? null : path,
-                    Title = Try(() => d.GetTitle(), null),
-                    Dirty = Try(() => d.GetSaveFlag(), false),
-                    IsAssembly = Try(() => d.GetType(), 0) == (int)swDocumentTypes_e.swDocASSEMBLY,
-                    Virtual = VirtualName(path),
-                };
-            }
-            finally { Done(d); }
-        }
+                Path = string.IsNullOrEmpty(path) ? null : path,
+                Title = Try(() => d.GetTitle(), null),
+                Dirty = Try(() => d.GetSaveFlag(), false),
+                IsAssembly = Try(() => d.GetType(), 0) == (int)swDocumentTypes_e.swDocASSEMBLY,
+                Virtual = VirtualName(path),
+            };
+        });
 
         public bool PartsCut { get; private set; }
 
         public List<PartInfo> Parts()
         {
             PartsCut = false;
-            IModelDoc2 d = null;
-            try
+            try { return Front(PartsOf); }
+            catch { return null; }
+        }
+
+        private List<PartInfo> PartsOf(IModelDoc2 d)
+        {
             {
-                d = _sw.IActiveDoc2;
                 if (d == null || d.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY || !(d is IAssemblyDoc asm)) return null;
                 var by = new Dictionary<string, PartInfo>(StringComparer.OrdinalIgnoreCase);
                 if (!(asm.GetComponents(false) is object[] all)) return new List<PartInfo>(); // an empty assembly has none
@@ -159,8 +189,6 @@ namespace HeliosVault
                 }
                 return new List<PartInfo>(by.Values);
             }
-            catch { return null; }
-            finally { Done(d); }
         }
 
         /// <summary>Nothing is loaded to find out.</summary>
@@ -180,9 +208,9 @@ namespace HeliosVault
 
         public int Year() => Try(() => int.TryParse((_sw.RevisionNumber() ?? "").Split('.')[0], out var n) && n > 20 ? n + 1992 : 0, 0);
 
-        public string Mode() => Try(() =>
-            _sw.IActiveDoc2 is IAssemblyDoc a && a.GetLargeDesignReviewState() != (int)swLargeDesignReviewState_e.swLargeDesignReviewState_None ? "Large Design Review"
-            : _sw.IActiveDoc2 != null && _sw.IActiveDoc2.IsOpenedViewOnly() ? "view only" : null, null);
+        public string Mode() => Try(() => Front(d =>
+            d is IAssemblyDoc a && a.GetLargeDesignReviewState() != (int)swLargeDesignReviewState_e.swLargeDesignReviewState_None ? "Large Design Review"
+            : d != null && d.IsOpenedViewOnly() ? "view only" : null), null);
 
         /// <summary>The last report, for documents that do not answer this time.</summary>
         private List<SwDocState> _lastUnsaved = new List<SwDocState>();
@@ -242,60 +270,43 @@ namespace HeliosVault
             return list;
         }
 
-        public bool IsOpen(string path) => Find(path) != null;
+        public bool IsOpen(string path) => With(path, false, d => true);
 
-        public bool? IsDirty(string path)
-        {
-            var d = Find(path);
-            if (d == null) return false;
-            return Try(() => (bool?)d.GetSaveFlag(), null);
-        }
+        public bool? IsDirty(string path) => With(path, (bool?)false, d => Try(() => (bool?)d.GetSaveFlag(), null));
 
-        public bool Save(string path)
+        public bool Save(string path) => With(path, true, d => Try(() =>
         {
-            var d = Find(path);
-            if (d == null) return true;
-            return Try(() =>
-            {
-                if (!d.GetSaveFlag()) return true;
-                int err = 0, warn = 0;
-                return d.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref err, ref warn) && err == 0;
-            }, false);
-        }
+            if (!d.GetSaveFlag()) return true;
+            int err = 0, warn = 0;
+            return d.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref err, ref warn) && err == 0;
+        }, false));
 
         /// <summary>
         /// SOLIDWORKS keeps a document read-only for as long as it is open, also once the
         /// file on disk is not. SetReadOnlyState flips it in place, with no reload.
         /// </summary>
-        public void SetWritable(string path, bool writable)
+        public void SetWritable(string path, bool writable) => With(path, 0, d =>
         {
-            var d = Find(path);
-            if (d == null) return;
-            if (Try(() => d.IsOpenedReadOnly(), writable) != writable) return; // it is already
-            if (Try(() => d.SetReadOnlyState(!writable), false) || !writable) return;
+            if (Try(() => d.IsOpenedReadOnly(), writable) != writable) return 0; // it is already
+            if (Try(() => d.SetReadOnlyState(!writable), false) || !writable) return 0;
             // It would not: reading it again from the file, which is writable now, does it.
             // That drops what is in memory, so only when that is nothing.
-            if (Try(() => d.GetSaveFlag(), true)) return;
-            // An assembly may bring what it uses along: not while any of that is unsaved.
-            if (TypeOf(path) != (int)swDocumentTypes_e.swDocPART && (Unsaved(all: true)?.Count ?? 1) > 0) return;
-            Try(() => d.ReloadOrReplace(false, d.GetPathName(), true), 0);
-        }
+            if (Try(() => d.GetSaveFlag(), true)) return 0;
+            // An assembly may bring what it uses along: not while any of that is unsaved. Asked
+            // last, right before.
+            if (TypeOf(path) != (int)swDocumentTypes_e.swDocPART && (Unsaved(all: true)?.Count ?? 1) > 0) return 0;
+            return Try(() => d.ReloadOrReplace(false, d.GetPathName(), true), 0);
+        });
 
-        public bool ReleaseFile(string path)
-        {
-            var d = Find(path);
-            if (d == null) return false;
-            return Try(() => { d.ForceReleaseLocks(); return true; }, false);
-        }
+        public bool ReleaseFile(string path) => With(path, false, d => Try(() => { d.ForceReleaseLocks(); return true; }, false));
 
-        public bool Reload(string path, bool readOnly, bool discard)
+        // Not open: closed meanwhile, so there is nothing older on show.
+        public bool Reload(string path, bool readOnly, bool discard) => With(path, true, d =>
         {
-            var d = Find(path);
-            if (d == null) return true; // closed meanwhile: there is nothing older on show
             if (!discard && Try(() => d.GetSaveFlag(), true)) return false;
             var r = (swComponentReloadError_e)Try(() => d.ReloadOrReplace(readOnly, Win(path), true), (int)swComponentReloadError_e.swUnexpectedError);
             return r == swComponentReloadError_e.swReloadOkay || r == swComponentReloadError_e.swDocumentNotChanged || r == swComponentReloadError_e.swReadOnlyChanged;
-        }
+        });
 
         private static int TypeOf(string path)
         {
@@ -307,11 +318,13 @@ namespace HeliosVault
 
         private string OpenDoc(string path)
         {
-            if (Find(path) != null) return null;
+            if (IsOpen(path)) return null;
             var name = VaultItem.FileName(path);
             int err = 0, warn = 0;
-            var d = _sw.OpenDoc6(Win(path), TypeOf(path), (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref err, ref warn);
-            if (d != null) return null;
+            var d = _sw.OpenDoc6(Win(path), TypeOf(path), (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref err, ref warn); // given back
+            bool opened = d != null;
+            Done(d);
+            if (opened) return null;
             if ((err & (int)swFileLoadError_e.swFutureVersion) != 0) return name + " was saved in a newer SolidWorks than this one.";
             if ((err & (int)swFileLoadError_e.swFileWithSameTitleAlreadyOpen) != 0) return "Another file called " + name + " is open. Close it first.";
             if ((err & (int)swFileLoadError_e.swFileNotFoundError) != 0) return name + " is not on this computer. Get it first.";
@@ -324,15 +337,16 @@ namespace HeliosVault
             try
             {
                 if (!File.Exists(Win(path))) return VaultItem.FileName(path) + " is not on this computer. Get it first.";
+                // Nothing in a vault is ever run: whoever put it there chose what it does.
                 if (TypeOf(path) == (int)swDocumentTypes_e.swDocNONE)
                 {
-                    Process.Start(new ProcessStartInfo(Win(path)) { UseShellExecute = true });
+                    ShowInExplorer(path);
                     return null;
                 }
                 var why = OpenDoc(path);
                 if (why != null) return why;
                 int err = 0;
-                _sw.ActivateDoc3(Win(path), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
+                Done((object)_sw.ActivateDoc3(Win(path), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err));
                 return null;
             }
             catch { return "SolidWorks could not open " + VaultItem.FileName(path) + "."; }
@@ -364,42 +378,65 @@ namespace HeliosVault
             void Add(string k, string v) { if (!string.IsNullOrWhiteSpace(v) && list.Count < 24) list.Add(new KeyValuePair<string, string>(k, v.Trim())); }
             try
             {
-                var d = _sw.IActiveDoc2;
-                if (d == null) return list;
-                var config = Try(() => d.ConfigurationManager?.ActiveConfiguration?.Name, null);
-                if (d is IPartDoc part) Add("Material", Try(() => part.GetMaterialPropertyName2(config ?? "", out _), null));
-                Add("Configuration", config);
-                // What the part's own configuration says comes before what the file says.
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in config == null ? new[] { "" } : new[] { config, "" })
+                return Front(d =>
                 {
-                    var props = Try(() => d.Extension.get_CustomPropertyManager(c) as ICustomPropertyManager, null);
-                    if (props == null || !(Try(() => props.GetNames(), null) is object[] names)) continue;
-                    foreach (var o in names)
+                    if (d == null) return list;
+                    string config = null;
+                    IConfigurationManager cm = null;
+                    IConfiguration active = null;
+                    try { cm = d.ConfigurationManager; active = cm?.ActiveConfiguration; config = active?.Name; }
+                    catch { /* it has none to say */ }
+                    finally { Done(active); Done(cm); }
+                    if (d is IPartDoc part) Add("Material", Try(() => part.GetMaterialPropertyName2(config ?? "", out _), null));
+                    Add("Configuration", config);
+                    // What the part's own configuration says comes before what the file says.
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var ext = Try(() => d.Extension, null);
+                    try
                     {
-                        if (!(o is string name) || !seen.Add(name)) continue;
-                        // As it is now: never worked out anew, which could mean a rebuild.
-                        string val = null, resolved = null;
-                        Try(() => props.Get5(name, true, out val, out resolved, out _), 0);
-                        Add(name, string.IsNullOrEmpty(resolved) ? val : resolved);
+                        foreach (var c in config == null ? new[] { "" } : new[] { config, "" })
+                        {
+                            var props = Try(() => ext?.get_CustomPropertyManager(c) as ICustomPropertyManager, null); // given back
+                            try
+                            {
+                                if (props == null || !(Try(() => props.GetNames(), null) is object[] names)) continue;
+                                foreach (var o in names)
+                                {
+                                    if (!(o is string name) || !seen.Add(name)) continue;
+                                    // As it is now: never worked out anew, which could mean a rebuild.
+                                    string val = null, resolved = null;
+                                    Try(() => props.Get5(name, true, out val, out resolved, out _), 0);
+                                    Add(name, string.IsNullOrEmpty(resolved) ? val : resolved);
+                                }
+                            }
+                            finally { Done(props); }
+                        }
                     }
-                }
+                    finally { Done(ext); }
+                    return list;
+                });
             }
-            catch { /* what was read is shown */ }
-            return list;
+            catch { return list; } // what was read is shown
         }
 
-        public string Mass() => Try(() =>
+        public string Mass() => Try(() => Front(d =>
         {
-            var m = _sw.IActiveDoc2?.Extension?.CreateMassProperty();
-            if (m == null) return null;
-            double kg = m.Mass;
-            return kg <= 0 ? null : kg >= 1 ? kg.ToString("0.000") + " kg" : (kg * 1000).ToString("0.0") + " g";
-        }, null);
+            if (d == null) return null;
+            IModelDocExtension ext = null;
+            IMassProperty m = null;
+            try
+            {
+                ext = d.Extension;
+                m = ext?.CreateMassProperty() as IMassProperty; // given back
+                if (m == null) return null;
+                double kg = m.Mass;
+                return kg <= 0 ? null : kg >= 1 ? kg.ToString("0.000") + " kg" : (kg * 1000).ToString("0.0") + " g";
+            }
+            finally { Done(m); Done(ext); }
+        }), null);
 
-        public List<ExportKind> Exports() => Try(() =>
+        public List<ExportKind> Exports() => Try(() => Front(d =>
         {
-            var d = _sw.IActiveDoc2;
             var list = new List<ExportKind>();
             switch (d == null ? 0 : d.GetType())
             {
@@ -416,29 +453,36 @@ namespace HeliosVault
                     break;
             }
             return list;
-        }, new List<ExportKind>());
+        }), new List<ExportKind>());
 
         public string Export(ExportKind kind, string to)
         {
+            try { return Front(d => ExportOf(d, kind, to)); }
+            catch { return "SolidWorks could not export it."; }
+        }
+
+        private static string ExportOf(IModelDoc2 d, ExportKind kind, string to)
+        {
+            if (d == null) return "No document is open.";
+            if (File.Exists(to)) return "There is already a file called " + Path.GetFileName(to) + ".";
+            bool ok;
+            if (d is IPartDoc part && kind.Ext == ".dxf")
+            {
+                // Sheet metal only: 1 is the flat pattern's outline.
+                ok = part.ExportToDWG2(to, d.GetPathName(), (int)swExportToDWG_e.swExportToDWG_ExportSheetMetal, true, null, false, false, 1, null);
+                return ok && File.Exists(to) ? null : "SolidWorks made no flat pattern. Is it a sheet metal part?";
+            }
+            int err = 0, warn = 0;
+            IModelDocExtension ext = null;
             try
             {
-                var d = _sw.IActiveDoc2;
-                if (d == null) return "No document is open.";
-                if (File.Exists(to)) return "There is already a file called " + Path.GetFileName(to) + ".";
-                bool ok;
-                if (d is IPartDoc part && kind.Ext == ".dxf")
-                {
-                    // Sheet metal only: 1 is the flat pattern's outline.
-                    ok = part.ExportToDWG2(to, d.GetPathName(), (int)swExportToDWG_e.swExportToDWG_ExportSheetMetal, true, null, false, false, 1, null);
-                    return ok && File.Exists(to) ? null : "SolidWorks made no flat pattern. Is it a sheet metal part?";
-                }
-                int err = 0, warn = 0;
                 // Copy: the open document stays the file it is.
-                ok = d.Extension.SaveAs(to, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                ext = d.Extension;
+                ok = ext.SaveAs(to, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                     (int)(swSaveAsOptions_e.swSaveAsOptions_Silent | swSaveAsOptions_e.swSaveAsOptions_Copy), null, ref err, ref warn);
-                return ok && err == 0 && File.Exists(to) ? null : "SolidWorks could not export it.";
             }
-            catch { return "SolidWorks could not export it."; }
+            finally { Done(ext); }
+            return ok && err == 0 && File.Exists(to) ? null : "SolidWorks could not export it.";
         }
 
         public string PickFolder(string title, string from)
@@ -459,23 +503,26 @@ namespace HeliosVault
         public string Insert(string path)
         {
             var name = VaultItem.FileName(path);
-            try
-            {
-                var front = _sw.IActiveDoc2;
-                if (front == null || front.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY || !(front is IAssemblyDoc asm)) return "Open an assembly first.";
-                if (!File.Exists(Win(path))) return name + " is not on this computer. Get it first.";
-                int type = TypeOf(path);
-                if (type != (int)swDocumentTypes_e.swDocPART && type != (int)swDocumentTypes_e.swDocASSEMBLY) return "Only parts and assemblies can be inserted.";
-                // It has to be in memory first; not in a window of its own.
-                _sw.DocumentVisible(false, type);
-                string why;
-                try { why = OpenDoc(path); }
-                finally { Try(() => { _sw.DocumentVisible(true, type); return true; }, false); }
-                if (why != null) return why;
-                return asm.AddComponent5(Win(path), (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig, "", false, "", 0, 0, 0) != null
-                    ? null : "SolidWorks did not put " + name + " in the assembly.";
-            }
+            try { return Front(front => InsertIn(front, path, name)); }
             catch { return "SolidWorks did not put " + name + " in the assembly."; }
+        }
+
+        private string InsertIn(IModelDoc2 front, string path, string name)
+        {
+            if (front == null || front.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY || !(front is IAssemblyDoc asm)) return "Open an assembly first.";
+            if (!File.Exists(Win(path))) return name + " is not on this computer. Get it first.";
+            int type = TypeOf(path);
+            if (type != (int)swDocumentTypes_e.swDocPART && type != (int)swDocumentTypes_e.swDocASSEMBLY) return "Only parts and assemblies can be inserted.";
+            // It has to be in memory first; not in a window of its own.
+            _sw.DocumentVisible(false, type);
+            string why;
+            try { why = OpenDoc(path); }
+            finally { Try(() => { _sw.DocumentVisible(true, type); return true; }, false); }
+            if (why != null) return why;
+            var c = asm.AddComponent5(Win(path), (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig, "", false, "", 0, 0, 0); // given back
+            bool put = c != null;
+            Done(c);
+            return put ? null : "SolidWorks did not put " + name + " in the assembly.";
         }
 
         public bool? IsDark()

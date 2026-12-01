@@ -25,7 +25,7 @@ namespace HeliosVault.Ui
             var v = _c.Versions;
             var verdict = _c.Verdict;
             var r = _c.Refs;
-            return string.Join("|", _c.Conn, _c.Link, _c.Doc?.Path, _c.Doc?.Title, _c.Doc?.Virtual, _c.Asking, _c.Busy != null, f != null && _c.StillUnsure(f) != null, _c.VaultRoot, _c.CanAdd, _c.InRoot, _c.EditingUnclaimed,
+            return string.Join("|", _c.Conn, _c.Link, _c.Doc?.Path, _c.Doc?.Title, _c.Doc?.Virtual, _c.Asking, _c.Busy != null, f != null && _c.StillUnsure(f) != null, _c.FileFresh, _c.VaultRoot, _c.CanAdd, _c.InRoot, _c.EditingUnclaimed,
                 f?.Path, f?.Tracked, f?.Who, f?.Holder, f?.Since, f?.Here, f?.LocalVersion, f?.LatestNum, f?.Dirty, f?.Virtual, f != null && _c.IsWatched(f.Path),
                 verdict?.Kind, verdict?.Title, verdict?.Sub, verdict == null ? "" : string.Join(",", verdict.Checks.Select(c => c.Mark + c.Text)),
                 v == null ? -1 : v.Count, v == null || v.Count == 0 ? 0 : v[0].Num, v == null || v.Count == 0 ? "" : v[0].Author, _c.VersionsError, _allVersions, _allFacts, _allRefs, _c.Api,
@@ -72,7 +72,7 @@ namespace HeliosVault.Ui
             else if (f == null && _c.Asking) body.Children.Add(VersionList(shown));
             AddFacts(body, f);
             // Shown, and not live: seen at a glance. What to do about it stays plain.
-            if (!_c.Live && _c.Conn != Conn.Asking)
+            if ((!_c.Live || !_c.FileFresh) && _c.Conn != Conn.Asking)
                 foreach (var e in body.Children.OfType<FrameworkElement>().Where(e => e != head)) e.Opacity = 0.55;
             body.Children.Add(new Border { Height = 20 });
             _file.Content = body;
@@ -147,8 +147,8 @@ namespace HeliosVault.Ui
 
         private FrameworkElement FileKeys(VaultItem f)
         {
-            bool on = _c.CanAct && _c.StillUnsure(f) == null;
-            string off = _c.NotNow ?? _c.StillUnsure(f);
+            bool on = _c.CanAct && _c.FileFresh && _c.StillUnsure(f) == null;
+            string off = _c.NotNow ?? _c.StillUnsure(f) ?? (_c.FileFresh ? null : "Helios has not answered for this file");
             var keys = new List<UIElement>();
             if (!f.Tracked)
             {

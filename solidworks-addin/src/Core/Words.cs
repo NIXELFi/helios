@@ -113,6 +113,7 @@ namespace HeliosVault
         public static string RowFact(VaultItem i, DateTime now)
         {
             if (i.Virtual) return "In assembly";
+            if (i.Unread) return "Not known";
             if (i.Match == Match.None) return "Not found";
             if (i.Match == Match.Many) return "Found in " + i.Places + " places";
             if (i.TooNew) return "SolidWorks " + i.SavedIn;

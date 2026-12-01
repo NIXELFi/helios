@@ -78,6 +78,9 @@ namespace HeliosVault
         /// <summary>How many of them have not been looked at on disk yet.</summary>
         public int PartsLooking { get; private set; }
         private string _partsFor;
+        private DateTime _partsAt, _yoursAt, _vaultAt;
+        /// <summary>The list on show is live: what it says was asked for not long ago.</summary>
+        public bool ListLive => Live && (Busy != null || Now - (Tab == Tab.Parts ? _partsAt : Tab == Tab.Yours ? _yoursAt : Tab == Tab.Vault ? _vaultAt : Now) < TimeSpan.FromSeconds(75));
 
         public List<VaultItem> Yours { get; private set; }
         public string YoursError { get; private set; }
@@ -188,13 +191,14 @@ namespace HeliosVault
                     else await LookDoc(quiet: true);
                     await LookCounterpart();
                     await SettleUnsure();
-                    if (AtHome) await LookHome(now: false);
+                    if (AtHome && Visible) await LookHome(now: false);
                     if (_tick % 8 == 1) await LookWatched();
                     await LookPeople();
                     if (_tick % 3 == 0)
                     {
                         if (Tab == Tab.Parts) await LookParts(quiet: true);
                         else if (Tab == Tab.Yours) await LookYours();
+                        else if (Tab == Tab.Vault && Visible && _tick % 9 == 0) await LookTab();
                     }
                     else if (Tab != Tab.File && LookedAtNothing) await LookTab();
                 }
@@ -275,6 +279,11 @@ namespace HeliosVault
             foreach (var p in Yours ?? new List<VaultItem>()) p.Dirty = dirty.Contains(Key(p.Path));
         }
 
+        /// <summary>When Helios last answered for the file in front.</summary>
+        public DateTime FileAt { get; private set; }
+        /// <summary>What is said of the file in front is not old.</summary>
+        public bool FileFresh => File == null || Busy != null || Now - FileAt < TimeSpan.FromSeconds(30);
+
         private async Task LookDoc(bool quiet)
         {
             var doc = _sw.Active();
@@ -317,7 +326,15 @@ namespace HeliosVault
             Heard(r);
             if (seq != _docSeq) return; // another document meanwhile
             Asking = false;
-            if (!r.Ok || r.Json == null) return; // what was known stands
+            if (r.Code == "vault_not_read")
+            {
+                // Its vault could not be read: nothing is known of it, which is not "not in the vault".
+                File = null;
+                Latest = null;
+                return;
+            }
+            if (!r.Ok || r.Json == null) return; // what was known stands, and ages
+            FileAt = Now;
             var f = VaultItem.From(r.Json);
             f.Path = doc.Path;
             f.Name = VaultItem.FileName(doc.Path);
@@ -340,13 +357,23 @@ namespace HeliosVault
         // A lock that changed in the Helios window while the document stays open here.
         private string _synced;
         private bool _syncedMine;
+        private long? _syncedVersion;
         private void SyncReadOnly(VaultItem f)
         {
             bool mine = f.Who == Who.Me;
             if (_sw.Hold || !_sw.Calm) return; // next time
-            if (_synced != null && Same(_synced, f.Path) && mine != _syncedMine && Busy == null && !_unsure.Any(u => Same(u.Path, f.Path))) _sw.SetWritable(f.Path, mine);
+            bool known = _synced != null && Same(_synced, f.Path) && Busy == null && !_unsure.Any(u => Same(u.Path, f.Path));
+            // Another version came under it while it stood open: SolidWorks may show the one before.
+            if (known && f.LocalVersion != null && _syncedVersion != null && f.LocalVersion != _syncedVersion) Owe(f.Path);
+            if (known && mine != _syncedMine)
+            {
+                if (!mine) _sw.SetWritable(f.Path, false);
+                else if (!_owed.Contains(Key(f.Path))) _sw.SetWritable(f.Path, true);
+                else if (!Reread(f, false, discard: false)) Say(TakenOlder(f), Tone.Bad, f.Path);
+            }
             _synced = f.Path;
             _syncedMine = mine;
+            _syncedVersion = f.LocalVersion;
         }
 
         private async Task LookVersions(VaultItem f)
@@ -406,8 +433,9 @@ namespace HeliosVault
                 ask = list.Where(p => !p.Virtual && !p.Lost).ToList();
             }
             // Only what SolidWorks really has from elsewhere is outside: a path it did not find is no place.
-            foreach (var p in list) p.Outside = !p.Tracked && !p.Virtual && !p.Lost && p.Load == Load.Loaded && !UnderRoot(p.Path);
+            foreach (var p in list) p.Outside = !p.Tracked && !p.Unread && !p.Virtual && !p.Lost && p.Load == Load.Loaded && !UnderRoot(p.Path);
             Parts = list;
+            _partsAt = Now;
             _partsFor = doc.Path;
             Draw();
             // Which of them are older takes reading them, so it comes in portions.
@@ -423,7 +451,6 @@ namespace HeliosVault
                 Draw();
             }
             PartsLooking = 0;
-            if (!quiet) await LookTeam();
         }
 
         /// <summary>How the assembly was opened, when that is not as usual.</summary>
@@ -438,7 +465,7 @@ namespace HeliosVault
         /// </summary>
         private async Task<List<VaultItem>> FindLost(List<VaultItem> list)
         {
-            var odd = list.Where(p => !p.Virtual && !p.Tracked && p.Load != Load.Loaded).ToList();
+            var odd = list.Where(p => !p.Virtual && !p.Tracked && !p.Unread && p.Load != Load.Loaded).ToList();
             var there = await OnDisk(odd.Where(p => UnderRoot(p.Path)).Select(p => p.Path));
             foreach (var p in odd) p.OnDisk = there.Contains(Key(p.Path));
             var lost = odd.Where(p => !p.OnDisk).ToList();
@@ -544,6 +571,7 @@ namespace HeliosVault
             KeepLocal(Yours, list);
             foreach (var f in list) f.Dirty = _dirtyNow.Contains(Key(f.Path));
             Yours = list;
+            _yoursAt = Now;
             Draw();
             if (Api < 2) return;
             foreach (var part in Portions(list, 40))
@@ -603,6 +631,7 @@ namespace HeliosVault
             VaultError = null;
             Hits = Json.List(r.Json, "items").Select(VaultItem.From).ToList();
             HitTotal = (int)(Json.Long(r.Json, "total") ?? Hits.Count);
+            _vaultAt = Now;
             var hitsNow = Hits;
             Draw();
             foreach (var part in Portions(hitsNow, 40))
@@ -640,6 +669,7 @@ namespace HeliosVault
             var files = Json.List(r.Json, "files").Select(VaultItem.From).ToList();
             KeepLocal(Files, files);
             Files = files;
+            _vaultAt = Now;
             Draw();
             foreach (var part in Portions(files, 40))
             {
