@@ -90,6 +90,22 @@ describe("PartStage", () => {
     expect(screen.getByRole("button", { name: "Fit" })).toBeTruthy();
   });
 
+  it("has something to drag the file by, which is no button and no stop for Tab, and nothing where it cannot be dragged", async () => {
+    const start = vi.fn();
+    render(<PartStage path={PATH} sha={SHA} name="Upright.SLDPRT" dragOut={{ draggable: true, onDragStart: start }} />);
+    await screen.findByRole("button", { name: "Turn in 3D" });
+    expect(screen.queryByRole("button", { name: "Drag into SolidWorks" })).toBeNull();
+    const by = screen.getByRole("img", { name: "Drag into SolidWorks" });
+    expect([by.tabIndex, by.draggable, by.querySelector("button")]).toEqual([-1, true, null]);
+    fireEvent.dragStart(by);
+    expect(start).toHaveBeenCalledTimes(1);
+    cleanup();
+    // Off Windows.
+    render(<PartStage path={PATH} sha={SHA} name="Upright.SLDPRT" dragOut={{}} />);
+    await screen.findByRole("button", { name: "Turn in 3D" });
+    expect(screen.queryByLabelText("Drag into SolidWorks")).toBeNull();
+  });
+
   it("keeps the poster when there is no WebGL, and the tile when there is no poster", async () => {
     gpu.on = false;
     render(<PartStage path={PATH} sha={SHA} name="Upright.SLDPRT" />);

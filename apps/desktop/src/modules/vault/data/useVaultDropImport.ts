@@ -1,4 +1,4 @@
-import { isOwnDrag } from "./drag-out";
+import { isOwnDrag, looksLikeOwn, looksOwnText } from "./drag-out";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { mkdir, writeFile, exists, stat } from "@tauri-apps/plugin-fs";
 import { useAddLocalFile, sha256Hex } from "./useAddLocalFile";
@@ -10,6 +10,7 @@ import {
 } from "./folder-paths";
 import { resolveDropFolder } from "./drop-target";
 import { onDisk } from "./disk-guard";
+import { toast } from "./toast";
 import type { Folder, FolderId, VaultId } from "./types";
 import type { LocalFile } from "./useLocalFolderScan";
 import { ANSYS_SOLVER_OUTPUT_NOTE, isAnsysSolverOutput } from "./ansys-solver-output";
@@ -145,8 +146,13 @@ export function useVaultDropImport({
     const isFileDrag = (e: DragEvent): boolean =>
       Array.from(e.dataTransfer?.types ?? []).includes("Files") && !isOwnDrag(e.dataTransfer);
 
+    const clear = () => {
+      setHoverFolderId(null);
+      setDragActive(false);
+    };
+
     const onDragOver = (e: DragEvent) => {
-      if (!isFileDrag(e)) return;
+      if (!isFileDrag(e)) return clear();
       // preventDefault is what makes this a valid drop target — without it
       // the browser cancels the drop and shows the "not allowed" cursor.
       e.preventDefault();
@@ -159,18 +165,19 @@ export function useVaultDropImport({
       // Clear when the drag leaves the Browse container entirely
       // (relatedTarget is the element being entered; null = left the window).
       const next = e.relatedTarget as Node | null;
-      if (next === null || !container.contains(next)) {
-        setHoverFolderId(null);
-        setDragActive(false);
-      }
+      if (next === null || !container.contains(next)) clear();
     };
 
     const onDrop = (e: DragEvent) => {
+      clear();
       if (!isFileDrag(e)) return;
       e.preventDefault();
+      // Perhaps our own, come back without the mark: asked for again, never guessed.
+      if (looksLikeOwn(e.dataTransfer)) {
+        toast(looksOwnText(e.dataTransfer?.files.length ?? 1), "error");
+        return;
+      }
       const target = resolveDropFolder(e.clientX, e.clientY, selectedFolderRef.current);
-      setHoverFolderId(null);
-      setDragActive(false);
       // Snapshot entries SYNCHRONOUSLY — DataTransferItems are neutered once
       // the drop handler returns, so no awaiting before this point.
       const entries: FileSystemEntry[] = [];
@@ -190,7 +197,13 @@ export function useVaultDropImport({
     container.addEventListener("dragover", onDragOver);
     container.addEventListener("dragleave", onDragLeave);
     container.addEventListener("drop", onDrop);
+    // A drop elsewhere, or one that somebody stops on its way here, ends the drag as well.
+    window.addEventListener("drop", clear, true);
+    window.addEventListener("dragend", clear, true);
     return () => {
+      window.removeEventListener("drop", clear, true);
+      window.removeEventListener("dragend", clear, true);
+      clear();
       container.removeEventListener("dragover", onDragOver);
       container.removeEventListener("dragleave", onDragLeave);
       container.removeEventListener("drop", onDrop);

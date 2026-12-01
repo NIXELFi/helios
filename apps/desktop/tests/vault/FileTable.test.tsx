@@ -616,3 +616,38 @@ describe("<FileTable>", () => {
     expect(screen.getByRole("button", { name: /get latest/i })).toBeInTheDocument();
   });
 });
+
+describe("dragging a row out of the table", () => {
+  const draw = () => {
+    const out = vi.fn();
+    render(wrap(mockClient(), <FileTable files={files} selected={null} locks={[{ id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null } as never]} currentUserId="u1" onSelect={() => {}} selectedIds={new Set(["f1", "f2"])} onToggleSelect={() => {}} onDragOut={out} localFiles={[{ basename: "frame.sldprt", relativePath: "frame.sldprt", absolutePath: "C:/v/frame.sldprt", sha256: "a", sizeBytes: 1, readonly: false } as never]} vaultRoot="C:/v" onRowMenu={() => {}} />));
+    const row = screen.getByText("frame.sldprt").closest("tr")!;
+    return { out, row };
+  };
+  const press = (el: Element, row: HTMLElement, out: ReturnType<typeof vi.fn>) => {
+    out.mockClear();
+    fireEvent.pointerDown(el, { button: 0 });
+    const may = row.draggable;
+    fireEvent.dragStart(row, { dataTransfer: { types: [], setData: () => {} } });
+    return { may, began: out.mock.calls.length > 0 };
+  };
+  it("begins on the row and on the name, not on what is pressed in it", () => {
+    const { out, row } = draw();
+    expect(press(screen.getByText("frame.sldprt"), row, out)).toEqual({ may: true, began: true });
+    expect(press(row.querySelector("td:nth-child(3)")!, row, out)).toEqual({ may: true, began: true });
+    for (const b of [...row.querySelectorAll("button")].filter((x) => x.textContent !== "frame.sldprt")) expect(press(b, row, out)).toEqual({ may: false, began: false });
+    expect(press(row.querySelector("input")!, row, out)).toEqual({ may: false, began: false });
+    expect(press(screen.getByText("frame.sldprt"), row, out)).toEqual({ may: true, began: true });
+  });
+  it("never begins in its dialogs, and the text of a note can be picked", async () => {
+    const { out, row } = draw();
+    fireEvent.click([...row.querySelectorAll("button")].find((x) => /check in/i.test(x.textContent ?? ""))!);
+    const box = await screen.findByRole("dialog", { name: /check-in comment/i });
+    const note = box.querySelector("textarea")!;
+    for (const el of [note, box, box.querySelector("h3")!, box.parentElement!]) expect(press(el, row, out)).toEqual({ may: false, began: false });
+    // The drag of its own text is not the row's.
+    out.mockClear();
+    fireEvent.dragStart(note, { dataTransfer: { types: [], setData: () => {} } });
+    expect(out).not.toHaveBeenCalled();
+  });
+});

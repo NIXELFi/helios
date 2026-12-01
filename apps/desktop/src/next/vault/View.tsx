@@ -26,6 +26,7 @@ import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
 import { noteRunningYear } from "../../modules/vault/data/drag-out";
+import { moveAsk } from "../../modules/vault/data/move-files";
 import { useSupabaseClient } from "@helios/auth";
 import { contextOf } from "../../modules/vault/data/useInContext";
 import { filesOf as filesOfRefs } from "./services/inContext";
@@ -512,9 +513,16 @@ function BrowserView({ v }: { v: VaultServices }) {
   const moveDrop = useCallback((ids: string[], to: FolderId | null) => {
     const why = writeWhy(v) ?? (v.perms.isVaultAdmin ? null : "Admins of this vault move files");
     if (why) return showNote({ text: `${why}.`, tone: "error" });
-    void v.verbs.move(ids, to).then((r) => say(movedNote(b, r, to, to ? (v.folderById.get(to)?.name ?? "the folder") : (v.vault?.name ?? "the vault"))));
+    const name = to ? (v.folderById.get(to)?.name ?? "the folder") : (v.vault?.name ?? "the vault");
+    const { ids: go, ask } = moveAsk(ids, to, (id) => v.fileById.get(id), name);
+    const move = { ids: go, to, name, vaultId };
+    if (ask !== null) setMoving(move);
+    else if (go.length > 0) moveNow(move);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [v, say, showNote]);
+  }, [v, vaultId, say, showNote]);
+  // More than one for everyone by a slip of the hand: asked first.
+  const [moving, setMoving] = useState<MoveAsked | null>(null);
+  const moveNow = (m: MoveAsked) => void v.verbs.move(m.ids, m.to, { vaultId: m.vaultId }).then((r) => say(movedNote(b, r, m.to, m.name)));
 
   /* ---------- groups with what they can do ---------- */
   const [over, setOver] = useState(false);
@@ -932,6 +940,11 @@ function BrowserView({ v }: { v: VaultServices }) {
         {drop.dragActive && place.kind === "folder" && <div className="nx-vault-drophint" aria-hidden><span>Add to {dropFolder}</span></div>}
       </div>
       <Asks />
+      {moving && (
+        <ConfirmDialog title={`Move ${plural(moving.ids.length, "file")} to ${moving.name}?`} confirm={`Move ${plural(moving.ids.length, "file")}`} list={moving.ids.map((id) => v.fileById.get(id)?.name ?? "A file")} onClose={() => setMoving(null)} onConfirm={() => { setMoving(null); moveNow(moving); }}>
+          <p>They move for everyone.</p>
+        </ConfirmDialog>
+      )}
       {bringBack && <BringBack names={bringBack.names} answer={(yes) => { bringBack.answer(yes); setBringBack(null); }} />}
       {active && !asked && v.vaultsState === "ready" && <FirstRun v={v} onDone={() => setAsked(true)} />}
       <span className="nx-sr" role="status">{why && rows ? why : ""}</span>
@@ -968,6 +981,8 @@ function PickFolder({ v, label }: { v: VaultServices; label: string }) {
 }
 
 /** Dropped names that stand in Deleted: adding one brings its row back for everyone, with the version it had. */
+interface MoveAsked { ids: string[]; to: FolderId | null; name: string; vaultId: string }
+
 function BringBack({ names, answer }: { names: readonly string[]; answer: (yes: boolean) => void }) {
   return (
     <ConfirmDialog title={names.length === 1 ? `Bring ${names[0]} back?` : `Bring ${names.length} files back?`} confirm={names.length === 1 ? "Bring it back" : "Bring them back"} destructive list={names.length > 1 ? [...names] : undefined} onClose={() => answer(false)} onConfirm={() => answer(true)}>

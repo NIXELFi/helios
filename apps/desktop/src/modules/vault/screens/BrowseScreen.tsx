@@ -13,6 +13,7 @@ import * as diskGuard from "../data/disk-guard";
 import { beginDrag, noteRunningYear, type DragFile } from "../data/drag-out";
 import { IS_WINDOWS } from "../../../lib/platform";
 import { matchLocal } from "../data/local-match";
+import { moveAsk, moveInTurn, movedText } from "../data/move-files";
 import { revealInExplorer } from "../data/reveal";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { useCreateFile } from "../data/useCreateFile";
@@ -425,30 +426,46 @@ export function BrowseScreen() {
 
   // Tree drag-to-move (vault admins — the files UPDATE policy is admin-only).
   const moveFile = useMoveFile();
-  const handleMoveFile = useCallback(
-    async (fileId: string, targetFolderId: FolderId | null) => {
-      const file = (allFiles ?? []).find((f) => f.id === fileId);
-      if (!file || !vaultId) return;
-      const ok = await moveFile.run(file, targetFolderId, {
-        vaultRoot: vaultFolderPath ?? null,
-        folders: folders ?? [],
-        vaultId,
-      });
-      if (ok) {
-        const destName =
-          targetFolderId === null
-            ? (vault?.name ?? "vault root")
-            : ((folders ?? []).find((f) => f.id === targetFolderId)?.name ?? "folder");
-        // The hook's state is stale here; its refs are not.
-        if (moveFile.leftRef.current) toast(`Moved ${file.name} to ${destName}. ${moveFile.leftRef.current}.`, "error");
-        else toast(`Moved ${file.name} to ${destName}`);
-        refetchAllFiles();
-        rescan();
-      } else {
-        toast(moveFile.errorRef.current?.message ?? `${file.name} was not moved.`, "error");
-      }
+  const moveLane = useRef<Promise<unknown>>(Promise.resolve());
+  // What is true when a file's turn comes, not when it was dropped.
+  const moveNow = useRef({ allFiles, locks, locksError, vaultId, vaultFolderPath, folders, user, holderEmailById, run: moveFile.run });
+  moveNow.current = { allFiles, locks, locksError, vaultId, vaultFolderPath, folders, user, holderEmailById, run: moveFile.run };
+  const handleMoveFiles = useCallback(
+    (dropped: FileId[], targetFolderId: FolderId | null) => {
+      if (!vaultId) return;
+      const where =
+        targetFolderId === null
+          ? (vault?.name ?? "the vault")
+          : ((folders ?? []).find((f) => f.id === targetFolderId)?.name ?? "the folder");
+      const fileOf = (id: string) => (moveNow.current.allFiles ?? []).find((f) => f.id === id);
+      const { ids, ask } = moveAsk(dropped, targetFolderId, fileOf, where);
+      if (ids.length === 0) return;
+      const go = () => {
+        moveLane.current = moveLane.current.then(async () => {
+          const r = await moveInTurn(ids, targetFolderId, {
+            file: fileOf,
+            lockOf: (id) => (moveNow.current.locks ?? []).find((l) => l.file_id === id && l.released_at === null) ?? null,
+            locksKnown: () => moveNow.current.locks !== null && !moveNow.current.locksError,
+            me: moveNow.current.user?.id ?? null,
+            nameOf: (id) => moveNow.current.holderEmailById.get(id) ?? "Somebody else",
+            run: (f) => moveNow.current.run(f, targetFolderId, { vaultRoot: moveNow.current.vaultFolderPath ?? null, folders: moveNow.current.folders ?? [], vaultId }),
+            // The hook's state is stale here; its refs are not.
+            error: () => moveFile.errorRef.current?.message ?? null,
+            left: () => moveFile.leftRef.current,
+            same: () => moveNow.current.vaultId === vaultId,
+          });
+          const said = movedText(r, where);
+          if (said) (said.error ? toast(said.text, "error") : toast(said.text));
+          if (r.moved.length === 0) return;
+          refetchAllFiles();
+          rescan();
+        });
+      };
+      if (ask === null) return go();
+      setConfirm({ title: "Move files", body: ask, confirmLabel: `Move ${ids.length}`, onConfirm: go });
     },
-    [allFiles, vaultId, moveFile, vaultFolderPath, folders, vault, refetchAllFiles, rescan],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [vaultId, vault, folders, refetchAllFiles, rescan],
   );
 
   // Out of Helios, into SolidWorks or a folder. Which files are here, older or of a newer
@@ -461,7 +478,7 @@ export function BrowseScreen() {
     window.addEventListener("focus", ask);
     return () => { clearInterval(t); window.removeEventListener("focus", ask); };
   }, []);
-  const handleDragOut = (e: React.DragEvent, ids: FileId[]) => {
+  const handleDragOut = (e: React.DragEvent, ids: FileId[], pickedFolders = 0) => {
     e.stopPropagation();
     const all = new Map((allFiles ?? []).map((f) => [f.id, f]));
     const picked = ids.flatMap((id) => { const f = all.get(id); return f ? [f] : []; });
@@ -475,6 +492,7 @@ export function BrowseScreen() {
       }),
       root: heliosRoot,
       mayMove: isVaultAdmin,
+      folders: pickedFolders,
       say: (s) => toast(s.text, s.error ? "error" : "info", s.action ? { action: s.action, durationMs: 12_000 } : undefined),
       get,
     });
@@ -593,7 +611,7 @@ export function BrowseScreen() {
               onContextMenu={handleTreeContextMenu}
               dropHoverId={dropImport.hoverFolderId}
               holderLabelById={holderEmailById}
-              onMoveFile={isVaultAdmin ? handleMoveFile : undefined}
+              onMoveFiles={isVaultAdmin ? handleMoveFiles : undefined}
               onDragOut={IS_WINDOWS ? handleDragOut : undefined}
               leaveOut={leaveOut}
             />

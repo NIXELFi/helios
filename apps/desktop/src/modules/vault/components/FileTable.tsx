@@ -272,6 +272,12 @@ function OpenInSwBadge() {
   );
 }
 
+/** A press here may begin a drag of the row: not on what is pressed for itself, but the name. */
+function dragsFrom(at: Element, row: Element): boolean {
+  const own = at.closest('button, a, input, textarea, select, [role="dialog"], [data-no-drag]');
+  return !own || !row.contains(own) || own === row || own.id.startsWith("file-row-name-");
+}
+
 export function FileTable({
   files,
   selected,
@@ -477,7 +483,10 @@ export function FileTable({
               // a11y smell).
               aria-labelledby={`file-row-name-${f.id}`}
               draggable={!!onDragOut}
-              onDragStart={onDragOut && ((e) => onDragOut(e, selectedIds?.has(f.id) ? [...selectedIds] : [f.id]))}
+              // Decided by what is pressed, before the browser decides whether a drag
+              // may begin: the dialogs of a row are inside it, and their text is picked.
+              onPointerDownCapture={onDragOut && ((e) => { e.currentTarget.draggable = dragsFrom(e.target as Element, e.currentTarget); })}
+              onDragStart={onDragOut && ((e) => { if (e.target === e.currentTarget && e.currentTarget.draggable) onDragOut(e, selectedIds?.has(f.id) ? [...selectedIds] : [f.id]); })}
               onClick={() => onSelect(f.id)}
               // Double-click = file-manager convention: jump to the local
               // copy in Explorer when one exists (single click already opens
@@ -617,7 +626,7 @@ Click to reveal in ${FILE_MANAGER}`}
                   {f.latest ? ago(f.latest.created_at) : "-"}
                 </span>
               </td>
-              <td className="px-2.5 py-1.5">
+              <td className="px-2.5 py-1.5" data-no-drag>
                 <div className="flex flex-wrap items-center justify-start gap-1.5">
                   {info.state !== "locked-me" && info.state !== "locked-me-modified" && info.state !== "locked-other" && canEdit && (
                     <CheckOutButton

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forwardRef } from "react";
+import { forwardRef, type ComponentProps } from "react";
 
 const h = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[], windows: true, list: null as null | Record<string, (...a: never[]) => unknown>, grid: null as null | Record<string, (...a: never[]) => unknown> }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: async (cmd: string, args: Record<string, unknown>) => { if (cmd === "vault_drag_out") h.calls.push(args); return cmd === "vault_drag_out" ? { dropped: true } : null; } }));
@@ -29,8 +29,8 @@ const say = vi.fn(), get = vi.fn(), move = vi.fn();
 const browser = (admin: boolean) => ({ v: { perms: { isVaultAdmin: admin, canEdit: true }, offlineSince: null, root: "C:/Helios", nameOf: () => "x", states: new Map(), files: [], folders: [], folderById: new Map(), vault: { name: "CAR1" } }, say, get, openFolder: () => {} }) as unknown as Browser;
 const dt = (types: string[], data: Record<string, string> = {}) => ({ types, getData: (t: string) => data[t] ?? "", setData: vi.fn(), effectAllowed: "", files: [] });
 const list = (admin: boolean, picked: string[] = []) => {
-  const p = { rows: { all: [...all.values()], shown: [...all.values()], byId: all, rolls: new Map(), fileCount: 3 }, groups: [], sel: { ids: new Set(picked), lead: null, anchor: null, hand: true }, onMoveDrop: move, folders: false, empty: null, folderRows: [] } as never;
-  render(<BrowserContext.Provider value={browser(admin)}><ListPane {...(p as object)} {...({} as never)} /></BrowserContext.Provider>);
+  const p: object = { rows: { all: [...all.values()], shown: [...all.values()], byId: all, rolls: new Map(), fileCount: 3 }, groups: [], sel: { ids: new Set(picked), lead: null, anchor: null, hand: true }, onMoveDrop: move, folders: false, empty: null, folderRows: [] };
+  render(<BrowserContext.Provider value={browser(admin)}><ListPane {...(p as ComponentProps<typeof ListPane>)} /></BrowserContext.Provider>);
   return h.list! as unknown as { rowProps: (r: Row) => { draggable?: boolean; onDragStart?: (e: unknown) => void }; canDropAt: (r: Row | null, e: unknown) => boolean; onDropAt: (r: Row | null, e: unknown) => void };
 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -66,6 +66,20 @@ describe("a list row", () => {
   });
 });
 
+it("folders among the picks are said, not left behind in silence", async () => {
+  list(false, ["f1", "d1"]).rowProps(tab).onDragStart!({ preventDefault: vi.fn(), stopPropagation: () => {}, dataTransfer: dt([]) });
+  await tick();
+  expect(h.calls).toEqual([]);
+  expect(say.mock.calls[0]![0].text).toBe("A folder is picked as well. Only files are dragged out: pick them without it.");
+});
+
+it("off Windows nothing but a list row, for who may move it, can be dragged", () => {
+  h.windows = false;
+  expect(dragProps(browser(true), () => [])).toEqual({});
+  expect(dragProps(browser(false), () => [], { moves: true })).toEqual({});
+  expect(dragProps(browser(true), () => [], { moves: true }).draggable).toBe(true);
+});
+
 describe("our own files dropped back on the list", () => {
   const back = (types = ["Files", DRAG_TYPE]) => ({ dataTransfer: dt(types, { [DRAG_TYPE]: '["f1","f2"]' }) });
   it("move for an admin, on a folder", () => {
@@ -92,8 +106,8 @@ describe("our own files dropped back on the list", () => {
 });
 
 it("a picture of the gallery is dragged out, with all that is picked", async () => {
-  const p = { rows: { all: [tab, rib], shown: [tab, rib], byId: all, rolls: new Map(), fileCount: 2 }, groups: [{ id: "g", items: [tab, rib] }], folders: [], size: 82, sel: { ids: new Set(["f1", "f2"]), lead: null, anchor: null, hand: true }, empty: null, arranged: null } as never;
-  render(<BrowserContext.Provider value={browser(false)}><GalleryPane {...(p as object)} {...({} as never)} /></BrowserContext.Provider>);
+  const p: object = { rows: { all: [tab, rib], shown: [tab, rib], byId: all, rolls: new Map(), fileCount: 2 }, groups: [{ id: "g", items: [tab, rib] }], folders: [], size: 82, sel: { ids: new Set(["f1", "f2"]), lead: null, anchor: null, hand: true }, empty: null, arranged: null };
+  render(<BrowserContext.Provider value={browser(false)}><GalleryPane {...(p as ComponentProps<typeof GalleryPane>)} /></BrowserContext.Provider>);
   const props = (h.grid as unknown as { cellProps: (r: Row) => { onDragStart: (e: unknown) => void } }).cellProps(rib);
   props.onDragStart({ preventDefault: () => {}, stopPropagation: () => {}, dataTransfer: dt([]) });
   await tick();

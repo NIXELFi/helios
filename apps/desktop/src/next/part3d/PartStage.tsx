@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { IconDragDrop, IconRotate3d, IconArrowsMaximize, IconFocusCentered, IconPhoto, IconRotate2, IconZoomIn, IconZoomOut } from "@tabler/icons-react";
 import { cx } from "../kit/cx";
 import { ToolButton } from "../kit/Button";
+import { Icon } from "../kit/Icon";
 import { Stage } from "../kit/Stage";
 import { KindTile, useIsDark, useNeedsLight } from "../kit/Picture";
 import { reducedMotion } from "../kit/motion";
@@ -426,7 +427,8 @@ export const PartStage = forwardRef(function PartStage(
         on || can || tools || onFullWindow ? (
           <>
             {tools}
-            {(on || can) && view.dragOut && <span className="nx-p3d-drag" {...view.dragOut}><ToolButton icon={IconDragDrop} label="Drag into SolidWorks" testId="stage-drag" onClick={() => {}} /></span>}
+            {/* Only for a pointer that drags: nothing happens when it is pressed. */}
+            {(on || can) && view.dragOut?.draggable && <span className="nx-tb" role="img" aria-label="Drag into SolidWorks" data-tip="Drag into SolidWorks" data-t="stage-drag" {...view.dragOut}><Icon as={IconDragDrop} /></span>}
             {can && <ToolButton icon={IconRotate3d} label="Turn in 3D" testId="stage-3d" onClick={() => { inner.current?.turnOn(true); inner.current?.focus(); }} />}
             {on && posted && view.rest !== false && <ToolButton icon={IconPhoto} label="Back to the picture" onClick={() => inner.current?.turnOn(false)} />}
             {on && (

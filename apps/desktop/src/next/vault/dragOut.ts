@@ -23,18 +23,28 @@ export function draggedRows(r: Row, picked: ReadonlySet<string>, byId: ReadonlyM
   return picked.has(r.id) && picked.size > 1 ? [...picked].flatMap((id) => { const x = byId.get(id); return x ? of(x) : []; }) : of(r);
 }
 
+/** The folders picked along with it. */
+export const draggedFolders = (r: Row, picked: ReadonlySet<string>, byId: ReadonlyMap<string, Row>): number =>
+  picked.has(r.id) && picked.size > 1 ? [...picked].filter((id) => byId.get(id)?.kind === "folder").length : 0;
+
 type Where = Pick<Browser, "v" | "say" | "get">;
 export const canMove = (v: Where["v"]): boolean => v.perms.isVaultAdmin && !v.offlineSince;
 
+interface DragPropsOpts {
+  /** From here who may moves files to another folder, on every system. */
+  moves?: boolean;
+  folders?: () => number;
+}
+
 /** What makes something draggable, or nothing. */
-export function dragProps(b: Where, files: () => DragFile[]): { draggable?: true; onDragStart?: (e: DragEvent) => void } {
-  if (!IS_WINDOWS && !canMove(b.v)) return {};
+export function dragProps(b: Where, files: () => DragFile[], o: DragPropsOpts = {}): { draggable?: true; onDragStart?: (e: DragEvent) => void } {
+  if (!IS_WINDOWS && !(o.moves && canMove(b.v))) return {};
   return {
     draggable: true,
     onDragStart: (e) => {
       e.stopPropagation();
       void beginDrag(e, {
-        files: files(), root: b.v.root, mayMove: canMove(b.v),
+        files: files(), folders: o.folders?.() ?? 0, root: b.v.root, mayMove: canMove(b.v),
         say: (s) => b.say({ text: s.text, ...(s.error ? { tone: "error" as const } : {}), ...(s.action ? { action: s.action } : {}) }),
         get: (ids) => b.get(ids),
       });

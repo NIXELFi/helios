@@ -8,7 +8,7 @@ import { changedText, describe, filesText, hereFull, withText } from "./words";
 import type { Rows } from "./useRows";
 import { useAnyPicture } from "./usePictured";
 import { useBrowser } from "./ctx";
-import { canMove, dragProps, draggedRows } from "./dragOut";
+import { canMove, dragProps, draggedFolders, draggedRows } from "./dragOut";
 import { ownDragIds } from "../../modules/vault/data/drag-out";
 import { useRowJobs } from "./services/jobs";
 
@@ -217,7 +217,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
         rowProps={(r) => ({
           className: !showNote ? undefined : isLong(r) ? "nx-vault-long" : isOpen(r) ? "nx-vault-run" : undefined,
           ...(r.kind === "folder" ? { "data-folder-id": r.folder.id } : {}),
-          ...(r.kind === "folder" ? {} : dragProps(b, () => draggedRows(r, p.sel.ids, rows.byId))),
+          ...(r.kind === "folder" ? {} : dragProps(b, () => draggedRows(r, p.sel.ids, rows.byId), { moves: true, folders: () => draggedFolders(r, p.sel.ids, rows.byId) })),
         })}
         canDropAt={(r, e) => {
           // Our own come back as files too, when Windows drags them: a move for who may, nothing for others.

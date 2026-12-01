@@ -12,7 +12,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-import { DRAG_TYPE, __resetDrag, askDrag, beginDrag, isOwnDrag, noteRunningYear, ownDragIds, relOf, type DragFile, type DragSays, type Years } from "../data/drag-out";
+import { busyReasons } from "../../../shell/busy";
+import { DRAG_TYPE, __resetDrag, askDrag, beginDrag, isOwnDrag, looksLikeOwn, noteRunningYear, ownDragIds, relOf, type DragFile, type DragSays, type Years } from "../data/drag-out";
 
 const ROOT = "C:/Helios";
 const f = (o: Partial<DragFile> = {}): DragFile => ({ id: "f1", name: "Tab.SLDPRT", path: "C:\\Helios\\CAR1\\Tab.SLDPRT", sha: "aa", here: true, older: null, ...o });
@@ -20,6 +21,9 @@ const years: Years = { running: null, newest: 2025, of: () => null };
 const dt = (types: string[], data: Record<string, string> = {}, names: string[] = []) => ({ types, getData: (t: string) => data[t] ?? "", setData: vi.fn(), effectAllowed: "", files: names.map((name) => ({ name })) }) as unknown as DataTransfer;
 
 beforeEach(() => { h.calls.length = 0; h.end = { dropped: true }; h.hold = null; h.year = null; __resetDrag(); vi.useRealTimers(); });
+
+const over = (dropEffect: string) => { const e = new Event("dragend", { bubbles: true }) as Event & { dataTransfer: unknown }; e.dataTransfer = { dropEffect }; document.body.dispatchEvent(e); };
+const press = (pointerType: string) => { const e = new Event("pointerdown", { bubbles: true }) as Event & { pointerType: string }; e.pointerType = pointerType; document.body.dispatchEvent(e); };
 
 describe("what may be dragged out, and why not", () => {
   it("only what is under the Helios folder, whatever its slashes and case", () => {
@@ -47,6 +51,27 @@ describe("what may be dragged out, and why not", () => {
     expect(askDrag([f({ older: { have: 4, newest: 5 } })], ROOT, years)).toEqual({ why: null, warn: "Tab.SLDPRT is older here: v4, and the vault has v5.", get: ["f1"] });
     expect(askDrag([f({ older: { have: null, newest: 5 } })], ROOT, years).warn).toBe("Tab.SLDPRT is older here than in the vault.");
     expect(askDrag([f({ older: { have: 4, newest: 5 } }), f({ id: "f2", older: { have: 1, newest: 2 } })], ROOT, years)).toMatchObject({ warn: "2 of these are older here than in the vault.", get: ["f1", "f2"] });
+  });
+});
+
+describe("more that cannot be dragged, in clear words", () => {
+  const why = (files: DragFile[], root = ROOT, folders = 0) => askDrag(files, root, years, folders).why;
+  it("a whole drive is no Helios folder", () => {
+    for (const root of ["C:/", "C:\\", "C:", "/"]) expect(why([f()], root)).toBe("The Helios folder is a whole drive, so nothing is dragged out of it. Choose a folder on it in the Vault's settings.");
+  });
+  it("more than 500", () => {
+    expect(why(Array.from({ length: 501 }, (_, i) => f({ id: `f${i}`, name: `${i}.SLDPRT`, path: `C:/Helios/CAR1/${i}.SLDPRT` })))).toBe("These are 501 files. 500 can be dragged at a time.");
+    expect(why(Array.from({ length: 500 }, (_, i) => f({ id: `f${i}`, name: `${i}.SLDPRT`, path: `C:/Helios/CAR1/${i}.SLDPRT` })))).toBeNull();
+  });
+  it("a path longer than Windows drags", () => {
+    const at = (n: number) => { const head = "C:/Helios/CAR1/"; const tail = ".SLDPRT"; return head + "x".repeat(n - head.length - tail.length) + tail; };
+    expect(why([f({ name: "Long.SLDPRT", path: at(260) })])).toBe("The path of Long.SLDPRT has 260 characters. Windows drags no path longer than 259.");
+    expect(why([f({ path: at(259) })])).toBeNull();
+  });
+  it("folders among the picks", () => {
+    expect(why([f()], ROOT, 1)).toBe("A folder is picked as well. Only files are dragged out: pick them without it.");
+    expect(why([f()], ROOT, 3)).toBe("3 folders are picked as well. Only files are dragged out: pick them without those.");
+    expect(why([], ROOT, 1)).toBe("Only files are dragged out, not folders.");
   });
 });
 
@@ -87,8 +112,49 @@ describe("the drag", () => {
     expect(x.e.preventDefault).not.toHaveBeenCalled();
     expect(x.t.setData).toHaveBeenCalledWith(DRAG_TYPE, '["f1"]');
     expect(x.t.effectAllowed).toBe("move");
-    expect(x.said).toHaveLength(1);
     expect(h.calls).toEqual([]);
+    // It moved: nothing is wrong, and nothing is said.
+    expect(x.said).toEqual([]);
+    over("move");
+    expect(x.said).toEqual([]);
+    over("none");
+    expect(x.said).toEqual([]);
+  });
+  it("that went nowhere says why it was no more than a move", async () => {
+    const x = await go({ files: [f({ path: null, here: false })], mayMove: true });
+    over("none");
+    expect(x.said).toHaveLength(1);
+    expect(x.said[0]).toMatchObject({ text: "Tab.SLDPRT is not on this computer.", error: true });
+    over("none");
+    expect(x.said).toHaveLength(1);
+  });
+  it("with a pen or a finger is as off Windows, where the button is not there to be held", async () => {
+    press("touch");
+    const a = await go({ files: [f({ path: null, here: false })] });
+    expect(a.said).toEqual([]);
+    expect(a.e.preventDefault).toHaveBeenCalled();
+    press("pen");
+    const b = await go({ mayMove: true });
+    expect(b.e.preventDefault).not.toHaveBeenCalled();
+    expect(b.t.setData).toHaveBeenCalledWith(DRAG_TYPE, '["f1"]');
+    expect(h.calls).toEqual([]);
+    press("mouse");
+    await go();
+    expect(h.calls).toHaveLength(1);
+  });
+  it("holds the updater until it is over, as the window may stand still meanwhile", async () => {
+    let end = () => {};
+    h.hold = new Promise<void>((r) => { end = r; });
+    const going = go();
+    await Promise.resolve();
+    expect(busyReasons()).toEqual(["Files are being dragged out of Helios"]);
+    end();
+    await going;
+    expect(busyReasons()).toEqual([]);
+    h.hold = null;
+    h.end = new Error("no");
+    await go();
+    expect(busyReasons()).toEqual([]);
   });
   it("anywhere but on Windows is as it was: a move for who may, nothing for others", async () => {
     const a = await go({ windows: false, mayMove: true });
@@ -127,23 +193,40 @@ describe("our own files come back", () => {
     expect(ownDragIds(dt(["Files", DRAG_TYPE]))).toEqual([]);
     for (const bad of ["{", "7", '[1,{"x":2}]']) expect(ownDragIds(dt([DRAG_TYPE], { [DRAG_TYPE]: bad }))).toEqual([]);
   });
-  it("without it while the drag is under way", async () => {
+  it("never by their names: a genuine drop is never a move", async () => {
     let end = () => {};
     const going = start(new Promise<void>((r) => { end = r; }));
     await Promise.resolve();
-    expect(ownDragIds(dt(["Files"]))).toEqual(["f1", "f2"]);
+    expect(ownDragIds(dt(["Files"], {}, ["Tab.SLDPRT", "Rib.SLDPRT"]))).toBeNull();
     end();
     await going;
-  });
-  it("without it a moment after, by their names; another's files are another's", async () => {
-    await start(null);
-    expect(ownDragIds(dt(["Files"], {}, ["Tab.SLDPRT", "Rib.SLDPRT"]))).toEqual(["f1", "f2"]);
-    expect(ownDragIds(dt(["Files"], {}, ["Other.SLDPRT"]))).toBeNull();
-    expect(ownDragIds(dt(["Files"], {}, ["Tab.SLDPRT", "Other.SLDPRT"]))).toBeNull();
-    expect(ownDragIds(dt(["text/plain"]))).toBeNull();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 60_000);
     expect(ownDragIds(dt(["Files"], {}, ["Tab.SLDPRT", "Rib.SLDPRT"]))).toBeNull();
+    // Marked, and not to be read: ours, and nothing to move.
+    expect(ownDragIds(dt(["Files", DRAG_TYPE], {}, ["Tab.SLDPRT"]))).toEqual([]);
+  });
+  it("by their names at most refused: under way, and two seconds after one that was let go of over something", async () => {
+    const both = dt(["Files"], {}, ["Tab.SLDPRT", "Rib.SLDPRT"]);
+    let end = () => {};
+    const going = start(new Promise<void>((r) => { end = r; }));
+    await Promise.resolve();
+    expect(looksLikeOwn(both)).toBe(true);
+    expect(looksLikeOwn(dt(["Files"], {}, ["Other.SLDPRT"]))).toBe(false);
+    end();
+    await going;
+    expect(looksLikeOwn(both)).toBe(true);
+    expect(looksLikeOwn(dt(["Files"], {}, ["Tab.SLDPRT", "Other.SLDPRT"]))).toBe(false);
+    expect(looksLikeOwn(dt(["Files"]))).toBe(false);
+    expect(looksLikeOwn(dt(["text/plain"], {}, ["Tab.SLDPRT"]))).toBe(false);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 2_500);
+    expect(looksLikeOwn(both)).toBe(false);
+  });
+  it("not after one that was called off, or that Windows would not begin", async () => {
+    for (const end of [{ dropped: false }, new Error("no")]) {
+      h.end = end;
+      await start(null);
+      expect(looksLikeOwn(dt(["Files"], {}, ["Tab.SLDPRT", "Rib.SLDPRT"]))).toBe(false);
+    }
   });
   it("files from Explorer are not ours", () => {
     expect(ownDragIds(dt(["Files"], {}, ["Tab.SLDPRT"]))).toBeNull();
