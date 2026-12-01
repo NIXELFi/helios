@@ -459,7 +459,8 @@ export function BrowseScreen() {
           if (r.moved.length === 0) return;
           refetchAllFiles();
           rescan();
-        });
+          // One that throws must not hold back those after it.
+        }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "error"));
       };
       if (ask === null) return go();
       setConfirm({ title: "Move files", body: ask, confirmLabel: `Move ${ids.length}`, onConfirm: go });
