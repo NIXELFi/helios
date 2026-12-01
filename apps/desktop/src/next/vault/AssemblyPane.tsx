@@ -8,7 +8,7 @@ import { useVaultBom } from "../../modules/vault/data/useVaultBom";
 import { useBrowser } from "./ctx";
 import { HereCell, WithCell, RowPicture } from "./cells";
 import { isAssembly } from "./state";
-import { rowMenu } from "./menus";
+import { hereMenu, rowMenu } from "./menus";
 import { byName, type Row } from "./rows";
 import { insideVault } from "./services/verbs";
 import { useRowJobs } from "./services/jobs";
@@ -182,6 +182,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
             onOpen={(i) => { if (i.node.children.length && !flat) { const n = new Set(open); if (n.has(i.key)) n.delete(i.key); else n.add(i.key); setOpen(n); } else if (i.row) onPeek(); }}
             onPeek={(i) => i.row && onPeek()}
             menu={(i, keys) => (i.row ? rowMenu(b, i.row, new Set(items.flatMap((x) => (x.row && (x.key === i.key || (keys.has(i.key) && keys.has(x.key))) ? [x.row.id] : [])))) : [])}
+            backgroundMenu={() => hereMenu(b)}
             empty={<Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
           />
         )}

@@ -23,6 +23,7 @@ interface Props {
   onOpen: (r: Row, from: Element | null) => void;
   onPeek: (r: Row, from: Element | null) => void;
   menu: (r: Row, ids: ReadonlySet<string>) => MenuItem[];
+  backgroundMenu: () => MenuItem[];
   empty: ReactNode;
   sel: Selection;
   onSelect: (s: Selection) => void;
@@ -152,6 +153,7 @@ export const GalleryPane = forwardRef(function GalleryPane(p: Props, ref: Ref<Da
         onOpen={(r) => p.onOpen(r, cellEl(r.id))}
         onPeek={(r) => p.onPeek(r, cellEl(r.id))}
         menu={p.menu}
+        backgroundMenu={p.backgroundMenu}
         onToggleGroup={p.onToggleGroup}
         empty={p.empty}
         cellTestId="file-cell"

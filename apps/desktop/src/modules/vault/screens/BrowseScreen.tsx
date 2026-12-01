@@ -248,6 +248,14 @@ export function BrowseScreen() {
   function handleTreeContextMenu(target: TreeContextTarget, x: number, y: number) {
     setCtxMenu({ x, y, target });
   }
+  /** Right-click on nothing in particular: the folder on show. A row, a button and a field keep theirs. */
+  const [emptyMenu, setEmptyMenu] = useState<{ x: number; y: number } | null>(null);
+  function handleEmptyContextMenu(e: React.MouseEvent) {
+    if (e.defaultPrevented || (e.target as Element).closest('[data-row-kind], tr[role="button"], thead, button, a, input, textarea, select, [role="menu"], [role="dialog"]')) return;
+    e.preventDefault();
+    setCtxMenu(null);
+    setEmptyMenu({ x: e.clientX, y: e.clientY });
+  }
 
   function toggleOne(id: FileId) {
     setSelected((prev) => {
@@ -528,7 +536,7 @@ export function BrowseScreen() {
             </button>
           )}
         </header>
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto" onContextMenu={handleEmptyContextMenu}>
           {/* Three distinct states: error (with retry) → loading → loaded.
               useFolders nulls `data` on error, so the error branch must come
               first or a failed query would sit on the loading placeholder
@@ -585,7 +593,7 @@ export function BrowseScreen() {
       {/* min-w-0 lets this flex child SHRINK below its content width — without
           it a narrow window clipped the toolbar and pushed the detail panel
           off-screen instead of truncating/wrapping (SQUEEZE). */}
-      <div className="min-w-0 flex-1 overflow-auto">
+      <div className="min-w-0 flex-1 overflow-auto" onContextMenu={handleEmptyContextMenu}>
         {/* selectedFolder === null means "vault root view", not "nothing
             selected" — files at the vault root were previously unreachable
             because the FileTable was gated behind this check. Now we always
@@ -1237,8 +1245,30 @@ export function BrowseScreen() {
           />
         );
       })()}
-      {folderBatch && (
-        <FolderBatchDialog
+      {emptyMenu && (
+        <TreeContextMenu
+          x={emptyMenu.x}
+          y={emptyMenu.y}
+          onClose={() => setEmptyMenu(null)}
+          actions={[
+            {
+              label: "New folder…",
+              disabledReason: !vaultId ? "No vault is open" : canEdit ? undefined : "You don't have edit access",
+              onClick: () => openPrompt("folder"),
+            },
+            {
+              label: `Reveal in ${FILE_MANAGER}`,
+              disabledReason: vaultFolderPath ? undefined : "No local folder set",
+              onClick: () => {
+                if (!vaultFolderPath) return;
+                const sub = selectedFolder ? folderPath(selectedFolder, folders ?? []) : "";
+                void revealInExplorer(sub ? `${vaultFolderPath}/${sub}` : vaultFolderPath);
+              },
+            },
+          ]}
+        />
+      )}
+      {folderBatch && (        <FolderBatchDialog
           op={folderBatch.op}
           scope={folderBatch.scope}
           scopeFiles={folderBatchFiles}

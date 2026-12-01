@@ -31,6 +31,8 @@ export interface PictureGridProps<T> {
   onOpen?: (item: T, how: "enter" | "double") => void;
   onPeek?: (item: T) => void;
   menu?: (item: T, ids: ReadonlySet<string>) => MenuItem[];
+  /** Of the empty part. */
+  backgroundMenu?: () => MenuItem[];
   onToggleGroup?: (id: string, collapsed: boolean) => void;
   empty?: ReactNode;
   cellTestId?: string;
@@ -76,7 +78,7 @@ const Cell = memo(function Cell({ id, selected, focused, cold, lead, cursor, col
 });
 
 function Inner<T>(p: PictureGridProps<T>, handle: Ref<DataListHandle>) {
-  const { label, groups, getId, getLabel, describe, size = 82, captionLines = 1, selection, onSelect, onOpen, onPeek, menu, onToggleGroup, empty } = p;
+  const { label, groups, getId, getLabel, describe, size = 82, captionLines = 1, selection, onSelect, onOpen, onPeek, menu, backgroundMenu, onToggleGroup, empty } = p;
   const scroller = useRef<HTMLDivElement>(null);
   const [hasFocus, setHasFocus] = useState(false);
   const [byKeys, setByKeys] = useState(false);
@@ -201,6 +203,9 @@ function Inner<T>(p: PictureGridProps<T>, handle: Ref<DataListHandle>) {
     else if (((k === "F10" && e.shiftKey) || k === "ContextMenu") && menu && lead !== undefined) {
       const r = scroller.current?.querySelector(`[data-id="${CSS.escape(selection.lead!)}"]`)?.getBoundingClientRect();
       if (r) openMenu({ x: r.left + 24, y: r.top + 48 }, menu(lead, selection.ids));
+    } else if (((k === "F10" && e.shiftKey) || k === "ContextMenu") && backgroundMenu && lead === undefined) {
+      const r = e.currentTarget.getBoundingClientRect();
+      openMenu({ x: r.left + 24, y: r.top + 24 }, backgroundMenu());
     } else if (k.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const now = performance.now();
       typed.current = { text: (now - typed.current.at < 700 ? typed.current.text : "") + k, at: now };
@@ -248,7 +253,11 @@ function Inner<T>(p: PictureGridProps<T>, handle: Ref<DataListHandle>) {
       }}
       onContextMenu={(e) => {
         const r = from(e);
-        if (!r || !menu) return;
+        if (!r) {
+          if (backgroundMenu && !(e.target as Element).closest(".nx-ghead")) openContextMenu(e, backgroundMenu());
+          return;
+        }
+        if (!menu) return;
         const s = contextClick(selection, r.id);
         onSelect(s);
         openContextMenu(e, menu(r.item, s.ids));
