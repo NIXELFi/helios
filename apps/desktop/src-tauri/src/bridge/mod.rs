@@ -400,6 +400,8 @@ pub struct BridgeState {
     ui: Mutex<UiInfo>,
     hashes: Mutex<HashCache>,
     known: Mutex<KnownVersions>,
+    /// The SOLIDWORKS year of a local copy, by path, while its size and time hold.
+    years: Mutex<HashMap<String, (u64, SystemTime, Option<u32>)>>,
     /// The team's last check-ins, and when they were read.
     recent: Mutex<(Value, u64)>,
     inner: RwLock<Inner>,
@@ -434,6 +436,7 @@ impl BridgeState {
             ui: Mutex::new(UiInfo::default()),
             hashes: Mutex::new(HashCache::default()),
             known: Mutex::new(KnownVersions::default()),
+            years: Mutex::new(HashMap::new()),
             recent: Mutex::new((Value::Null, 0)),
             inner: RwLock::new(Inner::default()),
         }
@@ -464,6 +467,41 @@ impl BridgeState {
     /// Read something of it.
     pub(crate) fn ui<T>(&self, read: impl FnOnce(&UiInfo) -> T) -> T {
         read(&self.ui.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Which SOLIDWORKS saved these copies, from the end of each file. Read once.
+    pub(crate) async fn saved_in(&self, paths: &[String]) -> Vec<Option<u32>> {
+        let stamp = |p: &str| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let stamps: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
+        let mut out: Vec<Option<Option<u32>>> = {
+            let y = self.years.lock().unwrap_or_else(|e| e.into_inner());
+            paths
+                .iter()
+                .zip(&stamps)
+                .map(|(p, s)| match (s, y.get(&norm_path(p))) {
+                    (None, _) => Some(None), // not here
+                    (Some((l, t)), Some((ol, ot, year))) if l == ol && t == ot => Some(*year),
+                    _ => None,
+                })
+                .collect()
+        };
+        let ask: Vec<usize> = (0..paths.len()).filter(|&i| out[i].is_none()).collect();
+        if !ask.is_empty() {
+            let list: Vec<String> = ask.iter().map(|&i| paths[i].clone()).collect();
+            let years = crate::commands::sw_version::sw_saved_in(list).await.unwrap_or_default();
+            let mut y = self.years.lock().unwrap_or_else(|e| e.into_inner());
+            if y.len() > 30_000 {
+                y.clear();
+            }
+            for (k, &i) in ask.iter().enumerate() {
+                let year = years.get(k).copied().flatten();
+                out[i] = Some(year);
+                if let Some((l, t)) = stamps[i] {
+                    y.insert(norm_path(&paths[i]), (l, t, year));
+                }
+            }
+        }
+        out.into_iter().map(Option::flatten).collect()
     }
 
     pub(crate) fn recent_cached(&self) -> Option<Value> {

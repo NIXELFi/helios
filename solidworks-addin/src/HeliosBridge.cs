@@ -43,6 +43,7 @@ namespace HeliosVault
         Task<BridgeResult> Home();
         Task<BridgeResult> Recent();
         Task<BridgeResult> Refs(string path);
+        Task<BridgeResult> Resolve(IEnumerable<string> paths);
         Task<BridgeResult> VersionCopy(string path, long num);
         Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs);
         Task<BridgeResult> CheckOut(string path);
@@ -183,6 +184,7 @@ namespace HeliosVault
         public Task<BridgeResult> Picture(string path, string sha, string size) => Send(HttpMethod.Get, "/picture?path=" + Enc(path) + (sha != null ? "&sha=" + Enc(sha) : "") + "&size=" + size, null, TimeSpan.FromSeconds(60));
         public Task<BridgeResult> Home() => Get("/home");
         public Task<BridgeResult> Recent() => Get("/recent");
+        public Task<BridgeResult> Resolve(IEnumerable<string> paths) => Post("/resolve", new { paths = paths.ToArray() }, Quick);
         public Task<BridgeResult> Refs(string path) => Get("/refs?path=" + Enc(path));
         public Task<BridgeResult> VersionCopy(string path, long num) => Post("/version-copy", new { path, versionNum = num }, Long);
         public Task<BridgeResult> GetLatest(string path) => Post("/get-latest", new { path }, Long);

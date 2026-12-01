@@ -20,16 +20,29 @@ namespace HeliosVault
 
         /// <summary>Mine and changed: what a check-in of the assembly is about. Parts before what uses them.</summary>
         public List<string> PartsToCheckIn() => (Parts ?? new List<VaultItem>())
-            .Where(p => p.Tracked && !p.Virtual && p.Who == Who.Me && (p.Dirty || p.Here == Here.Edited))
+            .Where(p => p.Tracked && !p.Virtual && p.Sure && p.Who == Who.Me && (p.Dirty || p.Here == Here.Edited))
             .OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<string> PartsToGet() => (Parts ?? new List<VaultItem>())
-            .Where(p => p.Tracked && !p.Virtual && p.Who != Who.Me && p.Here == Here.Behind).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
+            .Where(p => p.Tracked && !p.Virtual && p.Sure && p.Who != Who.Me && p.Here == Here.Behind).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<string> PartsToAdd() => (Parts ?? new List<VaultItem>())
-            .Where(p => !p.Tracked && !p.Virtual && UnderRoot(p.Path)).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
+            .Where(p => !p.Tracked && !p.Virtual && p.Match == Match.Exact && UnderRoot(p.Path) && (p.Load == Load.Loaded || _sw.FileExists(p.Path))).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
-        public List<VaultItem> PartsOutside() => (Parts ?? new List<VaultItem>()).Where(p => !p.Tracked && !p.Virtual && !UnderRoot(p.Path)).ToList();
+        public List<VaultItem> PartsOutside() => (Parts ?? new List<VaultItem>()).Where(p => p.Outside).ToList();
+
+        /// <summary>In the vault, meant by the assembly, and not on this computer. A guess by name is only got, which changes nothing.</summary>
+        public List<string> PartsMissing() => (Parts ?? new List<VaultItem>())
+            .Where(p => p.Tracked && !p.Virtual && !p.Lost && p.Here == Here.NotHere).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
+
+        /// <summary>Most of its parts are looked for where somebody else had them.</summary>
+        public bool LooksElsewhere()
+        {
+            var all = (Parts ?? new List<VaultItem>()).Where(p => !p.Virtual).ToList();
+            return all.Count > 2 && all.Count(p => p.Match != Match.Exact) * 2 > all.Count;
+        }
+
+        public int SwYear() => _sw.Year();
 
         private static int Order(string name)
         {
@@ -39,6 +52,7 @@ namespace HeliosVault
 
         public Task AddMany(IEnumerable<string> paths) => Over(paths, "Adding", "Added", async f =>
         {
+            if (Guess(f) != null) return Guess(f);
             if (!UnderRoot(f.Path)) return f.Name + " is not in the Helios folder.";
             if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not added.";
             var r = await _b.Add(f.Path);

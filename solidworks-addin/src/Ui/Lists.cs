@@ -69,7 +69,7 @@ namespace HeliosVault.Ui
         private void Go(Row r)
         {
             if (r.Folder != null) _ = _v.C.OpenDir(r.Folder.Dir);
-            else if (!r.Item.Virtual) _v.C.Open(r.Item.Path);
+            else if (!r.Item.Virtual && !r.Item.Lost) _v.C.Open(r.Item.Path);
         }
 
         private void Menu(Row r)
@@ -89,12 +89,12 @@ namespace HeliosVault.Ui
 
         private IEnumerable<(string, List<string>, Action<List<string>>)> Acts()
         {
-            var all = Picked().Where(i => !i.Virtual && i.Tracked).ToList();
+            var all = Picked().Where(i => !i.Virtual && i.Tracked && !i.Lost).ToList();
             bool one = Picked().Count == 1;
             string N(string verb, int n, string more = "") => one ? verb + more : verb + " " + n + more;
-            var take = all.Where(i => i.Who == Who.Nobody && !i.Loose).Select(i => i.Path).ToList();
+            var take = all.Where(i => i.Sure && i.Who == Who.Nobody && !i.Loose).Select(i => i.Path).ToList();
             var get = all.Where(i => i.Who != Who.Me && (i.Here == Here.Behind || i.Here == Here.NotHere)).Select(i => i.Path).ToList();
-            var give = all.Where(i => i.Who == Who.Me && i.Here != Here.NotHere).Select(i => i.Path).ToList();
+            var give = all.Where(i => i.Sure && i.Who == Who.Me && i.Here != Here.NotHere).Select(i => i.Path).ToList();
             if (give.Count > 0) yield return (N("Check in", give.Count, "..."), give, p => _v.C.AskCheckIn(p));
             if (get.Count > 0) yield return (N("Get", get.Count), get, p => _ = _v.C.Get(p));
             if (take.Count > 0) yield return (N("Check out", take.Count), take, p => _ = _v.C.CheckOut(p));
@@ -148,10 +148,10 @@ namespace HeliosVault.Ui
             bool on = _v.C.Busy == null;
             var keys = new List<UIElement>();
             foreach (var (text, paths, run) in acts) keys.Add(K.Button(text, keys.Count == 0 && text.StartsWith("Get", StringComparison.Ordinal) ? "filled" : "btn", () => run(paths), null, on));
-            if (picked.Count == 1 && !picked[0].Virtual && picked[0].Here != Here.NotHere) keys.Add(K.Button("Open", "btn", () => _v.C.Open(picked[0].Path)));
+            if (picked.Count == 1 && !picked[0].Virtual && !picked[0].Lost && !picked[0].TooNew && picked[0].Here != Here.NotHere) keys.Add(K.Button("Open", "btn", () => _v.C.Open(picked[0].Path)));
             if (picked.Count == 1 && picked[0].Tracked && _v.C.InsertWhy(picked[0]) == null && _v.C.Tab == Tab.Vault) keys.Add(K.Button("Insert", "btn", () => _v.C.Insert(picked[0].Path), "Into the open assembly, at its origin"));
             var s = new StackPanel { Margin = new Thickness(16, 8, 16, 10) };
-            UIElement fact = picked.Count == 1 ? K.Text(Words.Fact(picked[0], null, _v.C.Now), picked[0].Loose ? "red" : "ink2", Nx.Small, wrap: true) : K.Text(Words.Plural(picked.Count, "file") + " picked", "ink2", Nx.Small);
+            UIElement fact = picked.Count == 1 ? K.Text(_v.C.Tab == Tab.Parts ? Words.PartFact(picked[0], _v.C.SwYear(), _v.C.Now) : Words.Fact(picked[0], null, _v.C.Now), picked[0].Loose ? "red" : "ink2", Nx.Small, wrap: true) : K.Text(Words.Plural(picked.Count, "file") + " picked", "ink2", Nx.Small);
             s.Children.Add(fact);
             if (keys.Count > 0)
             {
@@ -196,10 +196,12 @@ namespace HeliosVault.Ui
             var get = _c.PartsToGet();
             var add = _c.PartsToAdd();
             var outside = _c.PartsOutside();
+            var missing = _c.PartsMissing();
+            bool elsewhere = _c.LooksElsewhere();
             var workers = _c.Workers();
             int need = all?.Count(p => p.NeedsAttention) ?? 0;
             bool on = _c.Busy == null && _c.Link == Link.On;
-            var sign = all == null ? "" : string.Join("|", t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count);
+            var sign = all == null ? "" : string.Join("|", t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
@@ -239,6 +241,7 @@ namespace HeliosVault.Ui
             var keys = new List<UIElement>();
             if (give.Count > 0) keys.Add(K.Button("Check in " + give.Count + " of yours...", keys.Count == 0 ? "filled" : "btn", () => _c.AskCheckIn(give), "All of yours that changed, with one note", on));
             if (get.Count > 0) keys.Add(K.Button("Get " + get.Count + " newer", keys.Count == 0 ? "filled" : "btn", () => _ = _c.Get(get), null, on));
+            if (missing.Count > 0) keys.Add(K.Button("Get " + missing.Count + " missing", keys.Count == 0 ? "filled" : "btn", () => _ = _c.Get(missing), "They are in the vault, and not on this computer", on));
             if (add.Count > 0) keys.Add(K.Button("Add " + add.Count, "btn", () => _ = _c.AddMany(add), "To the vault: " + string.Join(", ", add.Take(4).Select(VaultItem.FileName)) + (add.Count > 4 ? "..." : ""), on));
             var team = _c.CheckInsHere();
             if (team.Count > 0)
@@ -253,17 +256,21 @@ namespace HeliosVault.Ui
                 k.Margin = new Thickness(0, 10, -6, -6);
                 st.Children.Add(k);
             }
-            if (outside.Count > 0)
+            void Say(string mark, string text)
             {
-                var o = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-                var m = Draw.Mark("loose");
+                var o = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+                var m = Draw.Mark(mark);
                 m.VerticalAlignment = VerticalAlignment.Top;
                 m.Margin = new Thickness(0, 2, 8, 0);
                 DockPanel.SetDock(m, Dock.Left);
                 o.Children.Add(m);
-                o.Children.Add(K.Text((outside.Count == 1 ? outside[0].Name + " is" : outside.Count + " parts are") + " outside the Helios folder. Teammates open this assembly with " + (outside.Count == 1 ? "it" : "them") + " missing.", "ink", Nx.Small, wrap: true));
+                o.Children.Add(K.Text(text, "ink", Nx.Small, wrap: true));
                 st.Children.Add(o);
             }
+            if (t.TooNew > 0) Say("loose", t.TooNew + " saved in a newer SolidWorks. This one is " + _c.SwYear() + " and cannot open " + (t.TooNew == 1 ? "it." : "them."));
+            if (elsewhere) Say("warn", "This assembly looks for its parts in another folder. " + (missing.Count > 0 ? "Get the missing ones, then open " : "Open ") + "it from the Helios folder and save it there.");
+            if (_c.PartsMode != null) Say("warn", "Opened as " + _c.PartsMode + ", so SolidWorks has not loaded its parts.");
+            if (outside.Count > 0) Say("loose", (outside.Count == 1 ? outside[0].Name + " is" : outside.Count + " parts are") + " outside the Helios folder. Teammates open this assembly with " + (outside.Count == 1 ? "it" : "them") + " missing.");
 
             var seg = new UniformGrid { Rows = 1 };
             foreach (var (att, text) in new[] { (false, "All " + t.Total), (true, "Attention " + need) })

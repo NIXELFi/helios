@@ -417,10 +417,16 @@ namespace HeliosVault.Ui
         {
             string busy = _c.Busy != null ? "working" : null;
             if (inList && i.Virtual) { yield return new MenuCmd("Open", () => { }, "saved inside the assembly"); yield break; }
-            if (inList) yield return new MenuCmd("Open in SolidWorks", () => _c.Open(i.Path), i.Here == Here.NotHere ? "not on this computer" : null);
+            if (inList && i.Lost)
+            {
+                yield return new MenuCmd("Open in SolidWorks", () => { }, i.Match == Match.Many ? "more than one has this name" : "not found");
+                yield return new MenuCmd("Copy where it is looked for", () => _c.Copy(i.Stored ?? i.Path));
+                yield break;
+            }
+            if (inList) yield return new MenuCmd("Open in SolidWorks", () => _c.Open(i.Path), i.Here == Here.NotHere ? "not on this computer" : i.TooNew ? "saved in " + i.SavedIn : null);
             if (inList && _c.InsertWhy(i) == null) yield return new MenuCmd("Insert into the assembly", () => _c.Insert(i.Path));
             yield return "-";
-            if (i.Tracked && inList)
+            if (i.Tracked && inList && i.Sure)
             {
                 if (i.Who == Who.Nobody) yield return new MenuCmd("Check out", () => _ = _c.CheckOut(new[] { i.Path }), busy);
                 if (i.Who == Who.Me) yield return new MenuCmd("Check in...", () => _c.AskCheckIn(new[] { i.Path }), busy);
@@ -428,7 +434,7 @@ namespace HeliosVault.Ui
             }
             if (i.Tracked && i.Who != Who.Me && (inList ? i.Here != Here.Current : i.Here == Here.Unknown))
                 yield return new MenuCmd("Get newest", () => _ = _c.Get(new[] { i.Path }), busy);
-            if (inList && !i.Tracked && _c.IsInRoot(i)) yield return new MenuCmd("Add to the vault", () => _ = _c.AddMany(new[] { i.Path }), busy);
+            if (inList && !i.Tracked && i.Match == Match.Exact && i.Load == Load.Loaded && _c.IsInRoot(i)) yield return new MenuCmd("Add to the vault", () => _ = _c.AddMany(new[] { i.Path }), busy);
             if (i.Tracked && i.Who == Who.Other)
                 yield return _c.IsWatched(i.Path) ? new MenuCmd("Stop waiting for it", () => _c.Watch(i.Path, false), null, true) : new MenuCmd("Tell me when it is free", () => _c.Watch(i.Path, true));
             yield return "-";

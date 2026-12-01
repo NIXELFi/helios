@@ -384,11 +384,12 @@ namespace HeliosVault
                 if (found == null) return; // SolidWorks is busy: what was known stands
                 list = new List<VaultItem> { new VaultItem { Path = doc.Path, Name = VaultItem.FileName(doc.Path), Count = 1, Dirty = doc.Dirty } };
                 list.AddRange(found.Where(p => !Same(p.Path, doc.Path))
-                    .Select(p => new VaultItem { Path = p.Path, Name = PartName(p), Count = p.Count, Virtual = p.Virtual })
+                    .Select(p => new VaultItem { Path = p.Path, Name = PartName(p), Count = p.Count, Virtual = p.Virtual, Load = p.Load })
                     .OrderBy(p => p.Virtual).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase));
                 KeepLocal(Parts, list);
             }
-            var ask = list.Where(p => !p.Virtual).ToList();
+            PartsMode = quiet ? PartsMode : _sw.Mode();
+            var ask = list.Where(p => !p.Virtual && !p.Lost).ToList();
             foreach (var part in Portions(ask, 400))
             {
                 var r = await _b.StatusBatch(part.Select(p => p.Path));
@@ -397,7 +398,14 @@ namespace HeliosVault
                 var by = ByPath(r);
                 foreach (var p in part) if (by.TryGetValue(Key(p.Path), out var d)) p.ReadState(d);
             }
-            foreach (var p in list) p.Outside = !p.Tracked && !p.Virtual && !UnderRoot(p.Path);
+            if (!quiet || Parts == null)
+            {
+                list = await FindLost(list);
+                if (seq != _partsSeq || !Same(Doc?.Path, doc.Path)) return;
+                ask = list.Where(p => !p.Virtual && !p.Lost).ToList();
+            }
+            // Only what SolidWorks really has from elsewhere is outside: a path it did not find is no place.
+            foreach (var p in list) p.Outside = !p.Tracked && !p.Virtual && !p.Lost && p.Load == Load.Loaded && !UnderRoot(p.Path);
             Parts = list;
             _partsFor = doc.Path;
             Draw();
@@ -417,6 +425,55 @@ namespace HeliosVault
             if (!quiet) await LookTeam();
         }
 
+        /// <summary>How the assembly was opened, when that is not as usual.</summary>
+        public string PartsMode { get; private set; }
+
+        /// <summary>
+        /// Components that SolidWorks did not load, under paths no vault has: those are the
+        /// paths of whoever saved the assembly. What they meant is asked of Helios. Nothing is
+        /// looked for on the disk outside the Helios folder.
+        /// </summary>
+        private async Task<List<VaultItem>> FindLost(List<VaultItem> list)
+        {
+            var lost = list.Where(p => !p.Virtual && !p.Tracked && p.Load != Load.Loaded && !(UnderRoot(p.Path) && _sw.FileExists(p.Path))).ToList();
+            if (lost.Count == 0 || Api < 3) return list;
+            foreach (var part in Portions(lost, 500))
+            {
+                var r = await _b.Resolve(part.Select(p => p.Path));
+                if (!r.Ok) return list;
+                var by = ByPath(r);
+                foreach (var p in part)
+                {
+                    if (!by.TryGetValue(Key(p.Path), out var d)) continue;
+                    var file = Json.Obj(d, "file");
+                    switch (Json.Str(d, "match"))
+                    {
+                        case "place": p.Match = Match.Place; break;
+                        case "name": p.Match = Match.Name; break;
+                        case "many": p.Match = Match.Many; p.Places = (int)(Json.Long(d, "count") ?? 2); break;
+                        default: p.Match = Match.None; break;
+                    }
+                    p.Stored = p.Path;
+                    if (file == null) continue;
+                    p.Path = Json.Str(file, "path") ?? p.Path;
+                    p.Folder = Json.Str(file, "folder") ?? "";
+                    p.LeftOut = Json.Bool(file, "leftOut");
+                    p.ReadState(file);
+                }
+            }
+            // Two paths may have meant one file; what SolidWorks has comes first.
+            var seen = new Dictionary<string, VaultItem>();
+            var result = new List<VaultItem>();
+            foreach (var p in list.OrderBy(p => p.Match))
+            {
+                var key = p.Lost || p.Virtual ? null : Key(p.Path);
+                if (key != null && seen.TryGetValue(key, out var first)) { first.Count += p.Count; continue; }
+                if (key != null) seen[key] = p;
+                result.Add(p);
+            }
+            return list.Where(new HashSet<VaultItem>(result).Contains).ToList();
+        }
+
         private static void KeepLocal(List<VaultItem> was, List<VaultItem> now)
         {
             var old = new Dictionary<string, VaultItem>();
@@ -432,8 +489,9 @@ namespace HeliosVault
             return by;
         }
 
-        private static void ReadLocal(List<VaultItem> items, BridgeResult r)
+        private void ReadLocal(List<VaultItem> items, BridgeResult r)
         {
+            int year = _sw.Year();
             var by = ByPath(r);
             foreach (var p in items)
             {
@@ -441,6 +499,8 @@ namespace HeliosVault
                 p.Here = VaultItem.HereOf(Json.Str(d, "here"));
                 p.LocalVersion = Json.Long(d, "localVersion");
                 p.LatestNum = Json.Long(d, "latestNum");
+                p.SavedIn = (int?)Json.Long(d, "savedIn");
+                p.TooNew = year > 0 && p.SavedIn > year;
             }
         }
 

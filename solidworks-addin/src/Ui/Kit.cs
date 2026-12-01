@@ -176,6 +176,10 @@ namespace HeliosVault.Ui
         public static string MarkOf(VaultItem i)
         {
             if (i.Virtual) return "";
+            if (i.Match == Match.None) return "cloudOff";
+            if (i.TooNew) return "warn";
+            if (i.Match == Match.Many || i.Match == Match.Name) return "unknown";
+            if (!i.Tracked && i.Load != Load.Loaded) return "dash";
             if (!i.Tracked) return i.Outside ? "cloudOff" : "draft";
             if (i.Loose) return "loose";
             if (i.Here == Here.Behind) return "newer";
@@ -184,7 +188,9 @@ namespace HeliosVault.Ui
             if (i.Who == Who.Other) return "blocked";
             if (i.LeftOut && i.Here != Here.Current) return "cloudOff";
             // A check stands only for what is proven.
-            return i.Here == Here.NotHere ? "cloud" : i.Synced ? "check" : "";
+            if (i.Here == Here.NotHere) return "cloud";
+            if (i.Match == Match.Place || i.Load == Load.Suppressed) return "dash";
+            return i.Synced ? "check" : "";
         }
     }
 
@@ -344,7 +350,7 @@ namespace HeliosVault.Ui
 
         /// <summary>Everything it draws, so a list that says the same is not drawn again.</summary>
         public string Sign => Key + "|" + Second + "|" + (Item != null
-            ? Draw.MarkOf(Item) + "|" + Words.RowFact(Item, Now) + "|" + Item.Count + "|" + Item.Name + "|" + Item.Holder + "|" + Item.LocalVersion
+            ? Draw.MarkOf(Item) + "|" + Words.RowFact(Item, Now) + "|" + Item.Count + "|" + Item.Name + "|" + Item.Holder + "|" + Item.LocalVersion + "|" + Item.Load + Item.Match + Item.SavedIn
             : Folder.Files + "|" + Folder.Mine + "|" + Folder.Others + "|" + Folder.LeftOut);
     }
 
@@ -461,7 +467,7 @@ namespace HeliosVault.Ui
             if (i != null)
             {
                 var about = i.Name + (i.Folder.Length > 0 ? "\n" + i.Folder : "");
-                var f = Words.Fact(i, null, r.Now);
+                var f = r.Pictures != null && r.Pictures.Tab == Tab.Parts ? Words.PartFact(i, r.Pictures.SwYear(), r.Now) : Words.Fact(i, null, r.Now);
                 if (f.Length > 0) about += "\n" + f;
                 K.Tip(this, about);
                 AutomationProperties.SetName(this, i.Name + ". " + f);

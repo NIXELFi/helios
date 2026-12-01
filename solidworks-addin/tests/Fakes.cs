@@ -10,6 +10,7 @@ namespace HeliosVault.Tests
     {
         public string Path, Folder = "", Here, Holder;
         public int Latest = 1, Local;
+        public int? Year;
         public bool Out, Mine, LeftOut;
         public DateTime? Since;
         public List<object> Versions = new List<object>();
@@ -76,7 +77,7 @@ namespace HeliosVault.Tests
             Ok(new { items = paths.Select(p => { var f = Find(p); return f == null ? (object)new { path = p, tracked = false } : new { path = p, tracked = true, name = f.Name, checkedOut = f.Out, checkedOutByMe = f.Out && f.Mine, @lock = f.Lock }; }).ToArray() }));
 
         public Task<BridgeResult> Local(IEnumerable<string> paths) => New("local", null, () =>
-            Ok(new { items = paths.Select(Find).Where(f => f != null).Select(f => new { path = f.Path, here = f.Here, localVersion = f.Local == 0 ? (int?)null : f.Local, latestNum = f.Latest }).ToArray() }));
+            Ok(new { items = paths.Select(Find).Where(f => f != null).Select(f => new { path = f.Path, here = f.Here, localVersion = f.Local == 0 ? (int?)null : f.Local, latestNum = f.Latest, savedIn = f.Year }).ToArray() }));
 
         public Task<BridgeResult> Versions(string path) => Say("versions", path, () => Ok(new { versions = Find(path)?.Versions ?? new List<object>() }));
         public Task<BridgeResult> Files() => Say("files", null, () => Ok(new { vaultRoot = "C:/Helios", files = All.Select(f => new { path = f.Path, name = f.Name, vault = "CAR1", checkedOut = f.Out, checkedOutByMe = f.Out && f.Mine }).ToArray() }));
@@ -136,6 +137,18 @@ namespace HeliosVault.Tests
         public Task<BridgeResult> Recent() => New3("recent", null, () => Ok(new { items = Team.ToArray() }));
         public readonly Dictionary<string, object> RefsOf = new Dictionary<string, object>();
         public Task<BridgeResult> Refs(string path) => New3("refs", path, () => Ok(RefsOf.TryGetValue(VaultItem.FileName(path), out var r) ? r : new { usedIn = new object[0], uses = new object[0], lost = new string[0], related = new object[0] }));
+        /// <summary>What a lost path meant: the path of a vault file, "name:" before it, "many", or nothing.</summary>
+        public readonly Dictionary<string, string> Meant = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public Task<BridgeResult> Resolve(IEnumerable<string> paths) => New3("resolve", null, () => Ok(new
+        {
+            items = paths.Select(p =>
+            {
+                if (!Meant.TryGetValue(p, out var m)) return (object)new { path = p, match = "none" };
+                if (m == "many") return new { path = p, match = "many", count = 2 };
+                bool name = m.StartsWith("name:");
+                return new { path = p, match = name ? "name" : "place", file = Item(Find(name ? m.Substring(5) : m)) };
+            }).ToArray(),
+        }));
         public object ItemOf(string path) => Item(Find(path));
         public Task<BridgeResult> VersionCopy(string path, long num) => New3("version-copy v" + num, path, () => Ok(new { ok = true, path = "C:/Temp/Helios versions/abc/" + VaultItem.FileName(path).Replace(".", " (v" + num + ").") }));
 
@@ -222,6 +235,10 @@ namespace HeliosVault.Tests
         public string Export(ExportKind kind, string to) { Did.Add("export " + to); return ExportFails; }
         public string PickFolder(string title, string from) => Folder;
         public bool FileExists(string path) => OnDisk.Contains((path ?? "").Replace('/', '\\')) || OnDisk.Contains((path ?? "").Replace('\\', '/'));
+        public int SwYear = 2025;
+        public string ModeNow;
+        public int Year() => SwYear;
+        public string Mode() => ModeNow;
         public int PartsCalls;
         public bool CanStartHelios => HeliosThere;
         public void StartHelios() => Did.Add("start");

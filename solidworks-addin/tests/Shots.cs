@@ -149,6 +149,18 @@ namespace HeliosVault.Tests
                         yield return ("off", s => { s.B.Running = false; s.C.Poll().Wait(); }, null);
             yield return ("signed-out", s => { s.B.SignedIn = false; s.C.Poll().Wait(); }, null);
             yield return ("parts", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, null);
+            yield return ("parts-elsewhere", s =>
+            {
+                foreach (var f in s.B.All.Take(7)) { s.B.Meant["D:/Old tool/CAR1/Cooling/Radiator/" + f.Name] = f.Path; f.Out = false; }
+                s.B.Meant["D:/Old tool/Hub Machined.SLDPRT"] = "name:C:/Helios/CAR2/Hubs/Hub Machined.SLDPRT";
+                s.B.Meant["D:/Old tool/Bolt.SLDPRT"] = "many";
+                s.B.Find(D + "COREV2.SLDPRT").Here = "current";
+                foreach (var n in new[] { D + "COREV2.SLDPRT", Run }) s.B.Find(n).Year = 2026;
+                s.Sw.Components = s.B.All.Skip(1).Take(5).Select(f => "D:/Old tool/CAR1/Cooling/Radiator/" + f.Name).Concat(new[] { "D:/Old tool/Hub Machined.SLDPRT", "D:/Old tool/Bolt.SLDPRT", "D:/Old tool/Gone bracket.SLDPRT" })
+                    .Select(p => new PartInfo { Path = p, Count = 1, Load = Load.NotLoaded }).ToList();
+                Doc(s, Asm);
+                s.C.Go(Tab.Parts).Wait();
+            }, v => Pick(v, Tab.Parts, 3));
             yield return ("parts-picked", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, v => Pick(v, Tab.Parts, 3, 5));
             yield return ("parts-attention", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); s.C.SetAttention(true); }, null);
             yield return ("parts-none", s => { Doc(s, Rest); s.C.Go(Tab.Parts).Wait(); }, null);

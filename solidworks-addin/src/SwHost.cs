@@ -73,17 +73,42 @@ namespace HeliosVault
                 foreach (var o in all)
                 {
                     if (!(o is IComponent2 c)) continue;
-                    if (Try(() => c.IsSuppressed(), false)) continue;
                     var p = Try(() => c.GetPathName(), null);
                     if (string.IsNullOrEmpty(p)) continue;
+                    // A suppressed one is no copy of it: the file is listed for it once, and not counted.
+                    bool off = Try(() => c.IsSuppressed(), false);
                     if (!by.TryGetValue(p, out var i))
-                        by[p] = i = new PartInfo { Path = p, Virtual = VirtualName(p) || Try(() => c.IsVirtual, false) };
-                    i.Count++;
+                        by[p] = i = new PartInfo { Path = p, Virtual = VirtualName(p) || Try(() => c.IsVirtual, false), Load = off ? Load.Suppressed : LoadOf(c) };
+                    else if (!off && i.Load != Load.Loaded)
+                    {
+                        // Once in full is enough for it to be there.
+                        var l = LoadOf(c);
+                        if (l < i.Load) i.Load = l;
+                    }
+                    if (!off) i.Count++;
                 }
                 return new List<PartInfo>(by.Values);
             }
             catch { return null; }
         }
+
+        /// <summary>Nothing is loaded to find out.</summary>
+        private static Load LoadOf(IComponent2 c)
+        {
+            switch ((swComponentSuppressionState_e)Try(() => c.GetSuppression2(), (int)swComponentSuppressionState_e.swComponentFullyResolved))
+            {
+                case swComponentSuppressionState_e.swComponentSuppressed: return Load.Suppressed;
+                case swComponentSuppressionState_e.swComponentLightweight:
+                case swComponentSuppressionState_e.swComponentFullyLightweight: return Load.Lightweight;
+            }
+            return Try(() => (object)c.GetModelDoc2() != null, false) ? Load.Loaded : Load.NotLoaded;
+        }
+
+        public int Year() => Try(() => int.TryParse((_sw.RevisionNumber() ?? "").Split('.')[0], out var n) && n > 20 ? n + 1992 : 0, 0);
+
+        public string Mode() => Try(() =>
+            _sw.IActiveDoc2 is IAssemblyDoc a && a.GetLargeDesignReviewState() != (int)swLargeDesignReviewState_e.swLargeDesignReviewState_None ? "Large Design Review"
+            : _sw.IActiveDoc2 != null && _sw.IActiveDoc2.IsOpenedViewOnly() ? "view only" : null, null);
 
         /// <summary>The last report, for documents that do not answer this time.</summary>
         private List<SwDocState> _lastUnsaved = new List<SwDocState>();

@@ -113,6 +113,11 @@ namespace HeliosVault
         public static string RowFact(VaultItem i, DateTime now)
         {
             if (i.Virtual) return "In assembly";
+            if (i.Match == Match.None) return "Not found";
+            if (i.Match == Match.Many) return "Found in " + i.Places + " places";
+            if (i.TooNew) return "SolidWorks " + i.SavedIn;
+            if (i.Match == Match.Name) return "Found by name";
+            if (!i.Tracked && i.Load != Load.Loaded) return LoadWord(i.Load);
             if (!i.Tracked) return i.Outside ? "Outside" : "Not in vault";
             if (i.Loose) return "Edited";
             if (i.Dirty && i.Who != Who.Me) return "Unsaved";
@@ -120,7 +125,23 @@ namespace HeliosVault
             if (i.Who == Who.Me) return i.Dirty ? "Unsaved" : i.Here == Here.Edited ? "Edited" : "You";
             if (i.Who == Who.Other) { var h = Held(i.Since, now); return (i.Holder == null ? "Taken" : FirstName(i.Holder)) + (h.Length > 0 ? " " + h : ""); }
             if (i.Here == Here.NotHere) return i.LeftOut ? "Not synced" : "Not here";
-            return i.Here == Here.Unknown && i.LeftOut ? "Not synced" : "";
+            if (i.Here == Here.Unknown && i.LeftOut) return "Not synced";
+            return i.Match == Match.Place ? "Elsewhere" : i.Load == Load.NotLoaded || i.Load == Load.Suppressed ? LoadWord(i.Load) : "";
+        }
+
+        private static string LoadWord(Load l) => l == Load.Lightweight ? "Lightweight" : l == Load.Suppressed ? "Suppressed" : l == Load.NotLoaded ? "Not loaded" : "";
+
+        /// <summary>The line of a part of an assembly: what SolidWorks and its path have to do with it, too.</summary>
+        public static string PartFact(VaultItem i, int year, DateTime now)
+        {
+            string load = i.Load == Load.Lightweight ? " Lightweight in SolidWorks." : i.Load == Load.Suppressed ? " Suppressed in the assembly." : i.Load == Load.NotLoaded ? " SolidWorks has not loaded it." : "";
+            if (i.Match == Match.None) return "Not found. No vault file has this name. The assembly looks for it at " + i.Stored + "." + load;
+            if (i.Match == Match.Many) return i.Places + " vault files have this name. Which one is meant is not known. The assembly looks for it at " + i.Stored + "." + load;
+            if (!i.Tracked && !i.Virtual && i.Load != Load.Loaded) return "SolidWorks says where the assembly looks for it, not where it is." + load;
+            return (i.TooNew ? "Saved in SolidWorks " + i.SavedIn + ". This one is " + year + " and cannot open it. " : "")
+                + (i.Match == Match.Name ? "Found by its name only, so it may be another part. " : "")
+                + Fact(i, null, now)
+                + (i.Match == Match.Place ? " The assembly looks for it in another folder." : "") + load;
         }
 
         private static string Join(params string[] xs) => string.Join(", ", xs.Where(x => !string.IsNullOrEmpty(x)));

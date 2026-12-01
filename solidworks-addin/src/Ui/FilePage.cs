@@ -327,8 +327,8 @@ namespace HeliosVault.Ui
             if (r.Uses.Count > 0 && !doc.IsAssembly) body.Children.Add(Pictures("Uses", r.Uses));
             if (r.Lost.Count > 0)
             {
-                var t = K.Text(string.Join(", ", r.Lost.Take(5)) + (r.Lost.Count > 5 ? " and " + (r.Lost.Count - 5) + " more" : "") + ". Nobody else finds " + (r.Lost.Count == 1 ? "it." : "them."), "ink2", Nx.Body, wrap: true);
-                body.Children.Add(Bits.Section("Not in the vault", r.Lost.Count, null, t));
+                var t = K.Text(string.Join(", ", r.Lost.Take(5)) + (r.Lost.Count > 5 ? " and " + (r.Lost.Count - 5) + " more" : "") + ". No one vault file is known to be " + (r.Lost.Count == 1 ? "it." : "them."), "ink2", Nx.Body, wrap: true);
+                body.Children.Add(Bits.Section("Not found in the vault", r.Lost.Count, null, t));
             }
         }
 

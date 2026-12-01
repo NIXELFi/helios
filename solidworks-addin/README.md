@@ -14,6 +14,7 @@ a loopback connection (`apps/desktop/src-tauri/src/bridge/`), which decides and 
 | `src/HeliosVaultControl.cs` | The WinForms window SOLIDWORKS docks: hosts the WPF pane, polls, asks for the keyboard. |
 | `src/SwHost.cs` | Everything asked of SOLIDWORKS (save, reload, read-only, open, insert, colours). |
 | `src/HeliosBridge.cs` | The client of the Helios app. |
+| `src/Core/Verdict.cs` | Whether a file is synced, and the checks that rests on. Not known is a dash, never a check. |
 | `src/Core/` | What the pane knows and does, and its sentences. No WPF, no SOLIDWORKS: this is what the tests run. |
 | `src/Ui/` | How it looks. `Nx.cs` holds the new look's colours, name for name from `apps/desktop/src/next/styles/tokens.css`. |
 | `icons/` | The tab picture per size, made from `apps/desktop/src-tauri/icons/source.png`, embedded in the DLL. |
@@ -27,8 +28,15 @@ Rules that must hold:
 - `AssemblyVersion` stays 1.0.0.0. Bump `FileVersion`: Helios stages a new DLL by it.
 - One DLL. WPF is part of .NET Framework; the pane is built in code, with no XAML files.
 - Nested JSON lists are read with `Json.List` (they are ArrayLists, not object[]).
+- Every resource has one name: a style and a colour of the same name throw inside WPF's
+  layout, which would end SOLIDWORKS (there is a test).
+- SOLIDWORKS sizes the pane's window only while a document is open, so the window fills its
+  parent by itself (`Fit`), and leaves a size that SOLIDWORKS gave it alone.
 - A newer Helios with an older add-in and the other way round both work. `/health` says
-  `api: 2` when Helios has `/browse`, `/search`, `/mine`, `/local` and `/show`.
+  `api: 2` when Helios has `/browse`, `/search`, `/mine`, `/local` and `/show`, and `api: 3`
+  with `/people`, `/picture`, `/home`, `/recent`, `/refs`, `/version-copy`, and `check` in
+  `/cancel-checkout` (an older Helios does not know that word and would undo: it is never
+  sent to one).
 
 ### Putting a newer version under an open document
 
@@ -37,7 +45,9 @@ SOLIDWORKS holds the file of an open document, so it lets go first
 (`ReloadOrReplace`), whichever way it went. Never with unsaved changes in the document,
 which is looked at again right before the reload; and never for an assembly or a drawing
 while anything else is unsaved. Undoing a check-out discards only after the question that
-says what is deleted.
+says what is deleted. Before SOLIDWORKS lets go for an undo, Helios is asked whether it
+would be refused; if it is refused after all, unsaved changes are saved, so SOLIDWORKS has
+its file again and nothing is lost.
 
 ## Build and test
 

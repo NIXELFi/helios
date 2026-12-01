@@ -161,17 +161,25 @@ namespace HeliosVault
     /// <summary>How the parts of an assembly stand, in numbers.</summary>
     internal sealed class Tally
     {
-        public int Total, Synced, Older, Edited, NotInVault, Outside, NotHere, Unknown;
+        public int Total, Synced, Older, Edited, NotInVault, Outside, NotHere, Unknown, Elsewhere, ByName, NotFound, NotLoaded, Suppressed;
+        /// <summary>Saved in a SolidWorks newer than this one. Counted besides, not instead.</summary>
+        public int TooNew;
 
         public static Tally Of(IEnumerable<VaultItem> items, Func<VaultItem, bool> inRoot)
         {
             var t = new Tally();
             foreach (var i in items.Where(i => !i.Virtual))
             {
+                if (i.TooNew) t.TooNew++;
+                if (i.Load == Load.Suppressed && i.Match == Match.Exact) { t.Suppressed++; continue; }
                 t.Total++;
-                if (!i.Tracked) { if (inRoot(i)) t.NotInVault++; else t.Outside++; }
+                if (i.Lost) t.NotFound++;
+                else if (i.Match == Match.Name) t.ByName++;
+                else if (!i.Tracked && i.Load != Load.Loaded) t.NotLoaded++;
+                else if (!i.Tracked) { if (inRoot(i)) t.NotInVault++; else t.Outside++; }
                 else if (i.Here == Here.Behind) t.Older++;
                 else if (i.Dirty || i.Here == Here.Edited) t.Edited++;
+                else if (i.Here == Here.Current && i.Match == Match.Place) t.Elsewhere++;
                 else if (i.Here == Here.Current) t.Synced++;
                 else if (i.Here == Here.NotHere) t.NotHere++;
                 else t.Unknown++;
@@ -189,7 +197,12 @@ namespace HeliosVault
             Add(NotInVault, "not in the vault");
             Add(Outside, "outside the Helios folder");
             Add(NotHere, "not here");
+            Add(Elsewhere, "looked for in another folder");
+            Add(ByName, "found by name only");
+            Add(NotFound, "not found");
+            Add(NotLoaded, "not loaded");
             Add(Unknown, "not looked at yet");
+            Add(Suppressed, "suppressed");
             return bits.Count == 0 ? "" : Words.Cap(string.Join(", ", bits)) + ".";
         }
     }

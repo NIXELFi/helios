@@ -583,6 +583,106 @@ namespace HeliosVault.Tests
             Yes(c.Note.Text.Contains("not in the Helios folder"), c.Note.Text);
         }
 
+        /// <summary>An assembly saved on somebody else's computer: none of its paths is here.</summary>
+        private static (PaneController, FakeBridge, FakeSw) FromElsewhere()
+        {
+            const string H = "C:/Helios/CAR1/Chassis/";
+            var t = New(File(A), File(H + "Here.SLDPRT"), File(H + "Newer.SLDPRT"), File(H + "Away.SLDPRT", "notHere", 2, 0), File(H + "Old.SLDPRT", "behind", 5, 4), Mine(File(H + "Mine.SLDPRT", "edited")), File("C:/Helios/CAR2/Hub.SLDPRT"));
+            t.Item2.Find(H + "Newer.SLDPRT").Year = 2026;
+            t.Item2.Find(H + "Here.SLDPRT").Year = 2025;
+            t.Item3.Bring(A);
+            const string E = "D:/Tool/CAR1/Chassis/";
+            foreach (var n in new[] { "Here", "Newer", "Away", "Old", "Mine" }) t.Item2.Meant[E + n + ".SLDPRT"] = H + n + ".SLDPRT";
+            t.Item2.Meant["D:/Tool/Hub.SLDPRT"] = "name:C:/Helios/CAR2/Hub.SLDPRT";
+            t.Item2.Meant["D:/Tool/Bolt.SLDPRT"] = "many";
+            t.Item3.Components = new[] { E + "Here.SLDPRT", E + "Newer.SLDPRT", E + "Away.SLDPRT", E + "Old.SLDPRT", E + "Mine.SLDPRT", "D:/Tool/Hub.SLDPRT", "D:/Tool/Bolt.SLDPRT", "D:/Tool/Gone.SLDPRT" }
+                .Select(p => new PartInfo { Path = p, Count = 1, Load = Load.NotLoaded }).ToList();
+            t.Item1.Poll().Wait();
+            t.Item1.Go(Tab.Parts).Wait();
+            return t;
+        }
+
+        public static void A_path_that_leads_nowhere_is_not_a_file_that_is_missing_from_the_vault()
+        {
+            var (c, b, sw) = FromElsewhere();
+            Is(string.Join("; ", c.Parts.Select(p => p.Name + "=" + Words.RowFact(p, Now))),
+                "Frame.SLDASM=; Away.SLDPRT=Not here; Bolt.SLDPRT=Found in 2 places; Gone.SLDPRT=Not found; Here.SLDPRT=Elsewhere; Hub.SLDPRT=Found by name; Mine.SLDPRT=Edited; Newer.SLDPRT=SolidWorks 2026; Old.SLDPRT=Update to v5");
+            Yes(!c.Parts.Any(p => Words.RowFact(p, Now) == "Not in vault" || Words.RowFact(p, Now) == "Outside"), "said of a path that is no place");
+            Is(c.PartsOutside().Count + c.PartsToAdd().Count, 0);
+            // Only what is proven counts: the assembly itself.
+            Is(c.PartsTally.Synced + " of " + c.PartsTally.Total + ". " + c.PartsTally.Rest(),
+                "1 of 9. 1 older, 1 edited, 1 not here, 2 looked for in another folder, 1 found by name only, 2 not found.");
+            Is(c.PartsTally.TooNew, 1);
+            Yes(c.LooksElsewhere(), "most of them");
+            Is(string.Join(",", c.PartsMissing().Select(VaultItem.FileName)), "Away.SLDPRT");
+            // And it stays so from poll to poll.
+            for (int i = 0; i < 6; i++) c.Poll().Wait();
+            Is(c.PartsTally.Synced, 1);
+            Is(c.Parts.Count(p => p.Match == Match.None), 1);
+        }
+
+        public static void A_guess_is_never_acted_on()
+        {
+            var (c, b, sw) = FromElsewhere();
+            c.CheckOut(new[] { "C:/Helios/CAR2/Hub.SLDPRT" }).Wait();
+            Yes(c.Note.Text.Contains("by its name only"), c.Note.Text);
+            c.AskCheckIn(new[] { "C:/Helios/CAR2/Hub.SLDPRT" });
+            c.CommitLine().Wait();
+            c.AddMany(new[] { "D:/Tool/Gone.SLDPRT", "D:/Tool/Bolt.SLDPRT", "C:/Helios/CAR2/Hub.SLDPRT" }).Wait();
+            c.CheckOut(new[] { "D:/Tool/Gone.SLDPRT", "D:/Tool/Bolt.SLDPRT" }).Wait();
+            c.Get(new[] { "D:/Tool/Gone.SLDPRT" }).Wait();
+            Is(Writes(b).Count, 0, string.Join(",", Writes(b)));
+            // Chosen in the vault, it is that file.
+            c.Go(Tab.Vault).Wait();
+            c.Search("hub").Wait();
+            c.CheckOut(new[] { "C:/Helios/CAR2/Hub.SLDPRT" }).Wait();
+            Is(string.Join("; ", Writes(b)), "checkout Hub.SLDPRT");
+        }
+
+        public static void What_is_done_to_a_part_found_by_its_place_is_done_to_the_vault_file()
+        {
+            var (c, b, sw) = FromElsewhere();
+            c.Get(c.PartsMissing()).Wait();
+            c.Get(c.PartsToGet()).Wait();
+            c.AskCheckIn(c.PartsToCheckIn());
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "get Away.SLDPRT; get Old.SLDPRT; checkin [] Mine.SLDPRT");
+            var here = c.Parts.First(p => p.Name == "Here.SLDPRT");
+            c.Open(here.Path);
+            Yes(here.Path.StartsWith("C:/Helios/") && here.Stored.StartsWith("D:/Tool/"), here.Path);
+        }
+
+        public static void What_solidworks_has_of_a_part()
+        {
+            var (c, b, sw) = New(File(A), File(), File("C:/Helios/CAR1/Chassis/Off.SLDPRT"), File("C:/Helios/CAR1/Chassis/Light.SLDPRT"));
+            sw.Bring(A);
+            sw.ModeNow = "Large Design Review";
+            sw.Components = new List<PartInfo>
+            {
+                new PartInfo { Path = P, Count = 1, Load = Load.NotLoaded }, new PartInfo { Path = "C:/Helios/CAR1/Chassis/Off.SLDPRT", Count = 1, Load = Load.Suppressed },
+                new PartInfo { Path = "C:/Helios/CAR1/Chassis/Light.SLDPRT", Count = 1, Load = Load.Lightweight },
+                new PartInfo { Path = "C:/Users/x/Real.SLDPRT", Count = 1, Load = Load.Loaded },
+            };
+            c.Poll().Wait();
+            c.Go(Tab.Parts).Wait();
+            Is(string.Join("; ", c.Parts.Select(p => p.Name + "=" + Words.RowFact(p, Now))), "Frame.SLDASM=; Light.SLDPRT=; Off.SLDPRT=Suppressed; Real.SLDPRT=Outside; Tab.SLDPRT=Not loaded");
+            Is(c.PartsMode, "Large Design Review");
+            Is(c.PartsTally.Total + " " + c.PartsTally.Suppressed, "4 1");
+            Yes(Words.PartFact(c.Parts.First(p => p.Name == "Light.SLDPRT"), 2025, Now).EndsWith("Lightweight in SolidWorks."), "lightweight");
+        }
+
+        public static void An_older_helios_cannot_say_what_a_path_meant_so_nothing_is_claimed()
+        {
+            var (c, b, sw) = New(File(A));
+            b.Api = 2;
+            sw.Bring(A);
+            sw.Components = new List<PartInfo> { new PartInfo { Path = "D:/Tool/CAR1/Tab.SLDPRT", Count = 1, Load = Load.NotLoaded } };
+            c.Poll().Wait();
+            c.Go(Tab.Parts).Wait();
+            Is(Words.RowFact(c.Parts[1], Now), "Not loaded");
+            Is(c.PartsTally.NotLoaded, 1);
+        }
+
         public static void An_older_version_opens_as_a_copy()
         {
             var (c, b, sw) = New(File());

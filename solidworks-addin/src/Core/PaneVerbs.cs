@@ -10,9 +10,16 @@ namespace HeliosVault
     {
         private VaultItem Find(string path) =>
             (File != null && Same(File.Path, path) ? File : null)
+            // Chosen in the vault itself, it is that file, whatever an assembly guessed.
+            ?? (Tab == Tab.Vault ? Hits?.FirstOrDefault(p => Same(p.Path, path)) ?? Files?.FirstOrDefault(p => Same(p.Path, path)) : null)
             ?? Parts?.FirstOrDefault(p => Same(p.Path, path)) ?? Yours?.FirstOrDefault(p => Same(p.Path, path))
             ?? Hits?.FirstOrDefault(p => Same(p.Path, path)) ?? Files?.FirstOrDefault(p => Same(p.Path, path))
             ?? new VaultItem { Path = path, Name = VaultItem.FileName(path), Tracked = true };
+
+        /// <summary>Nothing is done to a file that was only found by its name, from the list that found it.</summary>
+        private string Guess(VaultItem f) =>
+            f.Lost ? f.Name + " was not found, so there is nothing to act on."
+            : f.Match == Match.Name ? f.Name + " was found by its name only, so it may be another part. Find it in Vault to be sure, and do it there." : null;
 
         public Task CheckOut(IEnumerable<string> paths) => Over(paths, "Checking out", "Checked out", CheckOutOne);
         public Task Get(IEnumerable<string> paths) => Over(paths, "Getting", "Got", GetOne);
@@ -115,6 +122,7 @@ namespace HeliosVault
         private async Task<string> CheckOutOne(VaultItem f)
         {
             if (f.Here == Here.Behind && MayLoseOthers(f)) return SaveOthers(f);
+            if (Guess(f) != null) return Guess(f);
             // Older here: the check-out gets the newest version first.
             bool older = f.Here == Here.Behind;
             var r = older ? await Replacing(f, () => _b.CheckOut(f.Path), x => !x.Ok) : await _b.CheckOut(f.Path);
@@ -133,6 +141,7 @@ namespace HeliosVault
 
         private async Task<string> GetOne(VaultItem f)
         {
+            if (f.Lost) return Guess(f);
             if (_sw.IsOpen(f.Path) && _sw.IsDirty(f.Path) != false)
                 return f.Name + " has unsaved changes in SolidWorks, so it was left as it is.";
             if (MayLoseOthers(f)) return SaveOthers(f);
@@ -211,6 +220,7 @@ namespace HeliosVault
             var note = line.Note;
             return Over(line.Paths, "Checking in", "Checked in", async f =>
             {
+                if (Guess(f) != null) return Guess(f);
                 // A check-in reads the disk. Not saved means not in it, so that is no check-in.
                 if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not checked in.";
                 var r = await _b.CheckIn(f.Path, note);

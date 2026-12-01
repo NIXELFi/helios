@@ -8,6 +8,26 @@ namespace HeliosVault
     /// <summary>What the copy on this computer is. Unknown: an older Helios does not say.</summary>
     internal enum Here { Unknown, NotHere, Current, Behind, Edited }
 
+    /// <summary>What SolidWorks has of a component. The less, the further down.</summary>
+    internal enum Load { Loaded, Lightweight, NotLoaded, Suppressed }
+
+    /// <summary>
+    /// How a component's path was tied to a vault file. An assembly keeps the paths it was
+    /// saved with, on whoever's computer that was; for one that SolidWorks did not load, that
+    /// is all it says.
+    /// </summary>
+    internal enum Match
+    {
+        /// <summary>The path itself.</summary>
+        Exact,
+        /// <summary>The same place under the Helios folder.</summary>
+        Place,
+        /// <summary>The only vault file of that name: a guess, to look at and to get.</summary>
+        Name,
+        Many,
+        None,
+    }
+
     /// <summary>A file as the pane shows it.</summary>
     internal sealed class VaultItem
     {
@@ -30,18 +50,34 @@ namespace HeliosVault
         /// <summary>Unsaved in SolidWorks.</summary>
         public bool Dirty;
 
+        public Load Load;
+        public Match Match;
+        /// <summary>Where the assembly looks for it, when that is not where it is.</summary>
+        public string Stored;
+        /// <summary>How many vault files have the name.</summary>
+        public int Places;
+        /// <summary>The SolidWorks year it was saved in.</summary>
+        public int? SavedIn;
+        /// <summary>Newer than the SolidWorks that is running, which cannot open it.</summary>
+        public bool TooNew;
+
+        /// <summary>It is known which file this is. Nothing is done to a guess.</summary>
+        public bool Sure => Match == Match.Exact || Match == Match.Place;
+        /// <summary>Not on this computer under the path it has, and not known to be anywhere.</summary>
+        public bool Lost => Match == Match.Many || Match == Match.None;
+
         /// <summary>Not under the Helios folder: nobody else can get it.</summary>
         public bool Outside;
         /// <summary>Helios keeps its vault up to date by itself. Null: not said.</summary>
         public bool? AutoSync;
 
         /// <summary>Proven: the newest version is here, and nothing else is in memory.</summary>
-        public bool Synced => Tracked && !Virtual && Here == Here.Current && !Dirty;
+        public bool Synced => Tracked && !Virtual && Match == Match.Exact && Here == Here.Current && !Dirty;
 
         public bool Loose => Tracked && Here == Here.Edited && Who != Who.Me;
 
         /// <summary>Somebody has to look at it.</summary>
-        public bool NeedsAttention => !Virtual && (!Tracked || Here == Here.Behind || Loose || (Dirty && Who != Who.Me));
+        public bool NeedsAttention => !Virtual && Load != Load.Suppressed && (!Tracked || TooNew || !Sure || Match == Match.Place || Here == Here.Behind || Loose || (Dirty && Who != Who.Me));
 
         public static VaultItem From(Dictionary<string, object> d)
         {
@@ -129,6 +165,7 @@ namespace HeliosVault
         public string Path;
         public int Count;
         public bool Virtual;
+        public Load Load;
     }
 
     /// <summary>One document in SOLIDWORKS memory.</summary>
@@ -149,6 +186,10 @@ namespace HeliosVault
         DocInfo Active();
         /// <summary>Null: not an assembly, or SolidWorks would not say.</summary>
         List<PartInfo> Parts();
+        /// <summary>The year of the SolidWorks that is running. 0: it would not say.</summary>
+        int Year();
+        /// <summary>How the assembly in front was opened, when that is not as usual.</summary>
+        string Mode();
         /// <summary>Every document with unsaved changes. Null: SolidWorks would not say.</summary>
         List<SwDocState> Unsaved();
         bool IsOpen(string path);

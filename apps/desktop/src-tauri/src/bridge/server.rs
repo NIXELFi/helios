@@ -60,6 +60,7 @@ pub fn router(state: Arc<BridgeState>) -> Router {
         .route("/home", get(home))
         .route("/recent", get(recent))
         .route("/refs", get(refs))
+        .route("/resolve", post(resolve))
         .route("/version-copy", post(version_copy))
         .route("/versions", get(versions))
         .route("/checkout", post(checkout))
@@ -1007,11 +1008,12 @@ async fn local(State(state): State<Arc<BridgeState>>, Json(body): Json<BatchBody
             Err(e) => return supa_error(e),
         }
     }
+    let years = state.saved_in(&files.iter().map(|(_, f)| f.local_path.clone()).collect::<Vec<_>>()).await;
     let mut items = Vec::with_capacity(files.len());
-    for (path, f) in &files {
+    for ((path, f), year) in files.iter().zip(years) {
         let Some(row) = f.latest_version_id.as_deref().and_then(|id| state.version_by_id(id)) else { continue };
         let (here, num) = here_shown(&state, f, &row).await;
-        items.push(json!({ "path": path, "here": here, "localVersion": num, "latestNum": row.get("version_num") }));
+        items.push(json!({ "path": path, "here": here, "localVersion": num, "latestNum": row.get("version_num"), "savedIn": year }));
     }
     Json(json!({ "items": items })).into_response()
 }
@@ -1104,6 +1106,79 @@ async fn recent(State(state): State<Arc<BridgeState>>) -> Response {
     Json(json!({ "items": items })).into_response()
 }
 
+/// Where a path that leads nowhere on this computer may have meant.
+enum Meant<'a> {
+    /// The same place under the Helios folder: `...\\CAR1\\Chassis\\Tab.SLDPRT` of somebody else's disk.
+    Place(&'a super::SnapshotFile),
+    /// The only vault file of that name: a guess, to look at and to get, never to act on.
+    Name(&'a super::SnapshotFile),
+    Many(usize),
+    None,
+}
+
+/// The vault files by where they are under the root, and by name.
+struct Places<'a> {
+    by_rel: std::collections::HashMap<String, &'a super::SnapshotFile>,
+    by_name: std::collections::HashMap<String, Vec<&'a super::SnapshotFile>>,
+    tops: std::collections::HashSet<String>,
+}
+
+impl<'a> Places<'a> {
+    fn of(files: &'a [super::SnapshotFile], root: &str) -> Self {
+        let mut p = Places { by_rel: Default::default(), by_name: Default::default(), tops: Default::default() };
+        for f in files {
+            let rel = super::norm_path(rel_of(&f.local_path, root));
+            if let Some((top, _)) = rel.split_once('/') {
+                p.tops.insert(top.to_string());
+            }
+            p.by_name.entry(f.name.to_lowercase()).or_default().push(f);
+            p.by_rel.insert(rel, f);
+        }
+        p
+    }
+
+    /// An assembly keeps the path it was saved with, on whoever's computer that was.
+    /// Only text is looked at: no path is tried on any disk.
+    fn meant(&self, stored: &str) -> Meant<'a> {
+        let path = super::norm_path(stored);
+        let segs: Vec<&str> = path.split('/').collect();
+        for i in 0..segs.len() {
+            // From a folder called like a vault on: the longest such tail first.
+            if self.tops.contains(segs[i]) {
+                if let Some(f) = self.by_rel.get(&segs[i..].join("/")) {
+                    return Meant::Place(f);
+                }
+            }
+        }
+        let name = stored.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+        match self.by_name.get(&name).map(Vec::as_slice) {
+            Some([f]) => Meant::Name(f),
+            Some(many) if !many.is_empty() => Meant::Many(many.len()),
+            _ => Meant::None,
+        }
+    }
+}
+
+/// `POST /resolve {paths:[…]}`: for paths that SOLIDWORKS did not find, what they
+/// meant in the vaults. `match`: place | name | many | none.
+async fn resolve(State(state): State<Arc<BridgeState>>, Json(body): Json<BatchBody>) -> Response {
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let places = Places::of(&inner.snapshot.files, &root);
+    let items: Vec<serde_json::Value> = body
+        .paths
+        .iter()
+        .take(2000)
+        .map(|p| match places.meant(p) {
+            Meant::Place(f) => json!({ "path": p, "match": "place", "file": item(f, &root) }),
+            Meant::Name(f) => json!({ "path": p, "match": "name", "file": item(f, &root) }),
+            Meant::Many(n) => json!({ "path": p, "match": "many", "count": n }),
+            Meant::None => json!({ "path": p, "match": "none" }),
+        })
+        .collect();
+    Json(json!({ "items": items })).into_response()
+}
+
 /// Drawings of a model, or the model of a drawing: the same name in the same
 /// vault, the nearest folder first.
 fn same_name<'a>(files: &'a [super::SnapshotFile], of: &super::SnapshotFile) -> Vec<&'a super::SnapshotFile> {
@@ -1148,17 +1223,32 @@ async fn refs(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery>)
         to.as_array().into_iter().flatten().filter_map(|r| r.get("parent_version_id")?.as_str()).collect();
     let kids: std::collections::HashSet<&str> =
         of.as_array().into_iter().flatten().filter_map(|r| r.get("child_file_id")?.as_str()).collect();
-    let mut lost: Vec<String> = of
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    // A check-in that could not tie a path to a file kept the path, which is often of
+    // somebody else's computer: what it meant is in the vault more often than not.
+    let mut kids = kids;
+    let mut lost: Vec<String> = Vec::new();
+    let hints: Vec<&str> = of
         .as_array()
         .into_iter()
         .flatten()
         .filter(|r| r.get("child_file_id").map(|c| c.is_null()).unwrap_or(true))
-        .filter_map(|r| r.get("child_path_hint")?.as_str().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()))
+        .filter_map(|r| r.get("child_path_hint")?.as_str())
         .collect();
+    if !hints.is_empty() {
+        let places = Places::of(&inner.snapshot.files, &root);
+        for h in hints {
+            match places.meant(h) {
+                Meant::Place(f) => {
+                    kids.insert(f.file_id.as_str());
+                }
+                _ => lost.push(h.rsplit(['/', '\\']).next().unwrap_or(h).to_string()),
+            }
+        }
+    }
     lost.sort();
     lost.dedup();
-    let inner = state.read();
-    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
     // Only a file's newest version counts as using it.
     let list = |pick: &dyn Fn(&super::SnapshotFile) -> bool| -> Vec<serde_json::Value> {
         let mut v: Vec<&super::SnapshotFile> = inner.snapshot.files.iter().filter(|f| pick(f)).collect();
@@ -1634,10 +1724,10 @@ mod tests {
             ..Default::default()
         };
         vec![
-            f("C:/V/SDM27/Chassis/Frame.SLDASM", Some(true)),
-            f("C:/V/SDM27/Chassis/Tabs/Tab.SLDPRT", Some(false)),
-            f("C:/V/SDM27/Chassis2/Odd.SLDPRT", None),
-            f("C:/V/SDM27/Readme.txt", None),
+            f("C:/V/CAR1/Chassis/Frame.SLDASM", Some(true)),
+            f("C:/V/CAR1/Chassis/Tabs/Tab.SLDPRT", Some(false)),
+            f("C:/V/CAR1/Chassis2/Odd.SLDPRT", None),
+            f("C:/V/CAR1/Readme.txt", None),
             f("C:/V/SDM26/Old.SLDPRT", None),
         ]
     }
@@ -1649,11 +1739,46 @@ mod tests {
             let (d, f) = list_dir(&files, "C:\\V\\", dir);
             (d.keys().cloned().collect::<Vec<_>>(), f.iter().map(|x| x.name.clone()).collect::<Vec<_>>())
         };
-        assert_eq!(names(""), (vec!["SDM26".to_string(), "SDM27".into()], vec![]));
+        assert_eq!(names(""), (vec!["SDM26".to_string(), "CAR1".into()], vec![]));
         assert_eq!(names("sdm27"), (vec!["Chassis".to_string(), "Chassis2".into()], vec!["Readme.txt".to_string()]));
-        assert_eq!(names("SDM27/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
-        let (d, _) = list_dir(&files, "C:/V", "SDM27");
+        assert_eq!(names("CAR1/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
+        let (d, _) = list_dir(&files, "C:/V", "CAR1");
         assert_eq!((d["Chassis"].files, d["Chassis"].mine, d["Chassis"].others), (2, 1, 1));
+    }
+
+    #[test]
+    fn a_path_of_another_computer_is_read_for_what_it_meant() {
+        let f = |path: &str| super::super::SnapshotFile {
+            file_id: path.into(),
+            local_path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            ..Default::default()
+        };
+        let files = vec![
+            f("D:/Helios/CAR1/Chassis/Tabs/Tab.SLDPRT"),
+            f("D:/Helios/CAR1/Chassis/CAR1/Odd.SLDPRT"),
+            f("D:/Helios/CAR1/Brakes/Bolt.SLDPRT"),
+            f("D:/Helios/CAR2/Brakes/Bolt.SLDPRT"),
+            f("D:/Helios/CAR2/Hubs/Hub.SLDPRT"),
+        ];
+        let p = Places::of(&files, "D:\\Helios\\");
+        let meant = |s: &str| match p.meant(s) {
+            Meant::Place(f) => format!("place {}", f.local_path),
+            Meant::Name(f) => format!("name {}", f.local_path),
+            Meant::Many(n) => format!("many {n}"),
+            Meant::None => "none".into(),
+        };
+        // Somebody else's disk, an older tool, another case, another drive.
+        assert_eq!(meant(r"C:\Users\x\Desktop\OldTool\car1\Chassis\Tabs\TAB.sldprt"), "place D:/Helios/CAR1/Chassis/Tabs/Tab.SLDPRT");
+        assert_eq!(meant(r"Z:\CAR1\Chassis\CAR1\Odd.SLDPRT"), "place D:/Helios/CAR1/Chassis/CAR1/Odd.SLDPRT");
+        // The longest tail: not the second folder of that name.
+        assert_eq!(meant("C:/CAR1/CAR1/Chassis/Tabs/Tab.SLDPRT"), "place D:/Helios/CAR1/Chassis/Tabs/Tab.SLDPRT");
+        // Only the name is left: a guess, and no guess when there are two.
+        assert_eq!(meant(r"C:\Users\x\Downloads\Hub.SLDPRT"), "name D:/Helios/CAR2/Hubs/Hub.SLDPRT");
+        assert_eq!(meant(r"C:\Users\x\Downloads\Bolt.SLDPRT"), "many 2");
+        assert_eq!(meant(r"C:\CAR1\Moved\Tab.SLDPRT"), "name D:/Helios/CAR1/Chassis/Tabs/Tab.SLDPRT");
+        assert_eq!(meant(r"C:\x\Gone.SLDPRT"), "none");
+        assert_eq!(meant(""), "none");
     }
 
     #[test]

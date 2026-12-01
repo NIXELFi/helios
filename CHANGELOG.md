@@ -29,11 +29,17 @@ follow [semver](https://semver.org/).
 
 ### Added
 - SOLIDWORKS add-in: a new pane in the look of the new Helios, light and dark (it follows SOLIDWORKS, or choose one in its menu), with the Helios logo on its tab.
+- SOLIDWORKS add-in: one clear answer to "is this synced", with the checks it rests on, and the state of the connection to Helios always at the foot. A green check stands only for what is proven; an answer that has grown old never looks live.
+- SOLIDWORKS add-in: with nothing open, a page to begin from: the connection, your check-outs, newer files, recent documents and the team's last check-ins.
+- SOLIDWORKS add-in: the part's picture, people's faces, and versions as a timeline. Open a copy of an older version, the drawing of a part, and what uses it.
+- SOLIDWORKS add-in: for an assembly, how many parts are synced and what the others are; check in everything of yours that changed with one note, get all newer parts, add the new ones, and see which parts are outside the Helios folder.
+- SOLIDWORKS add-in: one press to check out a file you are already changing; "Tell me when it is free"; material, properties and mass; export to STEP, PDF and DXF, never over a file that is there.
 - SOLIDWORKS add-in: check in with a note; see who has a file by name and since when; see that your copy is older and get the newest without closing the file; the version history with notes.
 - SOLIDWORKS add-in: a list of the open assembly's parts (who has them, which are older, which are not in the vault), everything you have checked out, and the vaults with search. Pick several to check out, get or check in; double click to open; insert into the open assembly; show in Helios or in File Explorer.
 - Vault, both looks: a folder or file that is left out of downloads has a mark, a cloud with a line through it, and reads Not synced. Hover it for whether that is for everyone or only on your computer, and how to get it anyway. Inside such a folder a line says so, with a button that gets what is missing. It stays left out: newer versions come when you get them.
 
 ### Fixed
+- SOLIDWORKS add-in: the pane fills its space while no document is open (it was a small square on black), and a version's author is never blank.
 - SOLIDWORKS add-in: the vault tree was always empty and the parts of an assembly always looked untracked. A part saved inside an assembly is shown as that.
 - SOLIDWORKS add-in: a check-in that takes longer than 15 seconds no longer reads as failed, a refusal stays until you close it, a file that SOLIDWORKS could not save is not checked in, and undoing a check-out says what is deleted before it deletes it.
 - Settings (the Helios folder, auto sync, what is left out, which look, and the rest) reach the disk promptly. They could take ten minutes, and a Helios that was killed or lost power before then forgot them. The Projects copy kept for an instant open now has a place of its own.
