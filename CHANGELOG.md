@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.9.0] - 2026-12-01
+
 ### Added
 - Vault, both looks: right-click empty space in any view (list, gallery, assembly, the folder tree) for New folder, in the folder you are in.
 - SOLIDWORKS add-in: a new pane in the look of the new Helios, light and dark (it follows SOLIDWORKS, or choose one in its menu), with the Helios logo on its tab.
