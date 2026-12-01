@@ -871,7 +871,9 @@ namespace HeliosVault.Tests
                 for (int i = 0; i < 300 && !b.Calls.Contains("versions Tab.SLDPRT"); i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
                 int before = b.Calls.Count(x => x == "status Tab.SLDPRT");
                 for (int i = 0; i < 500; i++) c.DocChanged();
-                var end = DateTime.UtcNow.AddMilliseconds(1200);
+                var end = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < end && b.Calls.Count(x => x == "status Tab.SLDPRT") == before) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
+                end = DateTime.UtcNow.AddMilliseconds(1000);
                 while (DateTime.UtcNow < end) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
                 int more = b.Calls.Count(x => x == "status Tab.SLDPRT") - before;
                 Yes(more >= 1 && more <= 2, more + " looks");

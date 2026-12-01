@@ -7,7 +7,9 @@
 //! takes 2 s on Windows, and the port may be somebody else's by then, who must not be
 //! sent the token.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -116,7 +118,8 @@ pub(crate) fn remove(dir: &Path, mine: &Mine) {
     }
 }
 
-pub(crate) fn path(dir: &Path) -> PathBuf {
+#[cfg(test)]
+fn path(dir: &Path) -> PathBuf {
     dir.join(NAME)
 }
 
