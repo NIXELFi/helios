@@ -10,6 +10,7 @@ import { FolderDeleteLine } from "./Lines";
 import { writeWhy } from "./guards";
 import { addLocals, getsOf } from "./menus";
 import { addable, bytesOf } from "./rows";
+import { leftFolderWhy } from "./leftOut";
 import { noteLine } from "./state";
 import { heldText } from "./words";
 import { RECENT_DAYS } from "./useRows";
@@ -49,7 +50,8 @@ export function FolderInspector({ folderId, title, files, onlyHere = 0 }: { fold
   const adds = useMemo(() => (folderId === undefined ? [] : addable(v.unmatched, folderId, v.folders ?? [], v.deletedFiles, v.deletedFolders)), [folderId, v.unmatched, v.folders, v.deletedFiles, v.deletedFolders]);
   const bytes = bytesOf(scope);
   const folder = folderId ? (v.folderById.get(folderId) ?? null) : null;
-  const gets = folderId !== undefined ? getsOf(b, scope, folder?.name ?? v.vault?.name ?? null) : null;
+  const left = leftFolderWhy(v, folderId);
+  const gets = folderId !== undefined ? getsOf(b, scope, folder?.name ?? v.vault?.name ?? null, 20, !!left) : null;
   const getAct = gets && (gets.act ?? gets.leftAct);
   const line = b.line?.kind === "deleteFolder" ? <FolderDeleteLine folder={b.line.folder} /> : null;
   return (
@@ -57,6 +59,7 @@ export function FolderInspector({ folderId, title, files, onlyHere = 0 }: { fold
       <div className="nx-vault-head">
         <h2 className="nx-h-obj nx-vault-break">{title}</h2>
         <div className="nx-q">{onlyHere ? `${scope.length} in the vault, ${onlyHere} only here` : plural(scope.length, "file")}{folderId !== undefined && scope.some((f) => f.folder_id !== folderId) ? " with its folders" : ""}{bytes ? `, ${sizeText(bytes)}` : ""}</div>
+        {left && (b.place.kind !== "folder" || b.place.folderId !== folderId) && <p className="nx-vault-leftline"><Mark name="leftout" title="" /><span>{left} It is in the vault. Get brings it here; newer versions come when you get them.</span></p>}
         {v.archived && <p className="nx-q">{v.vault?.name} is archived. Helios does not get its files by itself.</p>}
         {(folder || getAct) && (
           <div className="nx-actions nx-vault-foldacts">

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { folderLeftOut, type LeaveOutTest } from "../data/leave-out";
+import { LeftOutIcon, leftOutTip } from "./LeftOutMark";
 import type { FileId, Folder, FolderId, Lock, UserId, VaultFile } from "../data/types";
 
 /**
@@ -81,6 +83,8 @@ interface Props {
    * so they never collide with OS file drops (which carry "Files").
    */
   onMoveFile?: (fileId: FileId, targetFolderId: FolderId | null) => void;
+  /** What is left out of downloads: those folders carry a mark that says so. */
+  leaveOut?: LeaveOutTest | null;
 }
 
 /** Custom drag payload type for internal file moves. */
@@ -206,6 +210,7 @@ export function FolderTree({
   dropHoverId,
   holderLabelById,
   onMoveFile,
+  leaveOut = null,
 }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Folder currently hovered by an INTERNAL file-move drag ("" = vault root).
@@ -566,6 +571,7 @@ export function FolderTree({
     const folderFiles = filesByFolder.get(node.folder.id) ?? [];
     const hasContents = hasChildren || folderFiles.length > 0;
 
+    const left = folderLeftOut(leaveOut, node.folder.id);
     const isMultiFolder = treeSelection?.folders.has(node.folder.id) ?? false;
     return (
       <div key={node.folder.id}>
@@ -662,6 +668,7 @@ export function FolderTree({
             <FolderIcon open={isExpanded} />
           </span>
           <span className="truncate" title={node.folder.name}>{node.folder.name}</span>
+          {left && <LeftOutIcon title={leftOutTip(left, folders, node.folder.id) ?? undefined} />}
           {folderFiles.length > 0 && (
             <span className="ml-auto shrink-0 rounded bg-helios-line px-1.5 py-0.5 text-[10px] font-mono-num text-helios-dim transition-colors group-hover:text-helios-text">
               {folderFiles.length}

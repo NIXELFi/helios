@@ -4,6 +4,7 @@ import { FaceStack, FolderTile, Icon, Mark, OS, PartPicture, PictureGrid, firstN
 import { RowPicture } from "./cells";
 import { SHELF_MAX, useShelves } from "./ListPane";
 import type { Rows } from "./useRows";
+import { leftFolderTip } from "./leftOut";
 import { changedAt, type Row, type Rollup } from "./rows";
 import { codeOf } from "./state";
 import { changedText, describe, filesText, heldText, hereText } from "./words";
@@ -70,10 +71,12 @@ function FolderTiles({ row, parts }: { row: Extract<Row, { kind: "folder" }>; pa
 function FolderLine({ row, roll }: { row: Extract<Row, { kind: "folder" }>; roll: Rollup | undefined }) {
   const { v } = useBrowser();
   const others = [...(roll?.others ?? [])].map((id) => v.nameOf(id));
+  const left = leftFolderTip(v, row.folder.id);
   return (
-    <span className="nx-vault-tileline nx-s12 nx-q">
+    <span className="nx-vault-tileline nx-s12 nx-q" data-tip={left ?? undefined}>
+      {left && <Mark name="leftout" title="" />}
       {roll && (roll.danger > 0 || roll.newer > 0) && <Mark name={roll.danger ? "loose" : "newer"} title={roll.danger ? (roll.danger === 1 ? "1 needs you" : `${roll.danger} need you`) : `${roll.newer} newer`} />}
-      <span className="nx-cut">{row.count ? filesText(row.count) : "Empty"}</span>
+      <span className="nx-cut">{left ? "Not synced, " : ""}{row.count ? filesText(row.count) : left ? "empty" : "Empty"}</span>
       {roll && roll.mine > 0 && <Mark name="gold" title="You have something in here" />}
       {others.length > 0 && <FaceStack names={others} size={18} max={2} />}
     </span>
@@ -107,8 +110,8 @@ export const GalleryPane = forwardRef(function GalleryPane(p: Props, ref: Ref<Da
       <div className="nx-vault-gbar">
         <div className="nx-vault-chips">
           {!tiles && p.folders.map((f) => (
-            <button key={f.id} type="button" className="nx-vault-chip" data-folder-id={f.folder.id} onClick={() => b.openFolder(f.folder.id)}>
-              <Icon as={IconFolder} /> <span className="nx-cut">{f.name}</span> <span className="nx-q nx-num">{f.count}</span>
+            <button key={f.id} type="button" className="nx-vault-chip" data-folder-id={f.folder.id} data-tip={leftFolderTip(b.v, f.folder.id) ?? undefined} onClick={() => b.openFolder(f.folder.id)}>
+              {leftFolderTip(b.v, f.folder.id) ? <Mark name="leftout" title="Not synced" /> : <Icon as={IconFolder} />} <span className="nx-cut">{f.name}</span> <span className="nx-q nx-num">{f.count}</span>
             </button>
           ))}
         </div>

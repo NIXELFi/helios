@@ -183,6 +183,25 @@ describe("3 and 7. what is not here, and what is left out", () => {
     fireEvent.click(screen.getByText("Get the left out too"));
     expect(b.get).toHaveBeenCalledWith(["a", "b"], []);
   });
+  const none = { folders: [], exts: [] };
+  const out = { test: () => ({ by: "team", kind: "folder", value: "fo" }), mine: none, team: { folders: ["fo"], exts: [] }, setMine: () => {} };
+  it("a folder that is itself left out says so, and its Get is an ordinary one", () => {
+    const { b, draw } = setup(away(3), { leaveOut: out } as never);
+    draw(<FolderInspector folderId="fo" title="U" files={null} />);
+    expect(screen.getByText(/^Left out of downloads for everyone\./)).toBeTruthy();
+    expect(screen.queryByText(/Get the left out too/)).toBeNull();
+    fireEvent.click(screen.getByText(/^Get 3, /));
+    expect(b.get).toHaveBeenCalledWith(["n0", "n1", "n2"], []);
+    const menu = folderMenu(b, folder);
+    const get = item(menu, /^Get 3, /);
+    expect(get?.why ?? null).toBeNull();
+    expect(item(menu, /left out too/)).toBeUndefined();
+  });
+  it("above 20 that Get is a plan too", () => {
+    const { b } = setup(away(25), { leaveOut: out } as never);
+    item(folderMenu(b, folder), /^Get 25, .*\.\.\.$/)!.run!();
+    expect((b.setPlan as ReturnType<typeof vi.fn>).mock.calls[0]![0].ids).toHaveLength(25);
+  });
   it("the folder at the side has one too, and says which edits it does not touch", () => {
     const rows: [VaultFile, FileState][] = [...away(2), [file("e"), s({ here: "edited" })]];
     const { b, draw } = setup(rows);

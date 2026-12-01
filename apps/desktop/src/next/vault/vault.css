@@ -282,3 +282,5 @@ button.nx-vault-pickrow:hover { background: var(--nx-well); }
 .nx-vault-switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .nx-vault-synclist { display: grid; gap: 2px; max-width: 440px; }
 .nx-vault-synclist > li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; border-bottom: var(--nx-hair) solid var(--nx-line); }
+.nx-vault-leftline { display: flex; align-items: flex-start; gap: 6px; }
+.nx-vault-leftline > .nx-mk { flex: none; margin-top: 2px; }

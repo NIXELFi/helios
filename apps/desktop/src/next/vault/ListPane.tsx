@@ -2,6 +2,7 @@ import { forwardRef, useMemo, type DragEvent, type ReactNode, type Ref } from "r
 import { DataList, Face, FileName, FolderTile, OS, cx, PartPicture, firstName, nameWidth, plural, sizeText, useSize, type Column, type DataListHandle, type ListGroup, type MenuItem, type Selection } from "../kit";
 import { HereCell, RowPicture, hereMark, WithCell, FolderHere, FolderWith } from "./cells";
 import { changedAt, shelves, type Row, type Shelf, type Sort } from "./rows";
+import { leftFileTip, leftFolderTip } from "./leftOut";
 import { noteText } from "./state";
 import { changedText, describe, filesText, hereFull, withText } from "./words";
 import type { Rows } from "./useRows";
@@ -99,7 +100,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
     const who = new Set<string>();
     let folders = false;
     for (const r of rows.shown) {
-      if (r.kind === "folder") folders = true;
+      if (r.kind === "folder") { folders = true; if (leftFolderTip(v, r.folder.id)) here.add("Not synced"); }
       else if (r.kind === "local") here.add("Only here");
       else {
         const t = hereFull(r.file, r.st);
@@ -114,7 +115,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
       Math.max(win ? 128 : 116, Math.min(win ? HERE_WIN : HERE_W, widest(here) + 26)),
       Math.max(win ? 100 : 92, Math.min(win ? WITH_WIN : WITH_W, widest(who) + 28)),
     ] as const;
-  }, [rows.shown, nameOf]);
+  }, [rows.shown, nameOf, v.leaveOut?.test]);
   // A long name may take the note's room on its own row, so it stays whole where it can.
   const [nameRoom, longRoom] = useMemo(() => {
     if (w === 0) return [Infinity, Infinity];
@@ -155,9 +156,9 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
       id: "parts", head: "Newest", headTip: "The parts checked in last", width: pics * picW - (few ? 10 : 8), resizable: false,
       cell: (r) => (r.kind === "folder" ? <FolderNewest shelf={shelf.get(r.folder.id)} pics={pics} /> : null),
     },
-    { id: "here", head: "On this computer", headTip: "What is on this computer", width: 116, winWidth: 128, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : null) },
+    { id: "here", head: "On this computer", headTip: "What is on this computer", width: 116, winWidth: 128, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} left={leftFolderTip(v, r.folder.id)} /> : null) },
     { id: "with", head: "Checked out", headTip: "Who has something checked out", width: 96, winWidth: 104, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : null) },
-  ]), [shelf, pics, picW, few, rows.rolls, nameOf, v.states]);
+  ]), [shelf, pics, picW, few, rows.rolls, nameOf, v.states, v.leaveOut?.test]);
 
   const columns = useMemo<Column<Row>[]>(() => [
     { id: "pic", head: "", width: 28, cell: (r) => <span className="nx-vault-mini"><RowPicture row={r} mini /></span> },
@@ -177,13 +178,13 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
         return t ? <span className="nx-q nx-cut">{t}</span> : null;
       },
     }] : []),
-    { id: "here", head: "On this computer", headTip: "What is on this computer", width: hereW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} /> : <HereCell row={r} job={jobFiles.get(r.id) ?? null} />) },
+    { id: "here", head: "On this computer", headTip: "What is on this computer", width: hereW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderHere r={rows.rolls.get(r.folder.id)} left={leftFolderTip(v, r.folder.id)} /> : <HereCell row={r} job={jobFiles.get(r.id) ?? null} left={r.kind === "file" ? leftFileTip(v, r.file) : null} />) },
     { id: "with", head: "Checked out", headTip: "Who has it checked out. Available: anyone can.", width: withW, sortable: true, cell: (r) => (r.kind === "folder" ? <FolderWith r={rows.rolls.get(r.folder.id)} nameOf={nameOf} /> : <WithCell row={r} nameOf={nameOf} />) },
     ...(showChanged ? [{
       id: "changed", head: "Changed", width: 70, winWidth: 80, align: "end" as const, sortable: true,
       cell: (r: Row) => <span className="nx-q nx-num">{r.kind === "local" ? sizeText(r.local.sizeBytes) : r.kind === "file" && !r.st.draft ? changedText(changedAt(r)) : ""}</span>,
     }] : []),
-  ], [showNote, showChanged, rows.rolls, jobFiles, nameOf, p.folders, v.folderById, v.vault, onlyFolders, hereW, withW, longRoom]);
+  ], [showNote, showChanged, rows.rolls, jobFiles, nameOf, p.folders, v.folderById, v.vault, v.leaveOut?.test, onlyFolders, hereW, withW, longRoom]);
 
   const canMove = v.perms.isVaultAdmin && !v.offlineSince;
   return (
@@ -197,7 +198,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
         className={shelf ? cx("nx-vault-shelf", few && "nx-vault-fewshelf") : undefined}
         getId={(r) => r.id}
         getLabel={(r) => r.name}
-        describe={(r) => (r.kind === "file" ? describe(r.file, r.st, nameOf, changedText(changedAt(r))) : r.kind === "folder" ? `Folder, ${plural(r.count, "file")}` : "Only on this computer")}
+        describe={(r) => (r.kind === "file" ? describe(r.file, r.st, nameOf, changedText(changedAt(r))) : r.kind === "folder" ? `Folder, ${plural(r.count, "file")}${leftFolderTip(v, r.folder.id) ? ", not synced" : ""}` : "Only on this computer")}
         selection={p.sel}
         onSelect={p.onSelect}
         onPrune={p.onPrune}

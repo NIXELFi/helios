@@ -7,6 +7,7 @@
  * Auto-sync also never reads the absence of a left out file as a deletion:
  * clearing local copies to free space is what leaving out is for.
  */
+import { DEVICE_NOUN } from "../../../lib/platform";
 import type { Folder, FolderId, VaultFile } from "./types";
 
 export interface LeaveOut {
@@ -21,6 +22,7 @@ export interface LeftOut {
   /** The folder's id, or the format. */
   value: string;
 }
+export type LeftOutNames = (folder: FolderId) => string | undefined;
 export type LeaveOutTest = (file: Pick<VaultFile, "name" | "folder_id">) => LeftOut | null;
 
 export const NO_LEAVE_OUT: LeaveOut = { folders: [], exts: [] };
@@ -74,4 +76,17 @@ export function leaveOutTest(team: LeaveOut, mine: LeaveOut, folders: Folder[]):
     }
     return null;
   };
+}
+
+/** The rule that covers a folder: its own, or one above it. Formats leave out files, never a folder. */
+export function folderLeftOut(test: LeaveOutTest | null | undefined, folder: FolderId | null | undefined): LeftOut | null {
+  return test && folder ? test({ name: "", folder_id: folder }) : null;
+}
+
+/** Who left it out, in one sentence. `self`: the folder it is said about. */
+export function leftOutWhy(l: LeftOut, nameOf: LeftOutNames, self?: FolderId | null): string {
+  const what = l.kind === "ext" ? `.${l.value} files` : l.value === self ? null : nameOf(l.value) ?? "a folder above it";
+  if (l.by === "mine") return `You left ${what ?? "it"} out of downloads on this ${DEVICE_NOUN}.`;
+  if (what === null) return "Left out of downloads for everyone.";
+  return `${what.replace(/^a folder above it$/, "A folder above it")} ${l.kind === "ext" ? "are" : "is"} left out of downloads for everyone.`;
 }
