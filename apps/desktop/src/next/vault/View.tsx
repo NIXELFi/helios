@@ -791,6 +791,7 @@ function BrowserView({ v }: { v: VaultServices }) {
         onOpen={openRow}
         onPeek={peekRow}
         menu={(r, ids) => rowMenu(b, r, ids)}
+        backgroundMenu={() => hereMenu(b)}
         empty={empty}
         sel={sel}
         onSelect={setSel}

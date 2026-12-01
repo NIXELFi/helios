@@ -28,6 +28,7 @@ follow [semver](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Vault, both looks: right-click empty space in any view (list, gallery, assembly, the folder tree) for New folder, in the folder you are in.
 - SOLIDWORKS add-in: a new pane in the look of the new Helios, light and dark (it follows SOLIDWORKS, or choose one in its menu), with the Helios logo on its tab.
 - SOLIDWORKS add-in: one clear answer to "is this synced", with the checks it rests on, and the state of the connection to Helios always at the foot. A green check stands only for what is proven; an answer that has grown old never looks live.
 - SOLIDWORKS add-in: with nothing open, a page to begin from: the connection, your check-outs, newer files, recent documents and the team's last check-ins.
