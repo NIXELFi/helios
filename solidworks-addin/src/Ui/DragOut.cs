@@ -75,6 +75,46 @@ namespace HeliosVault.Ui
         [DllImport("shell32.dll")] private static extern int SHCreateShellItemArrayFromIDLists(int n, IntPtr[] ids, out IShellItemArray array);
         [DllImport("shell32.dll")] private static extern int SHDoDragDrop(IntPtr hwnd, Com.IDataObject data, IOleDropSource source, int effects, out int effect);
         [DllImport("user32.dll")] private static extern short GetKeyState(int key);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClipboardFormatW(string name);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(int flags, UIntPtr bytes);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr mem);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr mem);
+        [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr mem);
+
+        /// <summary>
+        /// What Helios knows the vault's own files by when they are dropped on it: the same as of
+        /// its own drags (commands/drag_out.rs), in the form a page reads those from. It names no
+        /// files, so nothing is moved by it. Without it Helios would take them for new ones.
+        /// </summary>
+        private const string Mark = "application/x-helios-vault-files", NoFiles = "[]";
+
+        /// <summary>The data of a page's own drag types, as Chromium keeps it: its size, how many, then each text with its length, filled up to four bytes.</summary>
+        internal static byte[] CustomMime(string type, string text)
+        {
+            var body = new List<byte>(BitConverter.GetBytes(1));
+            foreach (var s in new[] { type, text })
+            {
+                body.AddRange(BitConverter.GetBytes(s.Length));
+                body.AddRange(System.Text.Encoding.Unicode.GetBytes(s));
+                while (body.Count % 4 != 0) body.Add(0);
+            }
+            body.InsertRange(0, BitConverter.GetBytes(body.Count));
+            return body.ToArray();
+        }
+
+        private static bool Put(Com.IDataObject data, string format, byte[] bytes)
+        {
+            var mem = GlobalAlloc(2, (UIntPtr)bytes.Length);
+            if (mem == IntPtr.Zero) return false;
+            var at = GlobalLock(mem);
+            if (at == IntPtr.Zero) { GlobalFree(mem); return false; }
+            Marshal.Copy(bytes, 0, at, bytes.Length);
+            GlobalUnlock(mem);
+            var f = new Com.FORMATETC { cfFormat = (short)RegisterClipboardFormatW(format), dwAspect = Com.DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = Com.TYMED.TYMED_HGLOBAL };
+            var m = new Com.STGMEDIUM { tymed = Com.TYMED.TYMED_HGLOBAL, unionmember = mem };
+            try { data.SetData(ref f, ref m, true); return true; }
+            catch { GlobalFree(mem); return false; }
+        }
 
         [ComImport, Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IShellItemArray
@@ -84,7 +124,7 @@ namespace HeliosVault.Ui
 
         private static Guid _dataObject = new Guid("b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4"), _iid = typeof(Com.IDataObject).GUID;
 
-        /// <summary>Null: one of them is not there.</summary>
+        /// <summary>Null: one of them is not there, or they cannot be marked as ours.</summary>
         public static Com.IDataObject Data(IList<string> paths)
         {
             var ids = new List<IntPtr>();
@@ -98,7 +138,10 @@ namespace HeliosVault.Ui
                     ids.Add(id);
                 }
                 if (ids.Count == 0 || SHCreateShellItemArrayFromIDLists(ids.Count, ids.ToArray(), out array) != 0 || array == null) return null;
-                return array.BindToHandler(IntPtr.Zero, ref _dataObject, ref _iid, out var data) == 0 ? data : null;
+                if (array.BindToHandler(IntPtr.Zero, ref _dataObject, ref _iid, out var data) != 0 || data == null) return null;
+                if (Put(data, "Chromium Web Custom MIME Data Format", CustomMime(Mark, NoFiles)) && Put(data, "Preferred DropEffect", BitConverter.GetBytes(1))) return data;
+                Marshal.ReleaseComObject(data);
+                return null;
             }
             catch { return null; }
             finally
@@ -124,26 +167,30 @@ namespace HeliosVault.Ui
         /// <summary>What can be dragged from it, if anything.</summary>
         public static object Of(FrameworkElement e) => e.GetValue(Out);
 
-        /// <summary>`items`: what a press on this part of it would take along.</summary>
-        public static void Attach(FrameworkElement e, PaneController c, Func<object, List<VaultItem>> items, Action<bool> ended = null)
+        /// <summary>`items`: what a press on this part of it would take along. `folders`: what is picked with them and is not.</summary>
+        public static void Attach(FrameworkElement e, PaneController c, Func<object, List<VaultItem>> items, Action<bool> ended = null, Func<object, int> folders = null)
         {
             e.SetValue(Out, items);
             var g = new DragGesture();
             object on = null;
+            bool rested = false;
             e.PreviewMouseLeftButtonDown += (s, a) => PaneView.Safe(() =>
             {
                 on = a.OriginalSource;
-                g.Down(a.GetPosition(e), a.ClickCount, items(on).Count > 0);
+                rested = c.Rests;
+                // A finger or a pen does not hold the button that Windows's drag goes by.
+                g.Down(a.GetPosition(e), a.ClickCount, a.StylusDevice == null && items(on).Count > 0);
             });
             e.PreviewMouseMove += (s, a) => PaneView.Safe(() =>
             {
                 if (!g.Move(a.GetPosition(e), a.LeftButton == MouseButtonState.Pressed)) return;
                 a.Handled = true;
                 var all = items(on);
+                int dirs = folders?.Invoke(on) ?? 0;
                 // The list and the button let go of the pointer: this is no click any more.
                 if (Mouse.Captured != null) Mouse.Capture(null);
                 ended?.Invoke(true);
-                c.Drag(all, paths => Run(e, paths, () => c.DragOver));
+                c.Drag(all, paths => Run(e, paths, () => c.DragOver), dirs, rested);
             });
             e.PreviewMouseLeftButtonUp += (s, a) => PaneView.Safe(() =>
             {

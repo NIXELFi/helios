@@ -53,7 +53,7 @@ namespace HeliosVault
         // -- what is shown -------------------------------------------------------
         public Conn Conn { get; private set; } = Conn.Asking;
         public string User { get; private set; }
-        public string VaultRoot { get; private set; }
+        public string VaultRoot { get; internal set; }
         public string HeliosTheme { get; private set; }
         /// <summary>2: it has /browse, /search, /mine, /local and /show.</summary>
         public int Api { get; private set; }
@@ -414,12 +414,12 @@ namespace HeliosVault
             {
                 var found = _sw.Parts();
                 PartsCut = found != null && _sw.PartsCut;
-                if (found == null) return;
+                if (found == null) return; // SolidWorks is busy: what was known stands
                 // As its list of recent files does it: a bare name after the path is no second
                 // file. One that comes alone says nothing of where it is.
                 var named = new HashSet<string>(found.Where(p => Whole(p.Path)).Select(p => VaultItem.FileName(p.Path)), StringComparer.OrdinalIgnoreCase);
                 found = found.Where(p => !string.IsNullOrEmpty(p.Path) && (p.Virtual || Whole(p.Path) || !named.Contains(p.Path))).ToList();
-                foreach (var p in found.Where(p => !p.Virtual && !Whole(p.Path))) p.Load = Load.NotLoaded; // SolidWorks is busy: what was known stands
+                foreach (var p in found.Where(p => !p.Virtual && !Whole(p.Path))) p.Load = Load.NotLoaded;
                 list = new List<VaultItem> { new VaultItem { Path = doc.Path, Name = VaultItem.FileName(doc.Path), Count = 1, Dirty = doc.Dirty } };
                 list.AddRange(found.Where(p => !Same(p.Path, doc.Path))
                     .Select(p => new VaultItem { Path = p.Path, Name = PartName(p), Count = p.Count, Virtual = p.Virtual, Load = p.Load })

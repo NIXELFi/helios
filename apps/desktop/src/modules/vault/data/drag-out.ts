@@ -74,7 +74,7 @@ export function askDrag(files: readonly DragFile[], root: string | null, y: Year
   if (files.length === 0) return no(folders > 0 ? "Only files are dragged out, not folders." : "There is no file to drag.");
   if (folders > 0) return no(folders === 1 ? "A folder is picked as well. Only files are dragged out: pick them without it." : `${folders} folders are picked as well. Only files are dragged out: pick them without those.`);
   if (files.length > MAX_FILES) return no(`These are ${files.length} files. ${MAX_FILES} can be dragged at a time.`);
-  if (root !== null && /^([a-z]:)?[\\/]*$/i.test(root)) return no("The Helios folder is a whole drive, so nothing is dragged out of it. Choose a folder on it in the Vault's settings.");
+  if (root && /^([a-z]:)?[\\/]*$/i.test(root)) return no("The Helios folder is a whole drive, so nothing is dragged out of it. Choose a folder on it in the Vault's settings.");
   const away = files.filter((f) => f.here === false);
   if (away.length > 0) return no(away.length === 1 ? `${away[0]!.name} is not on this computer.` : `${away.length} of these ${files.length} files are not on this computer.`, ids(away));
   const odd = files.find((f) => f.here === null || f.path === null);

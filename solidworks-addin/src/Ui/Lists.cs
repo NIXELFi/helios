@@ -54,10 +54,10 @@ namespace HeliosVault.Ui
                 Menu(r);
                 e.Handled = true;
             });
-            DragOut.Attach(_list, v.C, o => DragItems(At(o)), PressEnded);
+            DragOut.Attach(_list, v.C, o => DragItems(At(o)), PressEnded, o => DragFolders(At(o)));
             _list.PreviewMouseLeftButtonDown += (s, e) => PaneView.Safe(() =>
             {
-                if (PressKeeps(ItemAt(e.OriginalSource), Keyboard.Modifiers, e.ClickCount)) e.Handled = true;
+                if (e.StylusDevice == null && PressKeeps(ItemAt(e.OriginalSource), Keyboard.Modifiers, e.ClickCount)) e.Handled = true;
             });
             AutomationProperties.SetName(_list, tab.ToString());
         }
@@ -70,6 +70,9 @@ namespace HeliosVault.Ui
             if (r?.Item == null) return new List<VaultItem>();
             return _list.SelectedItems.Contains(r) ? Picked() : new List<VaultItem> { r.Item };
         }
+
+        /// <summary>The folders that are picked along with it: they are not dragged, and that is said.</summary>
+        internal int DragFolders(Row r) => r?.Item != null && _list.SelectedItems.Contains(r) ? _list.SelectedItems.OfType<Row>().Count(x => x.Folder != null) : 0;
 
         private Row _held;
 

@@ -68,6 +68,45 @@ namespace HeliosVault.Tests
             Is(c.AskDrag(new VaultItem[0]).Why != null, true, "nothing");
         }
 
+        public static void Drag_more_that_is_refused_in_clear_words()
+        {
+            string Long(int n) { var head = "C:/Helios/CAR1/Chassis/"; return head + new string('x', n - head.Length - 7) + ".SLDPRT"; }
+            var (c, b, sw) = Vault(File(), File(Long(259)), File(Long(260)));
+            Is(c.AskDrag(new[] { It(c, Long(259)) }).Why, null);
+            var name = VaultItem.FileName(Long(260));
+            Is(c.AskDrag(new[] { It(c, Long(260)) }).Why, "The path of " + name + " has 260 characters. Windows drags no path longer than 259.");
+            var tab = It(c, P);
+            Is(c.AskDrag(Enumerable.Repeat(tab, 501)).Why, "These are 501 files. 500 can be dragged at a time.");
+            Is(c.AskDrag(Enumerable.Repeat(tab, 500)).Why, null);
+            Is(c.AskDrag(new[] { tab }, 1).Why, "A folder is picked as well. Only files are dragged out: pick them without it.");
+            Is(c.AskDrag(new[] { tab }, 2).Why, "2 folders are picked as well. Only files are dragged out: pick them without those.");
+            Is(c.AskDrag(new VaultItem[0], 1).Why, "Only files are dragged out, not folders.");
+            foreach (var root in new[] { "C:/", "C:", "C:\\" })
+            {
+                c.VaultRoot = root;
+                Is(c.AskDrag(new[] { tab }).Why, "The Helios folder is a whole drive, so nothing is dragged out of it. Choose a folder on it in Helios.", root);
+            }
+        }
+
+        public static void Drag_rests_as_it_did_when_it_was_pressed()
+        {
+            // With the button down SolidWorks may say nothing more, however little it has to do.
+            var (c, b, sw) = Vault(File());
+            int ran = 0;
+            bool Go(bool rested) => c.Drag(new[] { It(c, P) }, p => { ran++; return false; }, 0, rested);
+            sw.Resting = new TaskCompletionSource<bool>();
+            Go(false);
+            Is(ran, 0, "not at rest, then nor now");
+            sw.Resting = null;
+            bool was = c.Rests;
+            sw.Resting = new TaskCompletionSource<bool>();
+            Go(was);
+            Is(ran, 1, "at rest when it was pressed");
+            sw.CalmNow = false;
+            Go(was);
+            Is(ran, 1, "a question of its own is open by now");
+        }
+
         public static void Drag_of_what_an_assembly_only_names()
         {
             var (c, b, sw) = FromElsewhere();
@@ -311,6 +350,22 @@ namespace HeliosVault.Tests
 
         private static Com.FORMATETC Format(short cf) => new Com.FORMATETC { cfFormat = cf, dwAspect = Com.DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = Com.TYMED.TYMED_HGLOBAL };
 
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr m);
+        [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr m);
+        [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr m);
+
+        private static byte[] Bytes(Com.IDataObject o, string format)
+        {
+            var f = Format(RegisterClipboardFormat(format));
+            if (o.QueryGetData(ref f) != 0) return null;
+            o.GetData(ref f, out var m);
+            var b = new byte[(int)GlobalSize(m.unionmember)];
+            Marshal.Copy(GlobalLock(m.unionmember), b, 0, b.Length);
+            GlobalUnlock(m.unionmember);
+            ReleaseStgMedium(ref m);
+            return b;
+        }
+
         public static void Drag_hands_over_the_files_as_explorer_does_and_only_copies()
         {
             OleInitialize(IntPtr.Zero);
@@ -333,6 +388,20 @@ namespace HeliosVault.Tests
                 Is(string.Join("|", got), string.Join("|", paths));
                 var shell = Format(RegisterClipboardFormat("Shell IDList Array"));
                 Is(o.QueryGetData(ref shell), 0, "as Explorer does");
+                // What Helios knows its own by, so that it takes none of them in when they are dropped on it.
+                var mark = Bytes(o, "Chromium Web Custom MIME Data Format");
+                Yes(mark != null, "not marked as ours");
+                string type = "application/x-helios-vault-files";
+                int U(int at) => BitConverter.ToInt32(mark, at);
+                int body = 12 + type.Length * 2 + (type.Length % 2) * 2 + 4 + 4;
+                Is(U(0), body - 4, "its own size");
+                Is(U(4), 1);
+                Is(U(8), type.Length);
+                Is(Encoding.Unicode.GetString(mark, 12, type.Length * 2), type);
+                int next = 12 + type.Length * 2 + (type.Length % 2) * 2;
+                Is(U(next), 2);
+                Is(Encoding.Unicode.GetString(mark, next + 4, 4), "[]", "names no files: nothing is moved by it");
+                Is(BitConverter.ToInt32(Bytes(o, "Preferred DropEffect") ?? new byte[4], 0), 1, "a copy");
                 Marshal.ReleaseComObject(o);
                 // One that is not there any more.
                 Is(Ui.DragOut.Data(new[] { Path.Combine(dir, "gone.SLDPRT") }), null);
@@ -410,7 +479,13 @@ namespace HeliosVault.Tests
             pane.PressKeeps(at, ModifierKeys.None, 1);
             pane.PressEnded(dragged: true);
             Is(list.SelectedItems.Count, 2, "after a drag they are still picked");
-            // A folder is no file.
+            // A folder is no file, and one among the picks is told.
+            var dir = new Ui.Row { Folder = new FolderItem { Name = "Sub", Dir = "CAR1/Chassis/Sub" } };
+            list.ItemsSource = new List<Ui.Row> { tab, rib, dir };
+            foreach (var r in new[] { tab, rib, dir }) list.SelectedItems.Add(r);
+            Is(pane.DragFolders(tab), 1);
+            Is(pane.DragFolders(third), 0, "not one of them");
+            Is(pane.DragItems(tab).Count, 2);
             Is(pane.DragItems(new Ui.Row { Folder = new FolderItem { Name = "x", Dir = "x" } }).Count, 0);
             view.Detach();
         }

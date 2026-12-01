@@ -34,11 +34,19 @@ namespace HeliosVault
         public bool DragOver => _closed;
         private bool _drawAfter;
 
-        public DragAsk AskDrag(IEnumerable<VaultItem> items)
+        private const int MaxDragged = 500;
+        /// <summary>Windows gives no item for a longer path.</summary>
+        private const int MaxDragPath = 259;
+
+        /// <summary>`folders`: picked along with them.</summary>
+        public DragAsk AskDrag(IEnumerable<VaultItem> items, int folders = 0)
         {
             var all = items.Where(i => i?.Path != null).ToList();
             var a = new DragAsk();
-            if (all.Count == 0) { a.Why = "There is no file to drag."; return a; }
+            if (all.Count == 0) { a.Why = folders > 0 ? "Only files are dragged out, not folders." : "There is no file to drag."; return a; }
+            if (folders > 0) { a.Why = folders == 1 ? "A folder is picked as well. Only files are dragged out: pick them without it." : folders + " folders are picked as well. Only files are dragged out: pick them without those."; return a; }
+            if (all.Count > MaxDragged) { a.Why = "These are " + all.Count + " files. " + MaxDragged + " can be dragged at a time."; return a; }
+            if (VaultRoot != null && System.Text.RegularExpressions.Regex.IsMatch(VaultRoot, "^[A-Za-z]:[/\\\\]*$")) { a.Why = "The Helios folder is a whole drive, so nothing is dragged out of it. Choose a folder on it in Helios."; return a; }
             VaultItem First(Func<VaultItem, bool> f) => all.FirstOrDefault(f);
 
             var inside = First(i => i.Virtual);
@@ -58,6 +66,8 @@ namespace HeliosVault
             if (odd != null) { a.Why = "It is not known yet whether " + odd.Name + " is on this computer."; return a; }
             var outside = First(i => !UnderRoot(i.Path));
             if (outside != null) { a.Why = outside.Name + " is outside the Helios folder. Teammates would open the assembly with it missing."; return a; }
+            var tooLong = First(i => i.Path.Length > MaxDragPath);
+            if (tooLong != null) { a.Why = "The path of " + tooLong.Name + " has " + tooLong.Path.Length + " characters. Windows drags no path longer than " + MaxDragPath + "."; return a; }
             var newer = First(i => i.TooNew);
             if (newer != null) { a.Why = newer.Name + " was saved in SolidWorks " + newer.SavedIn + ". This one is " + SwYear() + " and cannot open it."; return a; }
 
@@ -74,22 +84,27 @@ namespace HeliosVault
             return a;
         }
 
+        /// <summary>SolidWorks rests. Asked when the button goes down: while it is down SolidWorks may say nothing more.</summary>
+        public bool Rests => _sw.RestedNow;
+
         /// <summary>Why none can begin this moment, or null. Asked with the button down, so there is nothing to wait for.</summary>
-        private string NoDragNow => Busy != null ? "Wait until this is done: " + Busy + "." : !_sw.RestedNow ? "SolidWorks is busy. Try again in a moment." : null;
+        private string NoDragNow(bool rested) => Busy != null ? "Wait until this is done: " + Busy + "." : !_sw.Calm || !(rested || _sw.RestedNow) ? "SolidWorks is busy. Try again in a moment." : null;
 
         /// <summary>
         /// What is in the way is said before it begins, and nothing is got or checked out by it.
         /// `run` is Windows's own drag: it comes back when the files were let go of (true) or not.
+        /// `rested`: SolidWorks did when the button went down.
         /// </summary>
-        public bool Drag(IEnumerable<VaultItem> items, Func<List<string>, bool> run)
+        public bool Drag(IEnumerable<VaultItem> items, Func<List<string>, bool> run, int folders = 0, bool rested = false)
         {
             if (_closed || Dragging) return false;
-            var a = AskDrag(items);
-            var why = NoDragNow ?? a.Why;
+            var a = AskDrag(items, folders);
+            var now = NoDragNow(rested);
+            var why = now ?? a.Why;
             if (why != null)
             {
                 Say(why, Tone.Bad);
-                if (NoDragNow == null && a.Get.Count > 0) Offer(a.Get.Count == 1 ? "Get it" : "Get " + a.Get.Count, a.Get);
+                if (now == null && a.Get.Count > 0) Offer(a.Get.Count == 1 ? "Get it" : "Get " + a.Get.Count, a.Get);
                 Draw();
                 return false;
             }

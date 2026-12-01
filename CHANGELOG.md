@@ -30,7 +30,7 @@ follow [semver](https://semver.org/).
 ### Added
 - Vault, both looks: right-click empty space in any view (list, gallery, assembly, the folder tree) for New folder, in the folder you are in.
 - SOLIDWORKS add-in: a new pane in the look of the new Helios, light and dark (it follows SOLIDWORKS, or choose one in its menu), with the Helios logo on its tab.
-- Drag files out of Helios, and out of the SOLIDWORKS pane, into an assembly (or anywhere files are taken): rows, pictures and search results, several at once, in both looks. Windows only. Always a copy; nothing is checked out by it. A file that is not on this computer, or that a newer SOLIDWORKS saved, says so instead, with Get; an older one goes with a warning. Dropped back on Helios it is a move for an admin and nothing for others, never a second copy.
+- Drag files out of Helios, and out of the SOLIDWORKS pane, into an assembly (or anywhere files are taken): rows, pictures and search results, several at once, in both looks. Windows only. Always a copy; nothing is checked out by it. A file that is not on this computer, or that a newer SOLIDWORKS saved, says so instead, with Get; an older one goes with a warning. Dropped back on Helios it is a move for an admin and nothing for others, never a second copy; more than one is asked about first. While SOLIDWORKS takes in what was dropped, the Helios window does not answer.
 - SOLIDWORKS add-in: one clear answer to "is this synced", with the checks it rests on, and the state of the connection to Helios always at the foot. A green check stands only for what is proven; an answer that has grown old never looks live.
 - SOLIDWORKS add-in: with nothing open, a page to begin from: the connection, your check-outs, newer files, recent documents and the team's last check-ins.
 - SOLIDWORKS add-in: the part's picture, people's faces, and versions as a timeline. Open a copy of an older version, the drawing of a part, and what uses it.
@@ -60,6 +60,9 @@ follow [semver](https://semver.org/).
 - Settings (the Helios folder, auto sync, what is left out, which look, and the rest) reach the disk promptly. They could take ten minutes, and a Helios that was killed or lost power before then forgot them. The Projects copy kept for an instant open now has a place of its own.
 - New look, Vault: getting or checking out a version of a file that SOLIDWORKS holds open says so and names what to close, instead of "did not arrive". Other failures give their reason.
 - New look, Vault settings: folders left out of downloads show their names when Settings is opened before the Vault, instead of "A folder that is gone".
+
+### Changed
+- Vault: files dragged onto a folder are moved one after the other, what somebody else has checked out stays, and what stayed is said. More than one is asked about first, in both looks.
 
 ## [6.8.2] - 2026-12-01
 

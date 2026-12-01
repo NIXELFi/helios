@@ -3,11 +3,18 @@
 //!
 //! A page cannot hand a real file to another program. The window asks for files by their
 //! place under the Helios folder; which folder that is it has told once (`bridge_set_ui`),
-//! and nothing outside it is ever handed out. Copy is the only thing allowed, so no target
-//! can ask for a move: the vault's copy never leaves its folder.
+//! and nothing outside it is ever handed out. Copy and link are allowed, as from the pane in
+//! SOLIDWORKS, and a move is not, so no target can ask for one: the vault's copy never leaves
+//! its folder.
 //!
 //! Dropped back on Helios the files look like any from Explorer, which the Vault would add.
-//! So they carry a mark of ours, in the form a page reads its own drags from.
+//! So they carry a mark of ours, in the form a page reads its own drags from. The pane's
+//! drags carry it too (solidworks-addin/src/Ui/DragOut.cs), with no files named in it.
+//!
+//! The drag runs on the window's thread, and so does the program it is dropped on, for as long
+//! as it works at the drop: the window stands still meanwhile. What the add-in has asked for
+//! is waited for (`bridge::ops` says "not known", never "failed"), and the window holds the
+//! updater (`vault:drag`).
 
 use std::path::{Component, PathBuf};
 use std::sync::Arc;
@@ -22,10 +29,22 @@ use crate::bridge::BridgeState;
 pub(crate) const MARK: &str = "application/x-helios-vault-files";
 const MAX_FILES: usize = 500;
 
+/// Windows gives no item for a longer path.
+const MAX_PATH: usize = 259;
+
+pub(crate) fn enough(files: &[String]) -> Result<(), String> {
+    match files.len() {
+        0 => Err("there is no file to drag".into()),
+        n if n > MAX_FILES => Err(format!("these are {n} files, and {MAX_FILES} can be dragged at a time")),
+        _ => Ok(()),
+    }
+}
+
 /// The file at this place under the root, or why it is none. Only text is taken apart
 /// here; what it really is (a link, a junction) is looked at on disk.
 pub(crate) fn resolve(root: &str, rel: &str) -> Result<PathBuf, String> {
-    let no = || "that is no file of the Helios folder".to_string();
+    let name = rel.rsplit(['/', '\\']).next().unwrap_or_default();
+    let no = || format!("{} is no file of the Helios folder", if name.is_empty() { "that" } else { name });
     if root.is_empty() || rel.is_empty() || rel.contains([':', '\0']) {
         return Err(no());
     }
@@ -39,9 +58,13 @@ pub(crate) fn resolve(root: &str, rel: &str) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(root).map_err(|_| no())?;
     // "/" or a bare drive would make the check below meaningless.
     if !root.components().any(|c| matches!(c, Component::Normal(_))) {
-        return Err(no());
+        return Err("the Helios folder is a whole drive".into());
     }
-    let real = std::fs::canonicalize(&path).map_err(|_| "it is not on this computer".to_string())?;
+    let long = path.to_string_lossy().encode_utf16().count();
+    if long > MAX_PATH {
+        return Err(format!("the path of {name} has {long} characters, and Windows drags no path longer than {MAX_PATH}"));
+    }
+    let real = std::fs::canonicalize(&path).map_err(|_| format!("{name} is not on this computer"))?;
     if !real.starts_with(&root) || !real.is_file() {
         return Err(no());
     }
@@ -74,9 +97,9 @@ pub struct DragEnd {
     pub dropped: bool,
 }
 
-/// Copy, and nothing else.
+/// Copy and link. A move is not among them.
 #[cfg(windows)]
-pub(crate) const EFFECTS: u32 = 1;
+pub(crate) const EFFECTS: u32 = 1 | 4;
 
 /// Whether a drag goes on (0), was let go of, or is called off.
 #[cfg(windows)]
@@ -132,14 +155,27 @@ pub(crate) mod win {
                 let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
                 let id = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
                 if id.is_null() {
-                    return Err("it is not on this computer".into());
+                    return Err(format!("Windows has no item for {}", p.file_name().unwrap_or_default().to_string_lossy()));
                 }
                 ids.0.push(id);
             }
             let list: Vec<*const ITEMIDLIST> = ids.0.iter().map(|id| id.cast_const()).collect();
             let data: IDataObject = SHCreateShellItemArrayFromIDLists(&list).and_then(|a| a.BindToHandler(None, &BHID_DataObject)).map_err(no)?;
 
-            let bytes = super::custom_mime(&[(super::MARK, mark)]);
+            // Without the mark Helios would take its own files for new ones: no drag then.
+            put(&data, w!("Chromium Web Custom MIME Data Format"), &super::custom_mime(&[(super::MARK, mark)]))?;
+            // Of what is allowed. A target may still make links by itself, with Ctrl and Shift.
+            put(&data, w!("Preferred DropEffect"), &1u32.to_le_bytes())?;
+            Ok(data)
+        }
+    }
+
+    /// More on a data object, under a format of this name.
+    fn put(data: &IDataObject, format: PCWSTR, bytes: &[u8]) -> Result<(), String> {
+        let no = |e: windows::core::Error| e.message();
+        // SAFETY: the memory is ours until SetData takes it (fRelease), and as long as it is
+        // written to; the rest outlives its call.
+        unsafe {
             let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(no)?;
             let at = GlobalLock(mem) as *mut u8;
             if at.is_null() {
@@ -147,17 +183,9 @@ pub(crate) mod win {
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
             let _ = GlobalUnlock(mem);
-            let format = FORMATETC {
-                cfFormat: RegisterClipboardFormatW(w!("Chromium Web Custom MIME Data Format")) as u16,
-                ptd: std::ptr::null_mut(),
-                dwAspect: DVASPECT_CONTENT.0,
-                lindex: -1,
-                tymed: TYMED_HGLOBAL.0 as u32,
-            };
+            let format = FORMATETC { cfFormat: RegisterClipboardFormatW(format) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
             let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, pUnkForRelease: Default::default() };
-            // Without the mark Helios would take its own files for new ones: no drag then.
-            data.SetData(&format, &medium, true).map_err(no)?;
-            Ok(data)
+            data.SetData(&format, &medium, true).map_err(no)
         }
     }
 
@@ -207,8 +235,9 @@ pub(crate) mod win {
 #[tauri::command]
 pub async fn vault_drag_out(window: tauri::WebviewWindow, state: State<'_, Arc<BridgeState>>, files: Vec<String>, mark: String) -> Result<DragEnd, String> {
     let root = state.helios_folder().ok_or("no Helios folder is chosen")?;
-    if files.is_empty() || files.len() > MAX_FILES || mark.len() > 64 * 1024 {
-        return Err("there is nothing to drag".into());
+    enough(&files)?;
+    if mark.len() > 64 * 1024 {
+        return Err("too much was said about the files".into());
     }
     let paths = tauri::async_runtime::spawn_blocking(move || files.iter().map(|f| resolve(&root, f)).collect::<Result<Vec<_>, _>>())
         .await
@@ -300,6 +329,21 @@ mod tests {
     }
 
     #[test]
+    fn what_is_refused_says_why() {
+        let d = Dir::new("why");
+        d.put("Helios/CAR1/Tab.SLDPRT");
+        let whole = if cfg!(windows) { "C:/" } else { "/" };
+        assert_eq!(resolve(whole, "x").unwrap_err(), "the Helios folder is a whole drive");
+        assert_eq!(resolve(&d.root(), "CAR1/Gone.SLDPRT").unwrap_err(), "Gone.SLDPRT is not on this computer");
+        assert_eq!(resolve(&d.root(), "CAR1").unwrap_err(), "CAR1 is no file of the Helios folder");
+        let long = format!("CAR1/{}.SLDPRT", "x".repeat(255));
+        assert!(resolve(&d.root(), &long).unwrap_err().ends_with("characters, and Windows drags no path longer than 259"), "{}", resolve(&d.root(), &long).unwrap_err());
+        assert_eq!(enough(&vec!["a".to_string(); 501]).unwrap_err(), "these are 501 files, and 500 can be dragged at a time");
+        assert_eq!(enough(&[]).unwrap_err(), "there is no file to drag");
+        assert!(enough(&vec!["a".to_string(); 500]).is_ok());
+    }
+
+    #[test]
     fn a_link_out_of_the_folder_is_not_followed() {
         let d = Dir::new("link");
         let secret = d.put("secret/out.SLDPRT");
@@ -333,7 +377,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_move_is_never_among_what_is_allowed() {
-        assert_eq!(EFFECTS, 1);
+        assert_eq!(EFFECTS & 2, 0);
+        // As the pane: copy and link.
+        assert_eq!(EFFECTS, 5);
     }
 
     #[cfg(windows)]
@@ -375,6 +421,11 @@ mod tests {
             ReleaseStgMedium(&mut m);
             assert_eq!(got, paths.iter().map(|p| p.components().collect::<PathBuf>()).collect::<Vec<_>>());
             assert!(o.QueryGetData(&f(RegisterClipboardFormatW(w!("Shell IDList Array")) as u16)).is_ok());
+            let mut m = o.GetData(&f(RegisterClipboardFormatW(w!("Preferred DropEffect")) as u16)).expect("prefers nothing");
+            let want = *(GlobalLock(m.u.hGlobal) as *const u32);
+            let _ = GlobalUnlock(m.u.hGlobal);
+            ReleaseStgMedium(&mut m);
+            assert_eq!(want, 1, "a copy");
             let mark = f(RegisterClipboardFormatW(w!("Chromium Web Custom MIME Data Format")) as u16);
             let mut m = o.GetData(&mark).expect("not marked as ours");
             let at = GlobalLock(m.u.hGlobal) as *const u8;

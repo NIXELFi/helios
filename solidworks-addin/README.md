@@ -118,8 +118,14 @@ Explorer does it: Windows's own data object for the files (so SOLIDWORKS gets wh
 from Explorer), copy and link only. A move is not among what is allowed, so no target can take
 the vault's copy out of its folder. What is in the way is said when the drag would begin, and
 there is none: not here (with Get), saved in a newer SOLIDWORKS, not found, outside the Helios
-folder, saved inside the assembly, the open assembly itself. An older copy goes, with a warning
-that gets the newest. Nothing is got or checked out by dragging.
+folder, saved inside the assembly, the open assembly itself, a folder among the picks, more than
+500, a path longer than 259, a Helios folder that is a whole drive. An older copy goes, with a
+warning that gets the newest. Nothing is got or checked out by dragging. A finger or a pen does
+not drag.
+
+The data carries the mark of Helios's own drags (`DragOut.Mark`, as in
+`apps/desktop/src-tauri/src/commands/drag_out.rs`), naming no files: dropped on Helios nothing is
+added and nothing moved. Where it cannot be put on, there is no drag.
 
 Windows runs a message loop for as long as the button is down, on SOLIDWORKS's thread, with
 SOLIDWORKS's own handling of the drop inside it. Meanwhile:
@@ -133,8 +139,18 @@ SOLIDWORKS's own handling of the drop inside it. Meanwhile:
 | drawing | held back: the row that is dragged stays, and is drawn once after |
 | `Pause`, `Close`, the window gone | the drag is called off at its next step; what comes after finds a pane that is gone |
 
-One begins only with SOLIDWORKS at rest this moment (`RestedNow`). After a drop the parts are
+One begins only when SOLIDWORKS was at rest as the button went down (`Rests`: while it is down
+SOLIDWORKS may say nothing more) and asks nothing now (`Calm`). After a drop the parts are
 read again, soon and once more.
+
+Dragged out of the Helios window, the drag runs on that window's thread, and the call to the
+program it is dropped on with it: while SOLIDWORKS works at the drop (a large part, a question of
+its own) the Helios window stands still. A thread of its own for the drag was not tried: the
+mouse belongs to the thread of the web view, and nothing short of a real pointer would prove it.
+What that does to data: what the add-in asks of the window waits in the queue, the bridge says
+"not known" after `SILENCE` and goes on waiting, so nothing is called failed that then happens;
+reading what a copy was made from gives up after 15 s and refuses the check-out; the file system
+calls of a check-in wait, they have no limit; and the updater is held (`vault:drag`).
 
 ## Build and test
 
