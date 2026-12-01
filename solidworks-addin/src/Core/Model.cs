@@ -30,6 +30,14 @@ namespace HeliosVault
         /// <summary>Unsaved in SolidWorks.</summary>
         public bool Dirty;
 
+        /// <summary>Not under the Helios folder: nobody else can get it.</summary>
+        public bool Outside;
+        /// <summary>Helios keeps its vault up to date by itself. Null: not said.</summary>
+        public bool? AutoSync;
+
+        /// <summary>Proven: the newest version is here, and nothing else is in memory.</summary>
+        public bool Synced => Tracked && !Virtual && Here == Here.Current && !Dirty;
+
         public bool Loose => Tracked && Here == Here.Edited && Who != Who.Me;
 
         /// <summary>Somebody has to look at it.</summary>
@@ -155,6 +163,20 @@ namespace HeliosVault
         bool Reload(string path, bool readOnly, bool discard);
         /// <summary>Null when it is open now, or why not.</summary>
         string Open(string path);
+        /// <summary>SolidWorks's own list, newest first. Null: it would not say.</summary>
+        List<string> Recent();
+        /// <summary>The picture SolidWorks has of it, as an image file's bytes. Null: none.</summary>
+        byte[] Preview(string path);
+        /// <summary>What is written in the document in front: cheap to read, never computed.</summary>
+        List<KeyValuePair<string, string>> Facts();
+        /// <summary>Computed. Null: it would not say.</summary>
+        string Mass();
+        List<ExportKind> Exports();
+        /// <summary>Null when it is written now, or why not.</summary>
+        string Export(ExportKind kind, string to);
+        /// <summary>Null: not chosen.</summary>
+        string PickFolder(string title, string from);
+        bool FileExists(string path);
         /// <summary>Null when it is in the open assembly now, or why not.</summary>
         string Insert(string path);
         /// <summary>True dark, false light, null: it would not say.</summary>

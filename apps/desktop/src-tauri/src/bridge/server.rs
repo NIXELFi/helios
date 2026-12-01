@@ -200,8 +200,19 @@ async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery
     .into_response()
 }
 
+/// Who made a version, as the app's own nameOf says it: somebody no list names (they
+/// left, or the version was imported) is said to be that. None only while the names are
+/// on their way.
 fn author_of(state: &Arc<BridgeState>, row: &serde_json::Value) -> Option<String> {
-    row.get("author_id").and_then(|a| a.as_str()).and_then(|id| state.name_of(id))
+    let id = row.get("author_id").and_then(|a| a.as_str());
+    state.ui(|u| author_name(&u.people, id))
+}
+
+fn author_name(people: &std::collections::HashMap<String, String>, id: Option<&str>) -> Option<String> {
+    if people.is_empty() {
+        return None;
+    }
+    Some(id.and_then(|i| people.get(i).cloned()).unwrap_or_else(|| "Unknown member".into()))
 }
 
 /// What the copy on this computer is, next to the newest version. For showing:
@@ -1643,6 +1654,16 @@ mod tests {
         assert_eq!(names("SDM27/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
         let (d, _) = list_dir(&files, "C:/V", "SDM27");
         assert_eq!((d["Chassis"].files, d["Chassis"].mine, d["Chassis"].others), (2, 1, 1));
+    }
+
+    #[test]
+    fn an_author_is_named_or_said_to_be_unknown_never_blank() {
+        let mut people = std::collections::HashMap::new();
+        assert_eq!(author_name(&people, Some("a")), None, "the names are still on their way");
+        people.insert("a".to_string(), "Ann Lee".to_string());
+        assert_eq!(author_name(&people, Some("a")).as_deref(), Some("Ann Lee"));
+        assert_eq!(author_name(&people, Some("left")).as_deref(), Some("Unknown member"));
+        assert_eq!(author_name(&people, None).as_deref(), Some("Unknown member"));
     }
 
     #[test]

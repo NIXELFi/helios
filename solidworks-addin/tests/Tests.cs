@@ -89,10 +89,12 @@ namespace HeliosVault.Tests
             c.Poll().Wait();
             c.Go(Tab.Parts).Wait();
             Is(string.Join("; ", c.Parts.Select(p => p.Name + "=" + Words.RowFact(p, Now))),
-                "Frame.SLDASM=; Loose.SLDPRT=Not in vault; Node.SLDPRT=Ann 2 hours; Old.SLDPRT=Update to v5; Tab.SLDPRT=; Part1=In assembly");
+                "Frame.SLDASM=; Loose.SLDPRT=Outside; Node.SLDPRT=Ann 2 hours; Old.SLDPRT=Update to v5; Tab.SLDPRT=; Part1=In assembly");
             Is(c.Parts.First(p => p.Name == "Tab.SLDPRT").Count, 4);
             c.SetAttention(true);
             Is(string.Join(",", c.ShownParts.Select(p => p.Name)), "Loose.SLDPRT,Old.SLDPRT");
+            Is(c.PartsTally.Synced + " of " + c.PartsTally.Total + ". " + c.PartsTally.Rest(), "3 of 5. 1 older, 1 outside the Helios folder.");
+            Is(string.Join(",", c.Workers().Select(w => w.Name + w.Count)), "Ann Lee1");
         }
 
         public static void A_virtual_part_is_never_asked_about_or_acted_on()
@@ -119,7 +121,7 @@ namespace HeliosVault.Tests
                 c.Poll().Wait();
                 return Words.Fact(c.File, c.Latest, Now);
             }
-            Is(Say(File()), "v3, current. 4.2 MB.");
+            Is(Say(File()), "Synced, v3. 4.2 MB.");
             Is(Say(File(here: "behind", local: 2)), "You have v2. The vault has v3.");
             Is(Say(Theirs(File())), "Ann Lee, 2 hours. v3.");
             Is(Say(Theirs(File(), null)), "Another member, 2 hours. v3.");
@@ -327,7 +329,7 @@ namespace HeliosVault.Tests
             Yes(c.Line.Why.Contains("deleted from this computer") && c.Line.Why.Contains("v3"), c.Line.Why);
             Is(Writes(b).Count, 0, "nothing before the yes");
             c.CommitLine().Wait();
-            Is(string.Join("; ", Writes(b)), "cancel True Tab.SLDPRT");
+            Is(string.Join("; ", Writes(b)), "cancel True check Tab.SLDPRT; cancel True Tab.SLDPRT");
             Did(sw, "release Tab.SLDPRT", "reload ro discard Tab.SLDPRT");
         }
 
@@ -362,11 +364,37 @@ namespace HeliosVault.Tests
             sw.Bring(P, dirty: true);
             c.Poll().Wait();
             c.AskUndo(P);
-            b.Next["cancel"] = p => FakeBridge.Bad(502, "Tab could not be put back", "restore_failed");
+            int asked = 0;
+            b.Next["cancel"] = p => asked++ == 0 ? null : FakeBridge.Bad(502, "Tab could not be put back", "restore_failed");
             c.CommitLine().Wait();
-            Did(sw, "release Tab.SLDPRT");
-            Yes(sw.Dirty.Contains(P), "the changes are still there");
+            // Saved: kept, and SolidWorks has its file again.
+            Did(sw, "release Tab.SLDPRT", "save Tab.SLDPRT");
             Is(c.Note.Text, "Tab could not be put back.");
+        }
+
+        public static void An_undo_that_would_be_refused_touches_nothing_in_solidworks()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P, dirty: true);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            b.Next["cancel"] = p => FakeBridge.Bad(409, "Tab could not be read", "local_state_unknown");
+            c.CommitLine().Wait();
+            Did(sw);
+            Is(string.Join("; ", Writes(b)), "cancel True check Tab.SLDPRT");
+            Yes(sw.Dirty.Contains(P), "the changes are still there");
+        }
+
+        public static void An_older_Helios_is_never_asked_to_only_check()
+        {
+            // It does not know the word, and would undo.
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            b.Api = 2;
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "cancel True Tab.SLDPRT");
         }
 
         public static void Not_knowing_counts_as_changed()
@@ -376,6 +404,287 @@ namespace HeliosVault.Tests
             c.Poll().Wait();
             c.AskUndo(P);
             Is(c.Line.Kind, Line.Kinds.UndoLosing);
+        }
+
+        // -- is it synced --------------------------------------------------------------
+
+        private static Verdict Look(F f, bool dirty = false, Action<FakeBridge> with = null, string path = null)
+        {
+            var (c, b, sw) = New(f == null ? new F[0] : new[] { f });
+            with?.Invoke(b);
+            sw.Bring(path ?? f.Path, dirty);
+            c.Poll().Wait();
+            return c.Verdict;
+        }
+        private static string Marks(Verdict v) => string.Join(" ", v.Checks.Select(k => k.Mark.ToString()));
+
+        public static void The_verdict_of_each_state()
+        {
+            var v = Look(File());
+            Is(v.Kind, VerdictKind.Synced);
+            Is(v.Title, "Synced");
+            Is(Marks(v), "Yes Yes Yes Yes Yes");
+            Is(v.Checks[1].Text, "Newest version here, v3");
+            v = Look(File(here: "behind", local: 2));
+            Is(v.Title, "Newer version in the vault");
+            Is(Marks(v), "Yes Warn Yes Yes Yes");
+            v = Look(Mine(File(here: "edited", local: 0)));
+            Is(v.Title, "Edited, not checked in");
+            Is(Marks(v), "Yes Dash Yes Warn Gold");
+            v = Look(Mine(File()), dirty: true);
+            Is(v.Title, "Unsaved in SolidWorks");
+            Is(Marks(v), "Yes Yes Warn Warn Gold");
+            v = Look(File(here: "edited", local: 0));
+            Is(v.Title, "Edited, not checked out");
+            v = Look(Theirs(File()));
+            Is(v.Title, "Synced");
+            Is(v.Checks[4].Text, "Ann Lee has it, 2 hours");
+            v = Look(File(here: "notHere", local: 0));
+            Is(v.Title, "Not on this computer");
+            Is(Look(null, path: "C:/Helios/CAR1/New.SLDPRT").Title, "Not in the vault");
+            Is(Look(null, path: "C:/Users/x/New.SLDPRT").Title, "Outside the Helios folder");
+            Is(Look(null, path: "C:/Temp/Part1^A.SLDPRT").Title, "Inside the assembly");
+        }
+
+        public static void What_is_not_known_is_never_a_check()
+        {
+            // An older Helios says nothing about the copy here.
+            var v = Look(File(), with: b => b.Api = 1);
+            Is(v.Kind, VerdictKind.Unknown);
+            Is(v.Checks[1].Mark, Mark.Dash);
+            Is(v.Checks[3].Mark, Mark.Dash);
+            foreach (var here in new[] { null, "behind", "edited", "notHere" })
+                foreach (var dirty in new[] { false, true })
+                    foreach (var f in new[] { File(here: here), Mine(File(here: here)), Theirs(File(here: here)) })
+                        Yes(Look(f, dirty).Kind != VerdictKind.Synced, "synced for " + here + " " + dirty);
+            Yes(Look(File(), dirty: true).Kind != VerdictKind.Synced, "unsaved is not synced");
+        }
+
+        public static void A_stale_answer_never_looks_live()
+        {
+            var now = Now;
+            var b = new FakeBridge();
+            b.All.Add(File());
+            var sw = new FakeSw().Bring(P);
+            var c = new PaneController(b, sw, null, () => now);
+            c.Poll().Wait();
+            Is(c.Link, Link.On);
+            Is(c.Verdict.Kind, VerdictKind.Synced);
+            now = now.AddSeconds(30);
+            Is(c.Link, Link.Stale);
+            Is(c.Verdict.Kind, VerdictKind.Unknown);
+            Yes(c.Verdict.Sub.Contains("has not answered since 2:00") && c.Verdict.Sub.Contains("Last known"), c.Verdict.Sub);
+            Yes(c.Verdict.Checks.Take(2).All(k => k.Mark == Mark.Dash), Marks(c.Verdict));
+            c.Poll().Wait();
+            Is(c.Verdict.Kind, VerdictKind.Synced);
+            b.Running = false;
+            c.Poll().Wait();
+            Is(c.Link, Link.Off);
+            Is(c.Verdict.Kind, VerdictKind.Unknown);
+            b.Running = true;
+            b.ServerOk = false;
+            c.Poll().Wait();
+            Is(c.Link, Link.NoServer);
+            Yes(c.Verdict.Kind == VerdictKind.Unknown && c.Verdict.Sub.StartsWith("Helios cannot reach the server."), c.Verdict.Sub);
+        }
+
+        public static void A_helios_that_hangs_grows_stale_while_it_is_waited_for()
+        {
+            var now = Now;
+            var b = new FakeBridge();
+            b.All.Add(File());
+            var c = new PaneController(b, new FakeSw().Bring(P), null, () => now);
+            c.Poll().Wait();
+            var hold = new TaskCompletionSource<bool>();
+            b.Hold = hold.Task;
+            _ = c.Poll();
+            int drawn = 0;
+            c.Changed += () => drawn++;
+            now = now.AddSeconds(20);
+            _ = c.Poll(); // the timer comes again and again
+            Yes(drawn > 0, "nobody was told");
+            Is(c.Link, Link.Stale);
+            hold.SetResult(true);
+        }
+
+        // -- nothing open ---------------------------------------------------------------
+
+        public static void The_page_with_nothing_open()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")), File(A, "behind", 5, 4));
+            sw.RecentDocs = new List<string> { P, "C:\\Users\\x\\Desktop\\Old.SLDPRT" };
+            b.Team.Add(new { path = A, name = "Frame.SLDASM", folder = "CAR1/Chassis", tracked = true, versionNum = 5, author = "Ann Lee", at = "2026-12-01T18:00:00Z", note = "bulk check-in" });
+            c.Poll().Wait();
+            Yes(c.AtHome, "home");
+            Is(c.Yours.Count, 1);
+            Is(string.Join(",", c.Updates.Select(u => u.Name)) + " " + c.UpdatesFor, "Frame.SLDASM CAR1");
+            Is(string.Join(",", c.Recents.Select(r => r.Name + (r.Tracked ? "+" : r.Outside ? "!" : "-"))), "Tab.SLDPRT+,Old.SLDPRT!");
+            Is(c.TeamCheckIns[0].Author + c.TeamCheckIns[0].Num + c.TeamCheckIns[0].Note, "Ann Lee5");
+            b.UpdatesKnown = false;
+            c.Refresh().Wait();
+            Is(c.Updates, null, "not known is not none");
+        }
+
+        public static void An_older_helios_has_a_smaller_page()
+        {
+            var (c, b, sw) = New(Mine(File()));
+            b.Api = 1;
+            c.Poll().Wait();
+            Is(c.Yours.Count, 1);
+            Is(c.Updates, null);
+            Is(c.TeamCheckIns, null);
+            Yes(!b.Calls.Any(x => x == "home" || x == "recent" || x == "people" || x.StartsWith("picture") || x.StartsWith("refs")), string.Join(",", b.Calls));
+        }
+
+        // -- doing more ------------------------------------------------------------------
+
+        public static void Edited_without_a_check_out_is_offered_one()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P, dirty: true);
+            c.Poll().Wait();
+            Yes(c.EditingUnclaimed, "the banner");
+            c.CheckOut(new[] { P }).Wait();
+            Yes(!c.EditingUnclaimed, "it is yours");
+            Did(sw, "writable Tab.SLDPRT");
+            Yes(sw.Dirty.Contains(P), "the edits stay");
+        }
+
+        private static (PaneController, FakeBridge, FakeSw) Assembly()
+        {
+            var t = New(Mine(File(A, "edited")), Mine(File(P, "edited")), Mine(File("C:/Helios/CAR1/Chassis/Same.SLDPRT")), File("C:/Helios/CAR1/Chassis/Old.SLDPRT", "behind", 5, 4));
+            t.Item3.Bring(A);
+            t.Item3.Components = new[] { P, "C:/Helios/CAR1/Chassis/Same.SLDPRT", "C:/Helios/CAR1/Chassis/Old.SLDPRT", "C:/Helios/CAR1/Chassis/New.SLDPRT", "C:/Users/x/Bolt.SLDPRT" }
+                .Select(p => new PartInfo { Path = p, Count = 1 }).ToList();
+            t.Item1.Poll().Wait();
+            t.Item1.Go(Tab.Parts).Wait();
+            return t;
+        }
+
+        public static void Everything_of_mine_in_an_assembly_goes_in_with_one_note_parts_first()
+        {
+            var (c, b, sw) = Assembly();
+            Is(string.Join(",", c.PartsToCheckIn().Select(VaultItem.FileName)), "Tab.SLDPRT,Frame.SLDASM");
+            c.AskCheckIn(c.PartsToCheckIn());
+            c.Line.Note = "Wider tab";
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "checkin [Wider tab] Tab.SLDPRT; checkin [Wider tab] Frame.SLDASM");
+            Is(c.Note.Text, "Checked in 2 files.");
+        }
+
+        public static void New_parts_are_added_and_outside_ones_only_named()
+        {
+            var (c, b, sw) = Assembly();
+            Is(string.Join(",", c.PartsToAdd().Select(VaultItem.FileName)), "New.SLDPRT");
+            Is(string.Join(",", c.PartsOutside().Select(p => p.Name)), "Bolt.SLDPRT");
+            c.AddMany(c.PartsToAdd()).Wait();
+            c.AddMany(new[] { "C:/Users/x/Bolt.SLDPRT" }).Wait();
+            Is(string.Join("; ", Writes(b)), "add New.SLDPRT");
+            Yes(c.Note.Text.Contains("not in the Helios folder"), c.Note.Text);
+        }
+
+        public static void An_older_version_opens_as_a_copy()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.OpenVersion(2).Wait();
+            Did(sw, "open Tab (v2).SLDPRT");
+            Is(Writes(b).Count, 0);
+            b.Api = 2;
+            c.OpenVersion(1).Wait();
+            Is(c.Note.Text, "This needs a newer Helios.");
+        }
+
+        public static void Told_when_it_is_free()
+        {
+            var (c, b, sw) = New(Theirs(File()));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.Watch(P, true);
+            c.Dismiss();
+            for (int i = 0; i < 10; i++) c.Poll().Wait();
+            Is(c.Note, null);
+            b.Find(P).Out = false;
+            for (int i = 0; i < 10; i++) c.Poll().Wait();
+            Is(c.Note.Text, "Tab.SLDPRT is free. Ann Lee no longer has it.");
+            Yes(!c.IsWatched(P), "once");
+        }
+
+        public static void The_drawing_of_the_part()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            Is(c.Counterpart(), null);
+            sw.OnDisk.Add("C:/Helios/CAR1/Chassis/Tab.SLDDRW");
+            c.Poll().Wait();
+            Is(c.Counterpart(), "C:/Helios/CAR1/Chassis/Tab.SLDDRW");
+            c.OpenCounterpart();
+            Did(sw, "open Tab.SLDDRW");
+        }
+
+        public static void An_export_never_replaces_a_file()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            sw.Folder = null;
+            c.Poll().Wait();
+            c.Export(new ExportKind("STEP", ".step"));
+            Did(sw); // no folder chosen
+            sw.Folder = "C:\\Out";
+            sw.OnDisk.Add("C:\\Out\\Tab.step");
+            c.Export(new ExportKind("STEP", ".step"));
+            Did(sw, "export C:\\Out\\Tab (2).step");
+            sw.ExportFails = "SolidWorks could not export it.";
+            c.Export(new ExportKind("STEP", ".step"));
+            Is(c.Note.Tone, Tone.Bad);
+        }
+
+        public static void The_mass_is_worked_out_only_when_asked()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            for (int i = 0; i < 5; i++) c.Poll().Wait();
+            Did(sw);
+            c.AskMass();
+            Did(sw, "mass");
+            Is(c.Mass, "412.6 g");
+        }
+
+        private sealed class Plain : Ui.ThemeStore { public override ThemeChoice Choice { get; set; } = ThemeChoice.Light; }
+
+        public static void Fifteen_hundred_parts()
+        {
+            var files = Enumerable.Range(0, 1500).Select(i => File("C:/Helios/CAR1/Chassis/Part " + i + ".SLDPRT")).ToArray();
+            var (c, b, sw) = New(files.Concat(new[] { File(A) }).ToArray());
+            sw.Bring(A);
+            sw.Components = files.Select(f => new PartInfo { Path = f.Path, Count = 2 }).ToList();
+            c.Poll().Wait();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            c.Go(Tab.Parts).Wait();
+            var first = watch.ElapsedMilliseconds;
+            Is(c.PartsTally.Synced, 1501);
+            // Looked at once: a poll asks SolidWorks for its documents, never for the parts again.
+            int calls = sw.PartsCalls;
+            watch.Restart();
+            for (int i = 0; i < 30; i++) c.Poll().Wait();
+            Is(sw.PartsCalls, calls);
+            // The fake finds a file by walking its list, so this is an upper bound.
+            var store = new Plain();
+            var view = new Ui.PaneView(c, store);
+            void Lay() { view.Measure(new System.Windows.Size(325, 700)); view.Arrange(new System.Windows.Rect(0, 0, 325, 700)); view.UpdateLayout(); }
+            var draw = System.Diagnostics.Stopwatch.StartNew();
+            view.Refresh();
+            Lay();
+            var firstDraw = draw.ElapsedMilliseconds;
+            draw.Restart();
+            for (int i = 0; i < 20; i++) { b.All[i].Out = !b.All[i].Out; b.All[i].Holder = "Ann Lee"; c.Poll().Wait(); Lay(); }
+            Console.WriteLine("  1,500 parts drawn: first " + firstDraw + " ms, a poll with its draw " + draw.ElapsedMilliseconds / 20 + " ms");
+            Yes(firstDraw < 1500, "drawn in " + firstDraw + " ms");
+            view.Detach();
+            Console.WriteLine("  1,500 parts: first look " + first + " ms, a poll " + watch.ElapsedMilliseconds / 30 + " ms");
+            Yes(first < 4000, "first look " + first + " ms");
         }
 
         // -- staying in step ---------------------------------------------------------
@@ -577,6 +886,149 @@ namespace HeliosVault.Tests
             c.Dispose();
             c.DocChanged(); // SolidWorks may still say so
             host.DestroyHandle();
+        }
+
+        public static void Every_name_means_one_thing()
+        {
+            // A style and a colour of one name: WPF throws while it lays out, which would end SolidWorks.
+            foreach (var dark in new[] { false, true })
+            {
+                var all = Ui.Nx.Build(dark);
+                foreach (var key in all.MergedDictionaries[0].Keys.OfType<string>()) Yes(!all.Keys.OfType<string>().Contains(key), key + " is both");
+                foreach (var key in Ui.Nx.Build(false).MergedDictionaries[0].Keys) Yes(Ui.Nx.Build(true).MergedDictionaries[0].Contains(key), key + " is missing in the dark");
+            }
+        }
+
+        // -- its size ------------------------------------------------------------------
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out System.Drawing.Rectangle r);
+
+        private sealed class Frame : System.Windows.Forms.NativeWindow, IDisposable
+        {
+            // A real window of its own, as SolidWorks's pane is one, and never shown.
+            public Frame(int w, int h) { CreateHandle(new System.Windows.Forms.CreateParams { Style = unchecked((int)0x80000000), Width = w, Height = h, X = -20000, Y = -20000 }); }
+            public void Size(int w, int h) { SetWindowPos(Handle, IntPtr.Zero, 0, 0, w, h, 0x2 | 0x4 | 0x10); }
+            public void Dispose() { DestroyHandle(); }
+        }
+
+        private static string SizeOf(System.Windows.Forms.Control c)
+        {
+            GetClientRect(c.Handle, out var r); // a RECT: right and bottom stand where the size would
+            return r.Width + "x" + r.Height;
+        }
+        private static void Pump()
+        {
+            for (int i = 0; i < 5; i++) System.Windows.Forms.Application.DoEvents();
+        }
+
+        public static void It_fills_its_parent_whatever_size_that_gets()
+        {
+            var (_, b, sw) = New();
+            using (var f = new Frame(328, 770))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                c.Fit();
+                Is(SizeOf(c), "328x770", "as it was measured with nothing open");
+                foreach (var (w, h) in new[] { (333, 655), (240, 600), (900, 1200), (60, 900), (328, 770) })
+                {
+                    f.Size(w, h); // nobody says so to us
+                    Is(SizeOf(c), w + "x" + h);
+                }
+                // Collapsed, and back.
+                f.Size(0, 0);
+                f.Size(400, 500);
+                Is(SizeOf(c), "400x500");
+                // Put in a corner, as the default size does it.
+                SetWindowPos(c.Handle, IntPtr.Zero, 0, 0, 150, 150, 0x4 | 0x10);
+                Pump();
+                Is(SizeOf(c), "400x500");
+                c.Dispose();
+                f.Size(410, 500); // the parent lives on without us
+            }
+        }
+
+        public static void A_size_that_solidworks_gives_it_is_left_alone()
+        {
+            var (_, b, sw) = New();
+            using (var f = new Frame(340, 700))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                c.Fit();
+                // Below a title of its own, say.
+                SetWindowPos(c.Handle, IntPtr.Zero, 0, 26, 340, 674, 0x4 | 0x10);
+                Pump();
+                Is(SizeOf(c), "340x674");
+                f.Size(360, 800);
+                Is(SizeOf(c), "360x774", "and kept when the pane grows");
+                c.Dispose();
+            }
+        }
+
+        public static void Two_that_want_different_sizes_do_not_fight_for_ever()
+        {
+            var (_, b, sw) = New();
+            using (var f = new Frame(400, 700))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                c.Fit();
+                for (int i = 0; i < 12; i++)
+                {
+                    SetWindowPos(c.Handle, IntPtr.Zero, 0, 0, 200, 200, 0x4 | 0x10);
+                    Pump();
+                }
+                Is(SizeOf(c), "200x200", "theirs stands");
+                f.Size(401, 700);
+                Pump();
+                Is(SizeOf(c), "401x700", "until the pane changes");
+                c.Dispose();
+            }
+        }
+
+        public static void Another_parent_is_filled_too()
+        {
+            var (_, b, sw) = New();
+            using (var f = new Frame(300, 300))
+            using (var g = new Frame(500, 600))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                c.Fit();
+                SetParent(c.Handle, g.Handle);
+                c.Fit();
+                Is(SizeOf(c), "500x600");
+                f.Size(310, 300);
+                g.Size(510, 600);
+                Is(SizeOf(c), "510x600");
+                c.Dispose();
+            }
+        }
+
+        public static void Nothing_black_behind_it()
+        {
+            var (_, b, sw) = New();
+            foreach (var dark in new[] { false, true })
+                using (var f = new Frame(200, 200))
+                using (var bmp = new System.Drawing.Bitmap(200, 200))
+                {
+                    sw.DarkUi = dark;
+                    var c = new HeliosVaultControl(sw, b);
+                    SetParent(c.Handle, f.Handle);
+                    c.Fit();
+                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                    {
+                        g.Clear(System.Drawing.Color.Black);
+                        var dc = g.GetHdc();
+                        SendMessage(f.Handle, 0x14, dc, IntPtr.Zero);
+                        g.ReleaseHdc(dc);
+                    }
+                    var at = bmp.GetPixel(190, 190);
+                    Is(at.R + "," + at.G + "," + at.B, dark ? "31,29,28" : "255,255,255");
+                    c.Dispose();
+                }
         }
 
         // -- the look ---------------------------------------------------------------

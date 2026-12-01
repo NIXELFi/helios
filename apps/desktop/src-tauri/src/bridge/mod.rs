@@ -461,10 +461,6 @@ impl BridgeState {
         self.ui.lock().unwrap_or_else(|e| e.into_inner()).theme.clone()
     }
 
-    pub(crate) fn name_of(&self, user_id: &str) -> Option<String> {
-        self.ui.lock().unwrap_or_else(|e| e.into_inner()).people.get(user_id).cloned()
-    }
-
     /// Read something of it.
     pub(crate) fn ui<T>(&self, read: impl FnOnce(&UiInfo) -> T) -> T {
         read(&self.ui.lock().unwrap_or_else(|e| e.into_inner()))

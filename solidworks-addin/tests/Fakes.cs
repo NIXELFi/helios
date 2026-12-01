@@ -21,7 +21,13 @@ namespace HeliosVault.Tests
     internal sealed class FakeBridge : IBridge
     {
         public bool Running = true, SignedIn = true;
-        public int Api = 2;
+        public int Api = 3;
+        public bool? ServerOk = true;
+        public object Sync = null;
+        public bool UpdatesKnown = true;
+        public string AutoSyncOf = "on";
+        /// <summary>Pictures by file name.</summary>
+        public Func<string, byte[]> Pictures = null;
         public string Theme = "light";
         public readonly List<F> All = new List<F>();
         public readonly List<string> Calls = new List<string>();
@@ -51,7 +57,7 @@ namespace HeliosVault.Tests
 
         public Task<BridgeResult> Health() => Say("health", null, () => Ok(Api < 2
             ? (object)new { ok = true, hasSession = SignedIn, user = new { displayName = "Sam Reed" }, vaultRoot = "C:/Helios", files = All.Count }
-            : new { ok = true, hasSession = SignedIn, user = new { displayName = "Sam Reed" }, vaultRoot = "C:/Helios", files = All.Count, api = Api, theme = Theme }));
+            : new { ok = true, hasSession = SignedIn, user = new { displayName = "Sam Reed" }, vaultRoot = "C:/Helios", files = All.Count, api = Api, theme = Theme, serverOk = ServerOk, sync = Sync }));
 
         public Task<BridgeResult> Status(string path) => Say("status", path, () =>
         {
@@ -61,6 +67,7 @@ namespace HeliosVault.Tests
             {
                 tracked = true, path, name = f.Name, checkedOut = f.Out, checkedOutByMe = f.Out && f.Mine, @lock = f.Lock,
                 here = Api < 2 ? null : f.Here, localVersion = Api < 2 ? (int?)null : f.Local == 0 ? (int?)null : f.Local,
+                autoSync = Api < 3 || AutoSyncOf == null ? (bool?)null : AutoSyncOf == "on", leftOut = f.LeftOut,
                 latest = new { versionNum = f.Latest, sha256 = "abc", author = "Ann Lee", size = 4400000 },
             });
         });
@@ -115,9 +122,27 @@ namespace HeliosVault.Tests
             return Ok(new { ok = true, result = new { ok = true, versionNum = f.Latest } });
         });
 
-        public Task<BridgeResult> CancelCheckOut(string path, bool discard) => Say("cancel " + discard, path, () =>
+        private Task<BridgeResult> New3(string call, string path, Func<BridgeResult> answer) =>
+            Say(call, path, Api < 3 ? (Func<BridgeResult>)(() => HeliosBridge.Read(404, "")) : answer);
+
+        public Task<BridgeResult> People() => New3("people", null, () => Ok(new { faces = new Dictionary<string, string> { { "Ann Lee", "#735A97" }, { "Sam Reed", "#3F6A8C" }, { "Dan Ortiz", "#2F747C" }, { "Priya Shah", "#8B4770" } } }));
+        public Task<BridgeResult> Picture(string path, string sha, string size) => New3("picture", path, () =>
+        {
+            var b = Pictures?.Invoke(VaultItem.FileName(path));
+            return b == null ? Ok(new { status = "none" }) : Ok(new { status = "ready", preview = new { url = "data:image/png;base64," + Convert.ToBase64String(b), width = 100, height = 80, kind = "cutout", luma = 128 } });
+        });
+        public Task<BridgeResult> Home() => New3("home", null, () => Ok(new { known = UpdatesKnown, updatesFor = "CAR1", updates = All.Where(f => f.Here == "behind").Select(Item).ToArray() }));
+        public readonly List<object> Team = new List<object>();
+        public Task<BridgeResult> Recent() => New3("recent", null, () => Ok(new { items = Team.ToArray() }));
+        public readonly Dictionary<string, object> RefsOf = new Dictionary<string, object>();
+        public Task<BridgeResult> Refs(string path) => New3("refs", path, () => Ok(RefsOf.TryGetValue(VaultItem.FileName(path), out var r) ? r : new { usedIn = new object[0], uses = new object[0], lost = new string[0], related = new object[0] }));
+        public object ItemOf(string path) => Item(Find(path));
+        public Task<BridgeResult> VersionCopy(string path, long num) => New3("version-copy v" + num, path, () => Ok(new { ok = true, path = "C:/Temp/Helios versions/abc/" + VaultItem.FileName(path).Replace(".", " (v" + num + ").") }));
+
+        public Task<BridgeResult> CancelCheckOut(string path, bool discard, bool check = false) => Say("cancel " + discard + (check ? " check" : ""), path, () =>
         {
             var f = Find(path);
+            if (check) return Ok(new { ok = true, @checked = true });
             if (f.Here == "edited" && !discard) return Bad(409, "changes", "local_changes");
             f.Out = f.Mine = false;
             f.Here = "current";
@@ -159,7 +184,7 @@ namespace HeliosVault.Tests
 
         private void Log(string what, string path) => Did.Add(what + " " + VaultItem.FileName(path));
         public DocInfo Active() => Front == null ? null : new DocInfo { Path = Front.Path, Title = Front.Title, Dirty = Front.Path != null && Dirty.Contains(Front.Path), IsAssembly = Front.IsAssembly, Virtual = Front.Virtual };
-        public List<PartInfo> Parts() => Components;
+        public List<PartInfo> Parts() { PartsCalls++; return Components; }
         public List<SwDocState> Unsaved() => Dirty.Select(p => new SwDocState { Path = p, Dirty = true }).ToList();
         public bool IsOpen(string path) => OpenDocs.Contains(path);
         public bool? IsDirty(string path) => Dirty.Contains(path);
@@ -184,6 +209,20 @@ namespace HeliosVault.Tests
         public bool? IsDark() => DarkUi;
         public void ShowInExplorer(string path) => Log("explorer", path);
         public void Copy(string text) => Did.Add("copy " + text);
+        public List<string> RecentDocs = new List<string>();
+        public List<KeyValuePair<string, string>> Written = new List<KeyValuePair<string, string>>();
+        public List<ExportKind> Kinds = new List<ExportKind>();
+        public string Folder, ExportFails;
+        public readonly HashSet<string> OnDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public List<string> Recent() => RecentDocs;
+        public byte[] Preview(string path) => null;
+        public List<KeyValuePair<string, string>> Facts() => Written;
+        public string Mass() { Did.Add("mass"); return "412.6 g"; }
+        public List<ExportKind> Exports() => Kinds;
+        public string Export(ExportKind kind, string to) { Did.Add("export " + to); return ExportFails; }
+        public string PickFolder(string title, string from) => Folder;
+        public bool FileExists(string path) => OnDisk.Contains((path ?? "").Replace('/', '\\')) || OnDisk.Contains((path ?? "").Replace('\\', '/'));
+        public int PartsCalls;
         public bool CanStartHelios => HeliosThere;
         public void StartHelios() => Did.Add("start");
     }

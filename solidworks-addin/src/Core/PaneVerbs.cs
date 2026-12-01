@@ -240,6 +240,21 @@ namespace HeliosVault
                 Draw();
                 return;
             }
+            // Asked before SolidWorks lets go of anything: a refusal then costs nothing.
+            if (losing && open && Api >= 3)
+            {
+                Busy = "Undoing the check-out of " + f.Name;
+                Draw();
+                var c = await _b.CancelCheckOut(f.Path, true, check: true);
+                Busy = null;
+                if (!c.Ok)
+                {
+                    Line = null;
+                    Say(Why(c), Tone.Bad, f.Path);
+                    Draw();
+                    return;
+                }
+            }
             // Changed since the question was asked: that is another question.
             if (!losing && open && _sw.IsDirty(f.Path) != false) { AskUndo(f.Path); return; }
             Line = null;
@@ -254,10 +269,16 @@ namespace HeliosVault
             {
                 Busy = null;
                 bool gone = r != null && r.Ok && !Json.Bool(r.Json, "savedAgain");
-                // Discarded only what was agreed to, and only when it really went back. A
-                // refused undo leaves unsaved changes where they are, in SolidWorks.
-                if (let && (gone || _sw.IsDirty(f.Path) == false) && !_sw.Reload(f.Path, gone, discard: gone))
-                    Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                // Discarded only what was agreed to, and only when it really went back.
+                if (let && (gone || _sw.IsDirty(f.Path) == false))
+                {
+                    if (!_sw.Reload(f.Path, gone, discard: gone))
+                        Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
+                }
+                // Refused, with unsaved changes: saved, they are kept and SolidWorks has its file
+                // again. It is still checked out, so its copy is the person's to write.
+                else if (let && !_sw.Save(f.Path))
+                    Say(f.Name + " could not be saved again by SolidWorks. Save it under another name to keep your changes.", Tone.Bad, f.Path);
             }
             if (r.Ok)
             {
@@ -275,7 +296,7 @@ namespace HeliosVault
                     Why = f.Name + " has changes after all. They are deleted from this computer. It goes back to the vault version.",
                 };
             }
-            else Say(Why(r), Tone.Bad, f.Path);
+            else Say(Why(r) + (Note != null ? " " + Note.Text : ""), Tone.Bad, f.Path);
             _all = null;
             // What was done here is in step already, and a file saved again meanwhile must stay writable.
             _synced = null;

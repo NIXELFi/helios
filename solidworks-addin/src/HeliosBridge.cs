@@ -38,11 +38,18 @@ namespace HeliosVault
         Task<BridgeResult> Search(string text);
         Task<BridgeResult> Mine();
         Task<BridgeResult> Show(string path);
+        Task<BridgeResult> People();
+        Task<BridgeResult> Picture(string path, string sha, string size);
+        Task<BridgeResult> Home();
+        Task<BridgeResult> Recent();
+        Task<BridgeResult> Refs(string path);
+        Task<BridgeResult> VersionCopy(string path, long num);
         Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs);
         Task<BridgeResult> CheckOut(string path);
         Task<BridgeResult> CheckIn(string path, string note);
         /// <summary>`discard`: the person said yes to losing the changes in the copy.</summary>
-        Task<BridgeResult> CancelCheckOut(string path, bool discard);
+        /// <summary>`check`: only say whether it would be refused (a Helios with api 3).</summary>
+        Task<BridgeResult> CancelCheckOut(string path, bool discard, bool check = false);
         Task<BridgeResult> GetLatest(string path);
         Task<BridgeResult> Add(string path);
     }
@@ -169,7 +176,15 @@ namespace HeliosVault
         public Task<BridgeResult> CheckOut(string path) => Post("/checkout", new { path }, Long);
         public Task<BridgeResult> CheckIn(string path, string note) =>
             Post("/checkin", new { path, comment = string.IsNullOrWhiteSpace(note) ? null : note.Trim() }, Long);
-        public Task<BridgeResult> CancelCheckOut(string path, bool discard) => Post("/cancel-checkout", new { path, discard }, Long);
+        // Without `check` when it is not meant: an older Helios would not know the word.
+        public Task<BridgeResult> CancelCheckOut(string path, bool discard, bool check = false) =>
+            check ? Post("/cancel-checkout", new { path, discard, check }, Quick) : Post("/cancel-checkout", new { path, discard }, Long);
+        public Task<BridgeResult> People() => Get("/people");
+        public Task<BridgeResult> Picture(string path, string sha, string size) => Send(HttpMethod.Get, "/picture?path=" + Enc(path) + (sha != null ? "&sha=" + Enc(sha) : "") + "&size=" + size, null, TimeSpan.FromSeconds(60));
+        public Task<BridgeResult> Home() => Get("/home");
+        public Task<BridgeResult> Recent() => Get("/recent");
+        public Task<BridgeResult> Refs(string path) => Get("/refs?path=" + Enc(path));
+        public Task<BridgeResult> VersionCopy(string path, long num) => Post("/version-copy", new { path, versionNum = num }, Long);
         public Task<BridgeResult> GetLatest(string path) => Post("/get-latest", new { path }, Long);
         public Task<BridgeResult> Add(string path) => Post("/add", new { path }, Long);
     }

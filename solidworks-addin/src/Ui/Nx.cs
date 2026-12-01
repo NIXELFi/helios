@@ -20,6 +20,8 @@ namespace HeliosVault.Ui
             { "ink", "#211D1A" }, { "ink2", "#655E58" }, { "glyph", "#7D756E" }, { "accent", "#8C1D40" }, { "accentHover", "#97294C" }, { "accentPress", "#741433" },
             { "row", "#8C1D40" }, { "rowEdge", "#00FFFFFF" }, { "rowInk2", "#F3D9E0" }, { "ring", "#211D1A" }, { "gold", "#F4B928" }, { "goldInk", "#3B2A00" }, { "goldEdge", "#9A6A00" },
             { "red", "#C22A1C" }, { "ok", "#1D7038" }, { "floatRing", "#24211D1A" }, { "segOn", "#FFFFFF" }, { "mkcut", "#FFFFFF" }, { "white", "#FFFFFF" },
+            // The tokens themselves, thinned: the ground a verdict stands on.
+            { "warn", "#9A6A00" }, { "okSoft", "#1F1D7038" }, { "goldSoft", "#38F4B928" }, { "redSoft", "#1CC22A1C" }, { "discInk", "#FFFFFF" }, { "thumb", "#F3F0EC" }, { "thumbEdge", "#0F000000" },
         };
 
         private static readonly Dictionary<string, string> Dark = new Dictionary<string, string>
@@ -29,6 +31,7 @@ namespace HeliosVault.Ui
             { "ink", "#F1EDEA" }, { "ink2", "#B3ABA4" }, { "glyph", "#8E857E" }, { "accent", "#9D3350" }, { "accentHover", "#A73E5B" }, { "accentPress", "#852B44" },
             { "row", "#852B44" }, { "rowEdge", "#38FFFFFF" }, { "rowInk2", "#F3D3DA" }, { "ring", "#F3E9DF" }, { "gold", "#F4B928" }, { "goldInk", "#3B2A00" }, { "goldEdge", "#00FFFFFF" },
             { "red", "#FF8A78" }, { "ok", "#66CC85" }, { "floatRing", "#24FFF0E1" }, { "segOn", "#46413D" }, { "mkcut", "#1F1D1C" }, { "white", "#FFFFFF" },
+            { "warn", "#F4B928" }, { "okSoft", "#2666CC85" }, { "goldSoft", "#2EF4B928" }, { "redSoft", "#2EFF8A78" }, { "discInk", "#1F1D1C" }, { "thumb", "#37322F" }, { "thumbEdge", "#0DFFFFFF" },
         };
 
         /// <summary>In a picked row: white on garnet, whatever the theme.</summary>
@@ -49,6 +52,21 @@ namespace HeliosVault.Ui
             foreach (var kv in dark ? Dark : Light) d[kv.Key] = Brush(kv.Value);
             var text = (Color)ColorConverter.ConvertFromString((dark ? Dark : Light)["ink"]);
             d["shadow"] = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 20, ShadowDepth = 5, Direction = 270, Color = dark ? Colors.Black : text, Opacity = dark ? .5 : .16 };
+            // --nx-stage: the light behind a part's picture.
+            var stops = dark ? new[] { "#46403C", "#35302D", "#2B2826" } : new[] { "#FBF9F7", "#EFEBE6", "#E6E1DB" };
+            var stage = new RadialGradientBrush { GradientOrigin = new Point(.62, .4), Center = new Point(.62, .4), RadiusX = .9, RadiusY = 1.2 };
+            for (int i = 0; i < 3; i++) stage.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(stops[i]), new[] { 0, .55, 1 }[i]));
+            stage.Freeze();
+            d["stage"] = stage;
+            foreach (var (key, rim) in new[] { ("patch", dark ? "#37322F" : "#F3F0EC"), ("stagePatch", stops[2]) })
+            {
+                var patch = new RadialGradientBrush { RadiusX = .5, RadiusY = .5 };
+                patch.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(dark ? "#8F8780" : "#F3F0EC"), 0));
+                patch.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(dark ? "#857D76" : "#F3F0EC"), .4));
+                patch.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(rim), 1));
+                patch.Freeze();
+                d[key] = patch;
+            }
             return d;
         }
 
@@ -67,10 +85,14 @@ namespace HeliosVault.Ui
         /// <summary>The colours and the styles of one theme.</summary>
         public static ResourceDictionary Build(bool dark)
         {
+            if (Built[dark ? 1 : 0] != null) return Built[dark ? 1 : 0];
             var d = (ResourceDictionary)XamlReader.Parse(Styles);
             d.MergedDictionaries.Add(Theme(dark));
-            return d;
+            return Built[dark ? 1 : 0] = d;
         }
+
+        // Parsed once per look: a tooltip and a menu each wear it.
+        private static readonly ResourceDictionary[] Built = new ResourceDictionary[2];
 
         public static T Res<T>(this T e, DependencyProperty p, string key) where T : FrameworkElement
         {
@@ -142,6 +164,17 @@ namespace HeliosVault.Ui
       <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='.45'/></Trigger>
     </Style.Triggers>
   </Style>
+  <Style x:Key='pressrow' TargetType='Button' BasedOn='{StaticResource btnBase}'>
+    <Setter Property='Background' Value='Transparent'/>
+    <Setter Property='Height' Value='Auto'/>
+    <Setter Property='FontWeight' Value='Normal'/>
+    <Setter Property='Padding' Value='8,0'/>
+    <Setter Property='HorizontalContentAlignment' Value='Stretch'/>
+    <Style.Triggers>
+      <Trigger Property='IsMouseOver' Value='True'><Setter Property='Background' Value='{DynamicResource hover}'/></Trigger>
+      <Trigger Property='IsPressed' Value='True'><Setter Property='Background' Value='{DynamicResource well2}'/></Trigger>
+    </Style.Triggers>
+  </Style>
   <Style x:Key='seg' TargetType='RadioButton' BasedOn='{StaticResource btnBase}'>
     <Setter Property='Background' Value='Transparent'/>
     <Setter Property='Foreground' Value='{DynamicResource ink2}'/>
@@ -181,7 +214,7 @@ namespace HeliosVault.Ui
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style x:Key='thumb' TargetType='Thumb'>
+  <Style x:Key='scrollthumb' TargetType='Thumb'>
     <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Thumb'>
       <Border x:Name='t' Background='{DynamicResource glyph}' Opacity='.6' CornerRadius='3' Margin='3,0'/>
       <ControlTemplate.Triggers>
@@ -202,7 +235,7 @@ namespace HeliosVault.Ui
         <Track x:Name='PART_Track' IsDirectionReversed='True' Margin='0,2'>
           <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource blank}' Command='ScrollBar.PageUpCommand'/></Track.DecreaseRepeatButton>
           <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource blank}' Command='ScrollBar.PageDownCommand'/></Track.IncreaseRepeatButton>
-          <Track.Thumb><Thumb Style='{StaticResource thumb}' MinHeight='32'/></Track.Thumb>
+          <Track.Thumb><Thumb Style='{StaticResource scrollthumb}' MinHeight='32'/></Track.Thumb>
         </Track>
       </Grid>
     </ControlTemplate></Setter.Value></Setter>

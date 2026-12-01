@@ -86,7 +86,7 @@ namespace HeliosVault
             var since = Date(i.Since, now);
             var mine = since.Length > 0 ? "yours since " + since : "checked out by you";
             if (i.Virtual) return "Saved inside the assembly. It is checked in with it.";
-            if (!i.Tracked) return "Not in the vault.";
+            if (!i.Tracked) return i.Outside ? "Outside the Helios folder: an assembly that uses it opens with it missing for everybody else." : "Not in the vault.";
             if (i.Loose) return "Edited on this computer, not checked out." + (i.Who == Who.Other ? " " + HolderName(i) + " has it." : "");
             if (i.Who == Who.Me)
             {
@@ -98,8 +98,8 @@ namespace HeliosVault
                 return (i.LocalVersion != null && v != null ? "You have v" + i.LocalVersion + ". The vault has " + v + "." : "An older version is here." + (v != null ? " The vault has " + v + "." : ""))
                     + (i.Who == Who.Other ? " " + HeldBy(i, now) : "");
             if (i.Who == Who.Other) return HeldBy(i, now) + (v != null ? " " + v + "." : "");
-            if (i.Here == Here.NotHere) return Cap(Join(v, "not on this computer")) + ".";
-            if (i.Here == Here.Current) return Cap(Join(v, "current")) + "." + (latest?.Size != null ? " " + Size(latest.Size) + "." : "");
+            if (i.Here == Here.NotHere) return i.LeftOut ? "Not synced: it is left out of downloads." : Cap(Join(v, "not on this computer")) + ".";
+            if (i.Here == Here.Current) return Cap(Join("synced", v)) + "." + (latest?.Size != null ? " " + Size(latest.Size) + "." : "");
             return v != null ? v + "." : "In the vault.";
         }
 
@@ -113,14 +113,14 @@ namespace HeliosVault
         public static string RowFact(VaultItem i, DateTime now)
         {
             if (i.Virtual) return "In assembly";
-            if (!i.Tracked) return "Not in vault";
+            if (!i.Tracked) return i.Outside ? "Outside" : "Not in vault";
             if (i.Loose) return "Edited";
             if (i.Dirty && i.Who != Who.Me) return "Unsaved";
             if (i.Here == Here.Behind) return i.LatestNum != null ? "Update to v" + i.LatestNum : "Update";
             if (i.Who == Who.Me) return i.Dirty ? "Unsaved" : i.Here == Here.Edited ? "Edited" : "You";
             if (i.Who == Who.Other) { var h = Held(i.Since, now); return (i.Holder == null ? "Taken" : FirstName(i.Holder)) + (h.Length > 0 ? " " + h : ""); }
-            if (i.Here == Here.NotHere) return i.LeftOut ? "Left out" : "Not here";
-            return i.LeftOut ? "Left out" : "";
+            if (i.Here == Here.NotHere) return i.LeftOut ? "Not synced" : "Not here";
+            return i.Here == Here.Unknown && i.LeftOut ? "Not synced" : "";
         }
 
         private static string Join(params string[] xs) => string.Join(", ", xs.Where(x => !string.IsNullOrEmpty(x)));

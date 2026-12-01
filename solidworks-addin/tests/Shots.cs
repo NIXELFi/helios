@@ -18,6 +18,7 @@ namespace HeliosVault.Tests
     internal static class Shots
     {
         private static readonly DateTime Now = new DateTime(2026, 12, 1, 14, 0, 0);
+        private static string _pics;
         private const string D = "C:/Helios/CAR1/Cooling/Radiator/";
         private const string Asm = D + "10_02_HX_ASSY_ASM_A.SLDASM", Rest = D + "10_02_HX_DUCT_PRT_A.SLDPRT", Run = D + "10_02_HX_FANS_PRT_A.SLDPRT";
 
@@ -28,6 +29,7 @@ namespace HeliosVault.Tests
             public FakeBridge B = new FakeBridge();
             public FakeSw Sw = new FakeSw();
             public PaneController C;
+            public DateTime At = Now;
         }
 
         private static List<object> Vers(int n)
@@ -68,7 +70,30 @@ namespace HeliosVault.Tests
                 new PartInfo { Path = Run, Count = 4 }, new PartInfo { Path = Rest, Count = 1 }, new PartInfo { Path = D + "COREV2.SLDPRT", Count = 1 }, new PartInfo { Path = D + "10_02_HX_BRKT_PRT_A.SLDPRT", Count = 4 },
                 new PartInfo { Path = "C:/Users/x/AppData/Local/Temp/swx1/Part1^10_02_HX_ASSY_ASM_A.SLDPRT", Count = 1, Virtual = true }, new PartInfo { Path = "C:/Users/x/Desktop/M6x16 cap.SLDPRT", Count = 8 },
             };
-            s.C = new PaneController(s.B, s.Sw, null, () => Now);
+            // Invented parts, from the app's own harness.
+            s.B.Pictures = n =>
+            {
+                if (_pics == null) return null;
+                n = n.ToLowerInvariant();
+                foreach (var (has, file) in new[] { ("assy", "corner_hero"), ("duct", "runner"), ("fans", "rotor"), ("core", "bracket"), ("brkt", "mount"), ("clip", "tab"), ("hub", "hub"), ("frame tabs", "gusset"), ("tab", "tab"), ("rotor", "rotor"), ("cap", "cap"), ("car", "car"), ("cooling", "corner"), ("frame", "hoop") })
+                    if (n.Contains(has)) { var f = Path.Combine(_pics, file + ".png"); return System.IO.File.Exists(f) ? System.IO.File.ReadAllBytes(f) : null; }
+                return null;
+            };
+            void Team(string path, long num, string who, string note, double hours) { var f = s.B.Find(path); s.B.Team.Add(new { path = f.Path, name = f.Name, folder = f.Folder, tracked = true, versionNum = num, author = who, at = Now.AddHours(-hours).ToUniversalTime().ToString("o"), note }); }
+            Team(Rest, 7, "Ann Lee", "Wider inlet, clears the hose", 3);
+            Team(Run, 4, "Dan Ortiz", null, 5);
+            Team("C:/Helios/CAR1/Brakes/Rotor Front.SLDPRT", 3, "Priya Shah", "Holes to 8.4", 22);
+            Team("C:/Helios/CAR0/Chassis/Frame.SLDASM", 3, "Ann Lee", "Rebuilt mates", 49);
+            s.Sw.RecentDocs = new List<string> { Asm, Rest, D + "COREV2.SLDPRT", "C:/Users/x/Desktop/M6x16 cap.SLDPRT" };
+            s.Sw.Written.Add(new KeyValuePair<string, string>("Material", "6061-T6"));
+            s.Sw.Written.Add(new KeyValuePair<string, string>("Configuration", "Default"));
+            s.Sw.Written.Add(new KeyValuePair<string, string>("Part number", "10-02-HX-014"));
+            s.Sw.Written.Add(new KeyValuePair<string, string>("Finish", "Bead blast"));
+            s.Sw.OnDisk.Add(D + "10_02_HX_DUCT_PRT_A.SLDDRW");
+            s.Sw.Kinds.Add(new ExportKind("STEP", ".step"));
+            s.B.RefsOf[VaultItem.FileName(Rest)] = new { usedIn = new[] { s.B.ItemOf(Asm), s.B.ItemOf("C:/Helios/CAR0/Chassis/Frame.SLDASM") }, uses = new object[0], lost = new string[0], related = new object[0] };
+            s.B.RefsOf[VaultItem.FileName(Asm)] = new { usedIn = new[] { s.B.ItemOf("C:/Helios/CAR0/Chassis/Frame.SLDASM") }, uses = new object[0], lost = new[] { "Hose old.SLDPRT" }, related = new object[0] };
+            s.C = new PaneController(s.B, s.Sw, null, () => s.At);
             with(s);
             return s;
         }
@@ -98,6 +123,15 @@ namespace HeliosVault.Tests
         private static IEnumerable<(string, Action<Set>, Action<PaneView>)> States()
         {
             void Doc(Set s, string path, bool dirty = false) { s.Sw.Bring(path, dirty); s.C.Poll().Wait(); }
+            yield return ("home", s => s.C.Poll().Wait(), null);
+            yield return ("home-quiet", s => { foreach (var f in s.B.All) { f.Out = false; if (f.Here == "behind") f.Here = "current"; } s.B.Team.Clear(); s.Sw.RecentDocs.Clear(); s.C.Poll().Wait(); }, null);
+            yield return ("home-syncing", s => { s.B.Sync = new { done = 40, total = 200 }; s.C.Poll().Wait(); }, null);
+            yield return ("home-looking", s => { }, null);
+            yield return ("synced", s => Doc(s, D + "10_02_HX_BRKT_PRT_A.SLDPRT"), null);
+            yield return ("stale", s => { Doc(s, D + "10_02_HX_BRKT_PRT_A.SLDPRT"); s.At = Now.AddMinutes(2); }, null);
+            yield return ("server-down", s => { s.B.ServerOk = false; Doc(s, D + "10_02_HX_BRKT_PRT_A.SLDPRT"); }, null);
+            yield return ("editing-unclaimed", s => Doc(s, D + "10_02_HX_BRKT_PRT_A.SLDPRT", true), null);
+            yield return ("asking", s => { Doc(s, Asm); s.B.Hold = new TaskCompletionSource<bool>().Task; s.Sw.Bring(Rest); _ = s.C.DocChanged(); }, null);
             yield return ("file-available", s => Doc(s, Asm), null);
             yield return ("file-older", s => Doc(s, Rest), null);
             yield return ("file-other", s => Doc(s, Run), null);
@@ -112,8 +146,7 @@ namespace HeliosVault.Tests
             yield return ("file-unsaved-others", s => { s.B.Unsaved.Add(new { name = "10_02_HX_ASSY_ASM_A.SLDASM", path = Asm, checkedOut = false }); s.B.Unsaved.Add(new { name = "Car.SLDASM", path = "x", checkedOut = true }); Doc(s, D + "COREV2.SLDPRT", true); }, null);
             yield return ("file-refused", s => { Doc(s, Rest); s.B.Next["checkout"] = p => FakeBridge.Bad(409, "10_02_HX_DUCT_PRT_A.SLDPRT on this computer is older than the vault's newest version (v7), and SOLIDWORKS has unsaved changes to it. It was not checked out. Save those changes as a copy if you need them, close 10_02_HX_DUCT_PRT_A.SLDPRT, then check it out again."); s.C.CheckOut(new[] { Rest }).Wait(); }, null);
             yield return ("file-working", s => { Doc(s, Asm); var h = new TaskCompletionSource<bool>(); s.B.Hold = h.Task; _ = s.C.CheckOut(new[] { Asm }); }, null);
-            yield return ("file-none", s => s.C.Poll().Wait(), null);
-            yield return ("off", s => { s.B.Running = false; s.C.Poll().Wait(); }, null);
+                        yield return ("off", s => { s.B.Running = false; s.C.Poll().Wait(); }, null);
             yield return ("signed-out", s => { s.B.SignedIn = false; s.C.Poll().Wait(); }, null);
             yield return ("parts", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, null);
             yield return ("parts-picked", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, v => Pick(v, Tab.Parts, 3, 5));
@@ -170,6 +203,8 @@ namespace HeliosVault.Tests
         public static int All(string dir, string only)
         {
             Directory.CreateDirectory(dir);
+            Motion.Off = true; // a picture is of the end of it
+            _pics = Environment.GetEnvironmentVariable("HELIOS_SHOT_PICTURES");
             foreach (var theme in new[] { ThemeChoice.Light, ThemeChoice.Dark })
             {
                 var to = Path.Combine(dir, theme.ToString().ToLowerInvariant() + "-325x700");
@@ -183,9 +218,14 @@ namespace HeliosVault.Tests
             if (only != null) return 0;
             var sizes = Path.Combine(dir, "sizes");
             Directory.CreateDirectory(sizes);
-            foreach (var (name, with, then) in States().Where(x => new[] { "file-older", "file-checkin", "parts-picked", "vault-files", "yours" }.Contains(x.Item1)))
-                foreach (var (w, scale) in new[] { (240, 1.0), (320, 1.5), (420, 1.0), (240, 1.5) })
+            foreach (var (name, with, then) in States().Where(x => new[] { "home", "file-older", "file-checkin", "parts-picked", "vault-files", "yours" }.Contains(x.Item1)))
+                foreach (var (w, scale) in new[] { (200, 1.0), (240, 1.0), (320, 1.5), (520, 1.0) })
                     Save(View(with, ThemeChoice.Light, w, 640, then), w, 640, scale, Path.Combine(sizes, name + "-" + w + "-" + (int)(scale * 100) + ".png"));
+
+            // All of the two long pages, as if there were room.
+            foreach (var theme in new[] { ThemeChoice.Light, ThemeChoice.Dark })
+                foreach (var (name, with, then) in States().Where(x => x.Item1 == "home" || x.Item1 == "file-older" || x.Item1 == "file-available"))
+                    Save(View(with, theme, 325, 1240, then), 325, 1240, 1, Path.Combine(dir, "long-" + theme.ToString().ToLowerInvariant() + "-" + name + ".png"));
 
             // Switched while it is open, it is the same picture as one that began that way.
             var store = new Fixed { Choice = ThemeChoice.Light };

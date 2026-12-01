@@ -129,7 +129,10 @@ namespace HeliosVault.Ui
             else if (_emptySign != emptySign)
             {
                 _emptySign = emptySign;
-                _empty.Content = empty();
+                var e = empty();
+                _empty.Content = e;
+                _empty.VerticalContentAlignment = VerticalAlignment.Stretch;
+                Motion.FadeIn(e);
             }
             DrawBar();
         }
@@ -167,7 +170,7 @@ namespace HeliosVault.Ui
     internal sealed partial class PaneView
     {
         private List<Row> Rows(IEnumerable<VaultItem> items, Func<VaultItem, string> second = null) =>
-            items?.Select(i => new Row { Item = i, Now = _c.Now, Second = second?.Invoke(i) }).ToList();
+            items?.Select(i => new Row { Item = i, Now = _c.Now, Second = second?.Invoke(i), Pictures = _c }).ToList();
 
         // -- the open assembly ---------------------------------------------------
 
@@ -188,40 +191,92 @@ namespace HeliosVault.Ui
 
         private void PartsHead(List<VaultItem> all)
         {
-            int n = all?.Count(p => !p.Virtual) ?? 0, need = all?.Count(p => p.NeedsAttention) ?? 0;
-            var older = all?.Where(p => p.Tracked && p.Here == Here.Behind && p.Who != Who.Me).Select(p => p.Path).ToList() ?? new List<string>();
-            var sign = (all == null) + "|" + n + "|" + need + "|" + older.Count + "|" + _c.PartsAttention + "|" + _c.PartsLooking + "|" + (_c.Busy != null);
+            var t = _c.PartsTally;
+            var give = _c.PartsToCheckIn();
+            var get = _c.PartsToGet();
+            var add = _c.PartsToAdd();
+            var outside = _c.PartsOutside();
+            var workers = _c.Workers();
+            int need = all?.Count(p => p.NeedsAttention) ?? 0;
+            bool on = _c.Busy == null && _c.Link == Link.On;
+            var sign = all == null ? "" : string.Join("|", t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
 
-            var seg = new UniformGrid { Rows = 1 };
-            foreach (var (on, text) in new[] { (false, "All " + n), (true, "Attention " + need) })
+            var st = new StackPanel { Margin = new Thickness(16, 12, 16, 10) };
+            var line = new DockPanel();
+            if (workers.Count > 0)
             {
-                var b = new RadioButton { Content = text, GroupName = "helios-attention", IsChecked = _c.PartsAttention == on };
+                var faces = new StackPanel { Orientation = Orientation.Horizontal };
+                foreach (var w in workers.Take(4))
+                {
+                    var f = Face.Of(_c, w.Name, 22);
+                    f.Margin = new Thickness(2, 0, 0, 0);
+                    K.Tip(f, w.Name + " has " + Words.Plural(w.Count, "part") + " of it");
+                    faces.Children.Add(f);
+                }
+                DockPanel.SetDock(faces, Dock.Right);
+                line.Children.Add(faces);
+            }
+            bool done = t.Total > 0 && t.Synced == t.Total;
+            var disc = Bits.Disc(done ? "check" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "unknown" : "warn", done ? "ok" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "glyph" : "gold", 24);
+            disc.Margin = new Thickness(0, 0, 9, 0);
+            disc.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(disc, Dock.Left);
+            line.Children.Add(disc);
+            line.Children.Add(K.Text(done ? "All " + t.Total + " synced" : t.Synced + " of " + t.Total + " synced", "ink", 15, bold: true));
+            st.Children.Add(line);
+            var bar = Bits.Bar((t.Synced, "ok"), (t.Older, "gold"), (t.Edited, "accent"), (t.NotInVault + t.Outside, "red"), (t.NotHere, "glyph"), (t.Unknown, "well2"));
+            bar.Margin = new Thickness(0, 9, 0, 0);
+            st.Children.Add(bar);
+            if (!done)
+            {
+                var rest = K.Text(_c.PartsLooking > 0 ? "Looking at " + _c.PartsLooking + " more." : t.Rest(), "ink2", Nx.Small, wrap: true);
+                rest.Margin = new Thickness(0, 6, 0, 0);
+                st.Children.Add(rest);
+            }
+            var keys = new List<UIElement>();
+            if (give.Count > 0) keys.Add(K.Button("Check in " + give.Count + " of yours...", keys.Count == 0 ? "filled" : "btn", () => _c.AskCheckIn(give), "All of yours that changed, with one note", on));
+            if (get.Count > 0) keys.Add(K.Button("Get " + get.Count + " newer", keys.Count == 0 ? "filled" : "btn", () => _ = _c.Get(get), null, on));
+            if (add.Count > 0) keys.Add(K.Button("Add " + add.Count, "btn", () => _ = _c.AddMany(add), "To the vault: " + string.Join(", ", add.Take(4).Select(VaultItem.FileName)) + (add.Count > 4 ? "..." : ""), on));
+            var team = _c.CheckInsHere();
+            if (team.Count > 0)
+            {
+                Button b = null;
+                b = K.Button("Check-ins", "btn", () => K.Pop(b, Team(team.Take(6)), 280), "The team's last check-ins of these parts");
+                keys.Add(b);
+            }
+            if (keys.Count > 0)
+            {
+                var k = K.Keys(keys.ToArray());
+                k.Margin = new Thickness(0, 10, -6, -6);
+                st.Children.Add(k);
+            }
+            if (outside.Count > 0)
+            {
+                var o = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+                var m = Draw.Mark("loose");
+                m.VerticalAlignment = VerticalAlignment.Top;
+                m.Margin = new Thickness(0, 2, 8, 0);
+                DockPanel.SetDock(m, Dock.Left);
+                o.Children.Add(m);
+                o.Children.Add(K.Text((outside.Count == 1 ? outside[0].Name + " is" : outside.Count + " parts are") + " outside the Helios folder. Teammates open this assembly with " + (outside.Count == 1 ? "it" : "them") + " missing.", "ink", Nx.Small, wrap: true));
+                st.Children.Add(o);
+            }
+
+            var seg = new UniformGrid { Rows = 1 };
+            foreach (var (att, text) in new[] { (false, "All " + t.Total), (true, "Attention " + need) })
+            {
+                var b = new RadioButton { Content = text, GroupName = "helios-attention", IsChecked = _c.PartsAttention == att };
                 b.Res(StyleProperty, "seg");
-                b.Margin = new Thickness(0);
-                var o = on;
+                var o = att;
                 b.Checked += (s, e) => Safe(() => { if (_c.PartsAttention != o) _c.SetAttention(o); });
                 seg.Children.Add(b);
             }
-            var well = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(2), Child = seg };
+            var well = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(2), Child = seg, Margin = new Thickness(0, 12, 0, 0) };
             well.Res(Border.BackgroundProperty, "well");
-            var st = new StackPanel { Margin = new Thickness(12, 8, 12, 8) };
             st.Children.Add(well);
-            if (older.Count > 0 || _c.PartsLooking > 0)
-            {
-                var d = new DockPanel { Margin = new Thickness(4, 8, 4, 0) };
-                if (older.Count > 0)
-                {
-                    var get = K.Button("Get " + Words.Plural(older.Count, "newer version"), "cmd", () => _ = _c.Get(older), "For the parts that are older on this computer", _c.Busy == null);
-                    get.Margin = new Thickness(0, 0, -6, 0);
-                    DockPanel.SetDock(get, Dock.Right);
-                    d.Children.Add(get);
-                }
-                d.Children.Add(K.Text(_c.PartsLooking > 0 ? "Looking at " + _c.PartsLooking + " more" : older.Count + " older here", "ink2", Nx.Small));
-                st.Children.Add(d);
-            }
             var g = new Grid();
             g.Children.Add(st);
             g.Children.Add(K.Hair(top: false));
@@ -230,9 +285,47 @@ namespace HeliosVault.Ui
 
         // -- checked out by you --------------------------------------------------
 
+        private ContentControl _yoursHead;
+        private string _yoursHeadSign;
+
+        /// <summary>What of it waits, before the list says which.</summary>
+        private void YoursHead(List<VaultItem> all)
+        {
+            if (_yoursHead == null) _yours.Head.Children.Add(_yoursHead = new ContentControl { Focusable = false });
+            var changed = all?.Where(y => y.Dirty || y.Here == Here.Edited).OrderBy(y => y.Name).Select(y => y.Path).ToList();
+            int unknown = all?.Count(y => y.Here == Here.Unknown && !y.Dirty) ?? 0;
+            bool on = _c.Busy == null && _c.Link == Link.On;
+            var sign = all == null || all.Count == 0 ? "" : all.Count + "|" + changed.Count + "|" + unknown + "|" + on;
+            if (sign == _yoursHeadSign) return;
+            _yoursHeadSign = sign;
+            if (sign == "") { _yoursHead.Content = null; return; }
+            var d = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
+            bool none = changed.Count == 0 && unknown == 0;
+            var disc = Bits.Disc(none ? "check" : changed.Count > 0 ? "warn" : "unknown", none ? "ok" : changed.Count > 0 ? "gold" : "glyph", 24);
+            disc.VerticalAlignment = VerticalAlignment.Center;
+            disc.Margin = new Thickness(0, 0, 9, 0);
+            DockPanel.SetDock(disc, Dock.Left);
+            d.Children.Add(disc);
+            if (changed.Count > 0)
+            {
+                var go = K.Button("Check in " + changed.Count + "...", "filled", () => _c.AskCheckIn(changed), "All that changed, with one note", on);
+                go.Margin = new Thickness(10, 0, 0, 0);
+                DockPanel.SetDock(go, Dock.Right);
+                d.Children.Add(go);
+            }
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            words.Children.Add(K.Text(changed.Count > 0 ? changed.Count + " waiting" : unknown > 0 ? "Not known yet" : "Nothing waiting", "ink", 15, bold: true));
+            words.Children.Add(K.Text(Words.Plural(all.Count, "file") + " checked out", "ink2", Nx.Small));
+            d.Children.Add(words);
+            var g = new Grid { Children = { d } };
+            g.Children.Add(K.Hair(top: false));
+            _yoursHead.Content = g;
+        }
+
         private void DrawYours()
         {
             var away = Away();
+            YoursHead(away == null ? _c.Yours : null);
             _yours.Fill(away == null ? Rows(_c.Yours, i => i.Folder) : null, _c.Conn + "|" + (_c.Yours == null) + "|" + _c.YoursError, () =>
                 Away()
                 ?? (_c.YoursError != null ? Empty("This could not be read.", _c.YoursError, K.Button("Look again", "btn", () => _ = _c.Refresh()))

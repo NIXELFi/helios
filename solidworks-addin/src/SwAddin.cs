@@ -77,6 +77,8 @@ namespace HeliosVault
                 if (_taskpane == null) return true; // loaded, with no pane: SOLIDWORKS gave none
                 _control = new HeliosVaultControl(new SwHost(_sw));
                 _taskpane.DisplayWindowFromHandlex64(_control.Handle.ToInt64());
+                // It has a parent now, and nobody sizes it while no document is open.
+                _control.Fit();
 
                 // `as` (not a hard cast) so a wrapper that does not expose the event
                 // interface just degrades to the control's polling.

@@ -228,6 +228,124 @@ namespace HeliosVault
             catch { return "SolidWorks could not open " + VaultItem.FileName(path) + "."; }
         }
 
+        public List<string> Recent() => Try(() =>
+        {
+            var list = new List<string>();
+            if (_sw.GetRecentFiles() is object[] all)
+                foreach (var o in all) if (o is string s && s.Length > 0) list.Add(s);
+            return list;
+        }, null);
+
+        /// <summary>SolidWorks's own picture of a file. It writes it to a file, so that is where it goes first.</summary>
+        public byte[] Preview(string path) => Try(() =>
+        {
+            var to = Path.Combine(Path.GetTempPath(), "helios-preview-" + Guid.NewGuid().ToString("N") + ".bmp");
+            try
+            {
+                if (!_sw.GetPreviewBitmapFile(Win(path), "", to) || !File.Exists(to)) return null;
+                return new FileInfo(to).Length < 8 * 1024 * 1024 ? File.ReadAllBytes(to) : null;
+            }
+            finally { Try(() => { File.Delete(to); return true; }, false); }
+        }, null);
+
+        public List<KeyValuePair<string, string>> Facts()
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            void Add(string k, string v) { if (!string.IsNullOrWhiteSpace(v) && list.Count < 24) list.Add(new KeyValuePair<string, string>(k, v.Trim())); }
+            try
+            {
+                var d = _sw.IActiveDoc2;
+                if (d == null) return list;
+                var config = Try(() => d.ConfigurationManager?.ActiveConfiguration?.Name, null);
+                if (d is IPartDoc part) Add("Material", Try(() => part.GetMaterialPropertyName2(config ?? "", out _), null));
+                Add("Configuration", config);
+                // What the part's own configuration says comes before what the file says.
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var c in config == null ? new[] { "" } : new[] { config, "" })
+                {
+                    var props = Try(() => d.Extension.get_CustomPropertyManager(c) as ICustomPropertyManager, null);
+                    if (props == null || !(Try(() => props.GetNames(), null) is object[] names)) continue;
+                    foreach (var o in names)
+                    {
+                        if (!(o is string name) || !seen.Add(name)) continue;
+                        // As it is now: never worked out anew, which could mean a rebuild.
+                        string val = null, resolved = null;
+                        Try(() => props.Get5(name, true, out val, out resolved, out _), 0);
+                        Add(name, string.IsNullOrEmpty(resolved) ? val : resolved);
+                    }
+                }
+            }
+            catch { /* what was read is shown */ }
+            return list;
+        }
+
+        public string Mass() => Try(() =>
+        {
+            var m = _sw.IActiveDoc2?.Extension?.CreateMassProperty();
+            if (m == null) return null;
+            double kg = m.Mass;
+            return kg <= 0 ? null : kg >= 1 ? kg.ToString("0.000") + " kg" : (kg * 1000).ToString("0.0") + " g";
+        }, null);
+
+        public List<ExportKind> Exports() => Try(() =>
+        {
+            var d = _sw.IActiveDoc2;
+            var list = new List<ExportKind>();
+            switch (d == null ? 0 : d.GetType())
+            {
+                case (int)swDocumentTypes_e.swDocPART:
+                    list.Add(new ExportKind("STEP", ".step"));
+                    list.Add(new ExportKind("Flat pattern DXF", ".dxf"));
+                    break;
+                case (int)swDocumentTypes_e.swDocASSEMBLY:
+                    list.Add(new ExportKind("STEP", ".step"));
+                    break;
+                case (int)swDocumentTypes_e.swDocDRAWING:
+                    list.Add(new ExportKind("PDF", ".pdf"));
+                    list.Add(new ExportKind("DXF", ".dxf"));
+                    break;
+            }
+            return list;
+        }, new List<ExportKind>());
+
+        public string Export(ExportKind kind, string to)
+        {
+            try
+            {
+                var d = _sw.IActiveDoc2;
+                if (d == null) return "No document is open.";
+                if (File.Exists(to)) return "There is already a file called " + Path.GetFileName(to) + ".";
+                bool ok;
+                if (d is IPartDoc part && kind.Ext == ".dxf")
+                {
+                    // Sheet metal only: 1 is the flat pattern's outline.
+                    ok = part.ExportToDWG2(to, d.GetPathName(), (int)swExportToDWG_e.swExportToDWG_ExportSheetMetal, true, null, false, false, 1, null);
+                    return ok && File.Exists(to) ? null : "SolidWorks made no flat pattern. Is it a sheet metal part?";
+                }
+                int err = 0, warn = 0;
+                // Copy: the open document stays the file it is.
+                ok = d.Extension.SaveAs(to, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                    (int)(swSaveAsOptions_e.swSaveAsOptions_Silent | swSaveAsOptions_e.swSaveAsOptions_Copy), null, ref err, ref warn);
+                return ok && err == 0 && File.Exists(to) ? null : "SolidWorks could not export it.";
+            }
+            catch { return "SolidWorks could not export it."; }
+        }
+
+        public string PickFolder(string title, string from)
+        {
+            try
+            {
+                using (var f = new System.Windows.Forms.FolderBrowserDialog { Description = title, ShowNewFolderButton = true })
+                {
+                    if (!string.IsNullOrEmpty(from)) f.SelectedPath = from;
+                    return f.ShowDialog() == System.Windows.Forms.DialogResult.OK ? f.SelectedPath : null;
+                }
+            }
+            catch { return null; }
+        }
+
+        public bool FileExists(string path) => Try(() => File.Exists(Win(path)), false);
+
         public string Insert(string path)
         {
             var name = VaultItem.FileName(path);

@@ -164,7 +164,8 @@ namespace HeliosVault
         /// <summary>Every few seconds.</summary>
         public Task Poll() => Run(async () =>
         {
-            if (_polling) return; // the last one is still waiting
+            // The last one is still waiting: what is on show grows old all the same.
+            if (_polling) { Draw(); return; }
             _polling = true;
             try
             {
@@ -176,6 +177,9 @@ namespace HeliosVault
                 if (Busy == null)
                 {
                     await LookDoc(quiet: true);
+                    if (AtHome) await LookHome(now: false);
+                    if (_tick % 8 == 1) await LookWatched();
+                    await LookPeople();
                     if (_tick % 3 == 0)
                     {
                         if (Tab == Tab.Parts) await LookParts(quiet: true);
@@ -196,16 +200,20 @@ namespace HeliosVault
         {
             await LookDoc(quiet: false);
             if (Tab == Tab.Parts) await LookParts(quiet: false);
+            if (AtHome) await LookHome(now: false);
             Draw();
         });
 
         public Task Refresh() => Run(async () =>
         {
             _versionsFor = null;
+            _refsFor = null;
             _all = null;
             await LookHealth();
             await LookDoc(quiet: false);
+            LookFacts(force: true);
             await LookTab();
+            if (AtHome) await LookHome(now: true);
             Draw();
         });
 
@@ -214,6 +222,8 @@ namespace HeliosVault
             Tab = tab;
             Draw();
             await LookTab();
+            if (AtHome) await LookHome(now: false);
+            else if (tab == Tab.File && File != null && File.Tracked) await LookRefs(File);
             Draw();
         });
 
@@ -231,6 +241,7 @@ namespace HeliosVault
         private async Task LookHealth()
         {
             var r = await _b.Health();
+            Heard(r);
             if (r.TimedOut && Conn == Conn.On) return; // busy, not gone
             if (!r.Ok || r.Json == null)
             {
@@ -242,6 +253,9 @@ namespace HeliosVault
             Conn = Json.Bool(r.Json, "hasSession") ? Conn.On : Conn.SignedOut;
             VaultRoot = Json.Str(r.Json, "vaultRoot");
             HeliosTheme = Json.Str(r.Json, "theme") ?? HeliosTheme;
+            ServerOk = Json.Has(r.Json, "serverOk") ? Json.Bool(r.Json, "serverOk") : (bool?)null;
+            var s = Json.Obj(r.Json, "sync");
+            Sync = s == null ? null : new SyncNow { Done = (int)(Json.Long(s, "done") ?? 0), Total = (int)(Json.Long(s, "total") ?? 0) };
             Api = (int)(Json.Long(r.Json, "api") ?? 1);
         }
 
@@ -277,12 +291,16 @@ namespace HeliosVault
                 _partsFor = null;
                 _partsSeq++;
                 PartsLooking = 0;
+                Refs = null;
+                _refsFor = null;
                 _synced = null;
                 // What was said or asked about the document before is not about this one.
                 if (Note?.Path != null && Same(Note.Path, was)) Note = null;
                 if (Line != null && Line.Paths.Count == 1 && Same(Line.Paths[0], was)) Line = null;
             }
             Doc = doc;
+            _counterpart = FindCounterpart();
+            LookFacts(force: false);
             if (doc?.Path == null || doc.Virtual || Conn == Conn.Off || Conn == Conn.SignedOut)
             {
                 if (doc != null && doc.Virtual) File = new VaultItem { Path = doc.Path, Name = PartName(new PartInfo { Path = doc.Path, Virtual = true }), Virtual = true, Dirty = doc.Dirty };
@@ -296,6 +314,7 @@ namespace HeliosVault
 
             int seq = ++_docSeq;
             var r = await _b.Status(doc.Path);
+            Heard(r);
             if (seq != _docSeq) return; // another document meanwhile
             Asking = false;
             if (r.Unreachable) { Conn = Conn.Off; return; }
@@ -309,10 +328,14 @@ namespace HeliosVault
             var latest = Json.Obj(r.Json, "latest");
             Latest = latest == null ? null : VersionInfo.From(latest);
             f.LatestNum = Latest?.Num;
+            f.AutoSync = Json.Has(r.Json, "autoSync") ? Json.Bool(r.Json, "autoSync") : (bool?)null;
             File = f;
             SyncReadOnly(f);
             Draw();
-            if (f.Tracked && (!Same(_versionsFor, f.Path) || _versionsFor == null || _versionsAt != f.LatestNum)) await LookVersions(f);
+            if (f.Tracked && (!Same(_versionsFor, f.Path) || _versionsFor == null || _versionsAt != f.LatestNum
+                // The names came after the versions did.
+                || (Api >= 3 && _tick % 6 == 0 && Versions != null && Versions.Any(v => v.Author == null)))) await LookVersions(f);
+            if (f.Tracked) await LookRefs(f);
         }
 
         // A lock that changed in the Helios window while the document stays open here.
@@ -374,6 +397,7 @@ namespace HeliosVault
                 var by = ByPath(r);
                 foreach (var p in part) if (by.TryGetValue(Key(p.Path), out var d)) p.ReadState(d);
             }
+            foreach (var p in list) p.Outside = !p.Tracked && !p.Virtual && !UnderRoot(p.Path);
             Parts = list;
             _partsFor = doc.Path;
             Draw();
@@ -390,6 +414,7 @@ namespace HeliosVault
                 Draw();
             }
             PartsLooking = 0;
+            if (!quiet) await LookTeam();
         }
 
         private static void KeepLocal(List<VaultItem> was, List<VaultItem> now)
@@ -545,15 +570,7 @@ namespace HeliosVault
             if (seq != _dirSeq) return;
             if (!r.Ok) { VaultError = Words.Refusal(r.Error); return; }
             VaultError = null;
-            Folders = Json.List(r.Json, "folders").Select(d => new FolderItem
-            {
-                Name = Json.Str(d, "name") ?? "",
-                Dir = Join(dir, Json.Str(d, "name") ?? ""),
-                Files = (int)(Json.Long(d, "files") ?? 0),
-                Mine = (int)(Json.Long(d, "mine") ?? 0),
-                Others = (int)(Json.Long(d, "others") ?? 0),
-                LeftOut = Json.Bool(d, "leftOut"),
-            }).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            Folders = FoldersOf(r, dir);
             var files = Json.List(r.Json, "files").Select(VaultItem.From).ToList();
             KeepLocal(Files, files);
             Files = files;
@@ -566,6 +583,16 @@ namespace HeliosVault
                 Draw();
             }
         }
+
+        private static List<FolderItem> FoldersOf(BridgeResult r, string dir) => Json.List(r.Json, "folders").Select(d => new FolderItem
+        {
+            Name = Json.Str(d, "name") ?? "",
+            Dir = Join(dir, Json.Str(d, "name") ?? ""),
+            Files = (int)(Json.Long(d, "files") ?? 0),
+            Mine = (int)(Json.Long(d, "mine") ?? 0),
+            Others = (int)(Json.Long(d, "others") ?? 0),
+            LeftOut = Json.Bool(d, "leftOut"),
+        }).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
         private static string Join(string dir, string name) => dir.Length == 0 ? name : dir + "/" + name;
         private static bool Under(string folder, string dir) =>

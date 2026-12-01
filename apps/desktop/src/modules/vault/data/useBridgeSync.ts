@@ -552,6 +552,9 @@ export function useBridgeSync(): void {
     return { cleanRoot, base };
   }, [files, folders, vaults, root, leftOutHere]);
 
+  // The directory lists every account there is: who is not in it has none anymore.
+  const names = useMemo(() => (user ? Object.fromEntries(people) : {}), [people, user]);
+
   // Merge lock state onto the memoized paths and push — debounced, off the
   // synchronous lock-change/click path. Compared first, so an identical snapshot
   // doesn't re-cross the IPC boundary: by the paths (they only change identity
@@ -570,19 +573,19 @@ export function useBridgeSync(): void {
       }
       const myId = user?.id ?? null;
       const was = lastPush.current;
-      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === people) return;
-      lastPush.current = { built, locks: lockSig, me: myId, people };
+      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === names) return;
+      lastPush.current = { built, locks: lockSig, me: myId, people: names };
       const snapFiles = built.base.map((b) => {
         const lock = lockByFile.get(b.fileId) ?? null;
         return {
           ...b,
-          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId, name: people.get(lock.user_id) ?? null, since: lock.acquired_at ?? null } : null,
+          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId, name: names[lock.user_id] ?? null, since: lock.acquired_at ?? null } : null,
         };
       });
       safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles } });
     }, 400);
     return () => clearTimeout(handle);
-  }, [built, locks, people, user?.id]);
+  }, [built, locks, names, user?.id]);
 
   // How the pane should look, and the authors in a version list.
   const theme = useTheme();
@@ -595,7 +598,6 @@ export function useBridgeSync(): void {
   // classic one keeps that to itself: then nothing is said, not "nothing".
   const updates = useStoreSlice(vaultStore, updatesOf);
   const sync = useStoreSlice(syncStore, syncOf);
-  const names = useMemo(() => (user ? Object.fromEntries(people) : {}), [people, user]);
   useEffect(() => {
     const [updatesFor, ids] = updates === null ? [null, []] : (JSON.parse(updates) as [string, string[]]);
     safeInvoke("bridge_set_ui", {
