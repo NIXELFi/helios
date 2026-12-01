@@ -10,6 +10,10 @@ import { subscribeLockChanges } from "./lock-events";
 import { subscribeVaultEvents } from "./vault-events";
 import { fetchVaultCursor } from "./vault-cursor";
 import { useInterval } from "./useInterval";
+import { fetchDirectory } from "./usePeopleNames";
+import { leaveOutTest, parseLeaveOut } from "./leave-out";
+import { useAllMyLeaveOut } from "./useLeaveOut";
+import { useTheme } from "../../../lib/theme";
 import type { Folder, Lock, Vault, VaultFile } from "./types";
 
 /**
@@ -45,6 +49,8 @@ const LOCKS_REFRESH_MS = 30_000; // 30 s — locks change on every check-in/out
  *  anyway, so the add-in's paths are at most this old. An archived
  *  vault (an old car) is pulled when its counts move, and once per session. */
 export const FULL_RELOAD_MS = 900_000;
+
+const NOBODY: ReadonlyMap<string, string> = new Map();
 
 /** One vault's part of the snapshot, with the counts it was read at. */
 interface VaultPart {
@@ -155,6 +161,9 @@ export function useBridgeSync(): void {
     });
   }, [session?.access_token, user?.id, user]);
 
+  const userId = useRef<string | null>(user?.id ?? null);
+  userId.current = user?.id ?? null;
+
   // Cross-vault data, fetched directly (not the per-vault hooks).
   const [vaults, setVaults] = useState<Vault[]>([]);
   const [files, setFiles] = useState<VaultFile[]>([]);
@@ -226,11 +235,28 @@ export function useBridgeSync(): void {
     }
   }, [client, onReloadError]);
 
+  // Who is who, so the pane can say who has a file. Once per sign-in, and only
+  // while there is a pane to say it.
+  const [people, setPeople] = useState<ReadonlyMap<string, string>>(NOBODY);
+  const peopleFor = useRef<string | null>(null);
+  const loadPeople = useCallback(() => {
+    const me = userId.current;
+    if (!client || !signedInRef.current || me === null || peopleFor.current === me) return;
+    peopleFor.current = me;
+    void (async () => {
+      try {
+        const m = await fetchDirectory(client);
+        if (userId.current === me) setPeople(m);
+      } catch {
+        // Names only: asked again at the next look.
+        if (peopleFor.current === me) peopleFor.current = null;
+      }
+    })();
+  }, [client]);
+
   // What was last read of each vault, for the signed-in person it was read as.
   const parts = useRef(new Map<string, VaultPart>());
   const partsFor = useRef<string | null>(null);
-  const userId = useRef<string | null>(user?.id ?? null);
-  userId.current = user?.id ?? null;
   const vaultsRef = useRef<Vault[]>([]);
   // Vaults the open Vault window heard a file or folder event for: a rename
   // there moves no count, so it is pulled at the next look.
@@ -299,7 +325,7 @@ export function useBridgeSync(): void {
         // fetchAllRows resolves with an error field rather than rejecting.
         if (v.error) throw v.error;
         const was = vaultsRef.current;
-        if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name)) changed = true;
+        if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name || JSON.stringify(w.leave_out ?? null) !== JSON.stringify(v.rows[i]!.leave_out ?? null))) changed = true;
         vaultsRef.current = v.rows;
         for (const id of [...held.keys()]) {
           if (!v.rows.some((x) => x.id === id)) { held.delete(id); changed = true; }
@@ -389,9 +415,10 @@ export function useBridgeSync(): void {
       if (await addinActive()) {
         void reloadStructure();
         void reloadLocks();
+        loadPeople();
       }
     })();
-  }, [reloadStructure, reloadLocks, addinActive, user?.id]);
+  }, [reloadStructure, reloadLocks, loadPeople, addinActive, user?.id]);
 
   // The bridge asks for an immediate snapshot the moment the add-in (re)connects
   // (see the guard in bridge/server.rs), so it never waits a whole interval for
@@ -404,6 +431,7 @@ export function useBridgeSync(): void {
         const un = await listen("bridge://addin-connected", () => {
           void reloadStructure();
           void reloadLocks();
+          loadPeople();
         });
         if (cancelled) un();
         else unlisten = un;
@@ -415,7 +443,7 @@ export function useBridgeSync(): void {
       cancelled = true;
       unlisten?.();
     };
-  }, [reloadStructure, reloadLocks]);
+  }, [reloadStructure, reloadLocks, loadPeople]);
 
   // Lock mutations refresh the bridge snapshot only while the add-in is
   // connected (its sole consumer); a (re)connect fires an immediate reload via
@@ -449,7 +477,7 @@ export function useBridgeSync(): void {
   // guaranteed anon 401, so the intervals stop entirely (delay null) and
   // re-arm the moment someone signs back in.
   useInterval(
-    () => void (async () => { if (backoffElapsed() && await addinActive()) void reloadStructure(); })(),
+    () => void (async () => { if (backoffElapsed() && await addinActive()) { void reloadStructure(); loadPeople(); } })(),
     client && user ? FILES_REFRESH_MS : null,
   );
   useInterval(
@@ -459,8 +487,12 @@ export function useBridgeSync(): void {
 
   // Expensive path resolution, memoized on the structural inputs only — so a
   // lock change (frequent) does NOT recompute every path.
+  const leftOutHere = useAllMyLeaveOut();
   const built = useMemo(() => {
     if (!root) return null;
+    // Only the folder rows of a vault are looked at for it: ids are unique.
+    const mine = JSON.parse(leftOutHere) as Record<string, unknown>;
+    const leftOut = new Map(vaults.map((v) => [v.id, leaveOutTest(parseLeaveOut(v.leave_out), parseLeaveOut(mine[v.id]), folders)]));
     const cleanRoot = root.replace(/[\\/]+$/, "");
     const folderById = new Map(folders.map((f) => [f.id, f]));
     const nameByVault = new Map(vaults.map((v) => [v.id, v.name]));
@@ -473,21 +505,23 @@ export function useBridgeSync(): void {
       const localPath = sub ? `${vaultRoot}/${sub}/${fileName}` : `${vaultRoot}/${fileName}`;
       return [{
         fileId: f.id,
+        vaultId: f.vault_id,
         vaultName,
         localPath,
         name: f.name,
         latestVersionId: f.latest_version_id ?? null,
+        ...(leftOut.get(f.vault_id)?.(f) ? { leftOut: true } : {}),
       }];
     });
     return { cleanRoot, base };
-  }, [files, folders, vaults, root]);
+  }, [files, folders, vaults, root, leftOutHere]);
 
   // Merge lock state onto the memoized paths and push — debounced, off the
   // synchronous lock-change/click path. Compared first, so an identical snapshot
   // doesn't re-cross the IPC boundary: by the paths (they only change identity
   // when a pull changed something) and the locks. Not by the whole snapshot as
   // JSON, which was megabytes on every lock refresh.
-  const lastPush = useRef<{ built: unknown; locks: string; me: string | null } | null>(null);
+  const lastPush = useRef<{ built: unknown; locks: string; me: string | null; people: unknown } | null>(null);
   useEffect(() => {
     if (!built) return;
     const handle = setTimeout(() => {
@@ -496,21 +530,27 @@ export function useBridgeSync(): void {
       for (const l of locks) {
         if (l.released_at) continue;
         lockByFile.set(l.file_id, l);
-        lockSig += `${l.file_id}:${l.user_id},`;
+        lockSig += `${l.file_id}:${l.user_id}:${l.acquired_at ?? ""},`;
       }
       const myId = user?.id ?? null;
       const was = lastPush.current;
-      if (was && was.built === built && was.locks === lockSig && was.me === myId) return;
-      lastPush.current = { built, locks: lockSig, me: myId };
+      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === people) return;
+      lastPush.current = { built, locks: lockSig, me: myId, people };
       const snapFiles = built.base.map((b) => {
         const lock = lockByFile.get(b.fileId) ?? null;
         return {
           ...b,
-          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId } : null,
+          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId, name: people.get(lock.user_id) ?? null, since: lock.acquired_at ?? null } : null,
         };
       });
       safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles } });
     }, 400);
     return () => clearTimeout(handle);
-  }, [built, locks, user?.id]);
+  }, [built, locks, people, user?.id]);
+
+  // How the pane should look, and the authors in a version list.
+  const theme = useTheme();
+  useEffect(() => {
+    safeInvoke("bridge_set_ui", { ui: { theme, people: user ? Object.fromEntries(people) : {} } });
+  }, [theme, people, user?.id, user]);
 }

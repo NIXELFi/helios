@@ -68,6 +68,12 @@ pub struct LockInfo {
     pub user_id: String,
     /// True when the lock belongs to the currently signed-in user.
     pub by_me: bool,
+    /// The holder as people know them, and since when (ISO). Shown only: what
+    /// acts on a lock goes by `user_id`. Absent from an older frontend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
 }
 
 /// One vault file as the add-in sees it: its vault id, its resolved local path
@@ -83,6 +89,11 @@ pub struct SnapshotFile {
     /// SOLIDWORKS could be from any vault the user has).
     #[serde(default)]
     pub vault_name: Option<String>,
+    #[serde(default)]
+    pub vault_id: Option<String>,
+    /// Helios does not download it by itself (for everyone or on this computer).
+    #[serde(default)]
+    pub left_out: bool,
     /// The file's latest-version id. The snapshot stays lean (no per-version
     /// rows); `/status` resolves version/sha from this on demand.
     #[serde(default)]
@@ -115,6 +126,18 @@ pub struct SwDoc {
     /// False: loaded behind another document, with no window of its own.
     #[serde(default)]
     pub visible: bool,
+}
+
+/// What the task pane shows and no vault row says: how Helios looks, and who is who.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiInfo {
+    /// "dark" or "light".
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// User id to name.
+    #[serde(default)]
+    pub people: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +198,46 @@ impl VersionCache {
 
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+}
+
+/// Hashes of local copies, for what is only SHOWN: a pane that asks every 4 s
+/// must not read a large assembly from disk each time. Good while the size and
+/// the time of the file are what they were. What acts on a copy hashes it again.
+#[derive(Default)]
+pub(crate) struct HashCache(HashMap<String, (u64, SystemTime, String)>);
+
+impl HashCache {
+    pub(crate) fn get(&self, path: &str, len: u64, at: SystemTime) -> Option<String> {
+        let (l, t, sha) = self.0.get(&norm_path(path))?;
+        (*l == len && *t == at).then(|| sha.clone())
+    }
+
+    pub(crate) fn put(&mut self, path: &str, len: u64, at: SystemTime, sha: String) {
+        if self.0.len() >= 20_000 {
+            self.0.clear();
+        }
+        self.0.insert(norm_path(path), (len, at, sha));
+    }
+}
+
+/// Version rows never change once written, so they are kept by id; and which
+/// version some bytes are, by file and hash. `None`: they are no version, which
+/// may change (a check-in), so it is forgotten with the file's newest version.
+#[derive(Default)]
+pub(crate) struct KnownVersions {
+    pub(crate) by_id: HashMap<String, Value>,
+    pub(crate) by_sha: HashMap<(String, String), (Option<i64>, u64)>,
+}
+
+impl KnownVersions {
+    fn bound(&mut self) {
+        if self.by_id.len() > 30_000 {
+            self.by_id.clear();
+        }
+        if self.by_sha.len() > 30_000 {
+            self.by_sha.clear();
+        }
     }
 }
 
@@ -307,6 +370,9 @@ pub struct BridgeState {
     /// Latest on an open document). The next check-out has it load them again:
     /// unlocked in place, the older model could be saved over the newer one.
     reload_owed: Mutex<HashSet<String>>,
+    ui: Mutex<UiInfo>,
+    hashes: Mutex<HashCache>,
+    known: Mutex<KnownVersions>,
     inner: RwLock<Inner>,
 }
 
@@ -336,6 +402,9 @@ impl BridgeState {
             versions: Mutex::new(VersionCache::default()),
             busy: BusySet::default(),
             reload_owed: Mutex::new(HashSet::new()),
+            ui: Mutex::new(UiInfo::default()),
+            hashes: Mutex::new(HashCache::default()),
+            known: Mutex::new(KnownVersions::default()),
             inner: RwLock::new(Inner::default()),
         }
     }
@@ -356,6 +425,61 @@ impl BridgeState {
 
     fn forget_versions(&self) {
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    pub(crate) fn theme(&self) -> Option<String> {
+        self.ui.lock().unwrap_or_else(|e| e.into_inner()).theme.clone()
+    }
+
+    pub(crate) fn name_of(&self, user_id: &str) -> Option<String> {
+        self.ui.lock().unwrap_or_else(|e| e.into_inner()).people.get(user_id).cloned()
+    }
+
+    fn set_ui(&self, ui: UiInfo) {
+        *self.ui.lock().unwrap_or_else(|e| e.into_inner()) = ui;
+    }
+
+    /// The hash of a local copy for showing, see [`HashCache`].
+    pub(crate) async fn shown_sha(&self, path: &str) -> Result<String, String> {
+        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        let at = meta.modified().map_err(|e| e.to_string())?;
+        if let Some(sha) = self.hashes.lock().unwrap_or_else(|e| e.into_inner()).get(path, meta.len(), at) {
+            return Ok(sha);
+        }
+        let sha = crate::commands::scan_folder::file_sha256(path.to_string()).await?;
+        // Written meanwhile: these bytes are not what that time and size say.
+        let same = std::fs::metadata(path).map(|m| m.len() == meta.len() && m.modified().ok() == Some(at)).unwrap_or(false);
+        if same {
+            self.hashes.lock().unwrap_or_else(|e| e.into_inner()).put(path, meta.len(), at, sha.clone());
+        }
+        Ok(sha)
+    }
+
+    pub(crate) fn version_by_id(&self, id: &str) -> Option<Value> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).by_id.get(id).cloned()
+    }
+
+    pub(crate) fn remember_versions_by_id(&self, rows: &[Value]) {
+        let mut k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        k.bound();
+        for r in rows {
+            if let Some(id) = r.get("id").and_then(|v| v.as_str()) {
+                k.by_id.insert(id.to_string(), r.clone());
+            }
+        }
+    }
+
+    /// Outer None: not asked yet, or a "no version" answer that is too old.
+    pub(crate) fn version_of_bytes(&self, file_id: &str, sha: &str) -> Option<Option<i64>> {
+        let k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let (num, at) = k.by_sha.get(&(file_id.to_string(), sha.to_ascii_lowercase()))?;
+        (num.is_some() || now_ms().saturating_sub(*at) < VERSION_CACHE_MS).then_some(*num)
+    }
+
+    pub(crate) fn remember_bytes(&self, file_id: &str, sha: &str, num: Option<i64>) {
+        let mut k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        k.bound();
+        k.by_sha.insert((file_id.to_string(), sha.to_ascii_lowercase()), (num, now_ms()));
     }
 
     /// See [`claim_busy`].
@@ -420,7 +544,12 @@ impl BridgeState {
     /// bridge-initiated check-out doesn't fire the in-app lock bus.
     pub(crate) fn mark_locked_by_me(&self, file_id: &str) {
         let Some(session) = self.session() else { return };
-        let lock = LockInfo { user_id: session.user_id, by_me: true };
+        let lock = LockInfo {
+            name: session.display_name.clone().or_else(|| session.email.clone()),
+            user_id: session.user_id,
+            by_me: true,
+            since: None,
+        };
         let mut inner = self.write();
         // Record the override FIRST so a concurrent snapshot push that lands
         // between the two writes still re-applies it on merge.
@@ -837,6 +966,9 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
     let other = state.read().session.as_ref().map(|s| s.user_id != session.user_id).unwrap_or(true);
     if other {
         state.forget_versions();
+        // Their people list and what their bytes were. (The theme is the computer's.)
+        state.set_ui(UiInfo { theme: state.theme(), ..Default::default() });
+        *state.known.lock().unwrap_or_else(|e| e.into_inner()) = KnownVersions::default();
     }
     state.write().session = Some(session);
 }
@@ -859,6 +991,12 @@ pub fn bridge_set_snapshot(state: State<'_, Arc<BridgeState>>, snapshot: Snapsho
     // Refresh the Explorer shell-extension cache so overlay icons / columns
     // track the vault without each shell handler hitting the HTTP API.
     state.write_shell_state();
+}
+
+/// How Helios looks and who is who, for the task pane.
+#[tauri::command]
+pub fn bridge_set_ui(state: State<'_, Arc<BridgeState>>, ui: UiInfo) {
+    state.set_ui(ui);
 }
 
 /// The UI's reply to a forwarded blob op (`bridge://op`). `result` is whatever
@@ -976,6 +1114,27 @@ mod tests {
         assert_eq!(clean_sw_docs((0..5000).map(|i| d(&format!("C:/{i:05}"))).collect()).len(), SW_DOCS_MAX);
     }
 
+    #[test]
+    fn a_hash_counts_only_for_the_file_it_was_read_from() {
+        let mut c = HashCache::default();
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        c.put(r"C:\Vault\A.SLDPRT", 10, t, "abc".into());
+        assert_eq!(c.get("c:/vault/a.sldprt", 10, t).as_deref(), Some("abc"));
+        assert!(c.get("c:/vault/a.sldprt", 11, t).is_none());
+        assert!(c.get("c:/vault/a.sldprt", 10, t + std::time::Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_lock_from_an_older_window_has_no_name_and_still_reads() {
+        let l: LockInfo = serde_json::from_str(r#"{"userId":"u","byMe":false}"#).unwrap();
+        assert_eq!((l.name, l.since), (None, None));
+        // and an older add-in gets the shape it knows.
+        let plain = LockInfo { user_id: "u".into(), by_me: true, ..Default::default() };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"userId":"u","byMe":true}"#);
+        // A name that arrives later is the same lock.
+        assert!(lock_matches(&Some(plain.clone()), &Some(LockInfo { name: Some("Ann".into()), ..plain })));
+    }
+
     fn sf(id: &str, path: &str, lock: Option<LockInfo>) -> SnapshotFile {
         SnapshotFile {
             file_id: id.into(),
@@ -996,8 +1155,8 @@ mod tests {
         let snapshot = Snapshot {
             vault_root: Some("C:/Vault".into()),
             files: vec![
-                sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true })),
-                sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false })),
+                sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
+                sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() })),
                 sf("c", "C:/Vault/SDM26/Free.SLDPRT", None),
             ],
         };
@@ -1027,15 +1186,15 @@ mod tests {
 
     #[test]
     fn lock_matches_equivalence() {
-        let me = LockInfo { user_id: "me".into(), by_me: true };
-        let me2 = LockInfo { user_id: "me".into(), by_me: true };
-        let other = LockInfo { user_id: "him".into(), by_me: false };
+        let me = LockInfo { user_id: "me".into(), by_me: true, ..Default::default() };
+        let me2 = LockInfo { user_id: "me".into(), by_me: true, ..Default::default() };
+        let other = LockInfo { user_id: "him".into(), by_me: false, ..Default::default() };
         assert!(lock_matches(&None, &None));
         assert!(lock_matches(&Some(me.clone()), &Some(me2)));
         assert!(!lock_matches(&Some(me), &None));
         assert!(!lock_matches(&None, &Some(other.clone())));
         assert!(!lock_matches(
-            &Some(LockInfo { user_id: "me".into(), by_me: true }),
+            &Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }),
             &Some(other)
         ));
     }
@@ -1050,7 +1209,7 @@ mod tests {
         optimistic.insert(
             "f1".into(),
             OptimisticOverride {
-                lock: Some(Some(LockInfo { user_id: "me".into(), by_me: true })),
+                lock: Some(Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
                 latest_version_id: None,
                 applied_ms: 1_000_000,
             },
@@ -1070,7 +1229,7 @@ mod tests {
         let merged = merge_snapshot(
             Snapshot {
                 vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true }))],
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_200,
@@ -1082,7 +1241,7 @@ mod tests {
         let merged = merge_snapshot(
             Snapshot {
                 vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false }))],
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_300,
@@ -1104,7 +1263,7 @@ mod tests {
             "f1".into(),
             OptimisticOverride { lock: Some(None), latest_version_id: None, applied_ms: 1_000_000 },
         );
-        let coworker = || Some(LockInfo { user_id: "him".into(), by_me: false });
+        let coworker = || Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() });
 
         // Inside the TTL the override still wins (that's the race it exists for).
         let merged = merge_snapshot(
@@ -1158,7 +1317,7 @@ mod tests {
         let merged = merge_snapshot(
             Snapshot {
                 vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false }))],
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_200,

@@ -26,7 +26,7 @@ fn set_close_to_tray(state: tauri::State<'_, CloseBehavior>, enabled: bool) {
 }
 
 /// Show + focus the main window (from the tray).
-fn show_main(app: &tauri::AppHandle) {
+pub(crate) fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -339,6 +339,7 @@ pub fn run() {
             bridge::bridge_set_session,
             bridge::bridge_clear_session,
             bridge::bridge_set_snapshot,
+            bridge::bridge_set_ui,
             bridge::bridge_respond,
             bridge::bridge_addin_active,
             bridge::bridge_sw_docs,

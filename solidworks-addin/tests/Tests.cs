@@ -1,0 +1,599 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace HeliosVault.Tests
+{
+    /// <summary>
+    /// `HeliosVault.Tests.exe` runs these; `HeliosVault.Tests.exe shots DIR` draws the pane
+    /// to pictures, with no window. No packages: it builds wherever the add-in does.
+    /// </summary>
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            if (args.Length > 1 && args[0] == "shots") return Shots.All(args[1], args.Length > 2 ? args[2] : null);
+            int ok = 0, bad = 0;
+            foreach (var m in typeof(Tests).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                try { m.Invoke(null, null); ok++; }
+                catch (Exception ex) { bad++; Console.WriteLine("FAIL " + m.Name + ": " + (ex.InnerException ?? ex).Message); }
+            }
+            Console.WriteLine(ok + " passed, " + bad + " failed");
+            return bad == 0 ? 0 : 1;
+        }
+    }
+
+    internal static class Tests
+    {
+        private static readonly DateTime Now = new DateTime(2026, 12, 1, 14, 0, 0);
+        private const string P = "C:/Helios/CAR1/Chassis/Tab.SLDPRT", A = "C:/Helios/CAR1/Chassis/Frame.SLDASM";
+
+        private static void Is(object got, object want, string what = "")
+        {
+            if (!Equals(got, want)) throw new Exception(what + " got <" + got + "> want <" + want + ">");
+        }
+        private static void Yes(bool b, string what) { if (!b) throw new Exception(what); }
+        private static void Did(FakeSw sw, params string[] want) => Is(string.Join("; ", sw.Did), string.Join("; ", want), "SolidWorks");
+        private static List<string> Writes(FakeBridge b) => b.Calls.Where(c => "checkout checkin cancel get add".Split(' ').Contains(c.Split(' ')[0])).ToList();
+
+        private static (PaneController, FakeBridge, FakeSw) New(params F[] files)
+        {
+            var b = new FakeBridge();
+            b.All.AddRange(files);
+            var sw = new FakeSw();
+            return (new PaneController(b, sw, null, () => Now), b, sw);
+        }
+        private static F File(string path = P, string here = "current", int latest = 3, int local = 3) =>
+            new F { Path = path, Folder = "CAR1/Chassis", Here = here, Latest = latest, Local = local };
+        private static F Mine(F f) { f.Out = f.Mine = true; f.Since = Now.AddHours(-2); return f; }
+        private static F Theirs(F f, string name = "Ann Lee") { f.Out = true; f.Holder = name; f.Since = Now.AddHours(-2); return f; }
+
+        // -- the reason the tree was empty and the assembly all grey --------------
+
+        public static void The_old_reading_of_a_list_read_nothing()
+        {
+            var text = "{\"items\":[{\"path\":\"a\"}]}";
+            // As VaultTreePanel and the assembly branch read it, up to 3.9.1.
+            var old = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+            Yes(!(old["items"] is object[]), "a nested list is not an object[]");
+            Yes(old["items"] is System.Collections.ArrayList, "it is an ArrayList");
+            Is(Json.List(Json.Parse(text), "items").Count, 1);
+        }
+
+        public static void A_list_of_more_than_two_megabytes_is_read()
+        {
+            var text = Json.Write(new { files = Enumerable.Range(0, 20000).Select(i => new { path = "C:/Helios/CAR1/Folder/A part with a long name " + i + ".SLDPRT", name = "n", checkedOut = false, checkedOutByMe = false }).ToArray() });
+            Yes(text.Length > 2 * 1024 * 1024, "bigger than the old limit");
+            bool threw = false;
+            try { new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text); } catch (InvalidOperationException) { threw = true; }
+            catch (ArgumentException) { threw = true; }
+            Yes(threw, "the default limit refuses it");
+            Is(Json.List(Json.Parse(text), "files").Count, 20000);
+        }
+
+        public static void The_parts_of_the_assembly_have_their_state()
+        {
+            var (c, b, sw) = New(File(A), File(), Theirs(File("C:/Helios/CAR1/Chassis/Node.SLDPRT")), File("C:/Helios/CAR1/Chassis/Old.SLDPRT", "behind", 5, 4));
+            sw.Bring(A);
+            sw.Components = new List<PartInfo>
+            {
+                new PartInfo { Path = P, Count = 4 }, new PartInfo { Path = "C:/Helios/CAR1/Chassis/Node.SLDPRT", Count = 1 }, new PartInfo { Path = "C:/Helios/CAR1/Chassis/Old.SLDPRT", Count = 1 },
+                new PartInfo { Path = "C:/Temp/swx1/Part1^Frame.SLDPRT", Count = 1, Virtual = true }, new PartInfo { Path = "C:/Users/x/Desktop/Loose.SLDPRT", Count = 1 },
+            };
+            c.Poll().Wait();
+            c.Go(Tab.Parts).Wait();
+            Is(string.Join("; ", c.Parts.Select(p => p.Name + "=" + Words.RowFact(p, Now))),
+                "Frame.SLDASM=; Loose.SLDPRT=Not in vault; Node.SLDPRT=Ann 2 hours; Old.SLDPRT=Update to v5; Tab.SLDPRT=; Part1=In assembly");
+            Is(c.Parts.First(p => p.Name == "Tab.SLDPRT").Count, 4);
+            c.SetAttention(true);
+            Is(string.Join(",", c.ShownParts.Select(p => p.Name)), "Loose.SLDPRT,Old.SLDPRT");
+        }
+
+        public static void A_virtual_part_is_never_asked_about_or_acted_on()
+        {
+            var (c, b, sw) = New();
+            sw.Bring("C:/Temp/swx1/Part1^Frame.SLDPRT");
+            c.Poll().Wait();
+            Yes(!b.Calls.Any(x => x.StartsWith("status")), "Helios was asked about it");
+            Is(Words.Fact(c.File, null, Now), "Saved inside the assembly. It is checked in with it.");
+            c.CheckOut(new[] { sw.Front.Path }).Wait();
+            c.Get(new[] { sw.Front.Path }).Wait();
+            Is(Writes(b).Count, 0);
+            Yes(!c.CanAdd, "it cannot be added");
+        }
+
+        // -- what is said ----------------------------------------------------------
+
+        public static void Facts()
+        {
+            string Say(F f, bool dirty = false, int? latest = null)
+            {
+                var (c, b, sw) = New(f);
+                sw.Bring(f.Path, dirty);
+                c.Poll().Wait();
+                return Words.Fact(c.File, c.Latest, Now);
+            }
+            Is(Say(File()), "v3, current. 4.2 MB.");
+            Is(Say(File(here: "behind", local: 2)), "You have v2. The vault has v3.");
+            Is(Say(Theirs(File())), "Ann Lee, 2 hours. v3.");
+            Is(Say(Theirs(File(), null)), "Another member, 2 hours. v3.");
+            Is(Say(Mine(File())), "v3, yours since 12:00 PM.");
+            Is(Say(Mine(File(here: "edited", local: 0))), "v3, edited. Yours since 12:00 PM.");
+            Is(Say(Mine(File()), dirty: true), "v3, unsaved in SolidWorks. Yours since 12:00 PM.");
+            Is(Say(File(here: "edited", local: 0)), "Edited on this computer, not checked out.");
+            Is(Say(Theirs(File(here: "edited", local: 0))), "Edited on this computer, not checked out. Ann Lee has it.");
+            Is(Say(File(here: null, local: 0)), "v3.");
+            Is(Words.Fact(new VaultItem { Tracked = true, Who = Who.Other }, null, Now), "Checked out by another member.");
+        }
+
+        public static void Notes_are_shown_as_people_wrote_them()
+        {
+            Is(Words.Note("bulk check-in"), null);
+            Is(Words.Note("  "), null);
+            Is(Words.Note("Moved the tab \u2014 clears the hub"), "Moved the tab, clears the hub");
+            Is(Words.Note("restored from v4: wrong bolt"), "v4 put back, wrong bolt");
+        }
+
+        public static void Refusals_are_sentences()
+        {
+            Is(Words.Refusal("no active lock held by caller"), "You no longer have it checked out.");
+            Is(Words.Refusal("the download did not complete"), "The download did not complete.");
+            Is(Words.Refusal("duplicate key value violates unique constraint"), "Somebody else has just checked it out.");
+            Is(Words.Refusal(null), "Helios did not say why.");
+        }
+
+        // -- a check-in -------------------------------------------------------------
+
+        public static void A_check_in_saves_first_and_sends_the_note()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P, dirty: true);
+            c.Poll().Wait();
+            c.AskCheckIn(new[] { P });
+            c.Line.Note = " Wider slot ";
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "checkin [ Wider slot ] Tab.SLDPRT");
+            Did(sw, "save Tab.SLDPRT", "readonly Tab.SLDPRT");
+            Is(c.Note.Text, "Checked in v4.");
+            Is(c.Line, null);
+        }
+
+        public static void What_could_not_be_saved_is_not_checked_in()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P, dirty: true).SaveWorks = false;
+            c.Poll().Wait();
+            c.AskCheckIn(new[] { P });
+            c.CommitLine().Wait();
+            Is(Writes(b).Count, 0);
+            Is(c.Note.Text, "SolidWorks could not save it, so it was not checked in.");
+        }
+
+        public static void Saved_again_during_a_check_in_stays_writable()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P);
+            c.Poll().Wait();
+            b.Next["checkin"] = p => FakeBridge.Ok(new { ok = true, result = new { ok = true, versionNum = 4, savedAgain = true } });
+            c.AskCheckIn(new[] { P });
+            c.CommitLine().Wait();
+            Did(sw);
+            Yes(c.Note.Text.Contains("saved again"), c.Note.Text);
+        }
+
+        public static void Several_go_one_after_the_other_and_say_what_failed()
+        {
+            string q = "C:/Helios/CAR1/Chassis/Node.SLDPRT";
+            var (c, b, sw) = New(File(), File(q));
+            c.Poll().Wait();
+            b.Next["checkout"] = p => p == q ? FakeBridge.Bad(409, "file is already checked out") : null;
+            c.CheckOut(new[] { P, q }).Wait();
+            Is(string.Join("; ", Writes(b)), "checkout Tab.SLDPRT; checkout Node.SLDPRT");
+            Is(c.Note.Text, "Checked out 1 of 2. Node.SLDPRT: File is already checked out.");
+            Is(c.Note.Tone, Tone.Bad);
+        }
+
+        public static void Stop_ends_a_run_after_the_file_under_way()
+        {
+            string q = "C:/Helios/CAR1/Chassis/Node.SLDPRT";
+            var (c, b, sw) = New(File(), File(q));
+            c.Poll().Wait();
+            b.Next["checkout"] = p => { c.Stop(); return null; };
+            c.CheckOut(new[] { P, q }).Wait();
+            Is(Writes(b).Count, 1);
+            Is(c.Note.Text, "Stopped. Checked out 1 of 2.");
+        }
+
+        // -- nothing is lost --------------------------------------------------------
+
+        public static void Getting_a_newer_version_lets_go_and_reads_again()
+        {
+            var (c, b, sw) = New(File(here: "behind", local: 2));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.Get(new[] { P }).Wait();
+            Did(sw, "release Tab.SLDPRT", "reload ro Tab.SLDPRT");
+            Is(c.File.Here, Here.Current);
+        }
+
+        public static void Unsaved_changes_are_never_got_over()
+        {
+            var (c, b, sw) = New(File(here: "behind", local: 2));
+            sw.Bring(P, dirty: true);
+            c.Poll().Wait();
+            c.Get(new[] { P }).Wait();
+            Is(Writes(b).Count, 0);
+            Did(sw);
+            Yes(c.Note.Text.Contains("unsaved changes"), c.Note.Text);
+        }
+
+        public static void An_edit_made_while_the_file_was_on_its_way_stays()
+        {
+            var (c, b, sw) = New(File(here: "behind", local: 2));
+            sw.Bring(P);
+            sw.Meanwhile = () => sw.Dirty.Add(P);
+            c.Poll().Wait();
+            c.Get(new[] { P }).Wait();
+            Did(sw, "release Tab.SLDPRT", "reload-refused Tab.SLDPRT");
+            Yes(sw.Dirty.Contains(P), "the edit is still there");
+            Yes(c.Note.Text.Contains("could not be read again"), c.Note.Text);
+        }
+
+        public static void A_failed_get_still_gives_the_file_back_to_solidworks()
+        {
+            var (c, b, sw) = New(File(here: "behind", local: 2));
+            sw.Bring(P);
+            c.Poll().Wait();
+            b.Next["get"] = p => FakeBridge.Bad(502, "download failed");
+            c.Get(new[] { P }).Wait();
+            Did(sw, "release Tab.SLDPRT", "reload ro Tab.SLDPRT");
+            Is(c.Note.Text, "Download failed.");
+        }
+
+        public static void A_check_out_of_an_older_copy_reads_the_newest_writable()
+        {
+            var (c, b, sw) = New(File(here: "behind", local: 2));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.CheckOut(new[] { P }).Wait();
+            Did(sw, "release Tab.SLDPRT", "reload rw Tab.SLDPRT", "writable Tab.SLDPRT");
+            Is(c.Note.Text, "Got the newest version and checked it out.");
+        }
+
+        public static void Helios_fetched_although_nobody_knew_it_was_older()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            b.Next["checkout"] = p => FakeBridge.Ok(new { ok = true, fetched = true });
+            c.CheckOut(new[] { P }).Wait();
+            Did(sw, "reload rw Tab.SLDPRT");
+        }
+
+        public static void An_assembly_is_not_read_again_while_a_part_of_it_is_unsaved()
+        {
+            var (c, b, sw) = New(File(A, "behind", 3, 2), File());
+            sw.Bring(P, dirty: true);
+            sw.Bring(A);
+            c.Poll().Wait();
+            c.Get(new[] { A }).Wait();
+            c.CheckOut(new[] { A }).Wait();
+            Is(Writes(b).Count, 0);
+            Did(sw);
+            Yes(c.Note.Text.Contains("Save or close them first"), c.Note.Text);
+            Mine(b.Find(A)).Here = "edited";
+            c.Poll().Wait();
+            c.AskUndo(A);
+            c.CommitLine().Wait();
+            Is(Writes(b).Count, 0);
+            Did(sw, "writable Frame.SLDASM"); // the lock came from elsewhere
+        }
+
+        public static void A_plain_check_out_does_not_reload()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.CheckOut(new[] { P }).Wait();
+            Did(sw, "writable Tab.SLDPRT");
+            Is(c.File.Who, Who.Me);
+        }
+
+        public static void An_undo_without_changes_never_asks_to_discard()
+        {
+            var (c, b, sw) = New(Mine(File()));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            Is(c.Line.Kind, Line.Kinds.Undo);
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "cancel False Tab.SLDPRT");
+            Did(sw, "readonly Tab.SLDPRT");
+        }
+
+        public static void An_undo_says_what_is_deleted_before_it_discards()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            Is(c.Line.Kind, Line.Kinds.UndoLosing);
+            Yes(c.Line.Why.Contains("deleted from this computer") && c.Line.Why.Contains("v3"), c.Line.Why);
+            Is(Writes(b).Count, 0, "nothing before the yes");
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "cancel True Tab.SLDPRT");
+            Did(sw, "release Tab.SLDPRT", "reload ro discard Tab.SLDPRT");
+        }
+
+        public static void Changes_found_only_by_helios_are_another_question()
+        {
+            var (c, b, sw) = New(Mine(File()));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            b.Find(P).Here = "edited"; // saved from elsewhere after the question
+            c.CommitLine().Wait();
+            Is(string.Join("; ", Writes(b)), "cancel False Tab.SLDPRT");
+            Is(c.Line.Kind, Line.Kinds.UndoLosing);
+            Yes(b.Find(P).Mine, "still checked out");
+        }
+
+        public static void Edited_in_solidworks_after_the_question_is_another_question()
+        {
+            var (c, b, sw) = New(Mine(File()));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            sw.Dirty.Add(P);
+            c.CommitLine().Wait();
+            Is(Writes(b).Count, 0);
+            Is(c.Line.Kind, Line.Kinds.UndoLosing);
+        }
+
+        public static void A_refused_undo_leaves_unsaved_changes_in_solidworks()
+        {
+            var (c, b, sw) = New(Mine(File(here: "edited")));
+            sw.Bring(P, dirty: true);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            b.Next["cancel"] = p => FakeBridge.Bad(502, "Tab could not be put back", "restore_failed");
+            c.CommitLine().Wait();
+            Did(sw, "release Tab.SLDPRT");
+            Yes(sw.Dirty.Contains(P), "the changes are still there");
+            Is(c.Note.Text, "Tab could not be put back.");
+        }
+
+        public static void Not_knowing_counts_as_changed()
+        {
+            var (c, b, sw) = New(Mine(File(here: null)));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskUndo(P);
+            Is(c.Line.Kind, Line.Kinds.UndoLosing);
+        }
+
+        // -- staying in step ---------------------------------------------------------
+
+        public static void A_refusal_stays_until_it_is_read()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            b.Next["checkout"] = p => FakeBridge.Bad(409, "Tab is older than the vault's newest version.", "stale_copy");
+            c.CheckOut(new[] { P }).Wait();
+            for (int i = 0; i < 5; i++) c.Poll().Wait();
+            Is(c.Note.Text, "Tab is older than the vault's newest version.");
+            c.Dismiss();
+            Is(c.Note, null);
+        }
+
+        public static void Another_document_takes_its_own_note_and_question()
+        {
+            var (c, b, sw) = New(Mine(File()), File(A));
+            sw.Bring(P);
+            c.Poll().Wait();
+            c.AskCheckIn(new[] { P });
+            c.Line.Note = "typed";
+            c.Poll().Wait();
+            Is(c.Line?.Note, "typed", "a poll keeps what was typed");
+            sw.Bring(A);
+            c.DocChanged().Wait();
+            Is(c.Line, null);
+            Is(c.File.Name, "Frame.SLDASM");
+        }
+
+        public static void An_answer_about_the_document_before_is_not_taken()
+        {
+            var (c, b, sw) = New(File(), Theirs(File(A)));
+            c.Poll().Wait();
+            var hold = new TaskCompletionSource<bool>();
+            sw.Bring(P);
+            b.Hold = hold.Task;
+            var first = c.DocChanged();
+            sw.Bring(A);
+            var second = c.DocChanged();
+            hold.SetResult(true);
+            Task.WaitAll(first, second);
+            Is(c.File.Name, "Frame.SLDASM");
+            Is(c.File.Who, Who.Other);
+        }
+
+        public static void A_lock_changed_in_helios_flips_the_open_document()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            Did(sw); // the first look changes nothing
+            Mine(b.Find(P));
+            c.Poll().Wait();
+            Did(sw, "writable Tab.SLDPRT");
+        }
+
+        public static void Helios_gone_and_back()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            Is(c.Conn, Conn.On);
+            b.Running = false;
+            c.Poll().Wait();
+            Is(c.Conn, Conn.Off);
+            b.Running = true;
+            c.Poll().Wait();
+            Is(c.Conn, Conn.On);
+            Is(c.File.Who, Who.Nobody);
+        }
+
+        public static void Nothing_thrown_gets_out()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            b.Next["checkout"] = p => throw new InvalidOperationException("odd");
+            c.CheckOut(new[] { P }).Wait();
+            Is(c.Busy, null);
+            Yes(c.Note.Text.Contains("odd"), c.Note.Text);
+        }
+
+        public static void One_write_at_a_time()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            var hold = new TaskCompletionSource<bool>();
+            b.Hold = hold.Task;
+            var first = c.CheckOut(new[] { P });
+            var second = c.CheckOut(new[] { P });
+            hold.SetResult(true);
+            Task.WaitAll(first, second);
+            Is(Writes(b).Count, 1);
+        }
+
+        // -- an older Helios ---------------------------------------------------------
+
+        public static void An_older_Helios_still_works()
+        {
+            var (c, b, sw) = New(Mine(File()), Theirs(File("C:/Helios/CAR1/Chassis/Tabs/Node.SLDPRT"), null), File("C:/Helios/CAR0/Old.SLDPRT"));
+            b.Api = 1;
+            foreach (var f in b.All) f.Since = null;
+            sw.Bring(P);
+            c.Poll().Wait();
+            Is(Words.Fact(c.File, c.Latest, Now), "v3, checked out by you.");
+            c.Go(Tab.Yours).Wait();
+            Is(string.Join(",", c.Yours.Select(y => y.Name)), "Tab.SLDPRT");
+            c.Go(Tab.Vault).Wait();
+            Is(string.Join(",", c.Folders.Select(f => f.Name + ":" + f.Files)), "CAR0:1,CAR1:2");
+            c.OpenDir("CAR1/Chassis").Wait();
+            Is(string.Join(",", c.Folders.Select(f => f.Name)) + "|" + string.Join(",", c.Files.Select(f => f.Name)), "Tabs|Tab.SLDPRT");
+            c.Search("node").Wait();
+            Is(string.Join(",", c.Hits.Select(f => f.Name)), "Node.SLDPRT");
+            Yes(!b.Calls.Any(x => x.StartsWith("browse") || x.StartsWith("local") || x.StartsWith("mine")), "it was asked what it does not know");
+            c.Show(P).Wait();
+            Is(c.Note.Text, "This needs a newer Helios.");
+        }
+
+        // -- the vaults ----------------------------------------------------------------
+
+        public static void Browsing_and_searching()
+        {
+            var left = File("C:/Helios/CAR1/Data/run.csv");
+            left.Folder = "CAR1/Data";
+            left.LeftOut = true;
+            var (c, b, sw) = New(File(), File(A), left);
+            c.Poll().Wait();
+            c.Go(Tab.Vault).Wait();
+            c.OpenDir("CAR1").Wait();
+            Is(string.Join(",", c.Folders.Select(f => f.Name + (f.LeftOut ? "!" : ""))), "Chassis,Data!");
+            c.Search("frame").Wait();
+            Is(string.Join(",", c.Hits.Select(f => f.Name)), "Frame.SLDASM");
+            c.Search("").Wait();
+            Is(c.Hits, null);
+            Is(c.Dir, "CAR1");
+        }
+
+        public static void Only_parts_and_assemblies_go_in_an_assembly()
+        {
+            var (c, b, sw) = New(File(A));
+            VaultItem I(string path, Here h = Here.Current) => new VaultItem { Path = path, Name = VaultItem.FileName(path), Tracked = true, Here = h };
+            Is(c.InsertWhy(I(P)), "Open an assembly first");
+            sw.Bring(A);
+            c.Poll().Wait();
+            Is(c.InsertWhy(I(P)), null);
+            Is(c.InsertWhy(I(A)), "It is the open assembly");
+            Is(c.InsertWhy(I("C:/x.SLDDRW")), "Only parts and assemblies");
+            Is(c.InsertWhy(I(P, Here.NotHere)), "It is not on this computer");
+        }
+
+        public static void Only_a_file_in_the_Helios_folder_can_be_added()
+        {
+            var (c, b, sw) = New();
+            sw.Bring("C:/Users/x/Desktop/New.SLDPRT");
+            c.Poll().Wait();
+            Yes(!c.CanAdd, "outside");
+            sw.Bring("C:/Helios/CAR1/New.SLDPRT", dirty: true);
+            c.DocChanged().Wait();
+            Yes(c.CanAdd, "inside");
+            c.Add().Wait();
+            Did(sw, "save New.SLDPRT");
+            Is(c.File.Who, Who.Me);
+        }
+
+        // -- in its window --------------------------------------------------------------
+
+        private sealed class Docked : System.Windows.Forms.NativeWindow
+        {
+            public Docked()
+            {
+                // As SolidWorks's task pane holds it, but message-only: never on the screen.
+                CreateHandle(new System.Windows.Forms.CreateParams { Parent = new IntPtr(-3) });
+            }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+
+        public static void It_lives_in_a_WinForms_window_and_wants_the_keys()
+        {
+            var (_, b, sw) = New(File());
+            sw.Bring(P);
+            var host = new Docked();
+            var c = new HeliosVaultControl(sw, b) { Width = 325, Height = 700 };
+            SetParent(c.Handle, host.Handle);
+            for (int i = 0; i < 20; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+            var eh = c.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().FirstOrDefault();
+            Yes(eh != null, "WPF did not start: " + c.Controls[0].Text);
+            var src = System.Windows.PresentationSource.FromVisual(eh.Child) as System.Windows.Interop.HwndSource;
+            Yes(src != null, "the pane has no window");
+            Yes(((System.Windows.FrameworkElement)eh.Child).IsLoaded, "it is loaded");
+            Is((long)SendMessage(src.Handle, 0x87, IntPtr.Zero, IntPtr.Zero), 0x8FL, "the keys");
+            Yes(b.Calls.Contains("status Tab.SLDPRT"), "the first look came by itself");
+            c.DocChanged();
+            c.ThemeChanged();
+            c.Dispose();
+            c.DocChanged(); // SolidWorks may still say so
+            host.DestroyHandle();
+        }
+
+        // -- the look ---------------------------------------------------------------
+
+        public static void The_look_follows_SolidWorks_then_Helios_then_light()
+        {
+            var (c, b, sw) = New();
+            sw.DarkUi = true;
+            Yes(c.Dark(ThemeChoice.Match), "SolidWorks is dark");
+            Yes(!c.Dark(ThemeChoice.Light), "chosen");
+            sw.DarkUi = null;
+            Yes(!c.Dark(ThemeChoice.Match), "nobody says: light");
+            b.Theme = "dark";
+            c.Poll().Wait();
+            Yes(c.Dark(ThemeChoice.Match), "Helios is dark");
+            sw.DarkUi = false;
+            Yes(!c.Dark(ThemeChoice.Match), "SolidWorks comes first");
+        }
+    }
+}

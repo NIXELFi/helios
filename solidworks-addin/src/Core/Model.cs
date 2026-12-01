@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+
+namespace HeliosVault
+{
+    internal enum Who { Unknown, Nobody, Me, Other }
+
+    /// <summary>What the copy on this computer is. Unknown: an older Helios does not say.</summary>
+    internal enum Here { Unknown, NotHere, Current, Behind, Edited }
+
+    /// <summary>A file as the pane shows it.</summary>
+    internal sealed class VaultItem
+    {
+        public string Path;
+        public string Name;
+        /// <summary>Under the Helios folder, forward slashes: `CAR1/Chassis`.</summary>
+        public string Folder = "";
+        public bool Tracked;
+        public Who Who;
+        public string Holder;
+        public DateTime? Since;
+        public Here Here;
+        public long? LocalVersion;
+        public long? LatestNum;
+        public bool LeftOut;
+        /// <summary>Saved inside the assembly: it is no file, so the vault has nothing to do with it.</summary>
+        public bool Virtual;
+        /// <summary>How often it is in the assembly.</summary>
+        public int Count;
+        /// <summary>Unsaved in SolidWorks.</summary>
+        public bool Dirty;
+
+        public bool Loose => Tracked && Here == Here.Edited && Who != Who.Me;
+
+        /// <summary>Somebody has to look at it.</summary>
+        public bool NeedsAttention => !Virtual && (!Tracked || Here == Here.Behind || Loose || (Dirty && Who != Who.Me));
+
+        public static VaultItem From(Dictionary<string, object> d)
+        {
+            var i = new VaultItem { Path = Json.Str(d, "path"), Folder = Json.Str(d, "folder") ?? "", LeftOut = Json.Bool(d, "leftOut") };
+            i.Name = Json.Str(d, "name") ?? FileName(i.Path);
+            i.ReadState(d);
+            return i;
+        }
+
+        /// <summary>`tracked` is left out of /files, whose rows all are.</summary>
+        public void ReadState(Dictionary<string, object> d)
+        {
+            Tracked = !d.ContainsKey("tracked") || Json.Bool(d, "tracked");
+            Who = !Tracked ? Who.Unknown : !Json.Bool(d, "checkedOut") ? Who.Nobody : Json.Bool(d, "checkedOutByMe") ? Who.Me : Who.Other;
+            var l = Json.Obj(d, "lock");
+            Holder = Json.Str(l, "name");
+            Since = Json.Date(l, "since");
+        }
+
+        public static Here HereOf(string word)
+        {
+            switch (word)
+            {
+                case "notHere": return Here.NotHere;
+                case "current": return Here.Current;
+                case "behind": return Here.Behind;
+                case "edited": return Here.Edited;
+                default: return Here.Unknown;
+            }
+        }
+
+        public static string FileName(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            int i = path.LastIndexOfAny(new[] { '/', '\\' });
+            return i < 0 ? path : path.Substring(i + 1);
+        }
+    }
+
+    internal sealed class VersionInfo
+    {
+        public long Num;
+        public string Author;
+        public DateTime? At;
+        public string Note;
+        public long? Size;
+        public string Sha;
+        public long? Revision;
+
+        public static VersionInfo From(Dictionary<string, object> d) => new VersionInfo
+        {
+            Num = Json.Long(d, "version_num") ?? Json.Long(d, "versionNum") ?? 0,
+            Author = Json.Str(d, "author"),
+            At = Json.Date(d, "created_at") ?? Json.Date(d, "at"),
+            Note = Words.Note(Json.Str(d, "comment") ?? Json.Str(d, "note")),
+            Size = Json.Long(d, "size_bytes") ?? Json.Long(d, "size"),
+            Sha = Json.Str(d, "sha256"),
+            Revision = Json.Long(d, "revision"),
+        };
+    }
+
+    /// <summary>A folder of the vaults.</summary>
+    internal sealed class FolderItem
+    {
+        public string Name;
+        public string Dir;
+        public int Files, Mine, Others;
+        public bool LeftOut;
+    }
+
+    /// <summary>The document in front in SolidWorks.</summary>
+    internal sealed class DocInfo
+    {
+        /// <summary>Null: never saved.</summary>
+        public string Path;
+        public string Title;
+        public bool Dirty;
+        public bool IsAssembly;
+        public bool Virtual;
+    }
+
+    /// <summary>A component of the open assembly.</summary>
+    internal sealed class PartInfo
+    {
+        public string Path;
+        public int Count;
+        public bool Virtual;
+    }
+
+    /// <summary>One document in SOLIDWORKS memory.</summary>
+    public sealed class SwDocState
+    {
+        public string Path;
+        public bool Dirty;
+        public bool ReadOnly;
+        public bool Visible;
+    }
+
+    /// <summary>
+    /// What the pane asks of SolidWorks. Every call is made on SolidWorks's own thread
+    /// and none of them throws; false or a sentence says that it did not work.
+    /// </summary>
+    internal interface ISwHost
+    {
+        DocInfo Active();
+        /// <summary>Null: not an assembly, or SolidWorks would not say.</summary>
+        List<PartInfo> Parts();
+        /// <summary>Every document with unsaved changes. Null: SolidWorks would not say.</summary>
+        List<SwDocState> Unsaved();
+        bool IsOpen(string path);
+        /// <summary>Open with unsaved changes. Null: it is open and did not say.</summary>
+        bool? IsDirty(string path);
+        /// <summary>Save it where it is. True also when there is nothing to save.</summary>
+        bool Save(string path);
+        void SetWritable(string path, bool writable);
+        /// <summary>Let go of the file on disk, so a newer version can be put there. Must be followed by Reload.</summary>
+        bool ReleaseFile(string path);
+        /// <summary>Read it from disk again. `discard` false: only when it has no unsaved changes.</summary>
+        bool Reload(string path, bool readOnly, bool discard);
+        /// <summary>Null when it is open now, or why not.</summary>
+        string Open(string path);
+        /// <summary>Null when it is in the open assembly now, or why not.</summary>
+        string Insert(string path);
+        /// <summary>True dark, false light, null: it would not say.</summary>
+        bool? IsDark();
+        void ShowInExplorer(string path);
+        void Copy(string text);
+        bool CanStartHelios { get; }
+        void StartHelios();
+    }
+}

@@ -15,7 +15,8 @@ interface DirectoryRow {
 // Names change rarely; a failed fetch is dropped so the next mount retries.
 const directoryCache = new WeakMap<SupabaseClient, Promise<Map<UserId, string>>>();
 
-function fetchDirectory(client: SupabaseClient): Promise<Map<UserId, string>> {
+/** id to name of everybody, from the directory every member may read. */
+export function fetchDirectory(client: SupabaseClient): Promise<Map<UserId, string>> {
   const hit = directoryCache.get(client);
   if (hit) return hit;
   const p = (async () => {

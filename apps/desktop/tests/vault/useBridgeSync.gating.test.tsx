@@ -12,7 +12,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 
 const pushes: unknown[] = [];
-const invokeMock = vi.fn((cmd: string, args?: { snapshot?: unknown }) => {
+const uis: { theme: string; people: Record<string, string> }[] = [];
+const invokeMock = vi.fn((cmd: string, args?: { snapshot?: unknown; ui?: (typeof uis)[number] }) => {
+  if (cmd === "bridge_set_ui" && args?.ui) uis.push(args.ui);
   if (cmd === "bridge_addin_active") return Promise.resolve(true);
   if (cmd === "bridge_set_snapshot") pushes.push(args?.snapshot);
   return Promise.resolve(null);
@@ -41,7 +43,9 @@ const OLD = "vault-old-car";
 // The server, as far as this hook can see it.
 let cursors: Record<string, { live_files: number; versions: number; live_folders: number; active_locks: number }>;
 let files: Record<string, { id: string; vault_id: string; folder_id: null; name: string; latest_version_id: string }[]>;
-let locks: { id: string; file_id: string; user_id: string; released_at: null }[];
+let locks: { id: string; file_id: string; user_id: string; released_at: null; acquired_at?: string }[];
+let leaveOut: unknown;
+let directory: { id: string; name: string | null; email: string | null }[];
 /** Every pull of files or folders, as `table:vault`. */
 let pulls: string[] = [];
 let lockReads = 0;
@@ -49,7 +53,7 @@ let failFiles = false;
 
 function makeClient(): SupabaseClient {
   const rows = (table: string, vault?: string) => {
-    if (table === "vaults") return [{ id: LIVE, name: "SDM27", archived: false }, { id: OLD, name: "SDM25", archived: true }];
+    if (table === "vaults") return [{ id: LIVE, name: "SDM27", archived: false, leave_out: leaveOut }, { id: OLD, name: "SDM25", archived: true }];
     if (table === "locks") return locks;
     if (table === "files") return vault ? files[vault] ?? [] : Object.values(files).flat();
     return [];
@@ -80,6 +84,7 @@ function makeClient(): SupabaseClient {
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
     },
     from: (table: string) => builder(table),
+    schema: () => ({ rpc: () => Promise.resolve({ data: directory, error: null }) }),
     rpc: (fn: string, args?: { p_vault_id: string }) =>
       fn === "vault_cursor"
         ? Promise.resolve({ data: [cursors[args!.p_vault_id]], error: null })
@@ -115,6 +120,10 @@ async function look(): Promise<void> {
 describe("useBridgeSync: what a look pulls", () => {
   beforeEach(() => {
     pushes.length = 0;
+    uis.length = 0;
+    leaveOut = {};
+    directory = [];
+    localStorage.clear();
     pulls = [];
     lockReads = 0;
     failFiles = false;
@@ -218,6 +227,31 @@ describe("useBridgeSync: what a look pulls", () => {
     await act(async () => { resetLockEventsForTests(); notifyLockChange(); });
     await waitFor(() => expect(pushes.length).toBe(2));
     const second = pushes[1] as typeof first;
-    expect(second.files.find((f) => f.fileId === "f-live")!.lock).toEqual({ userId: "u1", byMe: true });
+    expect(second.files.find((f) => f.fileId === "f-live")!.lock).toEqual({ userId: "u1", byMe: true, name: null, since: null });
+  });
+
+  it("says who has a file by name and since when, and who wrote a version", async () => {
+    directory = [{ id: "u2", name: "Ann Lee", email: "ann@x" }];
+    locks = [{ id: "l1", file_id: "f-live", user_id: "u2", released_at: null, acquired_at: "2026-12-01T10:00:00Z" }];
+    await mounted();
+    await waitFor(() => expect(uis.at(-1)?.people).toEqual({ u2: "Ann Lee" }));
+    expect(["light", "dark"]).toContain(uis.at(-1)!.theme);
+    await waitFor(() => {
+      const f = (pushes.at(-1) as { files: { fileId: string; lock: unknown; vaultId: string }[] }).files.find((x) => x.fileId === "f-live")!;
+      expect(f.lock).toEqual({ userId: "u2", byMe: false, name: "Ann Lee", since: "2026-12-01T10:00:00Z" });
+      expect(f.vaultId).toBe(LIVE);
+    });
+  });
+
+  it("marks what is left out of downloads, for everyone and on this computer", async () => {
+    leaveOut = { exts: ["sldprt"] };
+    await mounted();
+    const of = () => (pushes.at(-1) as { files: { fileId: string; leftOut?: boolean }[] }).files;
+    await waitFor(() => expect(of().find((f) => f.fileId === "f-live")!.leftOut).toBe(true));
+    expect(of().find((f) => f.fileId === "f-old")!.leftOut).toBeUndefined();
+    // Nothing but the rules of the vault moved.
+    leaveOut = {};
+    await look();
+    await waitFor(() => expect(of().find((f) => f.fileId === "f-live")!.leftOut).toBeUndefined());
   });
 });

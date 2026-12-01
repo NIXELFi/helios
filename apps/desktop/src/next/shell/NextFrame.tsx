@@ -26,6 +26,7 @@ import { pushOpenFiles, useSidebarAsk } from "./status";
 import { movePane } from "./panes";
 import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
+import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
 
 /** Same rule for a new module as for the shipped one it replaces. */
@@ -162,6 +163,16 @@ export function NextFrame({ s }: { s: ShellServices }) {
     now.activate(module);
     closeFloat(false);
   }, []);
+  // "Show in Helios", from SolidWorks.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<ShowFileDetail>).detail;
+      if (typeof d?.fileId === "string") open("vault", { kind: "file", fileId: d.fileId, vaultId: d.vaultId ?? null });
+    };
+    window.addEventListener(SHOW_FILE_EVENT, on);
+    return () => window.removeEventListener(SHOW_FILE_EVENT, on);
+  }, [open]);
+
   // Where the person wanted to go before the sign in window came up.
   const wanted = useRef<{ module: ShellPlace; place?: unknown } | null>(null);
   const authOpen = s.authModalOpen;

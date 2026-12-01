@@ -3,3 +3,7 @@
 # for COM registration (see README "Register"). Never commit either.
 src/bin/
 src/obj/
+src/bin/
+src/obj/
+tests/bin/
+tests/obj/

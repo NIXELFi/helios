@@ -27,7 +27,14 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- SOLIDWORKS add-in: a new pane in the look of the new Helios, light and dark (it follows SOLIDWORKS, or choose one in its menu), with the Helios logo on its tab.
+- SOLIDWORKS add-in: check in with a note; see who has a file by name and since when; see that your copy is older and get the newest without closing the file; the version history with notes.
+- SOLIDWORKS add-in: a list of the open assembly's parts (who has them, which are older, which are not in the vault), everything you have checked out, and the vaults with search. Pick several to check out, get or check in; double click to open; insert into the open assembly; show in Helios or in File Explorer.
+
 ### Fixed
+- SOLIDWORKS add-in: the vault tree was always empty and the parts of an assembly always looked untracked. A part saved inside an assembly is shown as that.
+- SOLIDWORKS add-in: a check-in that takes longer than 15 seconds no longer reads as failed, a refusal stays until you close it, a file that SOLIDWORKS could not save is not checked in, and undoing a check-out says what is deleted before it deletes it.
 - Settings (the Helios folder, auto sync, what is left out, which look, and the rest) reach the disk promptly. They could take ten minutes, and a Helios that was killed or lost power before then forgot them. The Projects copy kept for an instant open now has a place of its own.
 - New look, Vault settings: folders left out of downloads show their names when Settings is opened before the Vault, instead of "A folder that is gone".
 

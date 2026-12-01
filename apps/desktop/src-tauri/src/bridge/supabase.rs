@@ -101,7 +101,7 @@ pub async fn get_newest_version(
         .query(&[
             ("file_id", format!("eq.{file_id}")),
             ("order", "version_num.desc".to_string()),
-            ("select", "id,version_num,sha256,revision".to_string()),
+            ("select", "id,version_num,sha256,revision,author_id,comment,created_at,size_bytes".to_string()),
             ("limit", "1".to_string()),
         ])
         .send()
@@ -113,6 +113,46 @@ pub async fn get_newest_version(
         Ok(_) => Ok(Value::Null),
         Err(e) => Err(e),
     }
+}
+
+/// Version rows by id. Rows do not change once written.
+pub async fn versions_by_ids(http: &reqwest::Client, s: &Session, ids: &[String]) -> SupaResult {
+    get_version_rows(http, s, &[
+        ("id", format!("in.({})", ids.join(","))),
+        ("select", "id,file_id,version_num,sha256,created_at".to_string()),
+    ])
+    .await
+}
+
+/// The number of the version of this file that is exactly these bytes.
+pub async fn version_num_of(http: &reqwest::Client, s: &Session, file_id: &str, sha: &str) -> Result<Option<i64>, SupaError> {
+    let rows = get_version_rows(http, s, &[
+        ("file_id", format!("eq.{file_id}")),
+        ("sha256", format!("eq.{sha}")),
+        ("select", "version_num".to_string()),
+        ("order", "version_num.desc".to_string()),
+        ("limit", "1".to_string()),
+    ])
+    .await?;
+    Ok(rows.as_array().and_then(|r| r.first()).and_then(|r| r.get("version_num")).and_then(|n| n.as_i64()))
+}
+
+async fn get_version_rows(http: &reqwest::Client, s: &Session, query: &[(&str, String)]) -> SupaResult {
+    let url = format!("{}/rest/v1/versions", s.supabase_url.trim_end_matches('/'));
+    let mut headers = base_headers(s)?;
+    headers.insert(
+        reqwest::header::HeaderName::from_static("accept-profile"),
+        HeaderValue::from_static("pdm"),
+    );
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    let resp = http
+        .get(&url)
+        .headers(headers)
+        .query(query)
+        .send()
+        .await
+        .map_err(|e| SupaError::new(502, format!("version request failed: {e}")))?;
+    parse_json(resp).await
 }
 
 /// `INSERT locks {file_id, user_id}` returning the created row — check-out.

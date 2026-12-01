@@ -48,6 +48,13 @@ pub fn router(state: Arc<BridgeState>) -> Router {
         .route("/status-batch", post(status_batch))
         .route("/sw-docs", post(sw_docs))
         .route("/files", get(files))
+        // For the task pane: small answers in place of the whole list, and what
+        // the copies on this computer are. All of these only read.
+        .route("/browse", get(browse))
+        .route("/search", get(search))
+        .route("/mine", get(mine))
+        .route("/local", post(local))
+        .route("/show", post(show))
         .route("/versions", get(versions))
         .route("/checkout", post(checkout))
         .route("/cancel-checkout", post(cancel_checkout))
@@ -93,6 +100,7 @@ async fn guard(State(state): State<Arc<BridgeState>>, req: Request, next: Next) 
 /// Liveness + readiness probe. The add-in polls this to know the bridge is up
 /// and whether Helios has a signed-in session / configured vault yet.
 async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
+    let theme = state.theme();
     let inner = state.read();
     // Signed-in identity so the add-in can show "Connected · <name>".
     let user = inner.session.as_ref().map(|s| {
@@ -105,6 +113,8 @@ async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
         "user": user,
         "vaultRoot": inner.snapshot.vault_root,
         "files": inner.snapshot.files.len(),
+        "api": 2,
+        "theme": theme,
     }))
 }
 
@@ -144,11 +154,21 @@ async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery
         (None, None) => None,
     };
     // Map the raw PostgREST columns to the camelCase shape the add-in expects.
-    let latest = row.filter(|v| v.is_object()).map(|v| {
+    let row = row.filter(|v| v.is_object());
+    let (here, local_version) = match &row {
+        Some(v) => here_shown(&state, &f, v).await,
+        // Nothing is compared with nothing.
+        None => (None, None),
+    };
+    let latest = row.map(|v| {
         json!({
             "versionNum": v.get("version_num"),
             "sha256": v.get("sha256"),
             "revision": v.get("revision"),
+            "author": author_of(&state, &v),
+            "at": v.get("created_at"),
+            "note": v.get("comment"),
+            "size": v.get("size_bytes"),
         })
     });
 
@@ -164,8 +184,96 @@ async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery
         "checkedOut": checked_out,
         "checkedOutByMe": checked_out_by_me,
         "lock": f.lock,
+        "here": here,
+        "localVersion": local_version,
     }))
     .into_response()
+}
+
+fn author_of(state: &Arc<BridgeState>, row: &serde_json::Value) -> Option<String> {
+    row.get("author_id").and_then(|a| a.as_str()).and_then(|id| state.name_of(id))
+}
+
+/// What the copy on this computer is, next to the newest version. For showing:
+/// nothing acts on it (see [`local_copy`], which every write goes by).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Here {
+    NotHere,
+    Current,
+    /// An older version nobody touched.
+    Behind,
+    Edited,
+}
+
+impl Here {
+    fn word(self) -> &'static str {
+        match self {
+            Here::NotHere => "notHere",
+            Here::Current => "current",
+            Here::Behind => "behind",
+            Here::Edited => "edited",
+        }
+    }
+}
+
+/// `known`: which version these bytes are, None for none of them. A copy that is
+/// checked out to me and an older version may have been put back on purpose, as work.
+fn here_of(copy: &LocalCopy, by_me: bool, known: Option<i64>, newest: i64) -> Option<Here> {
+    Some(match copy {
+        LocalCopy::Missing => Here::NotHere,
+        LocalCopy::Newest => Here::Current,
+        LocalCopy::Differs { readonly } => match known {
+            Some(n) if n < newest && (*readonly || !by_me) => Here::Behind,
+            _ => Here::Edited,
+        },
+        LocalCopy::Unreadable(_) => return None,
+    })
+}
+
+/// The word for the copy here, and which version it is when that is known.
+async fn here_shown(
+    state: &Arc<BridgeState>,
+    f: &super::SnapshotFile,
+    newest: &serde_json::Value,
+) -> (Option<&'static str>, Option<i64>) {
+    let (Some(num), Some(sha)) = (
+        newest.get("version_num").and_then(|n| n.as_i64()),
+        newest.get("sha256").and_then(|s| s.as_str()),
+    ) else {
+        return (None, None);
+    };
+    let readonly = match std::fs::metadata(&f.local_path) {
+        Ok(m) => m.permissions().readonly(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Some(Here::NotHere.word()), None),
+        Err(_) => return (None, None),
+    };
+    let Ok(local) = state.shown_sha(&f.local_path).await else {
+        return (None, None);
+    };
+    if local.eq_ignore_ascii_case(sha) {
+        return (Some(Here::Current.word()), Some(num));
+    }
+    let by_me = f.lock.as_ref().map(|l| l.by_me).unwrap_or(false);
+    let known = match state.version_of_bytes(&f.file_id, &local) {
+        Some(k) => k,
+        None => {
+            let Some(session) = state.session() else { return (None, None) };
+            match supabase::version_num_of(&state.http, &session, &f.file_id, &local).await {
+                Ok(k) => {
+                    state.remember_bytes(&f.file_id, &local, k);
+                    k
+                }
+                // Not answered is not "edited".
+                Err(_) => return (None, None),
+            }
+        }
+    };
+    // Checked in from elsewhere a moment ago: the row in the cache is the older one.
+    let word = match known {
+        Some(n) if n > num => Some(Here::Current),
+        _ => here_of(&LocalCopy::Differs { readonly }, by_me, known, num),
+    };
+    (word.map(Here::word), known)
 }
 
 /// `GET /versions?path=` — full version history for the file at this path.
@@ -177,7 +285,17 @@ async fn versions(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQue
         return no_session();
     };
     match supabase::get_versions(&state.http, &session, &file.file_id).await {
-        Ok(rows) => Json(json!({ "fileId": file.file_id, "versions": rows })).into_response(),
+        Ok(mut rows) => {
+            // Who, by name. The data card is not shown there and can be large.
+            for r in rows.as_array_mut().into_iter().flatten() {
+                let author = author_of(&state, r);
+                if let Some(o) = r.as_object_mut() {
+                    o.insert("author".into(), json!(author));
+                    o.remove("properties");
+                }
+            }
+            Json(json!({ "fileId": file.file_id, "versions": rows })).into_response()
+        }
         Err(e) => supa_error(e),
     }
 }
@@ -682,6 +800,206 @@ async fn files(State(state): State<Arc<BridgeState>>) -> Response {
     Json(json!({ "vaultRoot": inner.snapshot.vault_root, "files": items })).into_response()
 }
 
+/// One file as the pane lists it.
+fn item(f: &super::SnapshotFile, root: &str) -> serde_json::Value {
+    json!({
+        "path": f.local_path,
+        "name": f.name,
+        "folder": folder_of(&f.local_path, root),
+        "vault": f.vault_name,
+        "fileId": f.file_id,
+        "tracked": true,
+        "leftOut": f.left_out,
+        "checkedOut": f.lock.is_some(),
+        "checkedOutByMe": f.lock.as_ref().map(|l| l.by_me).unwrap_or(false),
+        "lock": f.lock,
+    })
+}
+
+/// The path under the Helios folder, with forward slashes.
+fn rel_of<'a>(path: &'a str, root: &str) -> &'a str {
+    let root = root.trim_end_matches(['/', '\\']);
+    match path.get(root.len()..) {
+        Some(rest)
+            if !root.is_empty()
+                && super::norm_path(&path[..root.len()]) == super::norm_path(root)
+                && rest.starts_with(['/', '\\']) =>
+        {
+            &rest[1..]
+        }
+        _ => path,
+    }
+}
+
+fn folder_of(path: &str, root: &str) -> String {
+    let rel = rel_of(path, root).replace('\\', "/");
+    rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+}
+
+/// A folder in `/browse`: how much is under it, and whether somebody has any.
+#[derive(Default)]
+struct FolderSum {
+    files: usize,
+    left_out: usize,
+    mine: usize,
+    others: usize,
+}
+
+/// What is directly in `dir` (under the root, forward slashes, "" for the top).
+fn list_dir<'a>(
+    files: &'a [super::SnapshotFile],
+    root: &str,
+    dir: &str,
+) -> (std::collections::BTreeMap<String, FolderSum>, Vec<&'a super::SnapshotFile>) {
+    let want = super::norm_path(dir);
+    let mut folders: std::collections::BTreeMap<String, FolderSum> = Default::default();
+    let mut here = Vec::new();
+    for f in files {
+        let folder = folder_of(&f.local_path, root);
+        let low = super::norm_path(&folder);
+        if low == want {
+            here.push(f);
+            continue;
+        }
+        let rest = if want.is_empty() {
+            Some(folder.as_str())
+        } else {
+            (low.starts_with(&want) && low.as_bytes().get(want.len()) == Some(&b'/')).then(|| &folder[want.len() + 1..])
+        };
+        let Some(name) = rest.and_then(|r| r.split('/').next()).filter(|n| !n.is_empty()) else { continue };
+        let sum = folders.entry(name.to_string()).or_default();
+        sum.files += 1;
+        sum.left_out += usize::from(f.left_out);
+        match &f.lock {
+            Some(l) if l.by_me => sum.mine += 1,
+            Some(_) => sum.others += 1,
+            None => {}
+        }
+    }
+    (folders, here)
+}
+
+#[derive(Deserialize)]
+struct DirQuery {
+    #[serde(default)]
+    dir: String,
+}
+
+/// `GET /browse?dir=`: one folder of the vaults, as the whole list is several
+/// megabytes and the pane shows one folder.
+async fn browse(State(state): State<Arc<BridgeState>>, Query(q): Query<DirQuery>) -> Response {
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let (folders, mut files) = list_dir(&inner.snapshot.files, &root, &q.dir);
+    files.sort_by_key(|f| f.name.to_ascii_lowercase());
+    let folders: Vec<serde_json::Value> = folders
+        .iter()
+        .map(|(name, s)| json!({ "name": name, "files": s.files, "mine": s.mine, "others": s.others, "leftOut": s.left_out == s.files }))
+        .collect();
+    let files: Vec<serde_json::Value> = files.iter().map(|f| item(f, &root)).collect();
+    Json(json!({ "vaultRoot": inner.snapshot.vault_root, "dir": q.dir, "folders": folders, "files": files })).into_response()
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+const SEARCH_MAX: usize = 100;
+
+/// Every word is in the name or in the folder. Names that hold all of them first.
+fn search_files<'a>(files: &'a [super::SnapshotFile], root: &str, q: &str) -> (usize, Vec<&'a super::SnapshotFile>) {
+    let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+    if words.is_empty() {
+        return (0, Vec::new());
+    }
+    let mut hits: Vec<(u8, String, &super::SnapshotFile)> = files
+        .iter()
+        .filter_map(|f| {
+            let name = f.name.to_lowercase();
+            let rank = if name.starts_with(&words[0]) && words.iter().all(|w| name.contains(w.as_str())) {
+                0
+            } else if words.iter().all(|w| name.contains(w.as_str())) {
+                1
+            } else {
+                let folder = folder_of(&f.local_path, root).to_lowercase();
+                if !words.iter().all(|w| name.contains(w.as_str()) || folder.contains(w.as_str())) {
+                    return None;
+                }
+                2
+            };
+            Some((rank, name, f))
+        })
+        .collect();
+    let total = hits.len();
+    hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    (total, hits.into_iter().take(SEARCH_MAX).map(|(_, _, f)| f).collect())
+}
+
+/// `GET /search?q=`
+async fn search(State(state): State<Arc<BridgeState>>, Query(q): Query<SearchQuery>) -> Response {
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let (total, hits) = search_files(&inner.snapshot.files, &root, &q.q);
+    let items: Vec<serde_json::Value> = hits.into_iter().map(|f| item(f, &root)).collect();
+    Json(json!({ "items": items, "total": total })).into_response()
+}
+
+/// `GET /mine`: what the signed-in person has checked out, in every vault.
+async fn mine(State(state): State<Arc<BridgeState>>) -> Response {
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let mut files: Vec<&super::SnapshotFile> =
+        inner.snapshot.files.iter().filter(|f| f.lock.as_ref().is_some_and(|l| l.by_me)).collect();
+    files.sort_by_key(|f| f.name.to_ascii_lowercase());
+    let items: Vec<serde_json::Value> = files.into_iter().map(|f| item(f, &root)).collect();
+    Json(json!({ "items": items })).into_response()
+}
+
+const LOCAL_MAX: usize = 100;
+
+/// `POST /local {paths:[…]}`: what the copies of these vault files are. Reads
+/// them (once, see `HashCache`), so the pane asks in small portions. Paths that
+/// are no vault files are left out: this is no way to probe the disk.
+async fn local(State(state): State<Arc<BridgeState>>, Json(body): Json<BatchBody>) -> Response {
+    let files: Vec<(String, super::SnapshotFile)> =
+        body.paths.iter().take(LOCAL_MAX).filter_map(|p| state.file_by_path(p).map(|f| (p.clone(), f))).collect();
+    let Some(session) = state.session() else {
+        return no_session();
+    };
+    let ask: Vec<String> = files
+        .iter()
+        .filter_map(|(_, f)| f.latest_version_id.clone())
+        .filter(|id| state.version_by_id(id).is_none() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .collect();
+    if !ask.is_empty() {
+        match supabase::versions_by_ids(&state.http, &session, &ask).await {
+            Ok(rows) => state.remember_versions_by_id(rows.as_array().map(Vec::as_slice).unwrap_or_default()),
+            Err(e) => return supa_error(e),
+        }
+    }
+    let mut items = Vec::with_capacity(files.len());
+    for (path, f) in &files {
+        let Some(row) = f.latest_version_id.as_deref().and_then(|id| state.version_by_id(id)) else { continue };
+        let (here, num) = here_shown(&state, f, &row).await;
+        items.push(json!({ "path": path, "here": here, "localVersion": num, "latestNum": row.get("version_num") }));
+    }
+    Json(json!({ "items": items })).into_response()
+}
+
+/// `POST /show {path}`: the Helios window, at this file.
+async fn show(State(state): State<Arc<BridgeState>>, Json(body): Json<PathBody>) -> Response {
+    let Some(file) = state.file_by_path(&body.path) else {
+        return not_tracked(&body.path);
+    };
+    let Some(app) = state.app_handle() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Helios is still starting" }))).into_response();
+    };
+    crate::show_main(app);
+    let _ = state.emit("bridge://show", &json!({ "fileId": file.file_id, "vaultId": file.vault_id }));
+    Json(json!({ "ok": true })).into_response()
+}
+
 /// `POST /status-batch {paths:[…]}` — resolve many paths at once, snapshot-only
 /// (no per-file version lookup) so it stays fast for a big assembly's component
 /// tree. Each item mirrors `/status` minus `latest`.
@@ -1064,6 +1382,60 @@ mod tests {
 
         crate::commands::set_readonly::set_path_readonly(path.clone(), false).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn says_what_a_copy_is_without_calling_work_an_older_version() {
+        let diff = |readonly| LocalCopy::Differs { readonly };
+        assert_eq!(here_of(&LocalCopy::Missing, false, None, 5), Some(Here::NotHere));
+        assert_eq!(here_of(&LocalCopy::Newest, false, None, 5), Some(Here::Current));
+        assert_eq!(here_of(&diff(true), false, Some(3), 5), Some(Here::Behind));
+        assert_eq!(here_of(&diff(false), false, Some(3), 5), Some(Here::Behind));
+        // Mine and put back on purpose, or bytes that are no version at all.
+        assert_eq!(here_of(&diff(false), true, Some(3), 5), Some(Here::Edited));
+        assert_eq!(here_of(&diff(true), false, None, 5), Some(Here::Edited));
+        assert_eq!(here_of(&LocalCopy::Unreadable("x".into()), false, None, 5), None);
+    }
+
+    fn snap() -> Vec<super::super::SnapshotFile> {
+        let f = |path: &str, lock: Option<bool>| super::super::SnapshotFile {
+            file_id: path.into(),
+            local_path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            lock: lock.map(|by_me| super::super::LockInfo { user_id: "u".into(), by_me, ..Default::default() }),
+            ..Default::default()
+        };
+        vec![
+            f("C:/V/SDM27/Chassis/Frame.SLDASM", Some(true)),
+            f("C:/V/SDM27/Chassis/Tabs/Tab.SLDPRT", Some(false)),
+            f("C:/V/SDM27/Chassis2/Odd.SLDPRT", None),
+            f("C:/V/SDM27/Readme.txt", None),
+            f("C:/V/SDM26/Old.SLDPRT", None),
+        ]
+    }
+
+    #[test]
+    fn lists_one_folder() {
+        let files = snap();
+        let names = |dir: &str| {
+            let (d, f) = list_dir(&files, "C:\\V\\", dir);
+            (d.keys().cloned().collect::<Vec<_>>(), f.iter().map(|x| x.name.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(names(""), (vec!["SDM26".to_string(), "SDM27".into()], vec![]));
+        assert_eq!(names("sdm27"), (vec!["Chassis".to_string(), "Chassis2".into()], vec!["Readme.txt".to_string()]));
+        assert_eq!(names("SDM27/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
+        let (d, _) = list_dir(&files, "C:/V", "SDM27");
+        assert_eq!((d["Chassis"].files, d["Chassis"].mine, d["Chassis"].others), (2, 1, 1));
+    }
+
+    #[test]
+    fn search_puts_names_before_folders() {
+        let files = snap();
+        let hits = |q: &str| search_files(&files, "C:/V", q).1.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        assert_eq!(hits("tab"), vec!["Tab.SLDPRT"]);
+        assert_eq!(hits("chassis sldprt"), vec!["Odd.SLDPRT", "Tab.SLDPRT"]);
+        assert!(hits("  ").is_empty());
+        assert_eq!(rel_of("C:/Vault2/x", "C:/Vault"), "C:/Vault2/x");
     }
 
     #[test]
