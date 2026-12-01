@@ -430,7 +430,7 @@ namespace HeliosVault.Tests
             Is(Marks(v), "Yes Warn Yes Yes Yes");
             v = Look(Mine(File(here: "edited", local: 0)));
             Is(v.Title, "Edited, not checked in");
-            Is(Marks(v), "Yes Dash Yes Warn Gold");
+            Is(Marks(v), "Yes Edit Yes Warn Gold");
             v = Look(Mine(File()), dirty: true);
             Is(v.Title, "Unsaved in SolidWorks");
             Is(Marks(v), "Yes Yes Warn Warn Gold");

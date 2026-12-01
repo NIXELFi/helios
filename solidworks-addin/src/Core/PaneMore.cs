@@ -48,7 +48,9 @@ namespace HeliosVault
             if (r != null && !r.Unreachable && !r.TimedOut && !r.Dropped && !r.Stranger && r.HttpStatus > 0) Answered = Now;
         }
 
-        public Verdict Verdict => Doc == null ? null : HeliosVault.Verdict.Of(File, Latest, InRoot, Link, Answered, Busy, Asking, Now);
+        public Verdict Verdict => Doc == null ? null
+            : File != null && Live && StillUnsure(File) != null ? new Verdict { Kind = VerdictKind.Unknown, Title = "Not known yet", Sub = StillUnsure(File), Checks = { new Check(Mark.Dash, "Newest version here"), new Check(Mark.Dash, "Checked in"), new Check(Mark.Dash, "Who has it") } }
+            : HeliosVault.Verdict.Of(File, Latest, InRoot, Link, Answered, Busy, Asking, Now);
 
         /// <summary>Being edited with nobody's name on it.</summary>
         public bool EditingUnclaimed => File != null && File.Tracked && !File.Virtual && File.Dirty && File.Who == Who.Nobody && Link == Link.On

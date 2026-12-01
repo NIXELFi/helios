@@ -17,7 +17,7 @@ namespace HeliosVault.Ui
         private bool _allVersions, _allFacts, _allRefs;
         private string _pageOf;
 
-        private static double StageHeight(double pane) => pane < 420 ? 0 : pane < 560 ? 84 : 116;
+        private static double StageHeight(double pane) => pane < 420 ? 0 : pane < 760 ? 80 : 116;
 
         private string FileSign()
         {
@@ -25,7 +25,7 @@ namespace HeliosVault.Ui
             var v = _c.Versions;
             var verdict = _c.Verdict;
             var r = _c.Refs;
-            return string.Join("|", _c.Conn, _c.Link, _c.Doc?.Path, _c.Doc?.Title, _c.Doc?.Virtual, _c.Asking, _c.Busy != null, _c.VaultRoot, _c.CanAdd, _c.InRoot, _c.EditingUnclaimed,
+            return string.Join("|", _c.Conn, _c.Link, _c.Doc?.Path, _c.Doc?.Title, _c.Doc?.Virtual, _c.Asking, _c.Busy != null, f != null && _c.StillUnsure(f) != null, _c.VaultRoot, _c.CanAdd, _c.InRoot, _c.EditingUnclaimed,
                 f?.Path, f?.Tracked, f?.Who, f?.Holder, f?.Since, f?.Here, f?.LocalVersion, f?.LatestNum, f?.Dirty, f?.Virtual, f != null && _c.IsWatched(f.Path),
                 verdict?.Kind, verdict?.Title, verdict?.Sub, verdict == null ? "" : string.Join(",", verdict.Checks.Select(c => c.Mark + c.Text)),
                 v == null ? -1 : v.Count, v == null || v.Count == 0 ? 0 : v[0].Num, v == null || v.Count == 0 ? "" : v[0].Author, _c.VersionsError, _allVersions, _allFacts, _allRefs, _c.Api,
@@ -59,8 +59,8 @@ namespace HeliosVault.Ui
                 var pic = new PicView(_c, shown, stage: true) { Height = stage };
                 body.Children.Add(pic);
             }
-            if (_c.EditingUnclaimed) body.Children.Add(Banner(f));
-            body.Children.Add(Head(doc, f));
+            var head = Head(doc, f);
+            body.Children.Add(head);
             if (_c.Unsaved.Count > 0) body.Children.Add(UnsavedList());
             if (f != null && f.Tracked && !f.Virtual)
             {
@@ -71,6 +71,9 @@ namespace HeliosVault.Ui
             // Where they are about to be: nothing jumps when the answer comes.
             else if (f == null && _c.Asking) body.Children.Add(VersionList(shown));
             AddFacts(body, f);
+            // Shown, and not live: seen at a glance. What to do about it stays plain.
+            if (!_c.Live && _c.Conn != Conn.Asking)
+                foreach (var e in body.Children.OfType<FrameworkElement>().Where(e => e != head)) e.Opacity = 0.55;
             body.Children.Add(new Border { Height = 20 });
             _file.Content = body;
         }
@@ -81,20 +84,6 @@ namespace HeliosVault.Ui
             var g = new Grid { Children = { e } };
             g.SetBinding(MinHeightProperty, new System.Windows.Data.Binding("ViewportHeight") { Source = _file });
             _file.Content = g;
-        }
-
-        private UIElement Banner(VaultItem f)
-        {
-            var d = new DockPanel { Margin = new Thickness(16, 9, 12, 9) };
-            var go = K.Button("Check out", "filled", () => _ = _c.CheckOut(new[] { f.Path }), "Your changes stay", _c.CanAct);
-            go.Margin = new Thickness(10, 0, 0, 0);
-            DockPanel.SetDock(go, Dock.Right);
-            d.Children.Add(go);
-            d.Children.Add(K.Text("You are changing this without having it checked out.", "ink", Nx.Body, wrap: true));
-            var b = new Border { Child = d };
-            b.Res(Border.BackgroundProperty, "goldSoft");
-            AutomationProperties.SetLiveSetting(b, AutomationLiveSetting.Polite);
-            return b;
         }
 
         private UIElement Head(DocInfo doc, VaultItem f)
@@ -121,27 +110,27 @@ namespace HeliosVault.Ui
             where.Margin = new Thickness(0, 2, 0, 0);
             s.Children.Add(where);
 
-            var v = Bits.Verdict(_c.Verdict);
-            v.Margin = new Thickness(0, 12, 0, 0);
-            s.Children.Add(v);
-
+            var act = new List<UIElement>();
             if (f != null && !f.Virtual)
             {
                 var keys = FileKeys(f);
                 if (keys != null)
                 {
-                    keys.Margin = new Thickness(0, 12, -6, -6);
-                    s.Children.Add(keys);
+                    keys.Margin = new Thickness(12, 11, 6, 5);
+                    act.Add(keys);
                 }
                 var why = FileWhy(f);
                 if (why != null)
                 {
                     var w = K.Text(why, "ink2", Nx.Small, wrap: true);
-                    w.Margin = new Thickness(0, 12, 0, 0);
-                    s.Children.Add(w);
+                    w.Margin = new Thickness(12, keys == null ? 11 : 0, 12, 11);
+                    act.Add(w);
                 }
-                s.Children.Add(_fileLineSlot);
+                act.Add(_fileLineSlot);
             }
+            var v = Bits.Verdict(_c.Verdict, act.ToArray());
+            v.Margin = new Thickness(0, 12, 0, 0);
+            s.Children.Add(v);
             return s;
         }
 
@@ -158,8 +147,8 @@ namespace HeliosVault.Ui
 
         private FrameworkElement FileKeys(VaultItem f)
         {
-            bool on = _c.CanAct;
-            string off = _c.NotNow;
+            bool on = _c.CanAct && _c.StillUnsure(f) == null;
+            string off = _c.NotNow ?? _c.StillUnsure(f);
             var keys = new List<UIElement>();
             if (!f.Tracked)
             {
@@ -177,13 +166,13 @@ namespace HeliosVault.Ui
                 if (older || (f.Here == Here.Unknown && _c.Api < 2))
                     keys.Add(K.Button(f.LatestNum != null && older ? "Get v" + f.LatestNum : "Get newest", older ? "filled" : "btn", () => _ = _c.Get(new[] { f.Path }),
                         off ?? "Put the vault's newest version on this computer", on));
-                if (f.Who == Who.Nobody && !_c.EditingUnclaimed)
+                if (f.Who == Who.Nobody)
                     keys.Insert(f.Here == Here.Unknown ? 0 : keys.Count, K.Button(f.Loose ? "Check out and keep edits" : "Check out", f.Here == Here.Current || f.Here == Here.Unknown ? "filled" : "btn", () => _ = _c.CheckOut(new[] { f.Path }),
                         off ?? (older ? "Gets the newest version first" : null), on));
                 if (f.Who == Who.Other)
                 {
                     bool w = _c.IsWatched(f.Path);
-                    keys.Add(K.Button(w ? "Waiting for it" : "Tell me when it is free", "btn", () => _c.Watch(f.Path, !w), w ? "Press to stop waiting" : "Says so here when " + Words.FirstName(f.Holder ?? "they") + " checks it in"));
+                    keys.Add(K.Button(w ? "Waiting for it" : "Tell me when free", "btn", () => _c.Watch(f.Path, !w), w ? "Press to stop waiting" : "Says so here when " + Words.FirstName(f.Holder ?? "they") + " checks it in"));
                     if (_c.Api >= 2) keys.Add(K.Button("Ask in Helios", "btn", () => _ = _c.Show(f.Path), "Shows it in Helios, where you can write to " + Words.FirstName(f.Holder ?? "them"), on));
                 }
             }

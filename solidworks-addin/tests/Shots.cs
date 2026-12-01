@@ -161,6 +161,10 @@ namespace HeliosVault.Tests
                 Doc(s, Asm);
                 s.C.Go(Tab.Parts).Wait();
             }, v => Pick(v, Tab.Parts, 3));
+            yield return ("reconnecting", s => { Doc(s, Run); s.C.Go(Tab.File).Wait(); s.C.Poll().Wait(); s.B.Running = false; s.C.Beat().Wait(); }, null);
+            yield return ("old", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); s.B.LocksAge = 400000; s.C.Beat().Wait(); }, null);
+            yield return ("starting", s => { s.B.ListThere = false; s.C.Beat().Wait(); }, null);
+            yield return ("unsure", s => { Doc(s, D + "COREV2.SLDPRT"); s.B.Next["checkin"] = p => new BridgeResult { Dropped = true, Error = "cut" }; s.C.AskCheckIn(new[] { D + "COREV2.SLDPRT" }); s.C.CommitLine().Wait(); }, null);
             yield return ("parts-picked", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, v => Pick(v, Tab.Parts, 3, 5));
             yield return ("parts-attention", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); s.C.SetAttention(true); }, null);
             yield return ("parts-none", s => { Doc(s, Rest); s.C.Go(Tab.Parts).Wait(); }, null);

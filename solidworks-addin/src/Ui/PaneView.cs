@@ -175,7 +175,17 @@ namespace HeliosVault.Ui
         /// <summary>Words while they fit, icons below that: never half a word.</summary>
         private void TabWords()
         {
-            bool words = ActualWidth >= 238;
+            // With nothing open it is where one begins.
+            var first = _c.Doc == null ? "Home" : "File";
+            var f = _tabs[Tab.File];
+            if (!Equals(f.Tag, first))
+            {
+                if (f.Content is string) f.Content = first;
+                f.Tag = first;
+                AutomationProperties.SetName(f, first);
+                K.Tip(f, first == "Home" ? "Where to begin" : "The file in front");
+            }
+            bool words = ActualWidth >= 238 || ActualWidth <= 0;
             foreach (var kv in _tabs)
                 if (words) { if (!(kv.Value.Content is string)) kv.Value.Content = kv.Value.Tag; }
                 else if (kv.Value.Content is string)
@@ -194,6 +204,7 @@ namespace HeliosVault.Ui
         public void Refresh() => Safe(() =>
         {
             ApplyTheme();
+            TabWords();
             foreach (var kv in _tabs)
                 if (kv.Value.IsChecked != (kv.Key == _c.Tab)) kv.Value.IsChecked = kv.Key == _c.Tab;
             Show(_file, Tab.File);

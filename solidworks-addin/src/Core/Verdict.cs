@@ -9,7 +9,7 @@ namespace HeliosVault
 
     internal enum VerdictKind { Working, Unknown, Synced, Newer, Edited, Unsaved, Loose, NotHere, NotInVault, Outside, Virtual }
 
-    internal enum Mark { Yes, Warn, Dash, Gold, Hand }
+    internal enum Mark { Yes, Warn, Dash, Gold, Hand, Edit }
 
     internal sealed class Check
     {
@@ -111,7 +111,8 @@ namespace HeliosVault
             else if (f.Here == Here.Behind)
                 Say(VerdictKind.Newer, "Newer version in the vault", (f.LocalVersion != null && num != null ? "You have v" + f.LocalVersion + ", the vault has " + num + "." : "An older version is here.")
                     + (latest?.Author != null ? " By " + latest.Author + (latest.At != null ? ", " + Words.Date(latest.At, now) : "") + "." : ""));
-            else if (f.Dirty) Say(VerdictKind.Unsaved, "Unsaved in SolidWorks", f.Who == Who.Me ? "Save it, then check it in so the team gets it." : "Nobody gets these changes: it is not checked out to you.");
+            else if (f.Dirty) Say(VerdictKind.Unsaved, f.Who == Who.Nobody ? "Unsaved, not checked out" : "Unsaved in SolidWorks", f.Who == Who.Me ? "Save it, then check it in so the team gets it."
+                : f.Who == Who.Nobody ? "You are changing this without having it checked out." : "Nobody gets these changes: it is not checked out to you.");
             else if (f.Here == Here.Edited) Say(VerdictKind.Edited, "Edited, not checked in", "The team still has " + (num ?? "the version before") + ".");
             else if (f.Here == Here.NotHere) Say(VerdictKind.NotHere, f.LeftOut ? "Not synced" : "Not on this computer", f.LeftOut ? "It is left out of downloads. You can still get it." : "The vault has " + (num ?? "it") + ".");
             else if (f.Here == Here.Current) Say(VerdictKind.Synced, "Synced", (num != null ? num + " is the newest, and it is here." : "The newest version is here.")
@@ -140,7 +141,7 @@ namespace HeliosVault
                 case Here.Behind: list.Add(new Check(Mark.Warn, f.LocalVersion != null && num != null ? "v" + f.LocalVersion + " here, the vault has " + num : "An older version is here")); break;
                 case Here.NotHere: list.Add(new Check(Mark.Warn, "Not on this computer")); break;
                 // Which version the edits stand on is not asked, so it is not claimed.
-                case Here.Edited: list.Add(new Check(Mark.Dash, "Edited copy here" + (num != null ? ", the vault has " + num : ""))); break;
+                case Here.Edited: list.Add(new Check(Mark.Edit, "Edited copy here" + (num != null ? ", the vault has " + num : ""))); break;
                 default: list.Add(new Check(Mark.Dash, "Newest version here: not known yet")); break;
             }
             list.Add(Saved(f));

@@ -166,18 +166,21 @@ namespace HeliosVault.Ui
             if (sign == _barSign) return;
             _barSign = sign;
             if (picked.Count == 0) { _bar.Content = null; return; }
+            // What the row says already is not said again.
+            string said = picked.Count > 1 ? Words.Plural(picked.Count, "file") + " picked" : _v.C.Tab == Tab.Parts ? Words.PartFact(picked[0], _v.C.SwYear(), _v.C.Now) : Words.Fact(picked[0], null, _v.C.Now);
+            bool same = picked.Count > 1 ? acts.Count == 0 : said.Length == 0 || string.Equals(said.TrimEnd('.'), Words.RowFact(picked[0], _v.C.Now), StringComparison.OrdinalIgnoreCase);
             bool on = _v.C.CanAct;
             var keys = new List<UIElement>();
             foreach (var (text, paths, run) in acts) keys.Add(K.Button(text, keys.Count == 0 && text.StartsWith("Get", StringComparison.Ordinal) ? "filled" : "btn", () => run(paths), _v.C.NotNow, on));
             if (picked.Count == 1 && !picked[0].Virtual && !picked[0].Lost && !picked[0].TooNew && picked[0].Here != Here.NotHere) keys.Add(K.Button("Open", "btn", () => _v.C.Open(picked[0].Path)));
             if (picked.Count == 1 && picked[0].Tracked && _v.C.InsertWhy(picked[0]) == null && _v.C.Tab == Tab.Vault) keys.Add(K.Button("Insert", "btn", () => _v.C.Insert(picked[0].Path), "Into the open assembly, at its origin"));
             var s = new StackPanel { Margin = new Thickness(16, 8, 16, 10) };
-            UIElement fact = picked.Count == 1 ? K.Text(_v.C.Tab == Tab.Parts ? Words.PartFact(picked[0], _v.C.SwYear(), _v.C.Now) : Words.Fact(picked[0], null, _v.C.Now), picked[0].Loose ? "red" : "ink2", Nx.Small, wrap: true) : K.Text(Words.Plural(picked.Count, "file") + " picked", "ink2", Nx.Small);
-            s.Children.Add(fact);
+            if (same && keys.Count == 0) { _bar.Content = null; return; }
+            if (!same) s.Children.Add(K.Text(said, picked.Count == 1 && picked[0].Loose ? "red" : "ink2", Nx.Small, wrap: true));
             if (keys.Count > 0)
             {
                 var k = K.Keys(keys.ToArray());
-                k.Margin = new Thickness(0, 8, -6, -6);
+                k.Margin = new Thickness(0, same ? 0 : 8, -6, -6);
                 s.Children.Add(k);
             }
             var g = new Grid();
@@ -253,6 +256,7 @@ namespace HeliosVault.Ui
             st.Children.Add(line);
             var bar = Bits.Bar((t.Synced, "ok"), (t.Older, "gold"), (t.Edited, "accent"), (t.NotInVault + t.Outside, "red"), (t.NotHere, "glyph"), (t.Unknown, "well2"));
             bar.Margin = new Thickness(0, 9, 0, 0);
+            if (stale) bar.Opacity = 0.35;
             st.Children.Add(bar);
             if (!done)
             {
@@ -269,8 +273,11 @@ namespace HeliosVault.Ui
             if (team.Count > 0)
             {
                 Button b = null;
-                b = K.Button("Check-ins", "btn", () => K.Pop(b, Team(team.Take(6)), 280), "The team's last check-ins of these parts");
-                keys.Add(b);
+                b = K.Button("Check-ins", "cmd", () => K.Pop(b, Team(team.Take(6)), 280), "The team's last check-ins of these parts");
+                b.VerticalAlignment = VerticalAlignment.Center;
+                b.Margin = new Thickness(8, 0, -4, 0);
+                DockPanel.SetDock(b, Dock.Right);
+                line.Children.Insert(0, b);
             }
             if (keys.Count > 0)
             {

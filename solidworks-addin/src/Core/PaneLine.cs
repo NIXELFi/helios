@@ -237,7 +237,7 @@ namespace HeliosVault
         }
         private bool _cut;
 
-        private string StillUnsure(VaultItem f) =>
+        internal string StillUnsure(VaultItem f) =>
             _unsure.Any(u => Same(u.Path, f.Path)) ? "It is not known yet whether " + Doing(_unsure.First(u => Same(u.Path, f.Path)).Kind) + " " + f.Name + " went through." : null;
 
         /// <summary>Helios answers again: which of it went through, and SolidWorks is brought in step with that.</summary>

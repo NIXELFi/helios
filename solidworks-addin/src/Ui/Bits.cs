@@ -191,24 +191,26 @@ namespace HeliosVault.Ui
         public static FrameworkElement CheckLine(Check c)
         {
             var d = new DockPanel { MinHeight = 21 };
-            var m = Draw.Mark(c.Mark == Mark.Yes ? "check" : c.Mark == Mark.Warn ? "warn" : c.Mark == Mark.Gold ? "gold" : c.Mark == Mark.Hand ? "blocked" : "dash");
+            var m = Draw.Mark(c.Mark == Mark.Yes ? "check" : c.Mark == Mark.Warn ? "warn" : c.Mark == Mark.Gold ? "gold" : c.Mark == Mark.Edit ? "pencil" : c.Mark == Mark.Hand ? "blocked" : "dash");
             m.Margin = new Thickness(0, 3, 9, 0);
             m.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(m, Dock.Left);
             d.Children.Add(m);
             var t = K.Text(c.Text, c.Mark == Mark.Dash ? "ink2" : "ink", Nx.Body, wrap: true);
             d.Children.Add(t);
-            AutomationProperties.SetName(d, (c.Mark == Mark.Yes ? "Yes: " : c.Mark == Mark.Warn ? "No: " : c.Mark == Mark.Dash ? "Not known: " : "") + c.Text);
+            AutomationProperties.SetName(d, (c.Mark == Mark.Yes ? "Yes: " : c.Mark == Mark.Warn || c.Mark == Mark.Edit ? "No: " : c.Mark == Mark.Dash ? "Not known: " : "") + c.Text);
             return d;
         }
 
-        /// <summary>The verdict: one thing to read, then what it rests on.</summary>
-        public static FrameworkElement Verdict(Verdict v)
+        /// <summary>The verdict: one thing to read, what to do about it, then what it rests on.
+        /// What to do is always at the same height, however much there is to read below.</summary>
+        public static FrameworkElement Verdict(Verdict v, params UIElement[] act)
         {
             var (ground, ink) = Tone(v.Kind);
             var head = new DockPanel();
             var disc = Disc(v.Sign, ink);
-            disc.Margin = new Thickness(0, 1, 11, 0);
+            disc.Margin = new Thickness(0, 0, 11, 0);
+            disc.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(disc, Dock.Left);
             head.Children.Add(disc);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -224,9 +226,16 @@ namespace HeliosVault.Ui
                 words.Children.Add(sub);
             }
             head.Children.Add(words);
-            var top = new Border { Child = head, Padding = new Thickness(12, 11, 12, 11), CornerRadius = v.Checks.Count > 0 ? new CornerRadius(7, 7, 0, 0) : new CornerRadius(7) };
+            var top = new Border { Child = head, Padding = new Thickness(12, 10, 12, 10), MinHeight = 72, CornerRadius = v.Checks.Count > 0 ? new CornerRadius(7, 7, 0, 0) : new CornerRadius(7) };
             top.Res(Border.BackgroundProperty, ground);
             var s = new StackPanel { Children = { top } };
+            foreach (var a in act) if (a != null) s.Children.Add(a);
+            if (act.Any(a => a != null) && v.Checks.Count > 0)
+            {
+                var line = new Border { Height = 1, Margin = new Thickness(12, 0, 12, 0) };
+                line.Res(Border.BackgroundProperty, "line");
+                s.Children.Add(line);
+            }
             if (v.Checks.Count > 0)
             {
                 var list = new StackPanel { Margin = new Thickness(20, 8, 12, 9) };
