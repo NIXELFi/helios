@@ -27,6 +27,16 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.8.2] - 2026-12-01
+
+### Added
+- New look, Admin: each car can show a vault file of your choice, such as its master assembly. One computer that has the file makes the picture, and everyone sees it. A check-in of that file brings a new one.
+- New look, Sim: the rig's monitor plays a recording of the simulator, with the SDM26 from its CAD on a real Autocross lap.
+- Settings, Appearance: go almost black after a time with nobody at the computer. Off unless you turn it on. Sync and downloads go on.
+
+### Fixed
+- Games: Space flaps in Flappy, and drops in Tetris, after a press on a button outside the game. In Flappy nothing else in Helios takes the key first.
+
 ## [6.8.1] - 2026-12-01
 
 ### Added

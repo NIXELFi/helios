@@ -44,15 +44,17 @@ export function FlappyGame({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (ignoreGameKey(e)) return;
-      if (paused) return;
-      if (e.key === " ") {
+      if (ignoreGameKey(e, true)) return;
+      // Over: Space is for the button that starts the next one.
+      if (paused || state.current.dead) return;
+      if (e.key === " " || e.code === "Space") {
         e.preventDefault();
         flapQueued.current = true;
       }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // First: whatever else listens for Space on the window must not take the flap.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [paused]);
 
   useEffect(() => {

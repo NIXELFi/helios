@@ -116,9 +116,23 @@ button.nx-sm-lrow:focus-visible { outline: 2px solid var(--nx-focus); outline-of
 /* launch */
 .nx-sm-rig { flex: 1; min-height: 0; }
 .nx-sm-rigart { position: absolute; inset: 0; container-type: size; }
-.nx-sm-rigart img { position: absolute; right: 0; bottom: 0; height: min(100cqh, 62cqw); width: auto; max-width: none; aspect-ratio: 1.415; user-select: none; }
+.nx-sm-rigart > img, .nx-sm-rigscreen { position: absolute; right: 0; bottom: 0; height: min(100cqh, 62cqw); width: auto; max-width: none; aspect-ratio: 1.415; user-select: none; }
 [data-theme="dark"] .nx-sm-lightart, .nx-sm-rigart .nx-sm-darkart { display: none; }
 [data-theme="dark"] .nx-sm-rigart .nx-sm-darkart { display: block; }
+/* The glass of the monitor, measured on the art: both long edges bow, and the clip follows them. The film inside is already in that perspective. */
+.nx-sm-rigscreen { pointer-events: none; --nx-sm-glass: polygon(39.080% 9.434%, 42.567% 9.613%, 46.067% 9.811%, 49.573% 10.038%, 53.080% 10.292%, 56.580% 10.585%, 60.080% 10.896%, 63.587% 11.245%, 67.087% 11.623%, 70.593% 12.038%, 74.093% 12.481%, 77.600% 12.962%, 81.093% 13.481%, 80.407% 41.594%, 76.967% 40.811%, 73.533% 40.066%, 70.100% 39.358%, 66.667% 38.689%, 63.233% 38.066%, 59.800% 37.481%, 56.367% 36.953%, 52.933% 36.462%, 49.500% 36.019%, 46.067% 35.632%, 42.633% 35.292%, 39.247% 35.009%); }
+.nx-sm-rigglass, .nx-sm-rigglow, .nx-sm-rigglow > i { position: absolute; inset: 0; }
+.nx-sm-rigglass { clip-path: var(--nx-sm-glass); }
+.nx-sm-rigglow { opacity: .3; filter: drop-shadow(0 0 9px rgb(120 160 220 / .55)); }
+.nx-sm-rigglow > i { background: #10151c; clip-path: var(--nx-sm-glass); }
+[data-theme="dark"] .nx-sm-rigglow { opacity: .75; filter: drop-shadow(0 0 2px rgb(170 190 220 / .16)) drop-shadow(0 4px 22px rgb(130 158 205 / .2)); }
+.nx-sm-rigpanel { position: absolute; left: 38.9333%; top: 8.6792%; width: 42.4%; height: 33.2075%; background: #10151c; }
+.nx-sm-rigpanel > * { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: fill; user-select: none; }
+.nx-sm-rigpanel > video { opacity: 0; transition: opacity .4s; }
+.nx-sm-rigpanel > video.nx-sm-on { opacity: 1; }
+.nx-sm-rigpanel > i { background: linear-gradient(112deg, transparent 58%, rgb(255 255 255 / .05) 66%, rgb(255 255 255 / .12) 84%, rgb(255 255 255 / .05)), linear-gradient(90deg, rgb(0 0 0 / .16), transparent 24%, transparent 84%, rgb(0 0 0 / .1)), linear-gradient(rgb(255 255 255 / .06), transparent 30%); }
+[data-theme="dark"] .nx-sm-rigpanel > i { background: linear-gradient(112deg, transparent 60%, rgb(255 255 255 / .03) 68%, rgb(255 255 255 / .07) 85%, rgb(255 255 255 / .02)), linear-gradient(90deg, rgb(0 0 0 / .22), transparent 24%, transparent 84%, rgb(0 0 0 / .14)), rgb(0 0 0 / .1); }
+@media (prefers-reduced-motion: reduce) { .nx-sm-rigpanel > video { transition: none; } }
 .nx-sm-launchhead { position: absolute; left: 30px; top: 26px; width: min(340px, calc(46% - 42px)); display: grid; gap: 8px; justify-items: start; }
 .nx-sm-launchhead h1, .nx-sm-launchhead p { margin: 0; }
 .nx-sm-launchhead h1 { overflow-wrap: anywhere; }

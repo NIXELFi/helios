@@ -1,20 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconBolt, IconDots, IconEngine } from "@tabler/icons-react";
+import { IconDots } from "@tabler/icons-react";
 import {
-  Button, Checkbox, ConfirmDialog, DataList, DraftField, Empty, ErrorBlock, Face, FaceStack, Icon, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, Popup, RadioList, ReachLine, Section, SubteamGlyph, TextField, ToolButton,
-  coldSelection, cx, handSelection, only, openContextMenu, openMenu, plural, useIsDark, type Column, type DataListHandle, type ListGroup, type MenuItem,
+  Button, Checkbox, ConfirmDialog, DataList, DraftField, Empty, ErrorBlock, Face, FaceStack, Inspector, LoadingRows, Mark, NO_SELECTION, NoteBar, Popup, RadioList, ReachLine, Section, SubteamGlyph, TextField, ToolButton,
+  coldSelection, cx, handSelection, only, openContextMenu, openMenu, plural, type Column, type DataListHandle, type ListGroup, type MenuItem,
 } from "../kit";
 import { useShell } from "../shell";
 import type { Project, Subteam } from "../../modules/org/data/useOrgData";
+import { Cars } from "./Cars";
 import { useAdmin, useOffline } from "./data";
 import { PersonRows } from "./parts";
 import { PROGRAM, leadsOf, say, wall, type AdminPerson, type Step } from "./model";
 import { afterGrant, putFieldsBack, putRolesBack, sameField, type RoleUndo, type UndoEnd } from "./undo";
 import { notMoved } from "./GrantLine";
-import carDark from "../art/car-dark.webp";
-import carLight from "../art/car-light.webp";
-import frameDark from "../system/art/team-CHA-dark.webp";
-import frameLight from "../system/art/team-CHA-light.webp";
 
 /** Who is in each subteam, once. */
 function useTeams() {
@@ -141,53 +138,6 @@ const carOf = (p: AdminPerson, subteamId: string): string => {
   const r = p.roles.find((x) => x.role === "lead" && x.subteam_id === subteamId);
   return r?.program ? ` (${r.program === "ic" ? "combustion" : "electric"})` : "";
 };
-
-/** The cars as the thing above; what kind each is can be set here. */
-function Cars({ teams, whyNot }: { teams: ReadonlyMap<string, AdminPerson[]>; whyNot: string | null }) {
-  const a = useAdmin();
-  const dark = useIsDark();
-  const [busy, setBusy] = useState<string | null>(null);
-  if (!a.projectsQ.loaded || a.projects.length === 0) return null;
-  const knows = a.mapQ.loaded;
-  const set = async (pr: Project, program: "ic" | "ev" | null) => {
-    setBusy(pr.id);
-    const before = pr.program;
-    const r = await a.mut.setProjectProgram(pr.id, program);
-    setBusy(null);
-    if (!r.ok) return a.note.show({ text: `Not changed. ${say(r.error)}`, tone: "error" });
-    a.projectsQ.refetch();
-    a.sayUndo(`${pr.name} is ${program ? `the ${PROGRAM[program]}` : "not given a kind"}.`, () => putFieldsBack<{ program: "ic" | "ev" | null }>(() => a.fresh.project(pr.id) as Promise<Record<string, unknown> | null>, { program }, { program: before }, async () => {
-      const u = await a.mut.setProjectProgram(pr.id, before);
-      return u.ok ? null : say(u.error);
-    }));
-  };
-  const few = a.projects.length <= 3;
-  return (
-    <div className={cx("nx-stage nx-ad-cars", !few && "nx-ad-many nx-scroll")}>
-      {a.projects.map((pr) => {
-        const subs = a.subteams.filter((s) => a.mapKeys.has(`${pr.id}:${s.id}`));
-        const ppl = new Set(subs.flatMap((s) => (teams.get(s.id) ?? []).map((x) => x.user_id))).size;
-        const art = pr.program === "ic" ? (dark ? carDark : carLight) : pr.program === "ev" ? (dark ? frameDark : frameLight) : null;
-        return (
-          <figure key={pr.id}>
-            {art && <img src={art} alt="" draggable={false} />}
-            <figcaption>
-              <h2 className="nx-h-obj nx-cut" data-tip={pr.name}>{pr.name}</h2>
-              <span className="nx-ad-kind">
-                {busy === pr.id ? <Mark name="ask" title="Saving" /> : (
-                  <Popup small label={`${pr.name} is`} value={pr.program ?? "none"} why={whyNot}
-                    options={[{ id: "ic", label: "Combustion", lead: <Icon as={IconEngine} /> }, { id: "ev", label: "Electric", lead: <Icon as={IconBolt} /> }, { id: "none", label: "No kind" }]}
-                    onChange={(v) => void set(pr, v === "none" ? null : (v as "ic" | "ev"))} />
-                )}
-              </span>
-              {knows && <span className="nx-q">{plural(subs.length, "subteam")}{a.people ? `\n${plural(ppl, "person", "people")}` : ""}</span>}
-            </figcaption>
-          </figure>
-        );
-      })}
-    </div>
-  );
-}
 
 function AddLine({ onClose, onAdded }: { onClose: () => void; onAdded: (id: string) => void }) {
   const a = useAdmin();

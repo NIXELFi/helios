@@ -156,7 +156,7 @@ function Admin() {
   const roleN = a.roles?.length ?? 0;
   const sub =
     view === "people" ? (a.people ? [plural(inside, "person", "people"), waiting ? `${waiting} waiting` : "", stalePeople].filter(Boolean).join(", ") : "")
-    : view === "subteams" ? (a.projectsQ.loaded ? a.projects.map((p) => p.name).join(" and ") : "")
+    : view === "subteams" ? (a.projectsQ.loaded ? a.projects.map((p) => p.name).join(", ").replace(/, (?=[^,]*$)/, " and ") : "")
     : view === "access" ? (a.capsQ.loaded && a.roles ? `${plural(a.caps.length, "thing")}, ${plural(roleN, "role")}` : "")
     : view === "pulse" ? (pulse?.refreshedAt ? `Updated ${timeText(pulse.refreshedAt)}` : "")
     : reports.loadedAt ? [newReports ? `${newReports} new` : "", (() => { const n = reports.reports.filter((r) => statusOf(r) === "triaged").length; return n ? `${n} looking` : ""; })()].filter(Boolean).join(", ") || plural(reports.reports.length, "report") : "";

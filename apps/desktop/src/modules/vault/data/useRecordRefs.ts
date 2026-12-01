@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useSupabaseClient } from "@helios/auth";
+import { carAtCheckIn } from "../../../lib/car-pictures";
 import type { VaultId, VersionId } from "./types";
 
 // File types that carry SolidWorks references worth parsing.
@@ -99,7 +100,7 @@ export function useRecordRefs() {
         console.warn(`[vault] recording refs for ${fileName} failed (non-fatal):`, e);
       } finally {
         // The server reads the stored file as well, and last: it can tell files of one name apart. Nothing waits for it.
-        later(async () => { await askServerToRead(client, parentVersionId); await warmPicture(client, parentVersionId); });
+        later(async () => { await askServerToRead(client, parentVersionId); await warmPicture(client, parentVersionId); await carAtCheckIn(client, parentVersionId, localPath, fileName); });
       }
     },
     [client],

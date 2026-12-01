@@ -1,4 +1,5 @@
 pub mod download;
+pub mod idle;
 pub mod load_csv;
 pub mod open_url;
 pub mod parse_refs;

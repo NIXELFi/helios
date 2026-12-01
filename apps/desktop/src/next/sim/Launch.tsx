@@ -10,6 +10,7 @@ import { ModuleBar } from "../shell";
 import { useHub, best } from "./hub";
 import { Frame, useStripDropped } from "./parts/Frame";
 import { CoursePic } from "./parts/CoursePic";
+import { RigScreen } from "./parts/RigScreen";
 import { SyncFoot } from "./Sync";
 import { boardFor, courseLabel, modelName } from "./model/boards";
 import { time, who } from "./words";
@@ -86,7 +87,7 @@ function Form() {
         keep
         body={
           <section className="nx-stage nx-sm-rig" aria-label="Launch">
-            <div className="nx-sm-rigart"><img className="nx-sm-lightart" src={rigLight} alt="" draggable={false} /><img className="nx-sm-darkart" src={rigDark} alt="" draggable={false} /></div>
+            <div className="nx-sm-rigart"><img className="nx-sm-lightart" src={rigLight} alt="" draggable={false} /><img className="nx-sm-darkart" src={rigDark} alt="" draggable={false} /><RigScreen /></div>
             <div className="nx-sm-launchhead">
               <h1 className="nx-h-big">{head}</h1>
               <p className="nx-q">{facts}{c.running ? "." : /[.]$/.test(facts) ? "" : "."}</p>

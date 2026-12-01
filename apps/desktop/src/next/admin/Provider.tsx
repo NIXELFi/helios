@@ -1,4 +1,6 @@
-import { useCommands, useShell, type ProviderProps } from "../shell";
+import { useMyCapabilities } from "../../modules/org/data/useOrgData";
+import { useCarHealing } from "../../lib/useCarPictures";
+import { useCommands, useDocumentVisible, useShell, type ProviderProps } from "../shell";
 
 /** Before Admin was opened once its places are not there to be found. Only for who sees Admin in the sidebar. */
 function ColdCommands() {
@@ -14,11 +16,19 @@ function ColdCommands() {
   return null;
 }
 
-export function AdminProvider({ enabled, visited, children }: ProviderProps) {
+/** While Today is up, a car without its newest picture gets it from whoever has the file. Admin does its own (Cars.tsx). */
+function CarsOnToday() {
+  const { can, loading } = useMyCapabilities();
+  useCarHealing(useDocumentVisible() && !loading, can("org.manage_structure"));
+  return null;
+}
+
+export function AdminProvider({ enabled, visited, active, children }: ProviderProps) {
   return (
     <>
       {children}
       {enabled && !visited.has("org") && <ColdCommands />}
+      {enabled && active === "today" && <CarsOnToday />}
     </>
   );
 }

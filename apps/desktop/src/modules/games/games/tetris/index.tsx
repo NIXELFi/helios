@@ -51,7 +51,7 @@ export function TetrisGame({ onGameOver, paused }: GameProps) {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (ignoreGameKey(e)) return;
+      if (ignoreGameKey(e, true)) return;
       if (paused) return;
       const action = KEY_ACTION[e.key.length === 1 ? e.key.toLowerCase() : e.key];
       if (!action) return;

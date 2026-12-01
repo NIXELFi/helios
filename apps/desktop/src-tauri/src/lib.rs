@@ -317,6 +317,7 @@ pub fn run() {
             commands::load_csv::load_csv,
             commands::restart::helios_relaunch,
             commands::scan_folder::file_sha256,
+            commands::idle::system_idle_secs,
             commands::sw_open::sw_open,
             commands::sw_version::sw_saved_in,
             commands::sw_version::sw_years_here,
