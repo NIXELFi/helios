@@ -216,11 +216,18 @@ namespace HeliosVault
             Draw();
         }
 
+        /// <summary>A whole path. SolidWorks's list has the bare name of each file after its path, and that is no file.</summary>
+        private static bool Whole(string p)
+        {
+            p = (p ?? "").Replace('/', '\\');
+            return p.Length > 3 && (p.StartsWith("\\\\", StringComparison.Ordinal) || (p[1] == ':' && p[2] == '\\'));
+        }
+
         private async Task LookRecents()
         {
             var paths = _sw.Recent();
             if (paths == null) return;
-            var list = paths.Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).Select(p => new VaultItem { Path = p, Name = VaultItem.FileName(p) }).ToList();
+            var list = paths.Where(Whole).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).Select(p => new VaultItem { Path = p, Name = VaultItem.FileName(p) }).ToList();
             if (list.Count > 0)
             {
                 var r = await _b.StatusBatch(list.Select(p => p.Path));
