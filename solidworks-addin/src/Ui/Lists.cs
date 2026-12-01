@@ -81,7 +81,7 @@ namespace HeliosVault.Ui
 
         private IEnumerable<object> ManyMenu()
         {
-            string busy = _v.C.Busy != null ? "working" : null;
+            string busy = _v.C.Busy != null ? "working" : _v.C.NotNow?.TrimEnd('.');
             foreach (var (text, paths, run) in Acts()) yield return new MenuCmd(text, () => run(paths), busy);
         }
 
@@ -104,8 +104,11 @@ namespace HeliosVault.Ui
         public void Fill(List<Row> rows, string emptySign, Func<UIElement> empty)
         {
             var sign = rows == null ? "null" : string.Join("\n", rows.Select(r => r.Sign));
-            if (sign != _sign)
+            // Not known now is not "none": the picks and the place in the list stay for when it is.
+            if (rows != null && sign != _sign)
             {
+                var view = Scroller(_list);
+                var top = view?.VerticalOffset ?? 0;
                 _sign = sign;
                 var keep = new HashSet<string>(_list.SelectedItems.OfType<Row>().Select(r => r.Key));
                 bool focus = _list.IsKeyboardFocusWithin;
@@ -114,6 +117,11 @@ namespace HeliosVault.Ui
                 {
                     _list.ItemsSource = rows;
                     foreach (var r in rows ?? new List<Row>()) if (keep.Contains(r.Key)) _list.SelectedItems.Add(r);
+                    if (top > 0)
+                    {
+                        _list.UpdateLayout();
+                        view.ScrollToVerticalOffset(top);
+                    }
                     // The row the keyboard was on is a new one now.
                     if (focus && _list.SelectedItem != null)
                     {
@@ -125,6 +133,8 @@ namespace HeliosVault.Ui
             }
             bool none = rows == null || rows.Count == 0;
             _list.Visibility = none ? Visibility.Collapsed : Visibility.Visible;
+            // Shown, and not live: seen at a glance.
+            _list.Opacity = _v.C.Live || _v.C.Busy != null ? 1 : 0.55;
             if (!none) { _empty.Content = null; _emptySign = null; }
             else if (_emptySign != emptySign)
             {
@@ -137,17 +147,28 @@ namespace HeliosVault.Ui
             DrawBar();
         }
 
+        private static ScrollViewer Scroller(DependencyObject at)
+        {
+            if (at is ScrollViewer v) return v;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++)
+            {
+                var found = Scroller(VisualTreeHelper.GetChild(at, i));
+                if (found != null) return found;
+            }
+            return null;
+        }
+
         private void DrawBar()
         {
-            var picked = Picked();
+            var picked = _list.Visibility == Visibility.Visible ? Picked() : new List<VaultItem>();
             var acts = picked.Count == 0 ? new List<(string, List<string>, Action<List<string>>)>() : Acts().ToList();
-            var sign = picked.Count + "|" + string.Join(",", acts.Select(a => a.Item1)) + "|" + (_v.C.Busy != null) + "|" + (picked.Count == 1 ? picked[0].Path + picked[0].Here + _v.C.InsertWhy(picked[0]) : "");
+            var sign = picked.Count + "|" + string.Join(",", acts.Select(a => a.Item1)) + "|" + _v.C.CanAct + _v.C.NotNow + "|" + (picked.Count == 1 ? picked[0].Path + picked[0].Here + _v.C.InsertWhy(picked[0]) : "");
             if (sign == _barSign) return;
             _barSign = sign;
             if (picked.Count == 0) { _bar.Content = null; return; }
-            bool on = _v.C.Busy == null;
+            bool on = _v.C.CanAct;
             var keys = new List<UIElement>();
-            foreach (var (text, paths, run) in acts) keys.Add(K.Button(text, keys.Count == 0 && text.StartsWith("Get", StringComparison.Ordinal) ? "filled" : "btn", () => run(paths), null, on));
+            foreach (var (text, paths, run) in acts) keys.Add(K.Button(text, keys.Count == 0 && text.StartsWith("Get", StringComparison.Ordinal) ? "filled" : "btn", () => run(paths), _v.C.NotNow, on));
             if (picked.Count == 1 && !picked[0].Virtual && !picked[0].Lost && !picked[0].TooNew && picked[0].Here != Here.NotHere) keys.Add(K.Button("Open", "btn", () => _v.C.Open(picked[0].Path)));
             if (picked.Count == 1 && picked[0].Tracked && _v.C.InsertWhy(picked[0]) == null && _v.C.Tab == Tab.Vault) keys.Add(K.Button("Insert", "btn", () => _v.C.Insert(picked[0].Path), "Into the open assembly, at its origin"));
             var s = new StackPanel { Margin = new Thickness(16, 8, 16, 10) };
@@ -181,11 +202,12 @@ namespace HeliosVault.Ui
             var all = away == null && asm ? _c.Parts : null;
             var shown = away == null && asm ? _c.ShownParts : null;
             PartsHead(all);
-            _parts.Fill(Rows(shown), _c.Conn + "|" + asm + "|" + (all == null) + "|" + _c.PartsAttention + _c.PartsLooking, () =>
+            _parts.Fill(Rows(shown), _c.Conn + "|" + asm + "|" + _c.Link + (all == null) + "|" + _c.PartsAttention + _c.PartsLooking, () =>
                 Away()
                 ?? (!asm ? Empty("No assembly is open.", "Open one to see its parts, who has them and which are older.", null)
                 : all == null ? Empty(null, "Reading the assembly.", null)
                 : _c.PartsLooking > 0 ? Empty(null, "Looking at " + Words.Plural(_c.PartsLooking, "more file") + ".", null)
+                : !_c.Live ? Empty("Not known now.", _c.NotNow, null)
                 : Empty("Nothing needs attention.", "Every part is in the vault and up to date here.", null)));
         }
 
@@ -200,8 +222,8 @@ namespace HeliosVault.Ui
             bool elsewhere = _c.LooksElsewhere();
             var workers = _c.Workers();
             int need = all?.Count(p => p.NeedsAttention) ?? 0;
-            bool on = _c.Busy == null && _c.Link == Link.On;
-            var sign = all == null ? "" : string.Join("|", t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
+            bool on = _c.CanAct;
+            var sign = all == null ? "" : string.Join("|", _c.Live, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
@@ -221,20 +243,20 @@ namespace HeliosVault.Ui
                 DockPanel.SetDock(faces, Dock.Right);
                 line.Children.Add(faces);
             }
-            bool done = t.Total > 0 && t.Synced == t.Total;
-            var disc = Bits.Disc(done ? "check" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "unknown" : "warn", done ? "ok" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "glyph" : "gold", 24);
+            bool done = t.Total > 0 && t.Synced == t.Total && _c.Live, stale = !_c.Live;
+            var disc = stale ? Bits.Disc("unknown", "glyph", 24) : Bits.Disc(done ? "check" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "unknown" : "warn", done ? "ok" : t.Unknown > 0 && t.Synced + t.Unknown == t.Total ? "glyph" : "gold", 24);
             disc.Margin = new Thickness(0, 0, 9, 0);
             disc.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(disc, Dock.Left);
             line.Children.Add(disc);
-            line.Children.Add(K.Text(done ? "All " + t.Total + " synced" : t.Synced + " of " + t.Total + " synced", "ink", 15, bold: true));
+            line.Children.Add(K.Text(stale ? "Not known now" : done ? "All " + t.Total + " synced" : t.Synced + " of " + t.Total + " synced", "ink", 15, bold: true));
             st.Children.Add(line);
             var bar = Bits.Bar((t.Synced, "ok"), (t.Older, "gold"), (t.Edited, "accent"), (t.NotInVault + t.Outside, "red"), (t.NotHere, "glyph"), (t.Unknown, "well2"));
             bar.Margin = new Thickness(0, 9, 0, 0);
             st.Children.Add(bar);
             if (!done)
             {
-                var rest = K.Text(_c.PartsLooking > 0 ? "Looking at " + _c.PartsLooking + " more." : t.Rest(), "ink2", Nx.Small, wrap: true);
+                var rest = K.Text(stale ? "Last known: " + t.Synced + " of " + t.Total + " synced." : _c.PartsLooking > 0 ? "Looking at " + _c.PartsLooking + " more." : t.Rest(), "ink2", Nx.Small, wrap: true);
                 rest.Margin = new Thickness(0, 6, 0, 0);
                 st.Children.Add(rest);
             }
@@ -301,14 +323,14 @@ namespace HeliosVault.Ui
             if (_yoursHead == null) _yours.Head.Children.Add(_yoursHead = new ContentControl { Focusable = false });
             var changed = all?.Where(y => y.Dirty || y.Here == Here.Edited).OrderBy(y => y.Name).Select(y => y.Path).ToList();
             int unknown = all?.Count(y => y.Here == Here.Unknown && !y.Dirty) ?? 0;
-            bool on = _c.Busy == null && _c.Link == Link.On;
-            var sign = all == null || all.Count == 0 ? "" : all.Count + "|" + changed.Count + "|" + unknown + "|" + on;
+            bool on = _c.CanAct;
+            var sign = all == null || all.Count == 0 ? "" : all.Count + "|" + changed.Count + "|" + unknown + "|" + on + _c.Live;
             if (sign == _yoursHeadSign) return;
             _yoursHeadSign = sign;
             if (sign == "") { _yoursHead.Content = null; return; }
             var d = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
             bool none = changed.Count == 0 && unknown == 0;
-            var disc = Bits.Disc(none ? "check" : changed.Count > 0 ? "warn" : "unknown", none ? "ok" : changed.Count > 0 ? "gold" : "glyph", 24);
+            var disc = !_c.Live ? Bits.Disc("unknown", "glyph", 24) : Bits.Disc(none ? "check" : changed.Count > 0 ? "warn" : "unknown", none ? "ok" : changed.Count > 0 ? "gold" : "glyph", 24);
             disc.VerticalAlignment = VerticalAlignment.Center;
             disc.Margin = new Thickness(0, 0, 9, 0);
             DockPanel.SetDock(disc, Dock.Left);
@@ -321,7 +343,7 @@ namespace HeliosVault.Ui
                 d.Children.Add(go);
             }
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            words.Children.Add(K.Text(changed.Count > 0 ? changed.Count + " waiting" : unknown > 0 ? "Not known yet" : "Nothing waiting", "ink", 15, bold: true));
+            words.Children.Add(K.Text(!_c.Live ? "Not known now" : changed.Count > 0 ? changed.Count + " waiting" : unknown > 0 ? "Not known yet" : "Nothing waiting", "ink", 15, bold: true));
             words.Children.Add(K.Text(Words.Plural(all.Count, "file") + " checked out", "ink2", Nx.Small));
             d.Children.Add(words);
             var g = new Grid { Children = { d } };
@@ -333,10 +355,11 @@ namespace HeliosVault.Ui
         {
             var away = Away();
             YoursHead(away == null ? _c.Yours : null);
-            _yours.Fill(away == null ? Rows(_c.Yours, i => i.Folder) : null, _c.Conn + "|" + (_c.Yours == null) + "|" + _c.YoursError, () =>
+            _yours.Fill(away == null ? Rows(_c.Yours, i => i.Folder) : null, _c.Link + "|" + (_c.Yours == null) + "|" + _c.YoursError, () =>
                 Away()
                 ?? (_c.YoursError != null ? Empty("This could not be read.", _c.YoursError, K.Button("Look again", "btn", () => _ = _c.Refresh()))
                 : _c.Yours == null ? Empty(null, "Reading the vault.", null)
+                : !_c.Live ? Empty("Not known now.", _c.NotNow, null)
                 : Empty("You have nothing checked out.", "What you check out is listed here, in every vault.", null)));
         }
 
@@ -385,7 +408,7 @@ namespace HeliosVault.Ui
                 if (_c.Query.Length > 0) rows = Rows(_c.Hits, i => i.Folder);
                 else if (_c.Files != null) rows = (_c.Folders ?? new List<FolderItem>()).Select(f => new Row { Folder = f, Now = _c.Now }).Concat(Rows(_c.Files)).ToList();
             }
-            _vault.Fill(rows, _c.Conn + "|" + _c.Query + "|" + (rows == null) + "|" + _c.VaultError + _c.Dir, () =>
+            _vault.Fill(rows, _c.Link + "|" + _c.Query + "|" + (rows == null) + "|" + _c.VaultError + _c.Dir, () =>
                 Away()
                 ?? (_c.VaultError != null ? Empty("This could not be read.", _c.VaultError, K.Button("Look again", "btn", () => _ = _c.Refresh()))
                 : rows == null ? Empty(null, "Reading the vault.", null)

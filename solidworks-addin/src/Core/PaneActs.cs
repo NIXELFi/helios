@@ -56,7 +56,7 @@ namespace HeliosVault
             if (!UnderRoot(f.Path)) return f.Name + " is not in the Helios folder.";
             if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not added.";
             var r = await _b.Add(f.Path);
-            if (!r.Ok) return Why(r);
+            if (!r.Ok) return NotKnown(r, Unsure.Kinds.Add, f) ?? Why(r);
             _done = "It is in the vault, checked out to you. Check it in so others see it.";
             return null;
         });
@@ -66,7 +66,7 @@ namespace HeliosVault
         public Task OpenVersion(long num) => Run(async () =>
         {
             var f = File;
-            if (f == null || Busy != null) return;
+            if (f == null || Blocked()) return;
             Note = null;
             Busy = "Getting v" + num + " of " + f.Name;
             Draw();
@@ -75,7 +75,7 @@ namespace HeliosVault
             finally { Busy = null; }
             var path = Json.Str(r.Json, "path");
             if (r.Unknown) Say("This needs a newer Helios.", Tone.Bad);
-            else if (!r.Ok || path == null) Say(Why(r), Tone.Bad);
+            else if (!r.Ok || path == null) Say(r.Unsure ? "Helios stopped while getting it. Your file is as it was." : Why(r), Tone.Bad);
             else
             {
                 var why = _sw.Open(path);

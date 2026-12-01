@@ -21,7 +21,7 @@ namespace HeliosVault
         private readonly PaneController _c;
         private readonly ElementHost _host;
         private readonly PaneView _view;
-        private readonly Timer _poll;
+        private readonly Timer _poll, _beat;
         private readonly FileThemeStore _theme;
 
         internal HeliosVaultControl(ISwHost sw, IBridge bridge = null)
@@ -52,6 +52,10 @@ namespace HeliosVault
                     _ = _c.Poll();
                 });
                 _poll.Start();
+                // Whether Helios is there, whatever else is being waited for.
+                _beat = new Timer { Interval = 3000 };
+                _beat.Tick += (s, e) => PaneView.Safe(() => _ = _c.Beat());
+                _beat.Start();
                 _ = _c.Poll();
             }
             catch (Exception ex)
@@ -279,7 +283,10 @@ namespace HeliosVault
                     _parent = null;
                     _poll?.Stop();
                     _poll?.Dispose();
+                    _beat?.Stop();
+                    _beat?.Dispose();
                     _view?.Detach();
+                    _c?.Close();
                     if (_host != null)
                     {
                         _host.Child = null;

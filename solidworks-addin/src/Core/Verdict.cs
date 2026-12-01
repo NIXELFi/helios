@@ -5,7 +5,7 @@ using System.Linq;
 namespace HeliosVault
 {
     /// <summary>What the pane can say about Helios itself.</summary>
-    internal enum Link { Asking, On, Stale, NoServer, Off, SignedOut }
+    internal enum Link { Asking, On, Stale, NoServer, Off, SignedOut, Reconnecting, Starting, NoFolder, NoWindow, Old, SignInRanOut, Stranger }
 
     internal enum VerdictKind { Working, Unknown, Synced, Newer, Edited, Unsaved, Loose, NotHere, NotInVault, Outside, Virtual }
 
@@ -74,7 +74,13 @@ namespace HeliosVault
             var why = link == Link.Off ? "Helios is not running."
                 : link == Link.SignedOut ? "Nobody is signed in to Helios."
                 : link == Link.NoServer ? "Helios cannot reach the server."
-                : link == Link.Stale ? "Helios has not answered" + since + "."
+                : link == Link.Stale || link == Link.Reconnecting ? "Helios has not answered" + since + "."
+                : link == Link.Starting ? "Helios is still starting."
+                : link == Link.NoFolder ? "No Helios folder is chosen."
+                : link == Link.NoWindow ? "Helios's window is not answering."
+                : link == Link.Old ? "Helios has not heard from the server for a while."
+                : link == Link.SignInRanOut ? "Your sign in to Helios ran out."
+                : link == Link.Stranger ? "Another program answers in Helios's place."
                 : "Looking for Helios.";
             var was = f != null && link != Link.Asking ? Known(f, latest, inRoot, now) : null;
             return new Verdict

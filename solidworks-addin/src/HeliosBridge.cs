@@ -13,8 +13,16 @@ namespace HeliosVault
     internal sealed class BridgeResult
     {
         public bool Ok;
-        /// <summary>Helios is not running, or not reachable.</summary>
+        /// <summary>Nobody took the request: nothing was done.</summary>
         public bool Unreachable;
+        /// <summary>And it is certain that Helios does not run: its process is gone, or it never said where it is.</summary>
+        public bool Gone;
+        /// <summary>Somebody else answers there, who does not know this token.</summary>
+        public bool Stranger;
+        /// <summary>The line was cut after the request was sent, or the answer was half of one.</summary>
+        public bool Dropped;
+        /// <summary>It may or may not have been done. Never said to have failed, never tried again by itself.</summary>
+        public bool Unsure => TimedOut || Dropped || Code == "unknown";
         /// <summary>It took the request and has not answered: the work goes on there.</summary>
         public bool TimedOut;
         public int HttpStatus;
@@ -53,6 +61,8 @@ namespace HeliosVault
         Task<BridgeResult> CancelCheckOut(string path, bool discard, bool check = false);
         Task<BridgeResult> GetLatest(string path);
         Task<BridgeResult> Add(string path);
+        /// <summary>The pane is closing: nothing is waited for any more.</summary>
+        void Stop();
     }
 
     /// <summary>
@@ -69,32 +79,66 @@ namespace HeliosVault
     /// </summary>
     internal sealed class HeliosBridge : IBridge
     {
-        // One client for the process; the auth header is set per request, since the
-        // token changes when Helios restarts. No limit of its own: each call has one.
-        private static readonly HttpClient Http = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+        // Three clients, each with connections of its own (.NET gives a host two, and one
+        // long check-in with one long look made everything else wait): what is asked all the
+        // time, whether Helios is there, and what changes something. The last never uses a
+        // connection twice: one that had died unnoticed would make "not sent" look like
+        // "sent and lost". The system's proxy is never asked about this computer itself.
+        private readonly HttpClient _reads = Client(12), _health = Client(2), _writes = Client(12);
+
+        private static HttpClient Client(int connections)
+        {
+            var c = new HttpClient(new HttpClientHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false, MaxConnectionsPerServer = connections })
+            {
+                Timeout = System.Threading.Timeout.InfiniteTimeSpan, // each call has its own
+            };
+            c.DefaultRequestHeaders.ExpectContinue = false;
+            return c;
+        }
 
         private static readonly TimeSpan Quick = TimeSpan.FromSeconds(15);
-        // A check-in uploads and Helios itself gives up after a few minutes, with a reason.
-        private static readonly TimeSpan Long = TimeSpan.FromMinutes(10);
+        // A large upload takes as long as it takes. Helios ends it when it must; here it ends
+        // when Helios itself has stopped answering (see Send).
+        private static readonly TimeSpan Long = TimeSpan.FromHours(5);
 
-        private static string DiscoveryPath => Path.Combine(
+        private readonly string _discovery;
+        private readonly Func<int, long?> _startedAt;
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+        private readonly TimeSpan _healthLimit, _look;
+        private int _heard;
+
+        internal static string DiscoveryPath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Helios", "bridge.json");
 
-        private struct Discovery { public int Port; public string Token; }
+        /// <summary>All but the first are for tests.</summary>
+        public HeliosBridge(string discovery = null, Func<int, long?> startedAt = null, TimeSpan? healthLimit = null, TimeSpan? look = null)
+        {
+            _discovery = discovery ?? DiscoveryPath;
+            _startedAt = startedAt ?? Processes.StartedAt;
+            _healthLimit = healthLimit ?? TimeSpan.FromSeconds(6);
+            _look = look ?? TimeSpan.FromSeconds(5);
+        }
 
-        private static Discovery? ReadDiscovery()
+        public void Stop()
+        {
+            try { _stop.Cancel(); } catch { /* it has been */ }
+        }
+
+        private struct Discovery { public int Port; public string Token; public int? Pid; public long? Started; }
+
+        private Discovery? ReadDiscovery()
         {
             try
             {
-                if (!File.Exists(DiscoveryPath)) return null;
-                var d = Json.Parse(File.ReadAllText(DiscoveryPath));
+                if (!File.Exists(_discovery)) return null;
+                string text;
+                // Helios may replace or remove it this moment.
+                using (var f = new FileStream(_discovery, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(f, Encoding.UTF8)) text = r.ReadToEnd();
+                var d = Json.Parse(text);
                 if (d == null || !d.ContainsKey("port") || !d.ContainsKey("token")) return null;
-                return new Discovery
-                {
-                    Port = Convert.ToInt32(d["port"]),
-                    Token = Convert.ToString(d["token"]),
-                };
+                return new Discovery { Port = Convert.ToInt32(d["port"]), Token = Convert.ToString(d["token"]), Pid = (int?)Json.Long(d, "pid"), Started = Json.Long(d, "started") };
             }
             catch
             {
@@ -102,42 +146,115 @@ namespace HeliosVault
             }
         }
 
-        private static async Task<BridgeResult> Send(HttpMethod method, string pathAndQuery, string body, TimeSpan limit)
+        private static BridgeResult NotRunning(bool sure) => new BridgeResult { Unreachable = true, Gone = sure, Error = "Helios is not running." };
+
+        private enum Lane { Read, Health, Write }
+
+        private Task<BridgeResult> Send(HttpMethod method, string pathAndQuery, string body, TimeSpan limit, Lane lane = Lane.Read) =>
+            Send(method, pathAndQuery, body, limit, lane, null);
+
+        private async Task<BridgeResult> Send(HttpMethod method, string pathAndQuery, string body, TimeSpan limit, Lane lane, Discovery? refused)
         {
             try
             {
                 // Off SolidWorks's thread: the file is on disk, and a disk can be slow.
-                var disc = await Task.Run(ReadDiscovery).ConfigureAwait(false);
-                if (disc == null) return new BridgeResult { Unreachable = true, Error = "Helios is not running." };
-
-                using (var gone = new CancellationTokenSource(limit))
-                using (var req = new HttpRequestMessage(method, "http://127.0.0.1:" + disc.Value.Port + pathAndQuery))
+                var disc = await Task.Run(() => ReadDiscovery()).ConfigureAwait(false);
+                if (disc == null) return NotRunning(true);
+                var at = disc.Value;
+                // Refused, and it says the same as before: there is nothing else to try.
+                if (refused != null && refused.Value.Port == at.Port && refused.Value.Token == at.Token) return Strange();
+                if (at.Pid != null)
                 {
-                    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + disc.Value.Token);
+                    // Looked at first: a connect to nobody takes two seconds, and by now the
+                    // port may be somebody's who must not be sent the token.
+                    var began = _startedAt(at.Pid.Value);
+                    if (began == null || (at.Started != null && began != at.Started)) return NotRunning(true);
+                }
+
+                using (var gone = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token))
+                using (var req = new HttpRequestMessage(method, "http://127.0.0.1:" + at.Port + pathAndQuery))
+                {
+                    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + at.Token);
+                    if (lane == Lane.Write) req.Headers.ConnectionClose = true;
                     if (body != null) req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                    BridgeResult r;
                     try
                     {
-                        using (var resp = await Http.SendAsync(req, gone.Token).ConfigureAwait(false))
+                        var answer = Answer(lane == Lane.Read ? _reads : lane == Lane.Health ? _health : _writes, req, gone.Token);
+                        if (!await InTime(answer, limit, lane == Lane.Write).ConfigureAwait(false))
                         {
-                            var text = resp.Content != null ? await resp.Content.ReadAsStringAsync().ConfigureAwait(false) : "";
-                            return Read((int)resp.StatusCode, text);
+                            gone.Cancel();
+                            _ = answer.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                            return new BridgeResult { TimedOut = true, Error = "Helios has not answered yet. It may still be working on it." };
                         }
+                        r = await answer.ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
                         return new BridgeResult { TimedOut = true, Error = "Helios has not answered yet. It may still be working on it." };
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Refused: the discovery file outlives Helios.
-                        return new BridgeResult { Unreachable = true, Error = "Helios is not running." };
+                        // Refused: the file outlives a Helios that ended badly. Anything else
+                        // came after the request had gone out.
+                        if (NeverSent(ex)) return NotRunning(false);
+                        return new BridgeResult { Dropped = true, Error = "The line to Helios was cut." };
                     }
+                    // The guard's own refusal is plain text; what Helios refuses is JSON. Another
+                    // Helios has taken the port or the file: once more by what the file says now.
+                    if ((r.HttpStatus == 401 || r.HttpStatus == 403) && !Json.Has(r.Json, "error"))
+                        return refused != null ? Strange() : await Send(method, pathAndQuery, body, limit, lane, at).ConfigureAwait(false);
+                    if (lane == Lane.Health && r.Ok && Json.Str(r.Json, "service") != "helios-vault-bridge") return Strange();
+                    if (r.Ok && r.Json == null) return new BridgeResult { Dropped = true, HttpStatus = r.HttpStatus, Error = "Helios's answer could not be read." };
+                    Interlocked.Increment(ref _heard);
+                    return r;
                 }
             }
             catch (Exception ex)
             {
                 return new BridgeResult { Error = ex.Message };
             }
+        }
+
+        private static BridgeResult Strange() => new BridgeResult { Stranger = true, Error = "Another Helios, or another program, answers in Helios's place. Restart Helios." };
+
+        private static async Task<BridgeResult> Answer(HttpClient http, HttpRequestMessage req, CancellationToken gone)
+        {
+            using (var resp = await http.SendAsync(req, gone).ConfigureAwait(false))
+            {
+                var text = resp.Content != null ? await resp.Content.ReadAsStringAsync().ConfigureAwait(false) : "";
+                return Read((int)resp.StatusCode, text);
+            }
+        }
+
+        /// <summary>
+        /// Whether it came. Something that changes a file is waited for while Helios answers
+        /// anything at all: what it is at can take long. Counted in looks, not by the clock:
+        /// a computer that slept is not a Helios that was silent.
+        /// </summary>
+        private async Task<bool> InTime(Task answer, TimeSpan limit, bool patient)
+        {
+            if (!patient) return await Task.WhenAny(answer, Task.Delay(limit, _stop.Token)).ConfigureAwait(false) == answer;
+            int silent = 0, heard = _heard;
+            var begun = System.Diagnostics.Stopwatch.StartNew();
+            while (begun.Elapsed < limit && !_stop.IsCancellationRequested)
+            {
+                if (await Task.WhenAny(answer, Task.Delay(_look)).ConfigureAwait(false) == answer) return true;
+                silent = heard == _heard ? silent + 1 : 0;
+                heard = _heard;
+                if (silent >= 24) return false;
+            }
+            return false;
+        }
+
+        internal static bool NeverSent(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (e is System.Net.WebException w)
+                    return w.Status == System.Net.WebExceptionStatus.ConnectFailure || w.Status == System.Net.WebExceptionStatus.NameResolutionFailure || w.Status == System.Net.WebExceptionStatus.ProxyNameResolutionFailure;
+            }
+            return false;
         }
 
         internal static BridgeResult Read(int status, string text)
@@ -153,10 +270,10 @@ namespace HeliosVault
         }
 
         private static string Enc(string s) => Uri.EscapeDataString(s ?? "");
-        private static Task<BridgeResult> Get(string q) => Send(HttpMethod.Get, q, null, Quick);
-        private static Task<BridgeResult> Post(string q, object body, TimeSpan limit) => Send(HttpMethod.Post, q, Json.Write(body), limit);
+        private Task<BridgeResult> Get(string q) => Send(HttpMethod.Get, q, null, Quick);
+        private Task<BridgeResult> Post(string q, object body, TimeSpan limit) => Send(HttpMethod.Post, q, Json.Write(body), limit, limit == Long ? Lane.Write : Lane.Read);
 
-        public Task<BridgeResult> Health() => Get("/health");
+        public Task<BridgeResult> Health() => Send(HttpMethod.Get, "/health", null, _healthLimit, Lane.Health);
         public Task<BridgeResult> Status(string path) => Get("/status?path=" + Enc(path));
         public Task<BridgeResult> Versions(string path) => Get("/versions?path=" + Enc(path));
         public Task<BridgeResult> Files() => Send(HttpMethod.Get, "/files", null, TimeSpan.FromSeconds(60));
@@ -189,5 +306,23 @@ namespace HeliosVault
         public Task<BridgeResult> VersionCopy(string path, long num) => Post("/version-copy", new { path, versionNum = num }, Long);
         public Task<BridgeResult> GetLatest(string path) => Post("/get-latest", new { path }, Long);
         public Task<BridgeResult> Add(string path) => Post("/add", new { path }, Long);
+    }
+
+    /// <summary>When a running process began, as Helios writes it (a Windows file time). Null: there is none.</summary>
+    internal static class Processes
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+
+        public static long? StartedAt(int pid)
+        {
+            const uint QueryLimited = 0x1000, StillActive = 259;
+            var h = OpenProcess(QueryLimited, false, pid);
+            if (h == IntPtr.Zero) return null;
+            try { return GetProcessTimes(h, out var created, out _, out _, out _) && GetExitCodeProcess(h, out var code) && code == StillActive ? created : (long?)null; }
+            finally { CloseHandle(h); }
+        }
     }
 }

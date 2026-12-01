@@ -349,7 +349,7 @@ namespace HeliosVault.Ui
         public string Key => Item != null ? "f:" + (Item.Path ?? Item.Name).Replace('\\', '/').ToLowerInvariant() : "d:" + Folder.Dir.ToLowerInvariant();
 
         /// <summary>Everything it draws, so a list that says the same is not drawn again.</summary>
-        public string Sign => Key + "|" + Second + "|" + (Item != null
+        public string Sign => Key + "|" + Second + "|" + (Pictures == null || Pictures.Live) + "|" + (Item != null
             ? Draw.MarkOf(Item) + "|" + Words.RowFact(Item, Now) + "|" + Item.Count + "|" + Item.Name + "|" + Item.Holder + "|" + Item.LocalVersion + "|" + Item.Load + Item.Match + Item.SavedIn
             : Folder.Files + "|" + Folder.Mine + "|" + Folder.Others + "|" + Folder.LeftOut);
     }

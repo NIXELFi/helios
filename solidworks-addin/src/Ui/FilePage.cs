@@ -86,7 +86,7 @@ namespace HeliosVault.Ui
         private UIElement Banner(VaultItem f)
         {
             var d = new DockPanel { Margin = new Thickness(16, 9, 12, 9) };
-            var go = K.Button("Check out", "filled", () => _ = _c.CheckOut(new[] { f.Path }), "Your changes stay", _c.Busy == null);
+            var go = K.Button("Check out", "filled", () => _ = _c.CheckOut(new[] { f.Path }), "Your changes stay", _c.CanAct);
             go.Margin = new Thickness(10, 0, 0, 0);
             DockPanel.SetDock(go, Dock.Right);
             d.Children.Add(go);
@@ -158,8 +158,8 @@ namespace HeliosVault.Ui
 
         private FrameworkElement FileKeys(VaultItem f)
         {
-            bool on = _c.Busy == null && _c.Link == Link.On;
-            string off = _c.Link == Link.On ? null : "Helios is not answering";
+            bool on = _c.CanAct;
+            string off = _c.NotNow;
             var keys = new List<UIElement>();
             if (!f.Tracked)
             {
@@ -423,7 +423,7 @@ namespace HeliosVault.Ui
 
             var s = new StackPanel();
             s.Children.Add(HomeTop());
-            bool on = _c.Busy == null;
+            bool on = _c.CanAct;
 
             var yours = _c.Yours;
             if (yours == null) s.Children.Add(Bits.Section("Checked out by you", null, null, Bones()));
@@ -530,16 +530,19 @@ namespace HeliosVault.Ui
 
             var checks = new StackPanel { Margin = new Thickness(2, 12, 0, 0) };
             bool live = _c.Link == Link.On;
-            checks.Children.Add(Bits.CheckLine(new Check(_c.Link == Link.Stale ? Mark.Warn : Mark.Yes,
-                _c.Link == Link.Stale ? "Helios last answered " + Words.Date(_c.Answered, _c.Now) : "Helios answers" + (_c.User != null ? ", signed in as " + _c.User : ""))));
-            checks.Children.Add(Bits.CheckLine(_c.ServerOk == null ? new Check(Mark.Dash, "The server: not asked yet") : _c.ServerOk == true && live ? new Check(Mark.Yes, "The server answers") : new Check(Mark.Warn, "The server does not answer")));
-            if (_c.Yours != null)
+            bool heard = _c.Link != Link.Stale && _c.Link != Link.Reconnecting && _c.Link != Link.NoWindow;
+            checks.Children.Add(Bits.CheckLine(new Check(heard ? Mark.Yes : Mark.Warn,
+                !heard ? "Helios last answered " + Words.Date(_c.Answered, _c.Now) : "Helios answers" + (_c.User != null ? ", signed in as " + _c.User : ""))));
+            checks.Children.Add(Bits.CheckLine(_c.ServerOk == null ? new Check(Mark.Dash, "The server: not asked yet") : _c.ServerOk == true && live ? new Check(Mark.Yes, "The server answers")
+                : new Check(_c.ServerOk == true && !heard ? Mark.Dash : Mark.Warn, _c.ServerOk == true && !heard ? "The server: not known now" : "The server does not answer")));
+            // Counted from what is live, or not said.
+            if (_c.Yours != null && live)
             {
                 int waiting = _c.Yours.Count(y => y.Dirty || y.Here == Here.Edited), unknown = _c.Yours.Count(y => y.Here == Here.Unknown);
                 checks.Children.Add(Bits.CheckLine(waiting > 0 ? new Check(Mark.Warn, Words.Plural(waiting, "file") + " of yours not checked in")
                     : unknown > 0 ? new Check(Mark.Dash, "Your check-outs: looking") : new Check(Mark.Yes, "Nothing of yours waiting")));
             }
-            if (_c.Updates != null)
+            if (_c.Updates != null && live)
                 checks.Children.Add(Bits.CheckLine(_c.Updates.Count > 0 ? new Check(Mark.Warn, Words.Plural(_c.Updates.Count, "newer file") + " in " + (_c.UpdatesFor ?? "the vault")) : new Check(Mark.Yes, (_c.UpdatesFor ?? "The vault") + " is up to date here")));
             if (_c.Sync != null && _c.Sync.Total > 0)
             {

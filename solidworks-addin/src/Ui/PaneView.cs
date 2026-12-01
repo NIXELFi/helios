@@ -236,7 +236,7 @@ namespace HeliosVault.Ui
 
         private void DrawNote()
         {
-            var sign = _c.Busy + "|" + _c.CanStop + "|" + _c.Note?.Text + "|" + _c.Note?.Tone;
+            var sign = _c.Busy + "|" + _c.BusyMore + "|" + _c.CanStop + "|" + _c.Note?.Text + "|" + _c.Note?.Tone;
             if (sign == _noteSign) return;
             _noteSign = sign;
             _noteSlot.Content = null;
@@ -245,7 +245,7 @@ namespace HeliosVault.Ui
             if (_c.Busy != null)
             {
                 mark = "ask";
-                text = _c.Busy;
+                text = _c.Busy + (_c.BusyMore != null ? ". " + _c.BusyMore : "");
                 if (_c.CanStop) act = K.Button("Stop", "cmd", _c.Stop);
             }
             else if (_c.Note != null)
@@ -310,6 +310,13 @@ namespace HeliosVault.Ui
                     var sync = _c.Sync != null && _c.Sync.Total > 0 ? "Syncing " + _c.Sync.Done + " of " + _c.Sync.Total : auto;
                     return ("check", "ok", "Connected to Helios", string.Join(". ", new[] { _c.User, sync }.Where(x => !string.IsNullOrEmpty(x))));
                 case Link.NoServer: return ("warn", "gold", "No answer from the server", "Helios is running. Nothing here is live.");
+                case Link.Old: return ("warn", "gold", "As of " + Words.Date(_c.AsOf, _c.Now), "Helios has not heard from the server since");
+                case Link.Reconnecting: return ("warn", "gold", "Looking for Helios again", at != null ? "Last answer " + at : "");
+                case Link.Starting: return ("ask", "glyph", "Helios is still starting", "This fills in by itself");
+                case Link.NoFolder: return ("warn", "gold", "No Helios folder is chosen", "Choose one in Helios");
+                case Link.NoWindow: return ("warn", "gold", "Helios's window is not answering", "Nothing here is live");
+                case Link.SignInRanOut: return ("warn", "gold", "Your sign in ran out", "Sign in to Helios again");
+                case Link.Stranger: return ("loose", "red", "Another Helios is answering", "Restart Helios");
                 case Link.Stale: return ("warn", "gold", "Helios is not answering", at != null ? "Last answer " + at : "No answer yet");
                 case Link.SignedOut: return ("warn", "gold", "Not signed in to Helios", "Sign in there to use the vault");
                 case Link.Off: return ("loose", "red", "Helios is not running", at != null ? "Last answer " + at : "Nothing here is live");
@@ -356,11 +363,13 @@ namespace HeliosVault.Ui
         internal UIElement Away()
         {
             Button Helios(string style) => _c.CanStartHelios ? K.Button("Open Helios", style, () => _c.StartHelios()) : null;
+            if (_c.Link == Link.Stranger) return Whole("loose", "red", "Another Helios is answering", "It, or another program, has taken Helios's place, and does not know this pane. Quit every Helios from the tray and open it again.", null);
             if (_c.Conn == Conn.Off)
                 return Whole("loose", "red", "Helios is not running", "Open it to see whether files are synced, who has them, and to check them out and in. SolidWorks works without it.", Helios("filled"));
             if (_c.Conn == Conn.SignedOut) return Whole("warn", "gold", "Nobody is signed in to Helios", "Sign in there, and this fills in by itself.", Helios("filled"));
             if (_c.Conn == Conn.Asking) return Whole("ask", "glyph", "Looking for Helios", "This takes a moment after SolidWorks starts.", null);
-            if (_c.VaultRoot == null) return Whole("warn", "gold", "No Helios folder is chosen", "Choose one in Helios, in Vault settings. Files are synced into it.", Helios("filled"));
+            if (_c.Link == Link.Starting) return Whole("ask", "glyph", "Helios is still starting", "It reads the vaults first. This fills in by itself.", null);
+            if (_c.NoFolder) return Whole("warn", "gold", "No Helios folder is chosen", "Choose one in Helios, in Vault settings. Files are synced into it.", Helios("filled"));
             return null;
         }
 
@@ -415,7 +424,7 @@ namespace HeliosVault.Ui
 
         internal IEnumerable<object> RowMenu(VaultItem i, bool inList)
         {
-            string busy = _c.Busy != null ? "working" : null;
+            string busy = _c.Busy != null ? "working" : _c.NotNow?.TrimEnd('.');
             if (inList && i.Virtual) { yield return new MenuCmd("Open", () => { }, "saved inside the assembly"); yield break; }
             if (inList && i.Lost)
             {
@@ -442,10 +451,10 @@ namespace HeliosVault.Ui
                 foreach (var e in _c.Exports())
                 {
                     var kind = e;
-                    yield return new MenuCmd("Export " + e.Name + "...", () => _c.Export(kind), busy);
+                    yield return new MenuCmd("Export " + e.Name + "...", () => _c.Export(kind), _c.Busy != null ? "working" : null);
                 }
             yield return "-";
-            if (i.Tracked && _c.Api >= 2) yield return new MenuCmd("Show in Helios", () => _ = _c.Show(i.Path));
+            if (i.Tracked && _c.Api >= 2) yield return new MenuCmd("Show in Helios", () => _ = _c.Show(i.Path), _c.Conn == Conn.On ? null : _c.NotNow?.TrimEnd('.'));
             yield return new MenuCmd("Show in File Explorer", () => _c.Explorer(i.Path), i.Here == Here.NotHere ? "not on this computer" : null);
             if (i.Tracked) yield return new MenuCmd("Copy where it is", () => _c.CopyPlace(i.Path));
             yield return new MenuCmd("Copy full path", () => _c.Copy((i.Path ?? "").Replace('/', '\\')));

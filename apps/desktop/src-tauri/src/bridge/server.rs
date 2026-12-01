@@ -1851,7 +1851,7 @@ mod tests {
             (d.keys().cloned().collect::<Vec<_>>(), f.iter().map(|x| x.name.clone()).collect::<Vec<_>>())
         };
         assert_eq!(names(""), (vec!["CAR0".to_string(), "CAR1".into()], vec![]));
-        assert_eq!(names("sdm27"), (vec!["Chassis".to_string(), "Chassis2".into()], vec!["Readme.txt".to_string()]));
+        assert_eq!(names("car1"), (vec!["Chassis".to_string(), "Chassis2".into()], vec!["Readme.txt".to_string()]));
         assert_eq!(names("CAR1/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
         let (d, _) = list_dir(&files, "C:/V", "CAR1");
         assert_eq!((d["Chassis"].files, d["Chassis"].mine, d["Chassis"].others), (2, 1, 1));

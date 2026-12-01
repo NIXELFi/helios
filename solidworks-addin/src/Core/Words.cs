@@ -161,13 +161,14 @@ namespace HeliosVault
         }
 
         /// <summary>How a run over several files went.</summary>
-        public static string RunResult(string done, int ok, int total, List<string> problems, bool stopped)
+        public static string RunResult(string done, int ok, int total, List<string> problems, bool stopped, List<string> notStarted = null)
         {
             var head = stopped ? "Stopped. " + done + " " + ok + " of " + total + "."
                 : ok == total ? done + " " + Plural(ok, "file") + "." : done + " " + ok + " of " + total + ".";
-            if (problems.Count == 0) return head;
+            var rest = notStarted == null || notStarted.Count == 0 ? "" : " Not started: " + string.Join(", ", notStarted.Take(3)) + (notStarted.Count > 3 ? " and " + (notStarted.Count - 3) + " more." : ".");
+            if (problems.Count == 0) return head + rest;
             var shown = problems.Take(3).ToList();
-            return head + " " + string.Join(" ", shown) + (problems.Count > 3 ? " And " + (problems.Count - 3) + " more." : "");
+            return head + " " + string.Join(" ", shown) + (problems.Count > 3 ? " And " + (problems.Count - 3) + " more." : "") + rest;
         }
     }
 }

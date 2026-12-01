@@ -213,6 +213,22 @@ describe("useBridgeSync: what a look pulls", () => {
     quiet.mockRestore();
   });
 
+  it("one hiccup is looked past after ten seconds, a lasting one backs off", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    renderHook(() => useBridgeSync(), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    failLocks = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    let had = lockReads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+    expect(lockReads).toBe(had + 1);
+    had = lockReads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
+    expect(lockReads).toBe(had);
+    quiet.mockRestore();
+  });
+
   it("answers a ping with what it works on", async () => {
     await mounted();
     const end = beginBridgeOp("op-7");

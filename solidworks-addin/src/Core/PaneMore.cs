@@ -43,18 +43,9 @@ namespace HeliosVault
         public DateTime? Answered { get; private set; }
         public bool? ServerOk { get; private set; }
         public SyncNow Sync { get; private set; }
-        private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(14);
-
-        public Link Link =>
-            Conn == Conn.Asking ? Link.Asking
-            : Conn == Conn.Off ? Link.Off
-            : Conn == Conn.SignedOut ? Link.SignedOut
-            : Answered == null || Now - Answered.Value > StaleAfter ? Link.Stale
-            : ServerOk == false ? Link.NoServer : Link.On;
-
         private void Heard(BridgeResult r)
         {
-            if (r != null && !r.Unreachable && !r.TimedOut && r.HttpStatus > 0) Answered = Now;
+            if (r != null && !r.Unreachable && !r.TimedOut && !r.Dropped && !r.Stranger && r.HttpStatus > 0) Answered = Now;
         }
 
         public Verdict Verdict => Doc == null ? null : HeliosVault.Verdict.Of(File, Latest, InRoot, Link, Answered, Busy, Asking, Now);

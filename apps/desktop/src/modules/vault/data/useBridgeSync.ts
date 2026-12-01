@@ -57,6 +57,7 @@ export const FULL_RELOAD_MS = 900_000;
 /** The first look after a sign-in, again: Helios that starts with the computer is there
  *  before the network is, and until one look succeeds the add-in is told nothing. */
 export const FIRST_LOOK_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const;
+const AGAIN_MS = 10_000;
 /** A hidden window's timers come as late as once a minute. The bridge's ping (an event,
  *  which is not held back) makes up for a refresh that is this late. */
 const LOCKS_LATE_MS = 45_000;
@@ -269,14 +270,23 @@ export function useBridgeSync(): void {
 
   // The first look again, until one succeeds: by a timer, or by a ping when that is late.
   const firstTries = useRef(0);
+  const hiccup = useRef(false);
   const retryAt = useRef<number | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const kickRef = useRef<() => void>(() => {});
   const retrySoon = useCallback(() => {
     const me = userId.current;
-    if (me === null || retryAt.current !== null || (loaded.current.files === me && loaded.current.locks === me)) return;
-    const wait = FIRST_LOOK_MS[Math.min(firstTries.current, FIRST_LOOK_MS.length - 1)]!;
-    firstTries.current += 1;
+    if (me === null || retryAt.current !== null) return;
+    let wait: number = AGAIN_MS;
+    if (loaded.current.files === me && loaded.current.locks === me) {
+      // One hiccup: once more soon, as the add-in does nothing meanwhile. After that the
+      // backoff, as before.
+      if (hiccup.current) return;
+      hiccup.current = true;
+    } else {
+      wait = FIRST_LOOK_MS[Math.min(firstTries.current, FIRST_LOOK_MS.length - 1)]!;
+      firstTries.current += 1;
+    }
     retryAt.current = Date.now() + wait;
     retryTimer.current = setTimeout(() => kickRef.current(), wait);
   }, []);
@@ -311,6 +321,7 @@ export function useBridgeSync(): void {
       loaded.current.locks = me;
       setLocksFor(me);
       heard({ locks: true, serverOk: true });
+      hiccup.current = false;
       skipTicks.current = 0;
     } catch (e) {
       if (seq === locksSeq.current) onReloadError("locks", e);

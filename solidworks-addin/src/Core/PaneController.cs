@@ -41,7 +41,7 @@ namespace HeliosVault
     internal sealed partial class PaneController
     {
         private readonly IBridge _b;
-        private readonly ISwHost _sw;
+        private readonly GuardedSw _sw;
         private readonly SynchronizationContext _ctx;
         private readonly Func<DateTime> _now;
 
@@ -98,7 +98,7 @@ namespace HeliosVault
         public PaneController(IBridge bridge, ISwHost sw, SynchronizationContext ctx = null, Func<DateTime> now = null)
         {
             _b = bridge;
-            _sw = sw;
+            _sw = new GuardedSw(sw);
             _ctx = ctx;
             _now = now ?? (() => DateTime.Now);
         }
@@ -112,6 +112,7 @@ namespace HeliosVault
         /// </summary>
         public Task Run(Func<Task> work)
         {
+            if (_closed) return Task.CompletedTask;
             var was = SynchronizationContext.Current;
             try
             {
@@ -130,6 +131,7 @@ namespace HeliosVault
             catch (Exception ex)
             {
                 Busy = null;
+                _busyPath = null;
                 CanStop = false;
                 Asking = false;
                 Say("The Helios pane had a problem: " + ex.Message, Tone.Bad);
@@ -172,11 +174,14 @@ namespace HeliosVault
                 // Read on SolidWorks's thread, before the first await. Every other time
                 // (8 s): a large assembly holds hundreds of documents.
                 var unsaved = _tick++ % 2 == 0 ? _sw.Unsaved() : null;
-                await LookHealth();
+                await Look();
+                if (_closed) return;
                 if (Conn == Conn.On && unsaved != null) await Report(unsaved);
                 if (Busy == null)
                 {
-                    await LookDoc(quiet: true);
+                    if (Due && Live) await CatchUp();
+                    else await LookDoc(quiet: true);
+                    await SettleUnsure();
                     if (AtHome) await LookHome(now: false);
                     if (_tick % 8 == 1) await LookWatched();
                     await LookPeople();
@@ -209,8 +214,10 @@ namespace HeliosVault
             _versionsFor = null;
             _refsFor = null;
             _all = null;
-            await LookHealth();
+            await Look();
+            Due = false;
             await LookDoc(quiet: false);
+            await SettleUnsure();
             LookFacts(force: true);
             await LookTab();
             if (AtHome) await LookHome(now: true);
@@ -236,27 +243,6 @@ namespace HeliosVault
                 case Tab.Vault: return Query.Length > 0 ? LookSearch() : LookDir();
                 default: return Task.CompletedTask;
             }
-        }
-
-        private async Task LookHealth()
-        {
-            var r = await _b.Health();
-            Heard(r);
-            if (r.TimedOut && Conn == Conn.On) return; // busy, not gone
-            if (!r.Ok || r.Json == null)
-            {
-                Conn = Conn.Off;
-                return;
-            }
-            var u = Json.Obj(r.Json, "user");
-            User = Json.Str(u, "displayName") ?? Json.Str(u, "email");
-            Conn = Json.Bool(r.Json, "hasSession") ? Conn.On : Conn.SignedOut;
-            VaultRoot = Json.Str(r.Json, "vaultRoot");
-            HeliosTheme = Json.Str(r.Json, "theme") ?? HeliosTheme;
-            ServerOk = Json.Has(r.Json, "serverOk") ? Json.Bool(r.Json, "serverOk") : (bool?)null;
-            var s = Json.Obj(r.Json, "sync");
-            Sync = s == null ? null : new SyncNow { Done = (int)(Json.Long(s, "done") ?? 0), Total = (int)(Json.Long(s, "total") ?? 0) };
-            Api = (int)(Json.Long(r.Json, "api") ?? 1);
         }
 
         private async Task Report(List<SwDocState> docs)
@@ -301,7 +287,8 @@ namespace HeliosVault
             Doc = doc;
             _counterpart = FindCounterpart();
             LookFacts(force: false);
-            if (doc?.Path == null || doc.Virtual || Conn == Conn.Off || Conn == Conn.SignedOut)
+            // Asked before Helios has its list, everything would be "not in the vault".
+            if (doc?.Path == null || doc.Virtual || Conn == Conn.Off || Conn == Conn.SignedOut || NoFolder || !ListThere)
             {
                 if (doc != null && doc.Virtual) File = new VaultItem { Path = doc.Path, Name = PartName(new PartInfo { Path = doc.Path, Virtual = true }), Virtual = true, Dirty = doc.Dirty };
                 else if (doc?.Path == null) File = null;
@@ -317,7 +304,6 @@ namespace HeliosVault
             Heard(r);
             if (seq != _docSeq) return; // another document meanwhile
             Asking = false;
-            if (r.Unreachable) { Conn = Conn.Off; return; }
             if (!r.Ok || r.Json == null) return; // what was known stands
             var f = VaultItem.From(r.Json);
             f.Path = doc.Path;
@@ -344,7 +330,7 @@ namespace HeliosVault
         private void SyncReadOnly(VaultItem f)
         {
             bool mine = f.Who == Who.Me;
-            if (_synced != null && Same(_synced, f.Path) && mine != _syncedMine && Busy == null) _sw.SetWritable(f.Path, mine);
+            if (_synced != null && Same(_synced, f.Path) && mine != _syncedMine && Busy == null && !_unsure.Any(u => Same(u.Path, f.Path))) _sw.SetWritable(f.Path, mine);
             _synced = f.Path;
             _syncedMine = mine;
         }

@@ -29,7 +29,7 @@ namespace HeliosVault.Tests
         }
     }
 
-    internal static class Tests
+    internal static partial class Tests
     {
         private static readonly DateTime Now = new DateTime(2026, 12, 1, 14, 0, 0);
         private const string P = "C:/Helios/CAR1/Chassis/Tab.SLDPRT", A = "C:/Helios/CAR1/Chassis/Frame.SLDASM";
@@ -479,6 +479,8 @@ namespace HeliosVault.Tests
             Is(c.Verdict.Kind, VerdictKind.Synced);
             b.Running = false;
             c.Poll().Wait();
+            Is(c.Link, Link.Reconnecting);
+            c.Poll().Wait();
             Is(c.Link, Link.Off);
             Is(c.Verdict.Kind, VerdictKind.Unknown);
             b.Running = true;
@@ -770,6 +772,7 @@ namespace HeliosVault.Tests
             watch.Restart();
             for (int i = 0; i < 30; i++) c.Poll().Wait();
             Is(sw.PartsCalls, calls);
+            var polls = watch.ElapsedMilliseconds / 30;
             // The fake finds a file by walking its list, so this is an upper bound.
             var store = new Plain();
             var view = new Ui.PaneView(c, store);
@@ -779,11 +782,14 @@ namespace HeliosVault.Tests
             Lay();
             var firstDraw = draw.ElapsedMilliseconds;
             draw.Restart();
+            for (int i = 0; i < 20; i++) { view.Refresh(); Lay(); }
+            var same = draw.ElapsedMilliseconds / 20.0;
+            draw.Restart();
             for (int i = 0; i < 20; i++) { b.All[i].Out = !b.All[i].Out; b.All[i].Holder = "Ann Lee"; c.Poll().Wait(); Lay(); }
-            Console.WriteLine("  1,500 parts drawn: first " + firstDraw + " ms, a poll with its draw " + draw.ElapsedMilliseconds / 20 + " ms");
+            Console.WriteLine("  1,500 parts drawn: first " + firstDraw + " ms, again with nothing new " + same + " ms, a poll with its draw " + draw.ElapsedMilliseconds / 20 + " ms");
             Yes(firstDraw < 1500, "drawn in " + firstDraw + " ms");
             view.Detach();
-            Console.WriteLine("  1,500 parts: first look " + first + " ms, a poll " + watch.ElapsedMilliseconds / 30 + " ms");
+            Console.WriteLine("  1,500 parts: first look " + first + " ms, a poll " + polls + " ms");
             Yes(first < 4000, "first look " + first + " ms");
         }
 
@@ -851,6 +857,7 @@ namespace HeliosVault.Tests
             c.Poll().Wait();
             Is(c.Conn, Conn.On);
             b.Running = false;
+            c.Poll().Wait();
             c.Poll().Wait();
             Is(c.Conn, Conn.Off);
             b.Running = true;

@@ -24,42 +24,59 @@ namespace HeliosVault
         public Task CheckOut(IEnumerable<string> paths) => Over(paths, "Checking out", "Checked out", CheckOutOne);
         public Task Get(IEnumerable<string> paths) => Over(paths, "Getting", "Got", GetOne);
 
-        /// <summary>One file or many, one after the other. What went wrong stays in the note.</summary>
-        private Task Over(IEnumerable<string> paths, string doing, string done, Func<VaultItem, Task<string>> one) => Run(async () =>
+        /// <summary>What was asked for and cannot be sent is kept as it was asked.</summary>
+        private void AskAgain(Line line, List<string> paths)
         {
-            if (Busy != null) return;
+            if (line == null || paths.Count == 0 || Line != null) return;
+            Line = new Line { Kind = line.Kind, Paths = paths, Note = line.Note, Why = line.Why };
+        }
+
+        /// <summary>One file or many, one after the other. What went wrong stays in the note.</summary>
+        private Task Over(IEnumerable<string> paths, string doing, string done, Func<VaultItem, Task<string>> one, Line asked = null) => Run(async () =>
+        {
+            if (Blocked()) return;
             var all = paths.Select(Find).Where(i => !i.Virtual).ToList();
             if (all.Count == 0) return;
             Note = null;
             Line = null;
             _stop = false;
             _done = null;
+            _cut = false;
+            _refused = false;
             CanStop = all.Count > 1;
-            int ok = 0;
+            int ok = 0, at = 0;
             var bad = new List<string>();
+            var notSent = new List<string>();
             try
             {
                 for (int i = 0; i < all.Count && !_stop; i++)
                 {
+                    at = i + 1;
+                    _busyPath = all[i].Path;
                     Busy = all.Count == 1 ? doing + " " + all[i].Name : doing + " " + (i + 1) + " of " + all.Count;
                     Draw();
-                    var why = await one(all[i]);
+                    var why = StillUnsure(all[i]) ?? await one(all[i]);
+                    if (_closed) return;
                     if (why == null) ok++;
-                    else bad.Add(all.Count == 1 || why.StartsWith(all[i].Name, StringComparison.OrdinalIgnoreCase) ? why : all[i].Name + ": " + why);
-                    if (Conn == Conn.Off) break;
+                    else bad.Add(all.Count == 1 || why.IndexOf(all[i].Name, StringComparison.OrdinalIgnoreCase) >= 0 ? why : all[i].Name + ": " + why);
+                    // Cut off, or nobody there: the rest is not tried into the dark.
+                    if (_refused) notSent.Add(all[i].Path);
+                    if (_cut || _refused) break;
                 }
             }
             finally
             {
                 Busy = null;
+                _busyPath = null;
                 CanStop = false;
             }
             var said = Note; // a document SolidWorks could not read again comes before a success
-            if (all.Count > 1) Say(Words.RunResult(done, ok, all.Count, bad, _stop) + (said != null ? " " + said.Text : ""), bad.Count > 0 || said != null ? Tone.Bad : Tone.Good);
+            if (all.Count > 1) Say(Words.RunResult(done, ok, all.Count, bad, _stop, _cut || _refused ? all.Skip(at).Select(f => f.Name).ToList() : null) + (said != null ? " " + said.Text : ""), bad.Count > 0 || said != null ? Tone.Bad : Tone.Good);
             else if (bad.Count > 0) Say(bad[0], Tone.Bad, all[0].Path);
             else if (said == null && _done != null) Say(_done, Tone.Good, all[0].Path);
             _done = null;
             _all = null;
+            if (_cut || _refused) { notSent.AddRange(all.Skip(at).Select(f => f.Path)); AskAgain(asked, notSent); }
             // What was done here is in step already, and a file saved again meanwhile must stay writable.
             _synced = null;
             await LookDoc(quiet: true);
@@ -76,13 +93,18 @@ namespace HeliosVault
             Draw();
         }
 
+        /// <summary>Nobody was there to be asked: nothing was done, and the next one would go the same way.</summary>
+        private bool _refused;
+
         private string Why(BridgeResult r)
         {
-            if (r.Unreachable)
+            if (r.Unreachable || r.Stranger)
             {
-                Conn = Conn.Off;
-                return "Helios is not running. Open it and try again.";
+                _refused = true;
+                return r.Stranger ? r.Error + " Nothing was done." : "Helios is not running, so nothing was done.";
             }
+            // Where Helios says itself that it cannot: the same for the next one.
+            if (r.Code == "ui_not_ready" || r.Code == "not_ready" || r.Code == "no_session" || r.Code == "sign_in_ran_out") _refused = true;
             return Words.Refusal(r.Error);
         }
 
@@ -95,11 +117,13 @@ namespace HeliosVault
         private async Task<BridgeResult> Replacing(VaultItem f, Func<Task<BridgeResult>> work, Func<BridgeResult, bool> readOnlyAfter)
         {
             bool let = _sw.IsOpen(f.Path) && _sw.IsDirty(f.Path) == false && _sw.ReleaseFile(f.Path);
+            if (let) _released.Add(f.Path);
             BridgeResult r = null;
             try { r = await work(); }
             finally
             {
-                if (let && !_sw.Reload(f.Path, r == null || readOnlyAfter(r), discard: false))
+                // Closed meanwhile: there is nothing to read again.
+                if (let && _released.Remove(f.Path) && _sw.IsOpen(f.Path) && !_sw.Reload(f.Path, r == null || readOnlyAfter(r), discard: false))
                     Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
             }
             return r;
@@ -126,7 +150,7 @@ namespace HeliosVault
             // Older here: the check-out gets the newest version first.
             bool older = f.Here == Here.Behind;
             var r = older ? await Replacing(f, () => _b.CheckOut(f.Path), x => !x.Ok) : await _b.CheckOut(f.Path);
-            if (!r.Ok) return Why(r);
+            if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckOut, f) ?? Why(r);
             bool fetched = Json.Bool(r.Json, "fetched");
             if (fetched && !older && _sw.IsOpen(f.Path))
             {
@@ -146,7 +170,7 @@ namespace HeliosVault
                 return f.Name + " has unsaved changes in SolidWorks, so it was left as it is.";
             if (MayLoseOthers(f)) return SaveOthers(f);
             var r = await Replacing(f, () => _b.GetLatest(f.Path), _ => f.Who != Who.Me);
-            if (!r.Ok) return Why(r);
+            if (!r.Ok) return NotKnown(r, Unsure.Kinds.Get, f) ?? Why(r);
             _done = "Got the newest version.";
             return null;
         }
@@ -154,7 +178,8 @@ namespace HeliosVault
         public Task Add() => Run(async () =>
         {
             var f = File;
-            if (f == null || Busy != null || !CanAdd) return;
+            if (f == null || !CanAdd || Blocked()) return;
+            if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
             Note = null;
             if (!_sw.Save(f.Path))
             {
@@ -163,11 +188,13 @@ namespace HeliosVault
                 return;
             }
             Busy = "Adding " + f.Name;
+            _busyPath = f.Path;
             Draw();
             BridgeResult r;
             try { r = await _b.Add(f.Path); }
-            finally { Busy = null; }
-            Say(r.Ok ? "It is in the vault, checked out to you. Check it in so others see it." : Why(r), r.Ok ? Tone.Good : Tone.Bad, f.Path);
+            finally { Busy = null; _busyPath = null; }
+            if (_closed) return;
+            Say(r.Ok ? "It is in the vault, checked out to you. Check it in so others see it." : NotKnown(r, Unsure.Kinds.Add, f) ?? Why(r), r.Ok ? Tone.Good : Tone.Bad, f.Path);
             _all = null;
             // What was done here is in step already, and a file saved again meanwhile must stay writable.
             _synced = null;
@@ -224,7 +251,7 @@ namespace HeliosVault
                 // A check-in reads the disk. Not saved means not in it, so that is no check-in.
                 if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not checked in.";
                 var r = await _b.CheckIn(f.Path, note);
-                if (!r.Ok) return Why(r);
+                if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckIn, f, note) ?? Why(r);
                 var res = Json.Obj(r.Json, "result");
                 if (Json.Bool(res, "savedAgain"))
                 {
@@ -235,13 +262,14 @@ namespace HeliosVault
                 var n = Json.Long(res, "versionNum");
                 _done = n != null ? "Checked in v" + n + "." : "Checked in.";
                 return null;
-            });
+            }, line);
         }
 
         private Task CommitUndo(Line line) => Run(async () =>
         {
-            if (Busy != null) return;
+            if (Blocked()) return;
             var f = Find(line.Paths[0]);
+            if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
             bool losing = line.Kind == Line.Kinds.UndoLosing;
             bool open = _sw.IsOpen(f.Path);
             if (losing && MayLoseOthers(f))
@@ -257,10 +285,14 @@ namespace HeliosVault
                 Draw();
                 var c = await _b.CancelCheckOut(f.Path, true, check: true);
                 Busy = null;
+                if (_closed) return;
                 if (!c.Ok)
                 {
-                    Line = null;
-                    Say(Why(c), Tone.Bad, f.Path);
+                    // Only asked: whatever came of that, nothing was done. The question stays
+                    // when it could not be answered.
+                    bool answered = !c.Unsure && !c.Unreachable && !c.Stranger;
+                    if (answered) Line = null;
+                    Say(answered ? Why(c) : "Helios did not answer, so nothing was done.", Tone.Bad, f.Path);
                     Draw();
                     return;
                 }
@@ -270,14 +302,19 @@ namespace HeliosVault
             Line = null;
             Note = null;
             Busy = "Undoing the check-out of " + f.Name;
+            _busyPath = f.Path;
             Draw();
             // Yes was said to losing it, so SolidWorks lets go of it too. Otherwise nothing on disk changes.
             bool let = losing && open && _sw.ReleaseFile(f.Path);
+            if (let) _released.Add(f.Path);
             BridgeResult r = null;
             try { r = await _b.CancelCheckOut(f.Path, losing); }
             finally
             {
                 Busy = null;
+                _busyPath = null;
+                // Closed meanwhile: there is nothing to read again.
+                if (let) let = _released.Remove(f.Path) && _sw.IsOpen(f.Path);
                 bool gone = r != null && r.Ok && !Json.Bool(r.Json, "savedAgain");
                 // Discarded only what was agreed to, and only when it really went back.
                 if (let && (gone || _sw.IsDirty(f.Path) == false))
@@ -290,6 +327,7 @@ namespace HeliosVault
                 else if (let && !_sw.Save(f.Path))
                     Say(f.Name + " could not be saved again by SolidWorks. Save it under another name to keep your changes.", Tone.Bad, f.Path);
             }
+            if (_closed) return;
             if (r.Ok)
             {
                 if (Json.Bool(r.Json, "savedAgain"))
@@ -306,7 +344,7 @@ namespace HeliosVault
                     Why = f.Name + " has changes after all. They are deleted from this computer. It goes back to the vault version.",
                 };
             }
-            else Say(Why(r) + (Note != null ? " " + Note.Text : ""), Tone.Bad, f.Path);
+            else Say((NotKnown(r, Unsure.Kinds.Undo, f) ?? Why(r)) + (Note != null ? " " + Note.Text : ""), Tone.Bad, f.Path);
             _all = null;
             // What was done here is in step already, and a file saved again meanwhile must stay writable.
             _synced = null;

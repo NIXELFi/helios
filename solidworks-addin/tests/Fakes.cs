@@ -36,6 +36,18 @@ namespace HeliosVault.Tests
         public readonly Dictionary<string, Func<string, BridgeResult>> Next = new Dictionary<string, Func<string, BridgeResult>>();
         public readonly List<object> Unsaved = new List<object>();
         public Task Hold = Task.CompletedTask;
+        /// <summary>Only these calls wait.</summary>
+        public readonly Dictionary<string, Task> HoldOn = new Dictionary<string, Task>();
+        /// <summary>Helios is there and its process is not: certain, not only refused.</summary>
+        public bool Gone, Strange, Silent;
+        public bool? ListThere;
+        public bool NoFolder, RanOut;
+        public string UserId = "u-sam", UserName = "Sam Reed";
+        public int Pid = 7;
+        public long? UiAge, LocksAge;
+        public readonly List<object> Working = new List<object>();
+        public bool Stopped;
+        public void Stop() => Stopped = true;
 
         public F Find(string path) => All.FirstOrDefault(f => string.Equals(f.Path.Replace('\\', '/'), (path ?? "").Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
 
@@ -46,6 +58,10 @@ namespace HeliosVault.Tests
         {
             Calls.Add(path == null ? call : call + " " + VaultItem.FileName(path));
             await Hold;
+            if (HoldOn.TryGetValue(call.Split(' ')[0], out var h)) await h;
+            if (Silent) return new BridgeResult { TimedOut = true, Error = "Helios has not answered yet." };
+            if (Strange) return new BridgeResult { Stranger = true, Error = "Another Helios, or another program, answers in Helios's place. Restart Helios." };
+            if (Gone) return new BridgeResult { Unreachable = true, Gone = true, Error = "Helios is not running." };
             if (!Running) return new BridgeResult { Unreachable = true, Error = "Helios is not running." };
             if (Next.TryGetValue(call.Split(' ')[0], out var n)) { var r = n(path); if (r != null) return r; }
             return answer();
@@ -58,7 +74,11 @@ namespace HeliosVault.Tests
 
         public Task<BridgeResult> Health() => Say("health", null, () => Ok(Api < 2
             ? (object)new { ok = true, hasSession = SignedIn, user = new { displayName = "Sam Reed" }, vaultRoot = "C:/Helios", files = All.Count }
-            : new { ok = true, hasSession = SignedIn, user = new { displayName = "Sam Reed" }, vaultRoot = "C:/Helios", files = All.Count, api = Api, theme = Theme, serverOk = ServerOk, sync = Sync }));
+            : new
+            {
+                ok = true, hasSession = SignedIn, user = SignedIn ? new { displayName = UserName, userId = UserId } : null, vaultRoot = NoFolder || ListThere == false ? null : "C:/Helios", files = All.Count, api = Api, theme = Theme,
+                serverOk = ServerOk, sync = Sync, pid = Pid, ready = ListThere ?? true, noFolder = NoFolder, uiAgeMs = UiAge, locksAgeMs = LocksAge, signInRanOut = RanOut, working = Working.ToArray(),
+            }));
 
         public Task<BridgeResult> Status(string path) => Say("status", path, () =>
         {
@@ -196,10 +216,12 @@ namespace HeliosVault.Tests
         }
 
         private void Log(string what, string path) => Did.Add(what + " " + VaultItem.FileName(path));
-        public DocInfo Active() => Front == null ? null : new DocInfo { Path = Front.Path, Title = Front.Title, Dirty = Front.Path != null && Dirty.Contains(Front.Path), IsAssembly = Front.IsAssembly, Virtual = Front.Virtual };
+        /// <summary>How often anything at all was asked of it.</summary>
+        public int Asked;
+        public DocInfo Active() => Asked++ < 0 ? null : Front == null ? null : new DocInfo { Path = Front.Path, Title = Front.Title, Dirty = Front.Path != null && Dirty.Contains(Front.Path), IsAssembly = Front.IsAssembly, Virtual = Front.Virtual };
         public List<PartInfo> Parts() { PartsCalls++; return Components; }
-        public List<SwDocState> Unsaved() => Dirty.Select(p => new SwDocState { Path = p, Dirty = true }).ToList();
-        public bool IsOpen(string path) => OpenDocs.Contains(path);
+        public List<SwDocState> Unsaved() => Asked++ < 0 ? null : Dirty.Select(p => new SwDocState { Path = p, Dirty = true }).ToList();
+        public bool IsOpen(string path) => Asked++ >= 0 && OpenDocs.Contains(path);
         public bool? IsDirty(string path) => Dirty.Contains(path);
         public bool Save(string path)
         {
