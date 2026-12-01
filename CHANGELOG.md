@@ -45,6 +45,8 @@ follow [semver](https://semver.org/).
 - A check-in from SOLIDWORKS that takes longer than three minutes is waited for as long as Helios is at it, and its lock, version and read-only mark are applied also when the answer comes late.
 - Helios tells the add-in nothing about files before its list of the person signed in has come; a sign-out or another person leaves nothing of the last one behind. After a start without a network it looks again within seconds instead of five minutes.
 - Two Helios at once (a preview beside the released one): the one that stays takes the add-in over when the other closes. Quit and a relaunch wait up to 20 seconds for what SOLIDWORKS asked for.
+- SOLIDWORKS add-in: SOLIDWORKS is asked nothing while it is busy or closing, opening a large assembly is looked at once instead of once per file, and closing SOLIDWORKS no longer waits for anything of ours.
+- The helper that talks to SOLIDWORKS from Helios gives back every reference before it ends.
 - SOLIDWORKS add-in: the pane fills its space while no document is open (it was a small square on black), and a version's author is never blank.
 - SOLIDWORKS add-in: the vault tree was always empty and the parts of an assembly always looked untracked. A part saved inside an assembly is shown as that.
 - SOLIDWORKS add-in: a check-in that takes longer than 15 seconds no longer reads as failed, a refusal stays until you close it, a file that SOLIDWORKS could not save is not checked in, and undoing a check-out says what is deleted before it deletes it.

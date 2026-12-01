@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -14,9 +15,75 @@ namespace HeliosVault
     /// </summary>
     internal sealed class SwHost : ISwHost
     {
-        private readonly ISldWorks _sw;
+        private ISldWorks _sw;
 
-        public SwHost(ISldWorks sw) { _sw = sw; }
+        public SwHost(ISldWorks sw)
+        {
+            _sw = sw;
+            // Asked once, while it is sure to be there.
+            try { var f = sw.IFrameObject(); _frame = new IntPtr(f.GetHWndx64()); Done(f); } catch { _frame = IntPtr.Zero; }
+        }
+
+        /// <summary>SolidWorks closes: everything below answers as if there were nothing.</summary>
+        public void Drop()
+        {
+            _sw = null;
+            _lastActive = null;
+            Idled();
+        }
+
+        /// <summary>
+        /// What was got from SolidWorks and is done with. Left to the garbage collector it can
+        /// hold a document that was closed long ago; with an assembly, thousands of them.
+        /// Given back as often as it was got, so another add-in's own stays.
+        /// </summary>
+        private static void Done(object o)
+        {
+            try { if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); } catch { /* it is gone */ }
+        }
+
+        // -- when it can be asked ------------------------------------------------------
+
+        [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+        private readonly IntPtr _frame;
+        private bool _started;
+
+        /// <summary>A question of its own open (its window is disabled then), starting, or closing: no.</summary>
+        public bool Calm
+        {
+            get
+            {
+                if (_sw == null) return false;
+                if (_frame != IntPtr.Zero && (!IsWindow(_frame) || !IsWindowEnabled(_frame))) return false;
+                return _started || (_started = Try(() => _sw.StartupProcessCompleted, false));
+            }
+        }
+
+        private System.Threading.Tasks.TaskCompletionSource<bool> _idle = NewIdle();
+        private DateTime _idleAt = DateTime.MinValue;
+        private static System.Threading.Tasks.TaskCompletionSource<bool> NewIdle() =>
+            new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>SolidWorks has nothing to do. Very often: nothing is done here.</summary>
+        public void Idled()
+        {
+            _idleAt = DateTime.UtcNow;
+            if (_waits == 0) return;
+            _waits = 0;
+            var was = _idle;
+            _idle = NewIdle();
+            was.TrySetResult(true);
+        }
+        private int _waits;
+
+        /// <summary>It does not say so (or has not for two minutes, with its window enabled all along): what there is to go by is `Calm`.</summary>
+        public System.Threading.Tasks.Task Idle()
+        {
+            if (_sw == null || DateTime.UtcNow - _idleAt > TimeSpan.FromMinutes(2)) return System.Threading.Tasks.Task.CompletedTask;
+            _waits++;
+            return _idle.Task;
+        }
 
         private static T Try<T>(Func<T> f, T or)
         {
@@ -36,9 +103,18 @@ namespace HeliosVault
             var p = Win(path);
             var d = Try(() => _sw.GetOpenDocumentByName(p) as IModelDoc2, null);
             if (d != null && Same(Try(() => d.GetPathName(), null), p)) return d;
-            if (Try(() => _sw.GetDocuments(), null) is object[] docs)
-                foreach (var o in docs)
-                    if (o is IModelDoc2 m && Same(Try(() => m.GetPathName(), null), p)) return m;
+            Done(d);
+            // Not by its path: looked for among all of them, for a moment. Only what is meant
+            // comes here (`Must`), never a poll, and not once per file of a list.
+            if (!(Try(() => _sw.GetDocuments(), null) is object[] docs)) return null;
+            IModelDoc2 found = null;
+            var watch = Stopwatch.StartNew();
+            foreach (var o in docs)
+            {
+                if (found == null && watch.ElapsedMilliseconds < 400 && o is IModelDoc2 m && Same(Try(() => m.GetPathName(), null), p)) found = m;
+                else Done(o);
+            }
+            if (found != null) return found;
             return null;
         }
 
@@ -51,45 +127,61 @@ namespace HeliosVault
         {
             var d = _sw.IActiveDoc2;
             if (d == null) return null;
-            var path = d.GetPathName();
-            return new DocInfo
+            try
             {
-                Path = string.IsNullOrEmpty(path) ? null : path,
-                Title = Try(() => d.GetTitle(), null),
-                Dirty = Try(() => d.GetSaveFlag(), false),
-                IsAssembly = Try(() => d.GetType(), 0) == (int)swDocumentTypes_e.swDocASSEMBLY,
-                Virtual = VirtualName(path),
-            };
+                var path = d.GetPathName();
+                return new DocInfo
+                {
+                    Path = string.IsNullOrEmpty(path) ? null : path,
+                    Title = Try(() => d.GetTitle(), null),
+                    Dirty = Try(() => d.GetSaveFlag(), false),
+                    IsAssembly = Try(() => d.GetType(), 0) == (int)swDocumentTypes_e.swDocASSEMBLY,
+                    Virtual = VirtualName(path),
+                };
+            }
+            finally { Done(d); }
         }
+
+        public bool PartsCut { get; private set; }
 
         public List<PartInfo> Parts()
         {
+            PartsCut = false;
+            IModelDoc2 d = null;
             try
             {
-                var d = _sw.IActiveDoc2;
+                d = _sw.IActiveDoc2;
                 if (d == null || d.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY || !(d is IAssemblyDoc asm)) return null;
                 var by = new Dictionary<string, PartInfo>(StringComparer.OrdinalIgnoreCase);
                 if (!(asm.GetComponents(false) is object[] all)) return new List<PartInfo>(); // an empty assembly has none
+                var watch = Stopwatch.StartNew();
                 foreach (var o in all)
                 {
-                    if (!(o is IComponent2 c)) continue;
-                    var p = Try(() => c.GetPathName(), null);
-                    if (string.IsNullOrEmpty(p)) continue;
-                    // A suppressed one is no copy of it: the file is listed for it once, and not counted.
-                    bool off = Try(() => c.IsSuppressed(), false);
-                    if (!by.TryGetValue(p, out var i))
-                        by[p] = i = new PartInfo { Path = p, Virtual = VirtualName(p) || Try(() => c.IsVirtual, false), Load = off ? Load.Suppressed : LoadOf(c) };
-                    else if (!off && i.Load != Load.Loaded)
+                    try
                     {
-                        // Once in full is enough for it to be there.
-                        var l = LoadOf(c);
-                        if (l < i.Load) i.Load = l;
+                        // SolidWorks waits for this: no longer than this, however large it is.
+                        if (PartsCut || (PartsCut = watch.ElapsedMilliseconds > 2500)) continue;
+                        if (!(o is IComponent2 c)) continue;
+                        var p = Try(() => c.GetPathName(), null);
+                        if (string.IsNullOrEmpty(p)) continue;
+                        // A suppressed one is no copy of it: the file is listed for it once, and not counted.
+                        bool off = Try(() => c.IsSuppressed(), false);
+                        if (!by.TryGetValue(p, out var i))
+                            by[p] = i = new PartInfo { Path = p, Virtual = VirtualName(p) || Try(() => c.IsVirtual, false), Load = off ? Load.Suppressed : LoadOf(c) };
+                        else if (!off && i.Load != Load.Loaded)
+                        {
+                            // Once in full is enough for it to be there.
+                            var l = LoadOf(c);
+                            if (l < i.Load) i.Load = l;
+                        }
+                        if (!off) i.Count++;
                     }
-                    if (!off) i.Count++;
+                    finally { Done(o); }
                 }
                 return new List<PartInfo>(by.Values);
             }
             catch { return null; }
+            finally { Done(d); }
         }
 
         /// <summary>Nothing is loaded to find out.</summary>
@@ -101,7 +193,10 @@ namespace HeliosVault
                 case swComponentSuppressionState_e.swComponentLightweight:
                 case swComponentSuppressionState_e.swComponentFullyLightweight: return Load.Lightweight;
             }
-            return Try(() => (object)c.GetModelDoc2() != null, false) ? Load.Loaded : Load.NotLoaded;
+            var m = Try(() => (object)c.GetModelDoc2(), null);
+            var l = m != null ? Load.Loaded : Load.NotLoaded;
+            Done(m);
+            return l;
         }
 
         public int Year() => Try(() => int.TryParse((_sw.RevisionNumber() ?? "").Split('.')[0], out var n) && n > 20 ? n + 1992 : 0, 0);
@@ -112,13 +207,14 @@ namespace HeliosVault
 
         /// <summary>The last report, for documents that do not answer this time.</summary>
         private List<SwDocState> _lastUnsaved = new List<SwDocState>();
+        private int _nextDoc;
 
         /// <summary>
         /// Every document in memory with unsaved changes, visible or loaded behind another
         /// one: editing a part makes SOLIDWORKS change the assemblies that reference it, also
         /// ones nobody opened. Null: SOLIDWORKS would not say.
         /// </summary>
-        public List<SwDocState> Unsaved()
+        public List<SwDocState> Unsaved(bool all = false)
         {
             var list = new List<SwDocState>();
             var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -127,9 +223,17 @@ namespace HeliosVault
             try
             {
                 if (!(_sw.GetDocuments() is object[] docs)) { _lastUnsaved = list; return list; } // none open
-                foreach (var o in docs)
+                var watch = Stopwatch.StartNew();
+                // Where it was cut short last time, it goes on from.
+                int from = docs.Length == 0 ? 0 : _nextDoc % docs.Length;
+                for (int n = 0; n < docs.Length; n++)
                 {
-                    if (!(o is IModelDoc2 doc)) continue;
+                    int at = (from + n) % docs.Length;
+                    var o = docs[at];
+                    bool late = !all && watch.ElapsedMilliseconds > 120;
+                    if (late) { allNamed = false; if (_nextDoc < 0) _nextDoc = at; }
+                    else if (n == 0) _nextDoc = -1;
+                    if (late || !(o is IModelDoc2 doc)) { Done(o); continue; }
                     string path = null;
                     try
                     {
@@ -143,7 +247,9 @@ namespace HeliosVault
                     // Busy or closing. One that does not answer must not silence the rest,
                     // nor be taken for saved: what it last said stands (below).
                     catch { if (path == null) allNamed = false; }
+                    finally { Done(o); }
                 }
+                if (_nextDoc < 0) _nextDoc = 0;
             }
             catch { return null; } // SOLIDWORKS is busy: next time
             foreach (var was in _lastUnsaved)
@@ -192,7 +298,7 @@ namespace HeliosVault
             // That drops what is in memory, so only when that is nothing.
             if (Try(() => d.GetSaveFlag(), true)) return;
             // An assembly may bring what it uses along: not while any of that is unsaved.
-            if (TypeOf(path) != (int)swDocumentTypes_e.swDocPART && (Unsaved()?.Count ?? 1) > 0) return;
+            if (TypeOf(path) != (int)swDocumentTypes_e.swDocPART && (Unsaved(all: true)?.Count ?? 1) > 0) return;
             Try(() => d.ReloadOrReplace(false, d.GetPathName(), true), 0);
         }
 

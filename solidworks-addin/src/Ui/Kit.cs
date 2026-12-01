@@ -281,7 +281,18 @@ namespace HeliosVault.Ui
                 m.Items.Add(mi);
             }
             if (m.Items.Count > 0 && m.Items[m.Items.Count - 1] is Separator) m.Items.RemoveAt(m.Items.Count - 1);
+            CloseAll();
+            _menu = m;
             m.IsOpen = true;
+        }
+
+        private static ContextMenu _menu;
+        private static Popup _pop;
+        /// <summary>What is open over the pane, in windows of their own.</summary>
+        public static void CloseAll()
+        {
+            if (_menu != null) { _menu.IsOpen = false; _menu = null; }
+            if (_pop != null) { _pop.IsOpen = false; _pop = null; }
         }
 
         /// <summary>Something of its own over the pane, gone with the next press elsewhere.</summary>
@@ -294,6 +305,8 @@ namespace HeliosVault.Ui
             Dress(b, at);
             System.Windows.Documents.TextElement.SetFontFamily(b, Nx.Font);
             System.Windows.Documents.TextElement.SetFontSize(b, Nx.Body);
+            CloseAll();
+            _pop = p;
             p.IsOpen = true;
         }
 

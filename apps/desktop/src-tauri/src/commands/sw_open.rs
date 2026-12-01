@@ -90,7 +90,7 @@ fn open(app: &AppHandle, path: &str) -> SwOpened {
         return SwOpened::new("wait");
     }
     let Some(exe) = sw_detect::newest_sldworks() else { return SwOpened::new("none") };
-    match std::process::Command::new(exe).arg(path).spawn() {
+    match start(&exe, path) {
         Ok(_) => {
             *started = Some(std::time::Instant::now());
             SwOpened::new("starting")
@@ -100,6 +100,19 @@ fn open(app: &AppHandle, path: &str) -> SwOpened {
             SwOpened::new("failed")
         }
     }
+}
+
+/// As if it was started from the Start menu: in its own folder, with nothing of ours to
+/// hold (inherited pipes and consoles live as long as the last one who has them).
+#[cfg(windows)]
+fn start(exe: &std::path::Path, path: &str) -> std::io::Result<()> {
+    use std::process::Stdio;
+    let mut c = std::process::Command::new(exe);
+    c.arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(dir) = exe.parent() {
+        c.current_dir(dir);
+    }
+    c.spawn().map(drop)
 }
 
 #[cfg(windows)]

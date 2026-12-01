@@ -21,7 +21,7 @@ namespace HeliosVault
         private readonly PaneController _c;
         private readonly ElementHost _host;
         private readonly PaneView _view;
-        private readonly Timer _poll, _beat;
+        private readonly Timer _poll, _beat, _fit, _doc;
         private readonly FileThemeStore _theme;
 
         internal HeliosVaultControl(ISwHost sw, IBridge bridge = null)
@@ -39,24 +39,21 @@ namespace HeliosVault
                 _c.WatchChanged += () => FileThemeStore.WriteLines("solidworks-watch.txt", _c.Watched);
                 _view = new PaneView(_c, _theme);
                 _view.Loaded += (s, e) => PaneView.Safe(HookKeyboard);
-                _host = new ElementHost { Dock = DockStyle.Fill, Child = _view, BackColor = BackColor };
+                _host = new Host { Dock = DockStyle.Fill, Child = _view, BackColor = BackColor };
                 Controls.Add(_host);
                 _c.Changed += () => PaneView.Safe(Ground);
 
                 // Also a safety net for a document change SolidWorks did not announce, and how
                 // what was done in the Helios window is noticed.
-                _poll = new Timer { Interval = 4000 };
-                _poll.Tick += (s, e) => PaneView.Safe(() =>
-                {
-                    Fit();
-                    _ = _c.Poll();
-                });
-                _poll.Start();
+                // Nothing is asked of SolidWorks from in here: it is still loading its add-ins.
+                _poll = Every(150, () => { _poll.Interval = 4000; _ = _c.Poll(); });
                 // Whether Helios is there, whatever else is being waited for.
-                _beat = new Timer { Interval = 3000 };
-                _beat.Tick += (s, e) => PaneView.Safe(() => _ = _c.Beat());
-                _beat.Start();
-                _ = _c.Poll();
+                _beat = Every(3000, () => { _ = _c.Beat(); });
+                // Only sizes are compared. No window of SolidWorks's is hooked for it.
+                _fit = Every(250, Fit);
+                // Opening an assembly announces a document many times over; looked at once.
+                _doc = Every(400, () => { _doc.Stop(); _ = _c.DocChanged(); });
+                _doc.Stop();
             }
             catch (Exception ex)
             {
@@ -66,6 +63,14 @@ namespace HeliosVault
             }
         }
 
+        private static Timer Every(int ms, Action tick)
+        {
+            var t = new Timer { Interval = ms };
+            t.Tick += (s, e) => PaneView.Safe(tick);
+            t.Start();
+            return t;
+        }
+
         /// <summary>The colour behind everything, so nothing else shows before the first paint.</summary>
         private void Ground()
         {
@@ -73,7 +78,24 @@ namespace HeliosVault
             if (BackColor == want) return;
             BackColor = want;
             if (_host != null) _host.BackColor = want;
-            if (_parent != null) _parent.Ground = want;
+        }
+
+        /// <summary>
+        /// Says that it holds a control. Windows walks from the window with the keyboard (WPF's,
+        /// inside this one) to the next control of SolidWorks's pane, and one on the way that
+        /// does not say so can make it walk for ever.
+        /// </summary>
+        private sealed class Host : ElementHost
+        {
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var p = base.CreateParams;
+                    p.ExStyle |= 0x10000; // WS_EX_CONTROLPARENT
+                    return p;
+                }
+            }
         }
 
         // -- its own size -----------------------------------------------------------
@@ -88,11 +110,10 @@ namespace HeliosVault
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref POINT p);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
-        [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
         private const int GA_PARENT = 1, SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
-        private const int WM_SIZE = 5, WM_ERASEBKGND = 0x14, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGED = 0x47, WM_NCDESTROY = 0x82;
+        private const int WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGED = 0x47;
 
-        private ParentWatch _parent;
+        private IntPtr _parent;
         private bool _fitting;
         // What SolidWorks leaves free around us, when it sizes us itself.
         private Padding _edge;
@@ -107,7 +128,7 @@ namespace HeliosVault
             try
             {
                 var p = GetAncestor(Handle, GA_PARENT);
-                WatchParent(p);
+                NewParent(p);
                 if (p == IntPtr.Zero || !GetClientRect(p, out var area)) return;
                 var size = new Size(area.R - area.L, area.B - area.T);
                 // Collapsed, or not laid out yet.
@@ -133,14 +154,12 @@ namespace HeliosVault
             return new Rectangle(p.X, p.Y, r.R - r.L, r.B - r.T);
         }
 
-        private void WatchParent(IntPtr p)
+        private void NewParent(IntPtr p)
         {
-            if (_parent != null && _parent.Handle == p) return;
-            _parent?.Let();
-            _parent = null;
+            if (_parent == p) return;
+            _parent = p;
             _edge = Padding.Empty;
             _parentSize = Size.Empty;
-            if (p != IntPtr.Zero && IsWindow(p)) _parent = new ParentWatch(this, p) { Ground = BackColor };
         }
 
         /// <summary>Sized by somebody else. A rim of a few points is a layout; a corner is not.</summary>
@@ -187,50 +206,6 @@ namespace HeliosVault
             Fit();
         }
 
-        /// <summary>Hears when the window around us is resized, and paints it the pane's colour meanwhile.</summary>
-        private sealed class ParentWatch : NativeWindow
-        {
-            private readonly HeliosVaultControl _of;
-            public Color Ground = Color.White;
-
-            public ParentWatch(HeliosVaultControl of, IntPtr parent)
-            {
-                _of = of;
-                AssignHandle(parent);
-            }
-
-            public void Let()
-            {
-                try { if (Handle != IntPtr.Zero) ReleaseHandle(); } catch { /* it is gone */ }
-            }
-
-            protected override void WndProc(ref System.Windows.Forms.Message m)
-            {
-                if (m.Msg == WM_ERASEBKGND && Erase(m.WParam)) { m.Result = new IntPtr(1); return; }
-                base.WndProc(ref m);
-                try
-                {
-                    if (m.Msg == WM_SIZE || m.Msg == WM_WINDOWPOSCHANGED || m.Msg == WM_SHOWWINDOW) _of.Fit();
-                    else if (m.Msg == WM_NCDESTROY) Let();
-                }
-                catch { /* never out into SolidWorks */ }
-            }
-
-            private bool Erase(IntPtr dc)
-            {
-                try
-                {
-                    // Not ours anymore: it paints itself as it always did.
-                    if (dc == IntPtr.Zero || _of.IsDisposed || !_of.IsHandleCreated || GetAncestor(_of.Handle, GA_PARENT) != Handle) return false;
-                    if (!GetClientRect(Handle, out var r)) return false;
-                    using (var g = Graphics.FromHdc(dc))
-                    using (var b = new SolidBrush(Ground)) g.FillRectangle(b, 0, 0, r.R, r.B);
-                    return true;
-                }
-                catch { return false; }
-            }
-        }
-
         // -- the keyboard ------------------------------------------------------------
 
         /// <summary>
@@ -255,47 +230,68 @@ namespace HeliosVault
 
         // -- told by SolidWorks --------------------------------------------------------
 
-        /// <summary>Another document is in front, or one was opened. Any thread.</summary>
-        internal void DocChanged() => OnUi(() => { Fit(); _ = _c?.DocChanged(); });
+        /// <summary>Another document is in front. Any thread; looked at later, when SolidWorks rests.</summary>
+        internal void DocChanged() => OnUi(() => { Fit(); _doc?.Stop(); _doc?.Start(); });
 
         /// <summary>SolidWorks changed its own colours.</summary>
-        internal void ThemeChanged() => OnUi(() => { _view?.Refresh(); Ground(); });
+        internal void ThemeChanged() => OnUi(() => { _c?.LookChanged(); _view?.Refresh(); Ground(); });
 
         private void OnUi(Action a)
         {
             try
             {
-                if (IsDisposed) return;
+                if (IsDisposed || _quiet) return;
                 // Always later: SolidWorks says so in the middle of its own work, and a
                 // document that is being closed must not be asked anything.
-                if (IsHandleCreated) BeginInvoke((Action)(() => { if (!IsDisposed) PaneView.Safe(a); }));
+                if (IsHandleCreated) BeginInvoke((Action)(() => { if (!IsDisposed && !_quiet) PaneView.Safe(a); }));
             }
             catch { /* it is being closed */ }
+        }
+
+        private bool _quiet;
+
+        /// <summary>First of all when it closes, whoever says so: no timer runs, nothing is waited for,
+        /// nothing here asks SolidWorks anything again. Twice does nothing.</summary>
+        internal void Quiet()
+        {
+            if (_quiet) return;
+            _quiet = true;
+            foreach (var t in new[] { _poll, _beat, _fit, _doc })
+                try { t?.Stop(); t?.Dispose(); } catch { /* it has been */ }
+            try { _c?.Close(); } catch { /* it has been */ }
+        }
+
+        /// <summary>SolidWorks took the window it is in away.</summary>
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (!RecreatingHandle) Quiet();
+            base.OnHandleDestroyed(e);
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                Quiet();
                 try
                 {
-                    _parent?.Let();
-                    _parent = null;
-                    _poll?.Stop();
-                    _poll?.Dispose();
-                    _beat?.Stop();
-                    _beat?.Dispose();
-                    _view?.Detach();
-                    _c?.Close();
+                    if (_view != null && System.Windows.PresentationSource.FromVisual(_view) is HwndSource src) src.RemoveHook(Keys);
+                }
+                catch { /* its window is gone */ }
+                try { _view?.Detach(); } catch { /* it is gone */ }
+                try
+                {
                     if (_host != null)
                     {
+                        // Let go of before the window around it goes.
                         _host.Child = null;
+                        Controls.Remove(_host);
                         _host.Dispose();
                     }
                 }
                 catch { /* SolidWorks is closing */ }
             }
-            base.Dispose(disposing);
+            try { base.Dispose(disposing); } catch { /* SolidWorks is closing */ }
         }
 
         /// <summary>What was chosen, beside Helios's other files of this computer.</summary>

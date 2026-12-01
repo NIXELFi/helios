@@ -40,7 +40,7 @@ namespace HeliosVault
     /// </summary>
     internal sealed partial class PaneController
     {
-        private readonly IBridge _b;
+        private IBridge _b;
         private readonly GuardedSw _sw;
         private readonly SynchronizationContext _ctx;
         private readonly Func<DateTime> _now;
@@ -94,6 +94,8 @@ namespace HeliosVault
         public DateTime Now => _now();
         private int _docSeq, _searchSeq, _dirSeq, _partsSeq, _tick;
         private bool _polling;
+        /// <summary>What had unsaved changes when SolidWorks last said. Asked once for all of them, not per file.</summary>
+        private HashSet<string> _dirtyNow = new HashSet<string>();
 
         public PaneController(IBridge bridge, ISwHost sw, SynchronizationContext ctx = null, Func<DateTime> now = null)
         {
@@ -171,9 +173,12 @@ namespace HeliosVault
             _polling = true;
             try
             {
-                // Read on SolidWorks's thread, before the first await. Every other time
-                // (8 s): a large assembly holds hundreds of documents.
+                // Only while SolidWorks rests: in the middle of a load, a rebuild, a question or
+                // its own closing it is not asked anything.
+                await Rest(1500);
+                // Every other time (8 s): a large assembly holds hundreds of documents.
                 var unsaved = _tick++ % 2 == 0 ? _sw.Unsaved() : null;
+                if (unsaved != null) _dirtyNow = new HashSet<string>(unsaved.Where(d => d.Dirty).Select(d => Key(d.Path)));
                 await Look();
                 if (_closed) return;
                 if (Conn == Conn.On && unsaved != null) await Report(unsaved);
@@ -181,6 +186,7 @@ namespace HeliosVault
                 {
                     if (Due && Live) await CatchUp();
                     else await LookDoc(quiet: true);
+                    await LookCounterpart();
                     await SettleUnsure();
                     if (AtHome) await LookHome(now: false);
                     if (_tick % 8 == 1) await LookWatched();
@@ -203,7 +209,10 @@ namespace HeliosVault
         /// <summary>SolidWorks brought another document to the front, opened or saved one.</summary>
         public Task DocChanged() => Run(async () =>
         {
+            await Rest(3000);
+            if (_closed) return;
             await LookDoc(quiet: false);
+            await LookCounterpart();
             if (Tab == Tab.Parts) await LookParts(quiet: false);
             if (AtHome) await LookHome(now: false);
             Draw();
@@ -211,12 +220,15 @@ namespace HeliosVault
 
         public Task Refresh() => Run(async () =>
         {
+            await Rest(1500);
             _versionsFor = null;
             _refsFor = null;
             _all = null;
             await Look();
             Due = false;
             await LookDoc(quiet: false);
+            _counterpartFor = null;
+            await LookCounterpart();
             await SettleUnsure();
             LookFacts(force: true);
             await LookTab();
@@ -228,6 +240,7 @@ namespace HeliosVault
         {
             Tab = tab;
             Draw();
+            await Rest(1500);
             await LookTab();
             if (AtHome) await LookHome(now: false);
             else if (tab == Tab.File && File != null && File.Tracked) await LookRefs(File);
@@ -285,7 +298,7 @@ namespace HeliosVault
                 if (Line != null && Line.Paths.Count == 1 && Same(Line.Paths[0], was)) Line = null;
             }
             Doc = doc;
-            _counterpart = FindCounterpart();
+            if (_counterpartFor != doc?.Path) _counterpart = null;
             LookFacts(force: false);
             // Asked before Helios has its list, everything would be "not in the vault".
             if (doc?.Path == null || doc.Virtual || Conn == Conn.Off || Conn == Conn.SignedOut || NoFolder || !ListThere)
@@ -330,6 +343,7 @@ namespace HeliosVault
         private void SyncReadOnly(VaultItem f)
         {
             bool mine = f.Who == Who.Me;
+            if (_sw.Hold || !_sw.Calm) return; // next time
             if (_synced != null && Same(_synced, f.Path) && mine != _syncedMine && Busy == null && !_unsure.Any(u => Same(u.Path, f.Path))) _sw.SetWritable(f.Path, mine);
             _synced = f.Path;
             _syncedMine = mine;
@@ -367,6 +381,7 @@ namespace HeliosVault
             else
             {
                 var found = _sw.Parts();
+                PartsCut = found != null && _sw.PartsCut;
                 if (found == null) return; // SolidWorks is busy: what was known stands
                 list = new List<VaultItem> { new VaultItem { Path = doc.Path, Name = VaultItem.FileName(doc.Path), Count = 1, Dirty = doc.Dirty } };
                 list.AddRange(found.Where(p => !Same(p.Path, doc.Path))
@@ -413,6 +428,8 @@ namespace HeliosVault
 
         /// <summary>How the assembly was opened, when that is not as usual.</summary>
         public string PartsMode { get; private set; }
+        /// <summary>It is so large that only a part of it was read.</summary>
+        public bool PartsCut { get; private set; }
 
         /// <summary>
         /// Components that SolidWorks did not load, under paths no vault has: those are the
@@ -421,7 +438,10 @@ namespace HeliosVault
         /// </summary>
         private async Task<List<VaultItem>> FindLost(List<VaultItem> list)
         {
-            var lost = list.Where(p => !p.Virtual && !p.Tracked && p.Load != Load.Loaded && !(UnderRoot(p.Path) && _sw.FileExists(p.Path))).ToList();
+            var odd = list.Where(p => !p.Virtual && !p.Tracked && p.Load != Load.Loaded).ToList();
+            var there = await OnDisk(odd.Where(p => UnderRoot(p.Path)).Select(p => p.Path));
+            foreach (var p in odd) p.OnDisk = there.Contains(Key(p.Path));
+            var lost = odd.Where(p => !p.OnDisk).ToList();
             if (lost.Count == 0 || Api < 3) return list;
             foreach (var part in Portions(lost, 500))
             {
@@ -522,7 +542,7 @@ namespace HeliosVault
             }
             YoursError = null;
             KeepLocal(Yours, list);
-            foreach (var f in list) f.Dirty = _sw.IsOpen(f.Path) && _sw.IsDirty(f.Path) == true;
+            foreach (var f in list) f.Dirty = _dirtyNow.Contains(Key(f.Path));
             Yours = list;
             Draw();
             if (Api < 2) return;
@@ -672,5 +692,7 @@ namespace HeliosVault
             if (choice != ThemeChoice.Match) return choice == ThemeChoice.Dark;
             return _sw.IsDark() ?? HeliosTheme == "dark";
         }
+
+        public void LookChanged() => _sw.ForgetLook();
     }
 }

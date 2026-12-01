@@ -27,7 +27,7 @@ namespace HeliosVault
             .Where(p => p.Tracked && !p.Virtual && p.Sure && p.Who != Who.Me && p.Here == Here.Behind).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<string> PartsToAdd() => (Parts ?? new List<VaultItem>())
-            .Where(p => !p.Tracked && !p.Virtual && p.Match == Match.Exact && UnderRoot(p.Path) && (p.Load == Load.Loaded || _sw.FileExists(p.Path))).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
+            .Where(p => !p.Tracked && !p.Virtual && p.Match == Match.Exact && UnderRoot(p.Path) && (p.Load == Load.Loaded || p.OnDisk)).OrderBy(p => Order(p.Name)).Select(p => p.Path).ToList();
 
         public List<VaultItem> PartsOutside() => (Parts ?? new List<VaultItem>()).Where(p => p.Outside).ToList();
 
@@ -52,6 +52,7 @@ namespace HeliosVault
 
         public Task AddMany(IEnumerable<string> paths) => Over(paths, "Adding", "Added", async f =>
         {
+            await Settled();
             if (Guess(f) != null) return Guess(f);
             if (!UnderRoot(f.Path)) return f.Name + " is not in the Helios folder.";
             if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not added.";
@@ -78,6 +79,7 @@ namespace HeliosVault
             else if (!r.Ok || path == null) Say(r.Unsure ? "Helios stopped while getting it. Your file is as it was." : Why(r), Tone.Bad);
             else
             {
+                await Settled();
                 var why = _sw.Open(path);
                 Say(why ?? "v" + num + " is open as a copy to look at. Your file is as it was."
                     + (f.Name.EndsWith(".sldprt", StringComparison.OrdinalIgnoreCase) ? "" : " Its parts are the ones on this computer now."), why == null ? Tone.Good : Tone.Bad);
@@ -93,6 +95,7 @@ namespace HeliosVault
             if (p == null) Say(Doc != null && IsDrawing(Doc.Path) ? "Its part was not found on this computer." : "No drawing of it was found on this computer.", Tone.Bad);
             else
             {
+                if (SwBusy()) return;
                 var why = _sw.Open(p);
                 if (why != null) Say(why, Tone.Bad);
             }
@@ -119,7 +122,7 @@ namespace HeliosVault
 
         public void Export(ExportKind kind)
         {
-            if (Doc?.Path == null || Busy != null) return;
+            if (Doc?.Path == null || Busy != null || SwBusy()) return;
             var dir = _sw.PickFolder("Export " + kind.Name + " to", _exportTo);
             if (dir == null) return; // not chosen: nothing was asked for
             _exportTo = dir;

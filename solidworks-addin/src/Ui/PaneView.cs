@@ -102,6 +102,13 @@ namespace HeliosVault.Ui
         {
             _c.Changed -= Refresh;
             _searchWait.Stop();
+            // Nothing of it stays open, holds the mouse or the keyboard.
+            Safe(K.CloseAll);
+            Safe(() =>
+            {
+                if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+                if (Mouse.Captured != null) Mouse.Capture(null);
+            });
         }
 
         internal PaneController C => _c;

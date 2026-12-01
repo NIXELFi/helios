@@ -226,7 +226,7 @@ namespace HeliosVault.Ui
             var workers = _c.Workers();
             int need = all?.Count(p => p.NeedsAttention) ?? 0;
             bool on = _c.CanAct;
-            var sign = all == null ? "" : string.Join("|", _c.Live, ActualWidth > 0 && ActualWidth < 290, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
+            var sign = all == null ? "" : string.Join("|", _c.Live, ActualWidth > 0 && ActualWidth < 290, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, _c.PartsCut, t.TooNew, _c.PartsMode);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
@@ -299,6 +299,7 @@ namespace HeliosVault.Ui
             }
             if (t.TooNew > 0) Say("loose", t.TooNew + " saved in a newer SolidWorks. This one is " + _c.SwYear() + " and cannot open " + (t.TooNew == 1 ? "it." : "them."));
             if (elsewhere) Say("warn", "This assembly looks for its parts in another folder. " + (missing.Count > 0 ? "Get the missing ones, then open " : "Open ") + "it from the Helios folder and save it there.");
+            if (_c.PartsCut) Say("warn", "This assembly is so large that only the first " + t.Total + " parts were read.");
             if (_c.PartsMode != null) Say("warn", "Opened as " + _c.PartsMode + ", so SolidWorks has not loaded its parts.");
             if (outside.Count > 0) Say("loose", (outside.Count == 1 ? outside[0].Name + " is" : outside.Count + " parts are") + " outside the Helios folder. Teammates open this assembly with " + (outside.Count == 1 ? "it" : "them") + " missing.");
 

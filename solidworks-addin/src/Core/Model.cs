@@ -51,6 +51,8 @@ namespace HeliosVault
         public bool Dirty;
 
         public Load Load;
+        /// <summary>Not loaded, and its path is a file on this computer.</summary>
+        public bool OnDisk;
         public Match Match;
         /// <summary>Where the assembly looks for it, when that is not where it is.</summary>
         public string Stored;
@@ -183,6 +185,12 @@ namespace HeliosVault
     /// </summary>
     internal interface ISwHost
     {
+        /// <summary>It can be asked something: started, not closing, no question of its own open. Costs nothing to ask.</summary>
+        bool Calm { get; }
+        /// <summary>The next moment it has nothing to do. Done already when it never says so.</summary>
+        System.Threading.Tasks.Task Idle();
+        /// <summary>Not all parts of the last <see cref="Parts"/>: there was no time for more.</summary>
+        bool PartsCut { get; }
         DocInfo Active();
         /// <summary>Null: not an assembly, or SolidWorks would not say.</summary>
         List<PartInfo> Parts();
@@ -191,7 +199,8 @@ namespace HeliosVault
         /// <summary>How the assembly in front was opened, when that is not as usual.</summary>
         string Mode();
         /// <summary>Every document with unsaved changes. Null: SolidWorks would not say.</summary>
-        List<SwDocState> Unsaved();
+        /// <summary>`all`: every one of them, however long it takes. Otherwise it goes on from where it ran out of time.</summary>
+        List<SwDocState> Unsaved(bool all = false);
         bool IsOpen(string path);
         /// <summary>Open with unsaved changes. Null: it is open and did not say.</summary>
         bool? IsDirty(string path);

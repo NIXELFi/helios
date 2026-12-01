@@ -772,5 +772,180 @@ namespace HeliosVault.Tests
             Is(scroll.VerticalOffset, top, "place");
             view.Detach();
         }
+
+        // -- SolidWorks at something, and SolidWorks closing -------------------------
+
+        public static void A_solidworks_that_is_busy_is_not_asked_and_what_was_known_stands()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Wait = ms => Task.CompletedTask;
+            c.Poll().Wait();
+            var asked = sw.Asked;
+            foreach (var busy in new Action[] { () => sw.CalmNow = false, () => { sw.CalmNow = true; sw.Resting = new TaskCompletionSource<bool>(); } })
+            {
+                busy();
+                sw.Front = null; // what it would say, in the middle of a close
+                for (int i = 0; i < 4; i++) { c.Poll().Wait(); c.DocChanged().Wait(); c.Refresh().Wait(); }
+                Is(sw.Asked, asked, "asked");
+                Is(c.Doc.Path, P);
+                Is(c.Verdict.Kind, VerdictKind.Synced);
+                // And Helios is asked all the same: whether it is there has nothing to do with it.
+                Is(c.Link, Link.On);
+            }
+            sw.Resting.SetResult(true);
+            c.Poll().Wait();
+            Is(c.Doc, null);
+        }
+
+        public static void What_has_to_be_done_to_a_document_waits_until_solidworks_rests()
+        {
+            var (c, b, sw) = New(File(here: "behind", latest: 5));
+            sw.Bring(P);
+            c.Poll().Wait();
+            var turns = new Queue<TaskCompletionSource<bool>>();
+            c.Wait = ms => { var t = new TaskCompletionSource<bool>(); turns.Enqueue(t); return t.Task; };
+            void Turn(int n) { for (int i = 0; i < n && turns.Count > 0; i++) turns.Dequeue().SetResult(true); }
+            var slow = new TaskCompletionSource<bool>();
+            b.HoldOn["get"] = slow.Task;
+            var going = c.Get(new[] { P });
+            Did(sw, "release Tab.SLDPRT");
+            // A question of its own comes up while the file is on its way.
+            sw.CalmNow = false;
+            slow.SetResult(true);
+            Turn(20);
+            Yes(!going.IsCompleted, "did not wait");
+            Did(sw, "release Tab.SLDPRT");
+            sw.CalmNow = true;
+            Turn(20);
+            going.Wait(5000);
+            Did(sw, "release Tab.SLDPRT", "reload ro Tab.SLDPRT");
+            // The same, and the pane is closed while it waits: nothing more is done.
+            b.HoldOn.Clear();
+            b.All[0].Here = "behind";
+            b.All[0].Latest = 6;
+            c.Poll().Wait();
+            sw.Did.Clear();
+            sw.CalmNow = false;
+            going = c.Get(new[] { P });
+            Turn(5);
+            c.Close();
+            Turn(20);
+            going.Wait(5000);
+            Did(sw);
+            Is(Writes(b).Count, 1);
+        }
+
+        public static void One_call_is_never_made_inside_another()
+        {
+            var (c, b, sw) = New(File());
+            sw.Bring(P);
+            c.Poll().Wait();
+            int inside = 0, asked = 0;
+            // SolidWorks handles messages in the middle of a save, so the timers run.
+            sw.InCall = () => { asked = sw.Asked; c.Poll().Wait(); c.DocChanged().Wait(); inside = sw.Asked - asked; };
+            b.All[0].Out = b.All[0].Mine = true;
+            b.All[0].Here = "edited";
+            sw.Dirty.Add(P);
+            c.Poll().Wait();
+            c.AskCheckIn(new[] { P });
+            c.CommitLine().Wait();
+            Is(inside, 0, "asked inside a call");
+            Is(c.Note.Text, "Checked in v4.");
+        }
+
+        public static void Opening_an_assembly_is_looked_at_once_not_once_per_file()
+        {
+            var (_, b, sw) = New(File());
+            sw.Bring(P);
+            using (var f = new Frame(330, 700))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                for (int i = 0; i < 300 && !b.Calls.Contains("versions Tab.SLDPRT"); i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
+                int before = b.Calls.Count(x => x == "status Tab.SLDPRT");
+                for (int i = 0; i < 500; i++) c.DocChanged();
+                var end = DateTime.UtcNow.AddMilliseconds(1200);
+                while (DateTime.UtcNow < end) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); }
+                int more = b.Calls.Count(x => x == "status Tab.SLDPRT") - before;
+                Yes(more >= 1 && more <= 2, more + " looks");
+                c.Dispose();
+            }
+        }
+
+        public static void Your_check_outs_do_not_walk_the_documents()
+        {
+            var files = Enumerable.Range(0, 60).Select(i => Mine(File("C:/Helios/CAR1/Chassis/Part" + i + ".SLDPRT", "edited"))).ToArray();
+            var (c, b, sw) = New(files);
+            sw.Dirty.Add(files[3].Path);
+            c.Poll().Wait();
+            c.Go(Tab.Yours).Wait();
+            var asked = sw.Asked;
+            c.Go(Tab.Yours).Wait();
+            Yes(sw.Asked - asked < 5, (sw.Asked - asked) + " questions");
+            Is(c.Yours.Count(y => y.Dirty), 1);
+        }
+
+        public static void It_closes_in_every_state_and_stays_closed()
+        {
+            foreach (var state in new[] { "idle", "asking", "busy", "typing", "menu", "parent gone", "quiet first", "never shown", "twice" })
+            {
+                var (_, b, sw) = New(Mine(File(here: "edited")));
+                sw.Bring(P);
+                var slow = new TaskCompletionSource<bool>();
+                if (state == "asking") b.HoldOn["status"] = slow.Task;
+                var f = new Frame(330, 700);
+                var c = new HeliosVaultControl(sw, b);
+                if (state != "never shown") SetParent(c.Handle, f.Handle);
+                if (state == "busy") sw.CalmNow = false;
+                for (int i = 0; i < 40; i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(10); }
+                var view = (Ui.PaneView)c.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().First().Child;
+                if (state == "typing") { view.C.AskCheckIn(new[] { P }); System.Windows.Forms.Application.DoEvents(); }
+                if (state == "menu") Ui.K.CloseAll();
+                if (state == "parent gone") { f.Dispose(); System.Windows.Forms.Application.DoEvents(); }
+                if (state == "quiet first") c.Quiet();
+                if (state != "parent gone") c.Dispose();
+                else c.Quiet();
+                Yes(b.Stopped, state + ": still waits for Helios");
+                int asked = sw.Asked, calls = b.Calls.Count;
+                slow.TrySetResult(true);
+                c.DocChanged();
+                c.ThemeChanged();
+                for (int i = 0; i < 40; i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(10); }
+                if (state == "twice") { c.Dispose(); c.Quiet(); }
+                Is(sw.Asked, asked, state + ": SolidWorks was asked");
+                Is(b.Calls.Count, calls, state + ": Helios was asked");
+                Did(sw);
+                if (state == "parent gone") c.Dispose(); else f.Dispose();
+                // SolidWorks uses the Dispatcher itself.
+                Yes(!System.Windows.Threading.Dispatcher.CurrentDispatcher.HasShutdownStarted, "shut down");
+            }
+        }
+
+        public static void A_closed_pane_is_not_kept_by_anything()
+        {
+            WeakReference Make()
+            {
+                var (_, b, sw) = New(File());
+                sw.Bring(P);
+                var f = new Frame(330, 700);
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                for (int i = 0; i < 30; i++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(10); }
+                c.Dispose();
+                f.Dispose();
+                return new WeakReference(c);
+            }
+            var w = Make();
+            for (int i = 0; i < 30 && w.IsAlive; i++)
+            {
+                System.Windows.Forms.Application.DoEvents();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+            Yes(!w.IsAlive, "something holds it");
+        }
     }
 }

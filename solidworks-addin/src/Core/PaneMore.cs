@@ -141,7 +141,7 @@ namespace HeliosVault
                         pic = PicOf(r);
                     }
                     // Not from Helios: what SolidWorks itself shows for the one in front.
-                    if (pic == null && sha == null && large && Doc != null && Same(Doc.Path, item.Path))
+                    if (pic == null && sha == null && large && Doc != null && Same(Doc.Path, item.Path) && await Rest(1500))
                     {
                         var b = _sw.Preview(item.Path);
                         if (b != null) pic = new Pic { Bytes = b, Kind = "plain" };
@@ -280,23 +280,46 @@ namespace HeliosVault
             if (r.Json.TryGetValue("lost", out var l) && l is System.Collections.IEnumerable all && !(l is string))
                 foreach (var o in all) if (o is string s) refs.Lost.Add(s);
             Refs = refs;
-            _counterpart = FindCounterpart();
+            _counterpartFor = null;
+            await LookCounterpart();
             Draw();
         }
 
         /// <summary>The drawing of the part in front, or the part of the drawing: from the vault, else the one beside it on disk.</summary>
         public string Counterpart() => _counterpart;
-        private string _counterpart;
+        private string _counterpart, _counterpartFor;
+        private DateTime _counterpartAt;
+        private bool _counterpartRun;
 
-        private string FindCounterpart()
+        /// <summary>On a disk or a share: off this thread, and no longer waited for than a moment.</summary>
+        private async Task LookCounterpart()
         {
-            if (Doc?.Path == null || Doc.Virtual) return null;
+            var doc = Doc;
+            if (doc?.Path == null || doc.Virtual) { _counterpart = null; _counterpartFor = null; return; }
+            if (_counterpartRun || (_counterpartFor == doc.Path && Now - _counterpartAt < TimeSpan.FromSeconds(30))) return;
+            _counterpartRun = true;
+            _counterpartAt = Now;
+            var look = Task.Run(() => FindCounterpart(doc.Path));
+            if (await Task.WhenAny(look, Task.Delay(700)) != look)
+            {
+                // Said when it comes.
+                _ = Run(async () => { var late = await look; _counterpartRun = false; if (Doc?.Path == doc.Path) { _counterpart = late; _counterpartFor = doc.Path; Draw(); } });
+                return;
+            }
+            _counterpartRun = false;
+            if (Doc?.Path != doc.Path) return;
+            _counterpart = look.Result;
+            _counterpartFor = doc.Path;
+        }
+
+        private string FindCounterpart(string path)
+        {
             var v = Refs?.Related.FirstOrDefault(i => _sw.FileExists(i.Path));
             if (v != null) return v.Path;
-            int dot = Doc.Path.LastIndexOf('.');
+            int dot = path.LastIndexOf('.');
             if (dot < 0) return null;
-            var stem = Doc.Path.Substring(0, dot);
-            foreach (var e in IsDrawing(Doc.Path) ? new[] { ".SLDPRT", ".SLDASM" } : new[] { ".SLDDRW" })
+            var stem = path.Substring(0, dot);
+            foreach (var e in IsDrawing(path) ? new[] { ".SLDPRT", ".SLDASM" } : new[] { ".SLDDRW" })
                 if (_sw.FileExists(stem + e)) return stem + e;
             return null;
         }
@@ -356,6 +379,7 @@ namespace HeliosVault
         {
             if (Doc?.Path == null) { Facts = null; _factsFor = null; return; }
             if (!force && Same(_factsFor, Doc.Path) && _factsFor != null) return;
+            if (_sw.Hold || !_sw.Calm) return; // next time
             _factsFor = Doc.Path;
             Mass = null;
             MassAsked = false;
@@ -365,6 +389,7 @@ namespace HeliosVault
         /// <summary>SolidWorks has to compute it, so only when asked.</summary>
         public void AskMass()
         {
+            if (SwBusy()) return;
             MassAsked = true;
             Mass = _sw.Mass() ?? "SolidWorks did not say";
             Draw();

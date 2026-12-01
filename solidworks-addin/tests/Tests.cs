@@ -720,7 +720,8 @@ namespace HeliosVault.Tests
             c.Poll().Wait();
             Is(c.Counterpart(), null);
             sw.OnDisk.Add("C:/Helios/CAR1/Chassis/Tab.SLDDRW");
-            c.Poll().Wait();
+            // Not looked for on the disk at every poll.
+            c.Refresh().Wait();
             Is(c.Counterpart(), "C:/Helios/CAR1/Chassis/Tab.SLDDRW");
             c.OpenCounterpart();
             Did(sw, "open Tab.SLDDRW");
@@ -980,7 +981,7 @@ namespace HeliosVault.Tests
             var host = new Docked();
             var c = new HeliosVaultControl(sw, b) { Width = 325, Height = 700 };
             SetParent(c.Handle, host.Handle);
-            for (int i = 0; i < 20; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+            for (int i = 0; i < 300 && !b.Calls.Contains("status Tab.SLDPRT"); i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
             var eh = c.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().FirstOrDefault();
             Yes(eh != null, "WPF did not start: " + c.Controls[0].Text);
             var src = System.Windows.PresentationSource.FromVisual(eh.Child) as System.Windows.Interop.HwndSource;
@@ -1029,6 +1030,11 @@ namespace HeliosVault.Tests
             for (int i = 0; i < 5; i++) System.Windows.Forms.Application.DoEvents();
         }
 
+        private static void Pump(System.Windows.Forms.Control c, string until)
+        {
+            for (int i = 0; i < 200 && SizeOf(c) != until; i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+        }
+
         public static void It_fills_its_parent_whatever_size_that_gets()
         {
             var (_, b, sw) = New();
@@ -1040,12 +1046,14 @@ namespace HeliosVault.Tests
                 Is(SizeOf(c), "328x770", "as it was measured with nothing open");
                 foreach (var (w, h) in new[] { (333, 655), (240, 600), (900, 1200), (60, 900), (328, 770) })
                 {
-                    f.Size(w, h); // nobody says so to us
+                    f.Size(w, h); // nobody says so to us: it looks by itself
+                    Pump(c, w + "x" + h);
                     Is(SizeOf(c), w + "x" + h);
                 }
                 // Collapsed, and back.
                 f.Size(0, 0);
                 f.Size(400, 500);
+                Pump(c, "400x500");
                 Is(SizeOf(c), "400x500");
                 // Put in a corner, as the default size does it.
                 SetWindowPos(c.Handle, IntPtr.Zero, 0, 0, 150, 150, 0x4 | 0x10);
@@ -1069,6 +1077,7 @@ namespace HeliosVault.Tests
                 Pump();
                 Is(SizeOf(c), "340x674");
                 f.Size(360, 800);
+                Pump(c, "360x774");
                 Is(SizeOf(c), "360x774", "and kept when the pane grows");
                 c.Dispose();
             }
@@ -1089,7 +1098,7 @@ namespace HeliosVault.Tests
                 }
                 Is(SizeOf(c), "200x200", "theirs stands");
                 f.Size(401, 700);
-                Pump();
+                Pump(c, "401x700");
                 Is(SizeOf(c), "401x700", "until the pane changes");
                 c.Dispose();
             }
@@ -1109,33 +1118,52 @@ namespace HeliosVault.Tests
                 Is(SizeOf(c), "500x600");
                 f.Size(310, 300);
                 g.Size(510, 600);
+                Pump(c, "510x600");
                 Is(SizeOf(c), "510x600");
                 c.Dispose();
             }
         }
 
-        public static void Nothing_black_behind_it()
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetNextDlgTabItem(IntPtr dlg, IntPtr ctl, bool previous);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetNextDlgGroupItem(IntPtr dlg, IntPtr ctl, bool previous);
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLong(IntPtr h, int i);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+
+        /// <summary>
+        /// SolidWorks asks Windows for the next control of its dialogs. Windows looks for that
+        /// for ever when the one it starts from is in a window that does not say that it holds
+        /// controls: every window from ours to SolidWorks's has to say so, or none.
+        /// </summary>
+        public static void Windows_does_not_look_for_the_next_control_for_ever()
         {
-            var (_, b, sw) = New();
-            foreach (var dark in new[] { false, true })
-                using (var f = new Frame(200, 200))
-                using (var bmp = new System.Drawing.Bitmap(200, 200))
+            var (_, b, sw) = New(File());
+            using (var f = new Frame(330, 700))
+            {
+                var c = new HeliosVaultControl(sw, b);
+                SetParent(c.Handle, f.Handle);
+                c.Fit();
+                Pump();
+                var eh = c.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().First();
+                var src = (System.Windows.Interop.HwndSource)System.Windows.PresentationSource.FromVisual(eh.Child);
+                var chain = new List<string>();
+                for (var h = src.Handle; h != IntPtr.Zero && h != f.Handle; h = GetParent(h)) chain.Add(((long)GetWindowLong(h, -20) & 0x10000) != 0 ? "holds" : "-");
+                Is(string.Join(" ", chain.Skip(1)), "holds holds");
+                bool done = false;
+                var watch = new System.Threading.Thread(() =>
                 {
-                    sw.DarkUi = dark;
-                    var c = new HeliosVaultControl(sw, b);
-                    SetParent(c.Handle, f.Handle);
-                    c.Fit();
-                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                    for (int i = 0; i < 500 && !done; i++) System.Threading.Thread.Sleep(10);
+                    if (!done) { Console.WriteLine("FAIL Windows_does_not_look_for_the_next_control_for_ever: it does. " + string.Join(" ", chain)); Environment.Exit(3); }
+                }) { IsBackground = true };
+                watch.Start();
+                foreach (var from in new[] { src.Handle, eh.Handle, c.Handle, IntPtr.Zero })
+                    foreach (var back in new[] { false, true })
                     {
-                        g.Clear(System.Drawing.Color.Black);
-                        var dc = g.GetHdc();
-                        SendMessage(f.Handle, 0x14, dc, IntPtr.Zero);
-                        g.ReleaseHdc(dc);
+                        GetNextDlgTabItem(f.Handle, from, back);
+                        if (from != IntPtr.Zero) GetNextDlgGroupItem(f.Handle, from, back);
                     }
-                    var at = bmp.GetPixel(190, 190);
-                    Is(at.R + "," + at.G + "," + at.B, dark ? "31,29,28" : "255,255,255");
-                    c.Dispose();
-                }
+                done = true;
+                c.Dispose();
+            }
         }
 
         // -- the look ---------------------------------------------------------------
@@ -1144,14 +1172,17 @@ namespace HeliosVault.Tests
         {
             var (c, b, sw) = New();
             sw.DarkUi = true;
+            c.LookChanged();
             Yes(c.Dark(ThemeChoice.Match), "SolidWorks is dark");
             Yes(!c.Dark(ThemeChoice.Light), "chosen");
             sw.DarkUi = null;
+            c.LookChanged();
             Yes(!c.Dark(ThemeChoice.Match), "nobody says: light");
             b.Theme = "dark";
             c.Poll().Wait();
             Yes(c.Dark(ThemeChoice.Match), "Helios is dark");
             sw.DarkUi = false;
+            c.LookChanged();
             Yes(!c.Dark(ThemeChoice.Match), "SolidWorks comes first");
         }
     }

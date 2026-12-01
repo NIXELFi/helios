@@ -55,6 +55,8 @@ namespace HeliosVault
                     _busyPath = all[i].Path;
                     Busy = all.Count == 1 ? doing + " " + all[i].Name : doing + " " + (i + 1) + " of " + all.Count;
                     Draw();
+                    await Settled();
+                    if (_closed) return;
                     var why = StillUnsure(all[i]) ?? await one(all[i]);
                     if (_closed) return;
                     if (why == null) ok++;
@@ -122,7 +124,8 @@ namespace HeliosVault
             try { r = await work(); }
             finally
             {
-                // Closed meanwhile: there is nothing to read again.
+                // Never in the middle of something of its own; closed meanwhile: there is nothing to read again.
+                if (let) await Settled();
                 if (let && _released.Remove(f.Path) && _sw.IsOpen(f.Path) && !_sw.Reload(f.Path, r == null || readOnlyAfter(r), discard: false))
                     Say(f.Name + " could not be read again by SolidWorks. Close it and open it.", Tone.Bad, f.Path);
             }
@@ -136,7 +139,7 @@ namespace HeliosVault
         private bool MayLoseOthers(VaultItem f)
         {
             if ((f.Name ?? "").EndsWith(".sldprt", StringComparison.OrdinalIgnoreCase) || !_sw.IsOpen(f.Path)) return false;
-            var all = _sw.Unsaved();
+            var all = _sw.Unsaved(all: true);
             return all == null || all.Any(d => d.Dirty && !Same(d.Path, f.Path));
         }
 
@@ -152,6 +155,7 @@ namespace HeliosVault
             var r = older ? await Replacing(f, () => _b.CheckOut(f.Path), x => !x.Ok) : await _b.CheckOut(f.Path);
             if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckOut, f) ?? Why(r);
             bool fetched = Json.Bool(r.Json, "fetched");
+            await Settled();
             if (fetched && !older && _sw.IsOpen(f.Path))
             {
                 // It was older and nobody had said so yet: what SolidWorks shows is the older one.
@@ -180,6 +184,8 @@ namespace HeliosVault
             var f = File;
             if (f == null || !CanAdd || Blocked()) return;
             if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
+            await Settled();
+            if (_closed) return;
             Note = null;
             if (!_sw.Save(f.Path))
             {
@@ -214,7 +220,7 @@ namespace HeliosVault
 
         public void AskUndo(string path)
         {
-            if (Busy != null) return;
+            if (Busy != null || SwBusy()) return;
             var f = Find(path);
             bool dirty = _sw.IsOpen(path) && _sw.IsDirty(path) != false;
             // Not known counts as changed: nothing may be lost that nobody was told of.
@@ -252,6 +258,7 @@ namespace HeliosVault
                 if (_sw.IsOpen(f.Path) && !_sw.Save(f.Path)) return "SolidWorks could not save it, so it was not checked in.";
                 var r = await _b.CheckIn(f.Path, note);
                 if (!r.Ok) return NotKnown(r, Unsure.Kinds.CheckIn, f, note) ?? Why(r);
+                await Settled();
                 var res = Json.Obj(r.Json, "result");
                 if (Json.Bool(res, "savedAgain"))
                 {
@@ -270,6 +277,8 @@ namespace HeliosVault
             if (Blocked()) return;
             var f = Find(line.Paths[0]);
             if (StillUnsure(f) != null) { Say(StillUnsure(f), Tone.Bad, f.Path); Draw(); return; }
+            await Settled();
+            if (_closed || Busy != null) return;
             bool losing = line.Kind == Line.Kinds.UndoLosing;
             bool open = _sw.IsOpen(f.Path);
             if (losing && MayLoseOthers(f))
@@ -285,6 +294,7 @@ namespace HeliosVault
                 Draw();
                 var c = await _b.CancelCheckOut(f.Path, true, check: true);
                 Busy = null;
+                await Settled();
                 if (_closed) return;
                 if (!c.Ok)
                 {
@@ -311,6 +321,7 @@ namespace HeliosVault
             try { r = await _b.CancelCheckOut(f.Path, losing); }
             finally
             {
+                await Settled();
                 Busy = null;
                 _busyPath = null;
                 // Closed meanwhile: there is nothing to read again.
@@ -357,6 +368,7 @@ namespace HeliosVault
 
         public void Open(string path)
         {
+            if (SwBusy()) return;
             var why = _sw.Open(path);
             if (why != null) Say(why, Tone.Bad);
             Draw();
@@ -364,6 +376,7 @@ namespace HeliosVault
 
         public void Insert(string path)
         {
+            if (SwBusy()) return;
             var why = _sw.Insert(path);
             Say(why ?? VaultItem.FileName(path) + " is in the assembly, at its origin.", why == null ? Tone.Good : Tone.Bad);
             Draw();

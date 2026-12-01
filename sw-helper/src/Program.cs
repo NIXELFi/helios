@@ -88,12 +88,39 @@ namespace HeliosSwReadonly
             }
             finally
             {
+                LetGo();
                 if (filterRegistered)
                 {
                     try { CoRegisterMessageFilter(previousFilter, out _); } catch { }
                 }
             }
         }
+
+        /// <summary>
+        /// Gives back every reference to SOLIDWORKS before this ends. Left to the end of the
+        /// process they are given back by Windows minutes later, and until then a SOLIDWORKS
+        /// whose window was closed may go on running for them. Not waited for long: the answer
+        /// is written already, and a busy SOLIDWORKS answers when it can.
+        /// </summary>
+        private static void LetGo()
+        {
+            try
+            {
+                var app = _app;
+                _app = null;
+                var t = new System.Threading.Thread(() =>
+                {
+                    try { if (app != null) Marshal.FinalReleaseComObject(app); } catch { }
+                    // The documents: nothing here refers to them any more.
+                    for (int i = 0; i < 2; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+                }) { IsBackground = true };
+                t.Start();
+                t.Join(3000); // pumps, so that what belongs to this thread can be given back on it
+            }
+            catch (Exception ex) { Diag("let go: " + ex.Message); }
+        }
+
+        private static ISldWorks _app;
 
         /// <summary>Opens <paramref name="target"/> in the running SOLIDWORKS and says
         /// what it said. Never starts one, never closes or saves anything.</summary>
@@ -142,6 +169,8 @@ namespace HeliosSwReadonly
             if (doc == null) return "error\t" + errors;
             try { int e = 0; sw.ActivateDoc3(doc.GetTitle(), false, 2, ref e); } catch (Exception ex) { Diag("ActivateDoc3 threw: " + ex.Message); }
             try { sw.Visible = true; } catch { }
+            // It is the person's: not kept, nor ended, for whoever asked it something.
+            try { if (!sw.UserControl) sw.UserControl = true; } catch (Exception ex) { Diag("user control: " + ex.Message); }
             try
             {
                 object frame = sw.Frame();
@@ -390,7 +419,9 @@ namespace HeliosSwReadonly
         /// <summary>Get the running SOLIDWORKS, or null if none. Tries the ProgID
         /// (GetActiveObject) first, then a Running Object Table scan as a fallback
         /// for cases where the ProgID→ROT lookup misses.</summary>
-        private static ISldWorks ConnectToSolidWorks()
+        private static ISldWorks ConnectToSolidWorks() => _app = Connect();
+
+        private static ISldWorks Connect()
         {
             try
             {

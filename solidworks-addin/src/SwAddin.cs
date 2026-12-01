@@ -28,6 +28,8 @@ namespace HeliosVault
         private SldWorks _swEvents;
         private ITaskpaneView _taskpane;
         private HeliosVaultControl _control;
+        private SwHost _host;
+        private bool _closing;
 
         // -------------------------------------------------------------------
         // COM (un)registration — writes the keys SOLIDWORKS scans on startup to
@@ -75,7 +77,8 @@ namespace HeliosVault
 
                 _taskpane = CreatePane();
                 if (_taskpane == null) return true; // loaded, with no pane: SOLIDWORKS gave none
-                _control = new HeliosVaultControl(new SwHost(_sw));
+                _host = new SwHost(_sw);
+                _control = new HeliosVaultControl(_host);
                 _taskpane.DisplayWindowFromHandlex64(_control.Handle.ToInt64());
                 // It has a parent now, and nobody sizes it while no document is open.
                 _control.Fit();
@@ -86,9 +89,9 @@ namespace HeliosVault
                 if (_swEvents != null)
                 {
                     _swEvents.ActiveModelDocChangeNotify += OnActiveModelDocChange;
-                    _swEvents.FileOpenPostNotify += OnFileOpenPost;
-                    _swEvents.FileCloseNotify += OnFileClose;
                     _swEvents.InterfaceBrightnessThemeChangeNotify += OnTheme;
+                    _swEvents.OnIdleNotify += OnIdle;
+                    _swEvents.DestroyNotify += OnDestroy;
                 }
                 return true;
             }
@@ -143,46 +146,65 @@ namespace HeliosVault
             return null;
         }
 
-        // 0 = handled OK; never abort SOLIDWORKS's own handling.
-        private int OnActiveModelDocChange() { _control?.DocChanged(); return 0; }
-        private int OnFileOpenPost(string fileName) { _control?.DocChanged(); return 0; }
-        private int OnFileClose(string fileName, int reason) { _control?.DocChanged(); return 0; }
-        private int OnTheme(int theme, ref object colors) { _control?.ThemeChanged(); return 0; }
+        // 0 = handled OK; never abort SOLIDWORKS's own handling. None of these touches a
+        // document or asks SOLIDWORKS anything: they say so, and it is looked at later. A file
+        // that is closed or opened is not announced: the document in front is, and the poll
+        // sees the rest. In the middle of a close there is nothing to ask about it.
+        private int OnActiveModelDocChange() { try { if (!_closing) _control?.DocChanged(); } catch { } return 0; }
+        private int OnTheme(int theme, ref object colors) { try { if (!_closing) _control?.ThemeChanged(); } catch { } return 0; }
+        private int OnIdle() { try { if (!_closing) _host?.Idled(); } catch { } return 0; }
+        /// <summary>SOLIDWORKS begins to close: from here on nothing is asked of it.</summary>
+        private int OnDestroy() { try { Quiet(); } catch { } return 0; }
 
+        private void Quiet()
+        {
+            if (_closing) return;
+            _closing = true;
+            // The host first: what the pane still does while it stops finds nothing.
+            try { _control?.Quiet(); } catch { /* it is gone */ }
+            try { _host?.Drop(); } catch { /* it is gone */ }
+        }
+
+        private static void Let(Action a)
+        {
+            try { a(); } catch { /* SOLIDWORKS has torn it down */ }
+        }
+
+        /// <summary>
+        /// In this order: nothing runs any more, SOLIDWORKS tells us nothing any more, the
+        /// pane goes, its window goes, the references go. Each on its own, so one that fails
+        /// does not keep the rest. Nothing waits: not for the finalizers either, which have
+        /// references to give back on this very thread. The Dispatcher is left alone, as
+        /// SOLIDWORKS uses WPF itself.
+        /// </summary>
         public bool DisconnectFromSW()
         {
-            try
+            Let(Quiet);
+            var ev = _swEvents;
+            _swEvents = null;
+            if (ev != null)
             {
-                if (_swEvents != null)
-                {
-                    try
-                    {
-                        _swEvents.ActiveModelDocChangeNotify -= OnActiveModelDocChange;
-                        _swEvents.FileOpenPostNotify -= OnFileOpenPost;
-                        _swEvents.FileCloseNotify -= OnFileClose;
-                        _swEvents.InterfaceBrightnessThemeChangeNotify -= OnTheme;
-                    }
-                    catch { /* SW already torn down */ }
-                    _swEvents = null;
-                }
-                // Before the pane goes: stops the poll and lets go of the WPF surface.
-                _control?.Dispose();
-                _control = null;
-                if (_taskpane != null)
-                {
-                    _taskpane.DeleteView();
-                    Marshal.ReleaseComObject(_taskpane);
-                    _taskpane = null;
-                }
-                if (_sw != null)
-                {
-                    Marshal.ReleaseComObject(_sw);
-                    _sw = null;
-                }
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
+                Let(() => ev.ActiveModelDocChangeNotify -= OnActiveModelDocChange);
+                Let(() => ev.InterfaceBrightnessThemeChangeNotify -= OnTheme);
+                Let(() => ev.OnIdleNotify -= OnIdle);
+                Let(() => ev.DestroyNotify -= OnDestroy);
             }
-            catch { /* SOLIDWORKS is closing */ }
+            var control = _control;
+            _control = null;
+            Let(() => control?.Dispose());
+            var pane = _taskpane;
+            _taskpane = null;
+            if (pane != null)
+            {
+                Let(() => pane.DeleteView());
+                // Ours alone.
+                Let(() => Marshal.FinalReleaseComObject(pane));
+            }
+            _host = null;
+            var sw = _sw;
+            _sw = null;
+            // Shared with every other add-in here: only what we were given is given back.
+            if (sw != null) Let(() => Marshal.ReleaseComObject(sw));
             return true;
         }
     }

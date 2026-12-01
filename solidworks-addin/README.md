@@ -26,14 +26,24 @@ Rules that must hold:
 
 - Nothing thrown may get out of an event: it would end SOLIDWORKS. Events go through
   `PaneController.Run` or `PaneView.Safe`.
-- SOLIDWORKS is asked on its own thread only, and never made to wait.
+- SOLIDWORKS is asked on its own thread only, and only while it rests (`Rest`, `Settled`):
+  after `OnIdleNotify`, with its window enabled, never inside another call (its message loop
+  runs in the middle of a load or a rebuild, so timers do too). What is only looked at is
+  skipped and what was known stands; what must be done waits. A walk over every document or
+  part has a limit, and no file is looked for on its thread.
+- The event handlers touch nothing. `FileCloseNotify` and `FileOpenPostNotify` are not used:
+  they come once per file of an assembly, and in the middle of a close.
+- Closing (`DisconnectFromSW`): timers and calls first, then the events one by one, the pane,
+  its window, the references. No window of SOLIDWORKS's is subclassed, nothing waits for the
+  finalizers, the Dispatcher is left alone. References to documents are given back as soon as
+  they are done with (`Done`), as often as they were got.
 - `AssemblyVersion` stays 1.0.0.0. Bump `FileVersion`: Helios stages a new DLL by it.
 - One DLL. WPF is part of .NET Framework; the pane is built in code, with no XAML files.
 - Nested JSON lists are read with `Json.List` (they are ArrayLists, not object[]).
 - Every resource has one name: a style and a colour of the same name throw inside WPF's
   layout, which would end SOLIDWORKS (there is a test).
 - SOLIDWORKS sizes the pane's window only while a document is open, so the window fills its
-  parent by itself (`Fit`), and leaves a size that SOLIDWORKS gave it alone.
+  parent by itself (`Fit`, four times a second), and leaves a size that SOLIDWORKS gave it alone.
 - A newer Helios with an older add-in and the other way round both work. `/health` says
   `api: 2` when Helios has `/browse`, `/search`, `/mine`, `/local` and `/show`, and `api: 3`
   with `/people`, `/picture`, `/home`, `/recent`, `/refs`, `/version-copy`, and `check` in

@@ -218,6 +218,45 @@ namespace HeliosVault
         }
         private string _busyPath;
 
+        // -- when SolidWorks can be asked ---------------------------------------------
+
+        /// <summary>For tests, which do not wait.</summary>
+        internal Func<int, Task> Wait = ms => Task.Delay(ms);
+
+        /// <summary>Until it rests, but not longer than this. False: it is at something, and is not asked.</summary>
+        private async Task<bool> Rest(int ms)
+        {
+            var idle = _sw.Idle();
+            if (!idle.IsCompleted) await Task.WhenAny(idle, Wait(ms));
+            bool ok = idle.IsCompleted && _sw.Calm && !_closed;
+            _sw.Hold = !ok;
+            return ok;
+        }
+
+        /// <summary>For what has to be done to a document: as long as it takes. Closed meanwhile: at once, and nothing is done.</summary>
+        private async Task Settled()
+        {
+            while (!_closed && !await Rest(1000)) await Wait(300);
+        }
+
+        private bool SwBusy()
+        {
+            if (_sw.Calm) return false;
+            Say("SolidWorks is busy. Try again in a moment.", Tone.Bad);
+            Draw();
+            return true;
+        }
+
+        private readonly Dictionary<string, bool> _there = new Dictionary<string, bool>();
+
+        /// <summary>Which of these are on this computer. A disk or a share, so never on SolidWorks's thread.</summary>
+        private async Task<HashSet<string>> OnDisk(IEnumerable<string> paths)
+        {
+            var all = paths.ToList();
+            if (all.Count == 0) return new HashSet<string>();
+            return await Task.Run(() => new HashSet<string>(all.Where(_sw.FileExists).Select(Key)));
+        }
+
         // -- what is not known -----------------------------------------------------
 
         private readonly List<Unsure> _unsure = new List<Unsure>();
@@ -243,13 +282,14 @@ namespace HeliosVault
         /// <summary>Helios answers again: which of it went through, and SolidWorks is brought in step with that.</summary>
         private async Task SettleUnsure()
         {
-            if (_unsure.Count == 0 || !Live || Busy != null) return;
+            if (_unsure.Count == 0 || !Live || Busy != null || _sw.Hold || !_sw.Calm) return;
             foreach (var u in _unsure.ToList())
             {
                 // It is still at it.
                 if (_working.ContainsKey(Key(u.Path))) continue;
                 var r = await _b.Status(u.Path);
-                if (!r.Ok || r.Json == null || !_unsure.Remove(u)) continue;
+                // Only with SolidWorks at rest can its document be brought in step.
+                if (!r.Ok || r.Json == null || !await Rest(1500) || !_unsure.Remove(u)) continue;
                 var f = VaultItem.From(r.Json);
                 var here = VaultItem.HereOf(Json.Str(r.Json, "here"));
                 var now = Json.Long(Json.Obj(r.Json, "latest"), "versionNum");
@@ -311,14 +351,18 @@ namespace HeliosVault
         {
             if (_closed) return;
             _closed = true;
-            foreach (var p in _released.ToList())
-                if (_sw.IsOpen(p) && _sw.IsDirty(p) == false) _sw.Reload(p, false, discard: false);
+            // Only while it can be asked: on its way out it has nothing to give back to.
+            if (_released.Count > 0 && _sw.Calm)
+                foreach (var p in _released.ToList())
+                    if (_sw.IsOpen(p) && _sw.IsDirty(p) == false) _sw.Reload(p, false, discard: false);
             _released.Clear();
             _sw.Closed = true;
             Changed = null;
             PictureCame = null;
             WatchChanged = null;
             try { _b.Stop(); } catch { /* it is gone */ }
+            // What comes back now asks nothing more.
+            _b = new ClosedBridge();
         }
     }
 }

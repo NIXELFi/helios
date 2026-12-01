@@ -220,13 +220,14 @@ namespace HeliosVault.Tests
         public int Asked;
         public DocInfo Active() => Asked++ < 0 ? null : Front == null ? null : new DocInfo { Path = Front.Path, Title = Front.Title, Dirty = Front.Path != null && Dirty.Contains(Front.Path), IsAssembly = Front.IsAssembly, Virtual = Front.Virtual };
         public List<PartInfo> Parts() { PartsCalls++; return Components; }
-        public List<SwDocState> Unsaved() => Asked++ < 0 ? null : Dirty.Select(p => new SwDocState { Path = p, Dirty = true }).ToList();
+        public List<SwDocState> Unsaved(bool all = false) => Asked++ < 0 ? null : Dirty.Select(p => new SwDocState { Path = p, Dirty = true }).ToList();
         public bool IsOpen(string path) => Asked++ >= 0 && OpenDocs.Contains(path);
         public bool? IsDirty(string path) => Dirty.Contains(path);
         public bool Save(string path)
         {
             if (!Dirty.Contains(path)) return true;
             Log("save", path);
+            InCall?.Invoke();
             if (SaveWorks) Dirty.Remove(path);
             return SaveWorks;
         }
@@ -257,6 +258,15 @@ namespace HeliosVault.Tests
         public string Export(ExportKind kind, string to) { Did.Add("export " + to); return ExportFails; }
         public string PickFolder(string title, string from) => Folder;
         public bool FileExists(string path) => OnDisk.Contains((path ?? "").Replace('/', '\\')) || OnDisk.Contains((path ?? "").Replace('\\', '/'));
+        /// <summary>What happens in the middle of a call: timers, which SolidWorks lets through.</summary>
+        public Action InCall;
+        public bool CalmNow = true;
+        /// <summary>It says when it rests, and has not.</summary>
+        public TaskCompletionSource<bool> Resting;
+        public bool Calm => CalmNow;
+        public Task Idle() => Resting?.Task ?? Task.CompletedTask;
+        public bool Cut;
+        public bool PartsCut => Cut;
         public int SwYear = 2025;
         public string ModeNow;
         public int Year() => SwYear;
