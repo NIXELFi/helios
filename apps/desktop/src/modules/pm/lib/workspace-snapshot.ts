@@ -1,12 +1,13 @@
 import type { Workspace } from "./data";
+import { dbDelete, dbGet, dbKeys, dbPut } from "./snapshot-db";
 
 /**
  * Persist the last-loaded PM workspace so a cold launch can paint instantly from
  * cache and revalidate in the background (stale-while-revalidate), instead of
  * blocking on loadWorkspace's ~15 reads before showing anything.
  *
- * Pure serialize/deserialize (type-only Workspace import → no runtime deps, so
- * it's unit-testable under the env constraint) + thin localStorage wrappers.
+ * Pure serialize/deserialize + thin wrappers over IndexedDB. NOT localStorage:
+ * its size there kept settings from reaching the disk (see snapshot-db.ts).
  * Namespaced by user id so a different account never reads another's cache.
  */
 
@@ -21,8 +22,7 @@ import type { Workspace } from "./data";
 // paints every picker ungrouped until the network hydrate lands, and never if
 // it doesn't.
 const SNAPSHOT_VERSION = 4;
-// localStorage is ~5-10 MB; cap well under that. An oversize workspace simply
-// isn't cached (revalidate still works) rather than throwing a quota error.
+// An oversize workspace simply isn't cached (revalidate still works).
 const MAX_BYTES = 3_000_000;
 
 interface PersistedSnapshot {
@@ -32,8 +32,27 @@ interface PersistedSnapshot {
   workspace: Workspace;
 }
 
+const PREFIX = "helios:pm:workspaceSnapshot:";
+
 export function snapshotKey(userId: string): string {
-  return `helios:pm:workspaceSnapshot:${userId}`;
+  return PREFIX + userId;
+}
+
+/** Copies Helios 6.8.2 and older kept in localStorage. */
+function oldKeys(): string[] {
+  try {
+    return Object.keys(localStorage).filter((k) => k.startsWith(PREFIX));
+  } catch {
+    return [];
+  }
+}
+
+function dropOld(): void {
+  try {
+    for (const k of oldKeys()) localStorage.removeItem(k);
+  } catch {
+    // ignore
+  }
 }
 
 /** Serialize a snapshot, or null if it can't be stringified or exceeds the cap. */
@@ -75,18 +94,10 @@ function parseSnapshot(raw: string | null, userId: string): { workspace: Workspa
   return { workspace: ws as Workspace, savedAt: typeof at === "string" && !Number.isNaN(Date.parse(at)) ? at : null };
 }
 
-export function loadSnapshot(userId: string): Workspace | null {
-  if (typeof localStorage === "undefined") return null;
-  try {
-    return deserializeSnapshot(localStorage.getItem(snapshotKey(userId)), userId);
-  } catch {
-    return null;
-  }
-}
-
 /** The snapshot and when it was saved, so a screen painted from it can say how old it is. */
-export function loadSnapshotWithMeta(userId: string): { workspace: Workspace; savedAt: string | null } | null {
-  if (typeof localStorage === "undefined") return null;
+export async function loadSnapshotWithMeta(userId: string): Promise<{ workspace: Workspace; savedAt: string | null } | null> {
+  const now = parseSnapshot(await dbGet(snapshotKey(userId)), userId);
+  if (now) return now;
   try {
     return parseSnapshot(localStorage.getItem(snapshotKey(userId)), userId);
   } catch {
@@ -94,22 +105,23 @@ export function loadSnapshotWithMeta(userId: string): { workspace: Workspace; sa
   }
 }
 
-export function saveSnapshot(ws: Workspace, userId: string, savedAt: string): void {
-  if (typeof localStorage === "undefined") return;
+export async function saveSnapshot(ws: Workspace, userId: string, savedAt: string): Promise<void> {
   const json = serializeSnapshot(ws, userId, savedAt);
-  if (!json) return;
-  try {
-    localStorage.setItem(snapshotKey(userId), json);
-  } catch {
-    // quota / private mode — caching is best-effort.
-  }
+  if (json) await dbPut(snapshotKey(userId), json);
+  dropOld();
 }
 
-export function clearSnapshot(userId: string): void {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.removeItem(snapshotKey(userId));
-  } catch {
-    // ignore
-  }
+export async function countSnapshots(): Promise<number> {
+  const keys = ((await dbKeys()) ?? []).filter((k) => k.startsWith(PREFIX));
+  return new Set([...keys, ...oldKeys()]).size;
+}
+
+/** How many went, or null when it could not be done. */
+export async function clearAllSnapshots(): Promise<number | null> {
+  const keys = (await dbKeys())?.filter((k) => k.startsWith(PREFIX));
+  if (!keys) return null;
+  const n = new Set([...keys, ...oldKeys()]).size;
+  const gone = await Promise.all(keys.map(dbDelete));
+  dropOld();
+  return gone.every(Boolean) ? n : null;
 }

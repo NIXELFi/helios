@@ -417,8 +417,8 @@ function DataTab({ onGoToVaultSettings, onClose }: { onGoToVaultSettings: () => 
     const failed = await pick();
     if (failed) setMsg(failed);
   }
-  function clearPmSnapshots() {
-    const n = clear();
+  async function clearPmSnapshots() {
+    const n = await clear();
     setMsg(n === null ? "Couldn't clear the cache." : `Cleared ${n} cached workspace${n === 1 ? "" : "s"}. PM re-pulls from the server on its next open.`);
   }
   async function revealAppData() {
@@ -444,7 +444,7 @@ function DataTab({ onGoToVaultSettings, onClose }: { onGoToVaultSettings: () => 
       </Section>
       <Section title="Local cache" hint="Safe to clear; nothing here is the only copy of anything.">
         <Row label="PM workspace cache" hint={snapshots > 0 ? `${snapshots} cached workspace${snapshots === 1 ? "" : "s"} for instant open.` : "Empty."}>
-          <SmallButton onClick={clearPmSnapshots} disabled={snapshots === 0} tone="danger">Clear</SmallButton>
+          <SmallButton onClick={() => void clearPmSnapshots()} disabled={snapshots === 0} tone="danger">Clear</SmallButton>
         </Row>
         <Row label="App data folder" hint="Scan cache, plugin bundles, logs.">
           <SmallButton onClick={() => void revealAppData()}>Show in {IS_MAC ? "Finder" : "Explorer"}</SmallButton>

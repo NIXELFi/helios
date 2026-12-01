@@ -4,12 +4,12 @@ import { appLocalDataDir } from "@tauri-apps/api/path";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { getBreadcrumbs, getLastError } from "./breadcrumbs";
 import { IS_MAC, IS_WINDOWS } from "./platform";
+import { clearAllSnapshots, countSnapshots } from "../modules/pm/lib/workspace-snapshot";
 import type { UpdaterApi } from "./use-updater";
 
 /** What the settings do on this computer. Shared by both interfaces. */
 
 export const CFD_DIR_KEY = "helios.cfd.teamDataDir";
-export const PM_SNAPSHOT_PREFIX = "helios:pm:workspaceSnapshot:";
 export const RELEASES_URL = "https://github.com/NIXELFi/helios/releases";
 export const PLATFORM = IS_WINDOWS ? "Windows" : IS_MAC ? "macOS" : "Linux";
 
@@ -76,34 +76,21 @@ export function useCfdDir() {
   return { dir, pick, clear };
 }
 
-function snapshotKeys(): string[] {
-  const keys: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k?.startsWith(PM_SNAPSHOT_PREFIX)) keys.push(k);
-  }
-  return keys;
-}
-
 /** Copies of the Projects workspace kept for an instant open. Never the only copy. */
 export function usePmSnapshots() {
-  const [count, setCount] = useState(() => {
-    try {
-      return snapshotKeys().length;
-    } catch {
-      return 0;
-    }
-  });
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void countSnapshots().then((n) => live && setCount(n));
+    return () => {
+      live = false;
+    };
+  }, []);
   /** How many went, or null when it could not be done. */
-  const clear = useCallback((): number | null => {
-    try {
-      const keys = snapshotKeys();
-      keys.forEach((k) => localStorage.removeItem(k));
-      setCount(0);
-      return keys.length;
-    } catch {
-      return null;
-    }
+  const clear = useCallback(async (): Promise<number | null> => {
+    const n = await clearAllSnapshots();
+    if (n !== null) setCount(0);
+    return n;
   }, []);
   return { count, clear };
 }

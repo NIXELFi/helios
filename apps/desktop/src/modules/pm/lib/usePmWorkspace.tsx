@@ -232,7 +232,7 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
     }
     const pending = s.pending;
     s.pending = null;
-    if (pending) saveSnapshot(pending.ws, pending.uid, new Date().toISOString());
+    if (pending) void saveSnapshot(pending.ws, pending.uid, new Date().toISOString());
   };
   const saveSnapshotDebounced = (ws: Workspace, uid: string) => {
     const s = snapshotRef.current;
@@ -315,13 +315,15 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
     });
 
     // 1. Stale-while-revalidate: paint instantly from the cached snapshot so PM
-    //    cold-launch shows the last workspace sub-frame instead of a spinner.
-    const snap = loadSnapshotWithMeta(uid);
-    const cached = snap?.workspace ?? null;
-    if (cached) {
-      hydrateFrom(cached);
-      put({ phase: "ready", source: "cache", cachedAt: snap?.savedAt ?? null });
-    }
+    //    cold-launch shows the last workspace at once instead of a spinner.
+    //    The read takes a moment: what the server said meanwhile is never painted over.
+    let painted = false;
+    const paint = loadSnapshotWithMeta(uid).then((snap) => {
+      if (!active || !snap || rawRef.current) return;
+      painted = true;
+      hydrateFrom(snap.workspace);
+      put({ phase: "ready", source: "cache", cachedAt: snap.savedAt });
+    });
 
     // 2. Revalidate from the network, then refresh the cache for next launch.
     const first = async () => {
@@ -339,7 +341,8 @@ export function usePmWorkspace({ client, userId, live }: PmWorkspaceOptions): Pm
         // Already painted from cache → keep it rather than wiping the screen on
         // a transient failure. Only hard-error on a cold start with no cache.
         unanswered(e);
-        if (!cached) put({ phase: "error" });
+        await paint;
+        if (active && !painted) put({ phase: "error" });
       }
     };
     firstRef.current = () => {

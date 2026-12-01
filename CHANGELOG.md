@@ -27,6 +27,10 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Settings (the Helios folder, auto sync, what is left out, which look, and the rest) reach the disk promptly. They could take ten minutes, and a Helios that was killed or lost power before then forgot them. The Projects copy kept for an instant open now has a place of its own.
+- New look, Vault settings: folders left out of downloads show their names when Settings is opened before the Vault, instead of "A folder that is gone".
+
 ## [6.8.2] - 2026-12-01
 
 ### Added
