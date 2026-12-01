@@ -168,7 +168,7 @@ export function Computer({ s, onGoVault }: P & { onGoVault: (() => void) | null 
           note={cleared === "failed" ? null : cleared !== null ? `Cleared ${plural(cleared, "copy", "copies")}. Projects reads from the server the next time it opens.` : snaps.count ? `${plural(snaps.count, "copy", "copies")}, so it opens at once.` : "Nothing kept."}
           error={cleared === "failed" ? "It could not be cleared." : null}
         >
-          <Button why={snaps.count === 0 ? "Nothing to clear" : null} onClick={() => { const n = snaps.clear(); setCleared(n === null ? "failed" : n); }}>Clear</Button>
+          <Button why={snaps.count === 0 ? "Nothing to clear" : null} onClick={() => void snaps.clear().then((n) => setCleared(n === null ? "failed" : n))}>Clear</Button>
         </Row>
         <Row label="App data" note="Scan results, plugins, logs of the app itself." error={dataError}>
           <Button onClick={() => { setDataError(null); revealAppData().catch((e) => setDataError(words(e))); }}>{WORDS.show}</Button>

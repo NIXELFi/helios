@@ -55,6 +55,24 @@ export function broadcastDownloadMode(next: Map) {
   broadcastMode(next);
 }
 
+/** Every vault's mode at once, for a reader of all of them. */
+export function useAllDownloadModes(): Record<string, DownloadMode> {
+  const [map, setMap] = useState<Map>(() => readMap());
+  useEffect(() => {
+    const on = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) setMap(readMap());
+    };
+    const sub: ModeSub = (next) => setMap(next);
+    window.addEventListener("storage", on);
+    modeSubs.add(sub);
+    return () => {
+      window.removeEventListener("storage", on);
+      modeSubs.delete(sub);
+    };
+  }, []);
+  return map;
+}
+
 export function useDownloadMode(vaultId: VaultId | null): {
   mode: DownloadMode;
   setMode: (next: DownloadMode) => void;

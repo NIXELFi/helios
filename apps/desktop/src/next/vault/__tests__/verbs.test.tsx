@@ -780,6 +780,23 @@ describe("get one version", () => {
     expect(h.toVault).toHaveBeenCalledWith(expect.anything(), "four", h.hold);
     expect(h.acquire).not.toHaveBeenCalled();
   });
+  it("says why it did not arrive: held open here is not the server's doing", async () => {
+    for (const error of ["failed to rename path: Access is denied. (os error 5)", "The process cannot access the file because it is being used by another process. (os error 32)"]) {
+      h.toVault.mockResolvedValueOnce({ kind: "failed", error });
+      const r = await verbs.getVersion("f", old);
+      expect(r).toMatchObject({ ok: false, raw: error });
+      expect(r.text).toBe("v4 was not put here. f.SLDPRT is open in SolidWorks or another program, or an open assembly uses it. Close it there, then get v4. The copy here is as it was.");
+    }
+    h.toVault.mockResolvedValueOnce({ kind: "failed", error: "504 gateway timeout" });
+    expect((await verbs.getVersion("f", old)).text).toBe("v4 did not arrive. The server took too long. The copy here is as it was.");
+    h.toVault.mockResolvedValueOnce({ kind: "failed", error: null });
+    expect((await verbs.getVersion("f", old)).text).toBe("v4 did not arrive. The copy here is as it was.");
+  });
+  it("a check out that could not replace the older copy says that it is open", async () => {
+    put({ here: "behind", local: { ...local, sha256: "five" }, localNum: 5 });
+    h.checkOut.mockResolvedValue({ ok: false, stage: "download", rolledBack: true, error: "Access is denied. (os error 5)" });
+    expect((await verbs.checkOut("f")).text).toBe("It was not checked out: the older copy here could not be replaced. f.SLDPRT is open in SolidWorks or another program, or an open assembly uses it. Close it there, then check it out again.");
+  });
   it("mine: the newest comes and stays writable, an older one is refused", async () => {
     put({ who: "me", here: "twoVersions", local: mineHere, baseNum: 1 }, [lockOf("me")]);
     expect((await verbs.getVersion("f", old, { mine: "discard", seen: "mine" })).ok).toBe(false);

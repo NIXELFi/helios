@@ -341,6 +341,51 @@ describe("<BrowseScreen>", () => {
     }
   });
 
+  it("right-click on nothing offers a new folder where you are; a row keeps its own menu", async () => {
+    render(
+      <SupabaseAuthProvider client={buildMockClient()}>
+        <VaultFilesProvider vaultId="v1">
+          <BrowseScreen />
+        </VaultFilesProvider>
+      </SupabaseAuthProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByText("chassis").length).toBeGreaterThan(0));
+    const tree = document.querySelector('[data-row-kind="folder"]')!;
+    fireEvent.contextMenu(tree, { clientX: 5, clientY: 5 });
+    expect(screen.queryByRole("menuitem", { name: /^Download 1 file in chassis|^Download \d+ files? in chassis/ })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    const list = document.querySelector("table")!.closest(".overflow-auto")!;
+    fireEvent.contextMenu(list, { clientX: 400, clientY: 400 });
+    const item = screen.getByRole("menuitem", { name: "New folder…" });
+    expect(screen.queryByRole("menuitem", { name: /Download/ })).toBeNull();
+    expect(item).toBeDisabled();
+    expect(item.title).toBe("You don't have edit access");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.contextMenu(document.querySelector('[data-folder-id=""]')!, { clientX: 20, clientY: 500 });
+    expect(screen.getByRole("menuitem", { name: "New folder…" })).toBeInTheDocument();
+  });
+
+  it("and with edit access it asks for the name, in the folder on show", async () => {
+    const c = buildMockClient();
+    (c as any).rpc = (name: string) => Promise.resolve({ data: name === "pdm_can_edit_in" ? true : null, error: null });
+    render(
+      <SupabaseAuthProvider client={c}>
+        <VaultFilesProvider vaultId="v1">
+          <BrowseScreen />
+        </VaultFilesProvider>
+      </SupabaseAuthProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByText("chassis").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText("chassis")[0]!);
+    await waitFor(() => expect(screen.getAllByText("frame.sldprt").length).toBeGreaterThan(0));
+    const list = document.querySelector("table")!.closest(".overflow-auto")!;
+    fireEvent.contextMenu(list, { clientX: 400, clientY: 400 });
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "New folder…" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+    expect(screen.getByPlaceholderText("Folder name")).toBeInTheDocument();
+    expect(screen.getByText(/^in chassis\/$/)).toBeInTheDocument();
+  });
+
   it("shows the FileDetailPanel placeholder when no file is selected", async () => {
     const c = buildMockClient();
     render(

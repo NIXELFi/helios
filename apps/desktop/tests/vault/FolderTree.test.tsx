@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { FolderTree } from "../../src/modules/vault/components/FolderTree";
 import type { Folder, VaultFile } from "../../src/modules/vault/data/types";
@@ -116,7 +116,7 @@ describe("<FolderTree>", () => {
     const root = container.firstChild as HTMLElement;
     fireEvent.mouseDown(root, { button: 0, clientX: 0, clientY: 0 });
     act(() => {
-      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 50, buttons: 1 }));
     });
     const addedMove = addSpy.mock.calls.filter((c) => c[0] === "mousemove").map((c) => c[1]);
     const addedUp = addSpy.mock.calls.filter((c) => c[0] === "mouseup").map((c) => c[1]);
@@ -194,5 +194,113 @@ describe("<FolderTree>", () => {
     const next = onTreeSelectionChange.mock.calls.at(-1)![0];
     expect(next.files.has("x1")).toBe(false);
     expect(next.files.has("x2")).toBe(true);
+  });
+});
+
+describe("dragging files out of the tree, and back", () => {
+  const files = [{ id: "a", vault_id: "v", folder_id: null, name: "Tab.SLDPRT", latest_version_id: null, created_at: "x" }, { id: "b", vault_id: "v", folder_id: null, name: "Rib.SLDPRT", latest_version_id: null, created_at: "x" }] as unknown as VaultFile[];
+  const OWN = "application/x-helios-vault-files";
+  const back = { types: ["Files", OWN], getData: (t: string) => (t === OWN ? '["a","b"]' : ""), files: [], dropEffect: "" };
+
+  it("a leaf begins it with all that is picked", () => {
+    const out = vi.fn();
+    const sel = { files: new Set(["a", "b"]), folders: new Set<string>() };
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} treeSelection={sel} onTreeSelectionChange={() => {}} onDragOut={out} />);
+    const leaf = screen.getByText("Tab.SLDPRT").closest('[data-row-kind="file"]')!;
+    expect(leaf).toHaveAttribute("draggable", "true");
+    fireEvent.dragStart(leaf, { dataTransfer: { types: [], setData: () => {} } });
+    expect(out.mock.calls[0]![1]).toEqual(["a", "b"]);
+  });
+
+  it("our own come back as files and are moved by an admin, all in one go", () => {
+    const onMoveFiles = vi.fn();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFiles={onMoveFiles} onDragOut={() => {}} />);
+    const row = screen.getByRole("button", { name: "chassis" });
+    fireEvent.dragOver(row, { dataTransfer: back });
+    expect(row.className).toContain("ring-1 ring-asu-gold");
+    fireEvent.drop(row, { dataTransfer: back });
+    expect(onMoveFiles.mock.calls).toEqual([[["a", "b"], "f1"]]);
+    expect(row.className.split(" ")).not.toContain("ring-asu-gold");
+  });
+
+  it("one that looks like ours and is not marked moves nothing", () => {
+    const onMoveFiles = vi.fn();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFiles={onMoveFiles} onDragOut={() => {}} />);
+    const row = screen.getByRole("button", { name: "chassis" });
+    fireEvent.drop(row, { dataTransfer: { types: ["Files"], getData: () => "", files: [{ name: "Tab.SLDPRT" }] } });
+    fireEvent.drop(row, { dataTransfer: { types: ["Files", OWN], getData: () => "", files: [{ name: "Tab.SLDPRT" }] } });
+    fireEvent.drop(row, { dataTransfer: { types: ["Files", OWN], getData: () => "[]", files: [] } });
+    expect(onMoveFiles).not.toHaveBeenCalled();
+  });
+
+  it("the row under it is let go of by a drop anywhere", () => {
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFiles={() => {}} onDragOut={() => {}} />);
+    const row = screen.getByRole("button", { name: "chassis" });
+    for (const type of ["drop", "dragend"]) {
+      fireEvent.dragOver(row, { dataTransfer: back });
+      expect(row.className.split(" ")).toContain("bg-asu-gold/10");
+      act(() => void document.body.dispatchEvent(new Event(type, { bubbles: true })));
+      expect(row.className.split(" ")).not.toContain("bg-asu-gold/10");
+    }
+  });
+
+  it("nothing is done with them for others, nor with files from Explorer", () => {
+    const onMoveFiles = vi.fn();
+    const r = render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onDragOut={() => {}} />);
+    fireEvent.drop(screen.getByRole("button", { name: "chassis" }), { dataTransfer: back });
+    r.unmount();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFiles={onMoveFiles} />);
+    fireEvent.drop(screen.getByRole("button", { name: "chassis" }), { dataTransfer: { types: ["Files"], getData: () => "", files: [] } });
+    expect(onMoveFiles).not.toHaveBeenCalled();
+  });
+
+  it("folders among the picks are told, so that it can be said", () => {
+    const out = vi.fn();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} treeSelection={{ files: new Set(["a"]), folders: new Set(["f1"]) }} onTreeSelectionChange={() => {}} onDragOut={out} />);
+    fireEvent.dragStart(screen.getByText("Tab.SLDPRT").closest('[data-row-kind="file"]')!, { dataTransfer: { types: [], setData: () => {} } });
+    expect(out.mock.calls[0]!.slice(1)).toEqual([["a"], 1]);
+  });
+});
+
+describe("the box that picks rows, and rows that can be dragged", () => {
+  const files = ["a", "b", "c"].map((id) => ({ id, vault_id: "v", folder_id: null, name: `${id}.SLDPRT`, latest_version_id: null, created_at: "x" })) as unknown as VaultFile[];
+  const three = { files: new Set(["a", "b", "c"]), folders: new Set<string>() };
+  const set = (drag: boolean) => {
+    const pick = vi.fn();
+    const r = render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} treeSelection={three} onTreeSelectionChange={pick} {...(drag ? { onDragOut: () => {} } : {})} />);
+    return { pick, root: r.container.firstChild as HTMLElement, leaf: screen.getByText("a.SLDPRT").closest('[data-row-kind="file"]') as HTMLElement, box: () => r.container.querySelector(".pointer-events-none.fixed") };
+  };
+  const move = (x: number, y: number, buttons = 1) => act(() => void window.dispatchEvent(new MouseEvent("mousemove", { clientX: x, clientY: y, buttons })));
+
+  it("never begins on one, and the picks survive a drag", () => {
+    const t = set(true);
+    fireEvent.mouseDown(t.leaf, { button: 0, clientX: 5, clientY: 5 });
+    move(9, 12);
+    fireEvent.dragStart(t.leaf, { dataTransfer: { types: [], setData: () => {} } });
+    move(60, 90, 0);
+    act(() => void window.dispatchEvent(new MouseEvent("mouseup")));
+    expect(t.box()).toBeNull();
+    expect(t.pick).not.toHaveBeenCalled();
+  });
+  it("still begins on one that cannot be", () => {
+    const t = set(false);
+    fireEvent.mouseDown(t.leaf, { button: 0, clientX: 5, clientY: 5 });
+    move(30, 30);
+    expect(t.box()).not.toBeNull();
+  });
+  it("ends when a drag begins, and when the button is found let go of", () => {
+    for (const end of [() => fireEvent.dragStart(screen.getByText("b.SLDPRT").closest('[data-row-kind="file"]')!, { dataTransfer: { types: [], setData: () => {} } }), () => move(50, 50, 0)]) {
+      const t = set(true);
+      fireEvent.mouseDown(t.root, { button: 0, clientX: 5, clientY: 5 });
+      move(30, 30);
+      expect(t.box()).not.toBeNull();
+      act(() => void end());
+      expect(t.box()).toBeNull();
+      t.pick.mockClear();
+      move(80, 80);
+      expect(t.box()).toBeNull();
+      expect(t.pick).not.toHaveBeenCalled();
+      cleanup();
+    }
   });
 });

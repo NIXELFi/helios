@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { ModuleId } from "./ModulePicker";
 import { useUpdater } from "../lib/use-updater";
 import { useHeliosAuth, useConnection, useMyRole, userDisplayName, userSubteam } from "../auth/AuthShell";
@@ -8,11 +9,13 @@ import { useMyDisplayRole } from "../auth/useMyDisplayRole";
 import { useHeliosPresence } from "./useHeliosPresence";
 import { useSimReleaseSignal } from "../modules/sim/lib/useSimReleaseSignal";
 import { useHeliosReleaseSignal } from "./useHeliosReleaseSignal";
+import { guardStrayDrops } from "./strayDrops";
 import { useBridgeSync } from "../modules/vault/data/useBridgeSync";
 import { useOrgAccess } from "./useOrgAccess";
 import { usePurchasingAlerts } from "../modules/purchasing/lib/usePurchasingAlerts";
 import type { SettingsTab } from "../components/SettingsDialog";
-import { usePrefs } from "../lib/prefs";
+import { getPrefs, usePrefs } from "../lib/prefs";
+import { SHOW_FILE_EVENT, type ShowFileDetail } from "../lib/show-file";
 import { useOpenInLogs } from "../lib/open-in-logs";
 import { OPEN_AUTH_EVENT } from "../lib/open-auth";
 import { applyTheme, useThemeVersion } from "../lib/theme";
@@ -73,29 +76,7 @@ export function useShellServices() {
   // tray. No-ops when signed out. See modules/vault/data/useBridgeSync.
   useBridgeSync();
 
-  // STRAY-DROP GUARD: with dragDropEnabled:false, the webview's default action
-  // for an unhandled drop (a dragged link, text, image, or OS file released
-  // over no drop target) is a FULL-DOCUMENT NAVIGATION — which re-bootstraps
-  // the app back to Logs and reads as a crash. Sidebar view rows hit exactly
-  // this before (see SortableViewItem). preventDefault-ing dragover/drop at
-  // the window level cancels that default for every stray drag, app-wide.
-  // Real drop targets (vault import, PM board/calendar dnd) handle their
-  // events on the elements themselves, which run BEFORE these bubble-phase
-  // listeners — their behavior is unchanged.
-  useEffect(() => {
-    function onDragOver(e: DragEvent) {
-      e.preventDefault();
-    }
-    function onDrop(e: DragEvent) {
-      e.preventDefault();
-    }
-    window.addEventListener("dragover", onDragOver);
-    window.addEventListener("drop", onDrop);
-    return () => {
-      window.removeEventListener("dragover", onDragOver);
-      window.removeEventListener("drop", onDrop);
-    };
-  }, []);
+  useEffect(() => guardStrayDrops(), []);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [changePwOpen, setChangePwOpen] = useState(false);
   // Bug/feature report: which kind the modal opened with (null = closed), plus
@@ -210,6 +191,26 @@ export function useShellServices() {
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("helios:open-settings", onOpen);
+    };
+  }, []);
+
+  // "Show in Helios" in the SolidWorks pane: the new look goes to the file, the
+  // classic Vault has no way to one, so it opens.
+  const activateRef = useRef<(id: ShellPlace) => void>(() => {});
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    try {
+      void listen<ShowFileDetail>("bridge://show", ({ payload }) => {
+        if (getPrefs().ui === "next") window.dispatchEvent(new CustomEvent(SHOW_FILE_EVENT, { detail: payload }));
+        else activateRef.current("vault");
+      }).then((u) => (gone ? u() : (off = u)), () => {});
+    } catch {
+      // Not under Tauri.
+    }
+    return () => {
+      gone = true;
+      off?.();
     };
   }, []);
 
@@ -379,6 +380,7 @@ export function useShellServices() {
     });
   }, [active, orgEnabled, authLoading]);
 
+  activateRef.current = activate;
   function activate(id: ShellPlace) {
     // Org & Access is admin-only; the rail entry is hidden for everyone else, so
     // a stray activation just no-ops (no auth modal — it isn't a sign-in gate).

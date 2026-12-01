@@ -11,6 +11,13 @@ vi.mock("../data", () => ({
   fetchTaskRowsByIds: vi.fn(),
   buildWorkspace: (raw: unknown) => raw,
 }));
+const db = vi.hoisted(() => ({ rows: new Map<string, string>(), wait: null as Promise<void> | null }));
+vi.mock("../snapshot-db", () => ({
+  dbGet: async (k: string) => (await db.wait, db.rows.get(k) ?? null),
+  dbPut: async (k: string, v: string) => (db.rows.set(k, v), true),
+  dbDelete: async (k: string) => (db.rows.delete(k), true),
+  dbKeys: async () => [...db.rows.keys()],
+}));
 vi.mock("../pm-realtime", () => ({ subscribePmRealtime: () => () => {} }));
 vi.mock("../workspace-cursor", () => ({ fetchPmCursor: vi.fn(async () => ({})), pmCursorChanged: () => false }));
 
@@ -31,11 +38,13 @@ const client = { schema: () => ({ from: () => ({ update: () => ({ eq: () => ({ s
 beforeEach(() => {
   pulls.length = 0;
   localStorage.clear();
+  db.rows.clear();
+  db.wait = null;
   usePmStore.getState().clearWorkspace();
 });
 
 test("says it is drawing the last launch's data, then that it is not", async () => {
-  saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
+  await saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
   render(<Host />);
   await waitFor(() => expect(readPmWorkspaceState()).toMatchObject({ phase: "ready", source: "cache", cachedAt: "2026-11-28T18:20:00.000Z" }));
   await act(async () => pulls[0]!.resolve(ws("done")));
@@ -43,13 +52,13 @@ test("says it is drawing the last launch's data, then that it is not", async () 
 });
 
 test("a failed first read keeps the cached screen and says since when; with no cache it is an error that can be tried again", async () => {
-  saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
+  await saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
   const a = render(<Host />);
   await act(async () => pulls[0]!.reject(new Error("Failed to fetch")));
   expect(readPmWorkspaceState()).toMatchObject({ phase: "ready", source: "cache" });
   expect(readPmWorkspaceState().offlineSince).not.toBeNull();
   a.unmount();
-  localStorage.clear();
+  db.rows.clear();
   usePmStore.getState().clearWorkspace();
   render(<Host />);
   await act(async () => pulls[1]!.reject(new Error("Failed to fetch")));
@@ -60,7 +69,7 @@ test("a failed first read keeps the cached screen and says since when; with no c
 });
 
 test("B10: an edit made on the cached paint is not painted away by the first read", async () => {
-  saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
+  await saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
   render(<Host />);
   await waitFor(() => expect(usePmStore.getState().hydrated).toBe(true));
   act(() => void usePmStore.getState().updateTask("1", { status: "done" }));
@@ -71,6 +80,29 @@ test("B10: an edit made on the cached paint is not painted away by the first rea
   await act(async () => pulls[1]!.resolve(ws("done")));
   expect(usePmStore.getState().tasks[0]!.status).toBe("done");
   expect(readPmWorkspaceState().source).toBe("network");
+});
+
+test("a copy that arrives after the server answered is not painted over it", async () => {
+  await saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
+  let open = () => {};
+  db.wait = new Promise((r) => (open = r));
+  render(<Host />);
+  await act(async () => pulls[0]!.resolve(ws("done")));
+  expect(readPmWorkspaceState()).toMatchObject({ phase: "ready", source: "network" });
+  await act(async () => open());
+  expect(usePmStore.getState().tasks[0]!.status).toBe("done");
+  expect(readPmWorkspaceState()).toMatchObject({ source: "network", cachedAt: null });
+});
+
+test("a server that fails before the copy is read still shows the copy, not an error", async () => {
+  await saveSnapshot(ws("not_started") as never, "me", "2026-11-28T18:20:00.000Z");
+  let open = () => {};
+  db.wait = new Promise((r) => (open = r));
+  render(<Host />);
+  await act(async () => pulls[0]!.reject(new Error("Failed to fetch")));
+  await act(async () => open());
+  expect(readPmWorkspaceState()).toMatchObject({ phase: "ready", source: "cache", cachedAt: "2026-11-28T18:20:00.000Z" });
+  expect(readPmWorkspaceState().offlineSince).not.toBeNull();
 });
 
 test("mounting it twice is said out loud", () => {

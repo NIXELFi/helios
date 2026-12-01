@@ -22,7 +22,7 @@
     <RootNamespace>HeliosSwReadonly</RootNamespace>
     <AssemblyName>HeliosSwReadonly</AssemblyName>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <FileVersion>1.1.1.0</FileVersion>
     <Version>1.0.0.0</Version>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>

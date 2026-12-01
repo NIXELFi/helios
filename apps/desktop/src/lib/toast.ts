@@ -21,6 +21,7 @@ export interface ToastItem {
   tone: ToastTone;
   /** Stays until dismissed. */
   sticky: boolean;
+  action?: { label: string; run: () => void };
 }
 
 export interface ToastOptions {
@@ -28,6 +29,8 @@ export interface ToastOptions {
   sticky?: boolean;
   /** Override the auto-dismiss delay, in milliseconds. */
   durationMs?: number;
+  /** What can be done about it. */
+  action?: { label: string; run: () => void };
 }
 
 type Listener = (items: ToastItem[]) => void;
@@ -74,7 +77,7 @@ export function createToastStore(): ToastStore {
     if (dup) return dup.id;
     const id = nextId++;
     const sticky = !!options.sticky;
-    items = [...items, { id, message, tone, sticky }];
+    items = [...items, { id, message, tone, sticky, ...(options.action ? { action: options.action } : {}) }];
     emit();
     if (!sticky) {
       const ttl = options.durationMs ?? (tone === "error" ? ERROR_DISMISS_MS : AUTO_DISMISS_MS);

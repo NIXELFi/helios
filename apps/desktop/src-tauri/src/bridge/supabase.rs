@@ -20,11 +20,23 @@ use super::Session;
 pub struct SupaError {
     pub status: u16,
     pub message: String,
+    /// A write that was sent and not answered: it may have gone through.
+    pub unanswered: bool,
 }
 
 impl SupaError {
     fn new(status: u16, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self { status, message: message.into(), unanswered: false }
+    }
+
+    /// Nobody heard the request when it could not even connect.
+    fn unanswered(what: &str, e: &reqwest::Error) -> Self {
+        Self { status: 502, message: format!("{what}: {e}"), unanswered: !e.is_connect() && !e.is_builder() }
+    }
+
+    #[cfg(test)]
+    pub fn plain(status: u16, message: &str) -> Self {
+        Self::new(status, message)
     }
 }
 
@@ -68,7 +80,8 @@ pub async fn get_versions(
         .query(&[
             ("file_id", format!("eq.{file_id}")),
             ("order", "version_num.desc".to_string()),
-            ("select", "*".to_string()),
+            // Named: a row also has the data card, which is large and not shown there.
+            ("select", "id,file_id,version_num,sha256,revision,author_id,comment,created_at,size_bytes".to_string()),
         ])
         .send()
         .await
@@ -101,7 +114,7 @@ pub async fn get_newest_version(
         .query(&[
             ("file_id", format!("eq.{file_id}")),
             ("order", "version_num.desc".to_string()),
-            ("select", "id,version_num,sha256,revision".to_string()),
+            ("select", "id,version_num,sha256,revision,author_id,comment,created_at,size_bytes".to_string()),
             ("limit", "1".to_string()),
         ])
         .send()
@@ -113,6 +126,93 @@ pub async fn get_newest_version(
         Ok(_) => Ok(Value::Null),
         Err(e) => Err(e),
     }
+}
+
+/// Version rows by id. Rows do not change once written.
+pub async fn versions_by_ids(http: &reqwest::Client, s: &Session, ids: &[String]) -> SupaResult {
+    get_version_rows(http, s, &[
+        ("id", format!("in.({})", ids.join(","))),
+        ("select", "id,file_id,version_num,sha256,created_at".to_string()),
+    ])
+    .await
+}
+
+/// The number of the version of this file that is exactly these bytes.
+pub async fn version_num_of(http: &reqwest::Client, s: &Session, file_id: &str, sha: &str) -> Result<Option<i64>, SupaError> {
+    let rows = get_version_rows(http, s, &[
+        ("file_id", format!("eq.{file_id}")),
+        ("sha256", format!("eq.{sha}")),
+        ("select", "version_num".to_string()),
+        ("order", "version_num.desc".to_string()),
+        ("limit", "1".to_string()),
+    ])
+    .await?;
+    Ok(rows.as_array().and_then(|r| r.first()).and_then(|r| r.get("version_num")).and_then(|n| n.as_i64()))
+}
+
+/// The newest check-ins the person can see, in every vault.
+pub async fn recent_versions(http: &reqwest::Client, s: &Session) -> SupaResult {
+    get_version_rows(http, s, &[
+        ("select", "id,file_id,version_num,author_id,comment,created_at".to_string()),
+        ("order", "created_at.desc".to_string()),
+        ("limit", "80".to_string()),
+    ])
+    .await
+}
+
+/// One version of a file by its number.
+pub async fn version_by_num(http: &reqwest::Client, s: &Session, file_id: &str, num: i64) -> Result<Option<Value>, SupaError> {
+    let rows = get_version_rows(http, s, &[
+        ("file_id", format!("eq.{file_id}")),
+        ("version_num", format!("eq.{num}")),
+        ("select", "id,version_num,sha256".to_string()),
+        ("limit", "1".to_string()),
+    ])
+    .await?;
+    Ok(rows.as_array().and_then(|r| r.first()).cloned())
+}
+
+/// What a version refers to (`pdm.refs`).
+pub async fn refs_of(http: &reqwest::Client, s: &Session, version_id: &str) -> SupaResult {
+    get_rows(http, s, "refs", &[
+        ("parent_version_id", format!("eq.{version_id}")),
+        ("select", "child_path_hint,child_file_id".to_string()),
+        ("limit", "1000".to_string()),
+    ])
+    .await
+}
+
+/// The versions that refer to a file. Not which are still a file's newest, which is all
+/// that counts: the caller knows those.
+pub async fn refs_to(http: &reqwest::Client, s: &Session, file_id: &str) -> SupaResult {
+    get_rows(http, s, "refs", &[
+        ("child_file_id", format!("eq.{file_id}")),
+        ("select", "parent_version_id".to_string()),
+        ("limit", "1000".to_string()),
+    ])
+    .await
+}
+
+async fn get_version_rows(http: &reqwest::Client, s: &Session, query: &[(&str, String)]) -> SupaResult {
+    get_rows(http, s, "versions", query).await
+}
+
+async fn get_rows(http: &reqwest::Client, s: &Session, table: &str, query: &[(&str, String)]) -> SupaResult {
+    let url = format!("{}/rest/v1/{table}", s.supabase_url.trim_end_matches('/'));
+    let mut headers = base_headers(s)?;
+    headers.insert(
+        reqwest::header::HeaderName::from_static("accept-profile"),
+        HeaderValue::from_static("pdm"),
+    );
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    let resp = http
+        .get(&url)
+        .headers(headers)
+        .query(query)
+        .send()
+        .await
+        .map_err(|e| SupaError::new(502, format!("version request failed: {e}")))?;
+    parse_json(resp).await
 }
 
 /// `INSERT locks {file_id, user_id}` returning the created row — check-out.
@@ -142,7 +242,7 @@ pub async fn acquire_lock(
         .json(&body)
         .send()
         .await
-        .map_err(|e| SupaError::new(502, format!("checkout request failed: {e}")))?;
+        .map_err(|e| SupaError::unanswered("checkout request failed", &e))?;
 
     // PostgREST returns the inserted rows as an array; unwrap to the single row.
     match parse_json(resp).await {
@@ -176,7 +276,7 @@ pub async fn cancel_checkout(
         .json(&body)
         .send()
         .await
-        .map_err(|e| SupaError::new(502, format!("cancel-checkout request failed: {e}")))?;
+        .map_err(|e| SupaError::unanswered("cancel-checkout request failed", &e))?;
 
     // The function returns void (empty body on success) — parse_json maps that to
     // Value::Null, which the caller treats as success.

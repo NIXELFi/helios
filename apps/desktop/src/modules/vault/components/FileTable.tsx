@@ -1,3 +1,5 @@
+import { folderLeftOut, type LeaveOutTest } from "../data/leave-out";
+import { LeftOutIcon, leftOutTip } from "./LeftOutMark";
 import { useMemo } from "react";
 import { CheckOutButton, CheckInButton, CancelButton, GetLatestButton } from "./RowActions";
 import { matchLocal, vaultRelativePath, normalizePathForCompare, type LocalMatch } from "../data/local-match";
@@ -59,6 +61,8 @@ interface Props {
    * about right-click.
    */
   onRowMenu?: (file: VaultFile, x: number, y: number) => void;
+  /** Begin dragging this file (all that are ticked, when it is) out of Helios. */
+  onDragOut?: (e: React.DragEvent, ids: FileId[]) => void;
   /**
    * Direct subfolders of the current view, rendered as navigable rows ABOVE
    * the files (file-manager convention). Without these, a folder containing
@@ -69,6 +73,8 @@ interface Props {
   onOpenFolder?: (id: string) => void;
   /** Recursive file count per folder id, for the subfolder rows' detail. */
   fileCountByFolder?: Map<string, number>;
+  /** What is left out of downloads: a file or folder that is not here because of it says so. */
+  leaveOut?: LeaveOutTest | null;
 }
 
 /** Compact relative time for the Modified column ("3h ago", "2d ago"). */
@@ -266,6 +272,12 @@ function OpenInSwBadge() {
   );
 }
 
+/** A press here may begin a drag of the row: not on what is pressed for itself, but the name. */
+function dragsFrom(at: Element, row: Element): boolean {
+  const own = at.closest('button, a, input, textarea, select, [role="dialog"], [data-no-drag]');
+  return !own || !row.contains(own) || own === row || own.id.startsWith("file-row-name-");
+}
+
 export function FileTable({
   files,
   selected,
@@ -287,9 +299,11 @@ export function FileTable({
   downloadMode = "auto",
   openInSw,
   onRowMenu,
+  onDragOut,
   childFolders = [],
   onOpenFolder,
   fileCountByFolder,
+  leaveOut = null,
 }: Props) {
   const hasMultiSelect = selectedIds !== undefined && onToggleSelect !== undefined;
   const versionsMap = useMemo(
@@ -378,6 +392,7 @@ export function FileTable({
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((folder) => {
             const count = fileCountByFolder?.get(folder.id);
+            const leftTip = leftOutTip(folderLeftOut(leaveOut, folder.id), folders, folder.id);
             return (
               <tr
                 key={`folder-${folder.id}`}
@@ -412,10 +427,11 @@ export function FileTable({
                       <path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4Z" />
                     </svg>
                     <span className="block max-w-[14rem] xl:max-w-[22rem] truncate text-[13px]" title={folder.name}>{folder.name}</span>
+                    {leftTip && <LeftOutIcon title={leftTip} />}
                   </div>
                 </td>
-                <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim">
-                  Folder{count !== undefined ? ` · ${count} file${count === 1 ? "" : "s"}` : ""}
+                <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim" title={leftTip ?? undefined}>
+                  {leftTip ? "Not synced · " : ""}Folder{count !== undefined ? ` · ${count} file${count === 1 ? "" : "s"}` : ""}
                 </td>
                 <td className="hidden px-2.5 py-1.5 font-mono-num text-xs text-helios-dim lg:table-cell">—</td>
                 <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim opacity-40 transition-opacity group-hover:opacity-100">
@@ -440,11 +456,13 @@ export function FileTable({
           const isSel = selected === f.id;
           const lk = lockStateFor(f, locks, currentUserId);
           const localMatch = localMatchById?.get(f.id) ?? null;
-          const info = deriveRowState(
+          let info = deriveRowState(
             lk,
             localMatch?.status,
             holderEmails,
           );
+          const leftTip = info.state === "vault-only" ? leftOutTip(leaveOut?.(f), folders) : null;
+          if (leftTip) info = { ...info, label: "Not synced", glyph: undefined };
           // Open-in-SolidWorks: a `~$` sidecar for this file was seen by the
           // scan. Compute the row's expected relative path exactly like
           // matchLocal (vaultRelativePath → normalize) so the key lines up.
@@ -464,6 +482,11 @@ export function FileTable({
               // In, Get Latest, …) into its own name (FileTable aria-label
               // a11y smell).
               aria-labelledby={`file-row-name-${f.id}`}
+              draggable={!!onDragOut}
+              // Decided by what is pressed, before the browser decides whether a drag
+              // may begin: the dialogs of a row are inside it, and their text is picked.
+              onPointerDownCapture={onDragOut && ((e) => { e.currentTarget.draggable = dragsFrom(e.target as Element, e.currentTarget); })}
+              onDragStart={onDragOut && ((e) => { if (e.target === e.currentTarget && e.currentTarget.draggable) onDragOut(e, selectedIds?.has(f.id) ? [...selectedIds] : [f.id]); })}
               onClick={() => onSelect(f.id)}
               // Double-click = file-manager convention: jump to the local
               // copy in Explorer when one exists (single click already opens
@@ -555,12 +578,13 @@ Click to reveal in ${FILE_MANAGER}`}
               </td>
               <td className="px-2.5 py-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {leftTip && <LeftOutIcon title={leftTip} />}
                   <StatusPill
                     info={info}
                     title={
-                      lk.kind !== "none"
+                      leftTip ?? (lk.kind !== "none"
                         ? `${info.label} — since ${ago(lk.lock.acquired_at)}`
-                        : info.label
+                        : info.label)
                     }
                   />
                   {isOpenInSw && <OpenInSwBadge />}
@@ -602,7 +626,7 @@ Click to reveal in ${FILE_MANAGER}`}
                   {f.latest ? ago(f.latest.created_at) : "-"}
                 </span>
               </td>
-              <td className="px-2.5 py-1.5">
+              <td className="px-2.5 py-1.5" data-no-drag>
                 <div className="flex flex-wrap items-center justify-start gap-1.5">
                   {info.state !== "locked-me" && info.state !== "locked-me-modified" && info.state !== "locked-other" && canEdit && (
                     <CheckOutButton

@@ -1,13 +1,21 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   serializeSnapshot,
   deserializeSnapshot,
   saveSnapshot,
-  loadSnapshot,
-  clearSnapshot,
+  loadSnapshotWithMeta,
   snapshotKey,
 } from "../workspace-snapshot";
 import type { Workspace } from "../data";
+
+const db = vi.hoisted(() => ({ rows: new Map<string, string>(), broken: false }));
+vi.mock("../snapshot-db", () => ({
+  dbGet: async (k: string) => (db.broken ? null : db.rows.get(k) ?? null),
+  dbPut: async (k: string, v: string) => (db.broken ? false : (db.rows.set(k, v), true)),
+  dbDelete: async (k: string) => (db.broken ? false : (db.rows.delete(k), true)),
+  dbKeys: async () => (db.broken ? null : [...db.rows.keys()]),
+}));
+import { clearAllSnapshots, countSnapshots } from "../workspace-snapshot";
 
 // Minimal Workspace — serialize/deserialize only require projects (array) +
 // projectData (object); the rest round-trips opaquely.
@@ -69,23 +77,66 @@ describe("serialize/deserialize snapshot", () => {
   });
 });
 
-describe("localStorage wrappers", () => {
-  beforeEach(() => localStorage.clear());
-
-  it("save then load round-trips, namespaced by user", () => {
-    saveSnapshot(ws(), "u1", "2026-06-06T00:00:00Z");
-    expect(localStorage.getItem(snapshotKey("u1"))).not.toBeNull();
-    expect(loadSnapshot("u1")).toEqual(ws());
-    expect(loadSnapshot("u2")).toBeNull(); // different user → miss
+describe("where it is kept", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    db.rows.clear();
+    db.broken = false;
   });
 
-  it("clearSnapshot removes the user's snapshot", () => {
-    saveSnapshot(ws(), "u1", "t");
-    clearSnapshot("u1");
-    expect(loadSnapshot("u1")).toBeNull();
+  // Chromium commits localStorage to disk at about 10 MB an hour, all keys
+  // together. A 1.8 MB snapshot in it held every setting back for ten minutes,
+  // and a Helios that was killed before then lost them (the vault folder).
+  it("writes nothing to localStorage, where the settings are", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    await saveSnapshot(ws(), "u1", "t");
+    expect(set).not.toHaveBeenCalled();
+    set.mockRestore();
+    expect(localStorage.length).toBe(0);
   });
 
-  it("loadSnapshot is null when nothing is stored", () => {
-    expect(loadSnapshot("u1")).toBeNull();
+  it("save then load round-trips, namespaced by user", async () => {
+    await saveSnapshot(ws(), "u1", "2026-06-06T00:00:00Z");
+    expect((await loadSnapshotWithMeta("u1"))?.workspace).toEqual(ws());
+    expect(await loadSnapshotWithMeta("u2")).toBeNull(); // different user → miss
+  });
+
+  it("still opens from the copy an older Helios left, and the next save takes that one away", async () => {
+    localStorage.setItem(snapshotKey("u1"), serializeSnapshot(ws(), "u1", "2026-06-06T00:00:00Z")!);
+    expect((await loadSnapshotWithMeta("u1"))?.workspace).toEqual(ws());
+    localStorage.setItem("helios.vault.localFolder", "C:/vault");
+    localStorage.setItem(snapshotKey("other"), "x");
+    await saveSnapshot(ws(), "u1", "t");
+    expect(Object.keys(localStorage)).toEqual(["helios.vault.localFolder"]);
+  });
+
+  it("a newer copy wins over the old one", async () => {
+    db.rows.set(snapshotKey("u1"), serializeSnapshot(ws({ roles: { p1: "lead" } as never }), "u1", "t")!);
+    localStorage.setItem(snapshotKey("u1"), serializeSnapshot(ws(), "u1", "t")!);
+    expect((await loadSnapshotWithMeta("u1"))?.workspace.roles).toEqual({ p1: "lead" });
+  });
+
+  it("an oversize workspace leaves no stale copy in the settings' way", async () => {
+    localStorage.setItem(snapshotKey("u1"), "x".repeat(100));
+    const huge = ws({ projectData: { p1: { blob: "x".repeat(3_100_000) } } as unknown as Workspace["projectData"] });
+    await saveSnapshot(huge, "u1", "t");
+    expect(localStorage.length).toBe(0);
+    expect(db.rows.size).toBe(0);
+  });
+
+  it("a database that cannot be opened is a miss, never a throw", async () => {
+    db.broken = true;
+    await saveSnapshot(ws(), "u1", "t");
+    expect(await loadSnapshotWithMeta("u1")).toBeNull();
+    expect(await countSnapshots()).toBe(0);
+  });
+
+  it("counts and clears both places", async () => {
+    await saveSnapshot(ws(), "u1", "t");
+    localStorage.setItem(snapshotKey("u2"), "x");
+    expect(await countSnapshots()).toBe(2);
+    expect(await clearAllSnapshots()).toBe(2);
+    expect(await countSnapshots()).toBe(0);
+    expect(await loadSnapshotWithMeta("u1")).toBeNull();
   });
 });

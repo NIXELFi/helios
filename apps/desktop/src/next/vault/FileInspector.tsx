@@ -14,11 +14,13 @@ import type { VaultFile, Version } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { formatMass, parseMassGrams } from "../../modules/vault/lib/massStats";
 import { useBrowser } from "./ctx";
+import { dragFile, dragProps } from "./dragOut";
 import { FileLine } from "./Lines";
 import { bytesWhy, checkInWhy, checkOutWhy, getFileWhy, getVersionWhy, getWhy, putBackWhy, serverWhy, writeWhy } from "./guards";
 import { addLocals, fileMenu, localMenu, openPart, putBackLocal, putBackLocalWhy } from "./menus";
 import { IS_WINDOWS } from "../../lib/platform";
 import { codeOf, hasEdits, isAssembly, isCad, noteText, type FileState } from "./state";
+import { leftFileWhy } from "./leftOut";
 import { factLine, heldText, refusal } from "./words";
 import { jobWhy, useFileJob, type FileJob } from "./services/jobs";
 import { hereMark } from "./cells";
@@ -73,6 +75,8 @@ export function FileInspector({ file, st, versions, stageH, side }: { file: Vaul
       height={stageH}
       onFullWindow={() => b.openViewer({ kind: "part" })}
       stageClassName="nx-vault-stage"
+      // An older version shown here is no file on this computer.
+      dragOut={old ? undefined : dragProps(b, () => [dragFile(file, st)])}
     />
   );
   const body = (
@@ -125,6 +129,7 @@ function Head({ file, st }: { file: VaultFile; st: FileState }) {
     : factLine(file, st, v.nameOf) + (savedAt && (hasEdits(st) || code === "yoursUnsaved") ? ` Saved ${dateText(savedAt, { time: true })}.` : "");
   const here = hereMark(file, st);
   const danger = code === "fork" || code === "loose";
+  const left = leftFileWhy(v, file);
 
   return (
     <ObjectHead
@@ -145,6 +150,7 @@ function Head({ file, st }: { file: VaultFile; st: FileState }) {
     >
       {asking?.phase === "asking" && <StillAsking key={asking.verb} verb={asking.verb} />}
       {job?.phase === "failed" && !said && <Failed file={file} st={st} job={job} />}
+      {st.here === "notHere" && st.who !== "me" && !asking && left && <p className="nx-q">{left} Get brings this version; newer ones come when you get them.</p>}
       <Reasons file={file} st={st} />
       <Choices file={file} st={st} />
     </ObjectHead>

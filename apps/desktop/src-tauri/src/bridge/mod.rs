@@ -18,6 +18,8 @@
 //! snapshot of the vault (`bridge_set_snapshot`) so path↔file_id resolution and
 //! lock/version reads don't need to wake the webview.
 
+mod discovery;
+mod ops;
 mod server;
 mod supabase;
 
@@ -29,8 +31,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
-use tokio::sync::oneshot;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The current Supabase session, pushed from the frontend. Holds everything the
 /// Rust side needs to make authenticated REST calls as the signed-in user.
@@ -68,6 +69,12 @@ pub struct LockInfo {
     pub user_id: String,
     /// True when the lock belongs to the currently signed-in user.
     pub by_me: bool,
+    /// The holder as people know them, and since when (ISO). Shown only: what
+    /// acts on a lock goes by `user_id`. Absent from an older frontend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
 }
 
 /// One vault file as the add-in sees it: its vault id, its resolved local path
@@ -83,6 +90,11 @@ pub struct SnapshotFile {
     /// SOLIDWORKS could be from any vault the user has).
     #[serde(default)]
     pub vault_name: Option<String>,
+    #[serde(default)]
+    pub vault_id: Option<String>,
+    /// Helios does not download it by itself (for everyone or on this computer).
+    #[serde(default)]
+    pub left_out: bool,
     /// The file's latest-version id. The snapshot stays lean (no per-version
     /// rows); `/status` resolves version/sha from this on demand.
     #[serde(default)]
@@ -100,6 +112,14 @@ pub struct Snapshot {
     /// folder yet.
     pub vault_root: Option<String>,
     pub files: Vec<SnapshotFile>,
+    /// Whose list this is, once their files AND locks were read. Until that is the
+    /// person signed in, nothing is answered from it: "not in the vault" said from an
+    /// empty list is wrong.
+    #[serde(default)]
+    pub user_id: Option<String>,
+    /// Folders (under the root) of vaults that could not be read: nothing is known of what is in them.
+    #[serde(default)]
+    pub unread: Vec<String>,
 }
 
 /// A document SOLIDWORKS holds in memory.
@@ -117,9 +137,57 @@ pub struct SwDoc {
     pub visible: bool,
 }
 
+/// What the task pane shows and no vault row says: how Helios looks, and who is who.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiInfo {
+    /// "dark" or "light".
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// User id to name.
+    #[serde(default)]
+    pub people: HashMap<String, String>,
+    /// Name to the colour of their face in Helios (`#8A4B3C`).
+    #[serde(default)]
+    pub faces: HashMap<String, String>,
+    /// Whether Helios's last look at the server was answered. None: no look yet.
+    #[serde(default)]
+    pub server_ok: Option<bool>,
+    /// Vaults Helios keeps up to date by itself here: vault id to on or off.
+    #[serde(default)]
+    pub auto_sync: HashMap<String, bool>,
+    /// A sync pass under way.
+    #[serde(default)]
+    pub sync: Option<SyncNow>,
+    /// Files of `updates_for` that are older here, as the open Vault says it.
+    #[serde(default)]
+    pub updates: Vec<String>,
+    /// The vault that is about. None: no Vault is open, so nothing is known.
+    #[serde(default)]
+    pub updates_for: Option<String>,
+    /// No Helios folder is chosen, so there will be no file list.
+    #[serde(default)]
+    pub no_folder: bool,
+    /// The Helios folder: all that is ever handed out of this computer is in it.
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncNow {
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
+}
+
 #[derive(Deserialize)]
 pub(crate) struct SwDocsBody {
     pub docs: Vec<SwDoc>,
+    /// The year of the SOLIDWORKS that runs. An older add-in does not say.
+    #[serde(default)]
+    pub year: Option<u32>,
 }
 
 /// The add-in reports every 8 s; three missed reports and it is gone.
@@ -178,27 +246,168 @@ impl VersionCache {
     }
 }
 
+/// Hashes of local copies, for what is only SHOWN: a pane that asks every 4 s
+/// must not read a large assembly from disk each time. Good while the size and
+/// the time of the file are what they were. What acts on a copy hashes it again.
+#[derive(Default)]
+pub(crate) struct HashCache(HashMap<String, (u64, SystemTime, String)>);
+
+impl HashCache {
+    pub(crate) fn get(&self, path: &str, len: u64, at: SystemTime) -> Option<String> {
+        let (l, t, sha) = self.0.get(&norm_path(path))?;
+        (*l == len && *t == at).then(|| sha.clone())
+    }
+
+    pub(crate) fn put(&mut self, path: &str, len: u64, at: SystemTime, sha: String) {
+        if self.0.len() >= 20_000 {
+            self.0.clear();
+        }
+        self.0.insert(norm_path(path), (len, at, sha));
+    }
+}
+
+/// Lists that are the same for as long as a file's newest version is: its versions, and
+/// what it uses. The pane asks on every change of document, and each was a page of rows.
+#[derive(Default)]
+pub(crate) struct Kept(HashMap<String, (String, Value, u64)>);
+
+/// A list is asked for again after this in any case.
+const KEPT_MS: u64 = 3_600_000;
+/// What uses a file changes with other files' check-ins.
+pub(crate) const USED_IN_MS: u64 = 600_000;
+/// The team's last check-ins.
+const RECENT_MS: u64 = 600_000;
+
+impl Kept {
+    fn get(&self, key: &str, head: &str, now: u64, ms: u64) -> Option<Value> {
+        let (h, v, at) = self.0.get(key)?;
+        (h == head && now.saturating_sub(*at) < ms).then(|| v.clone())
+    }
+
+    fn put(&mut self, key: &str, head: &str, v: Value, now: u64) {
+        if self.0.len() >= 2000 {
+            self.0.clear();
+        }
+        self.0.insert(key.to_string(), (head.to_string(), v, now));
+    }
+}
+
+/// Version rows never change once written, so they are kept by id; and which
+/// version some bytes are, by file and hash. `None`: they are no version, which
+/// may change (a check-in), so it is forgotten with the file's newest version.
+#[derive(Default)]
+pub(crate) struct KnownVersions {
+    pub(crate) by_id: HashMap<String, Value>,
+    pub(crate) by_sha: HashMap<(String, String), (Option<i64>, u64)>,
+}
+
+impl KnownVersions {
+    fn bound(&mut self) {
+        if self.by_id.len() > 30_000 {
+            self.by_id.clear();
+        }
+        if self.by_sha.len() > 30_000 {
+            self.by_sha.clear();
+        }
+    }
+}
+
+/// A write under way, as the pane and the updater hear of it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Work {
+    pub op: &'static str,
+    pub name: String,
+    pub path: String,
+    pub since: u64,
+}
+
 /// Files with a write under way (check-out, check-in, cancel, get latest, add).
-type BusySet = Arc<Mutex<HashSet<String>>>;
+type BusySet = Arc<Mutex<HashMap<String, Work>>>;
 
 /// Held while one runs; the file is free again when it is dropped.
 pub(crate) struct Busy {
     set: BusySet,
     key: String,
+    app: Option<AppHandle>,
+}
+
+/// The UI holds the updater's countdown while there is any.
+fn tell_busy(app: Option<&AppHandle>, set: &BusySet) {
+    if let Some(app) = app {
+        let n = set.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let _ = app.emit("bridge://busy", n);
+    }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
         self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        tell_busy(self.app.as_ref(), &self.set);
     }
 }
 
 /// None: another one is still running for this file. The add-in gives up
 /// waiting after 15 s while Helios works on, and a second press used to start
 /// the same upload again.
-pub(crate) fn claim_busy(set: &BusySet, key: &str) -> Option<Busy> {
-    let fresh = set.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string());
-    fresh.then(|| Busy { set: set.clone(), key: key.to_string() })
+pub(crate) fn claim_busy(set: &BusySet, key: &str, work: Work, app: Option<AppHandle>) -> Option<Busy> {
+    {
+        let mut all = set.lock().unwrap_or_else(|e| e.into_inner());
+        if all.contains_key(key) {
+            return None;
+        }
+        all.insert(key.to_string(), work);
+    }
+    tell_busy(app.as_ref(), set);
+    Some(Busy { set: set.clone(), key: key.to_string(), app })
+}
+
+/// What the UI last heard from the server, kept in this side's own clock: a page that
+/// hangs cannot say that it does.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fresh {
+    pub locks_at: Option<u64>,
+    pub files_at: Option<u64>,
+    pub server_ok: Option<bool>,
+    pub offline: bool,
+    pub error: Option<String>,
+}
+
+/// What the UI says after a look at the server.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreshNews {
+    #[serde(default)]
+    pub locks: bool,
+    #[serde(default)]
+    pub files: bool,
+    /// How long the look took: what it brought is as old as its beginning.
+    #[serde(default)]
+    pub took_ms: u64,
+    #[serde(default)]
+    pub server_ok: Option<bool>,
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl Fresh {
+    fn hear(&mut self, n: &FreshNews, now: u64) {
+        if n.locks {
+            self.locks_at = Some(now.saturating_sub(n.took_ms));
+        }
+        if n.files {
+            self.files_at = Some(now);
+        }
+        if n.locks || n.files {
+            self.error = None;
+        }
+        if n.error.is_some() {
+            self.error = n.error.clone();
+        }
+        self.server_ok = n.server_ok;
+        self.offline = n.offline;
+    }
 }
 
 /// SOLIDWORKS holds this path with changes that are not on disk.
@@ -245,6 +454,25 @@ pub struct Inner {
     /// mutators only touch lock/version fields, never paths, so they don't
     /// invalidate it.
     pub path_index: HashMap<String, usize>,
+    pub(crate) fresh: Fresh,
+    /// The server refused the token, also after it was asked to be renewed.
+    pub(crate) sign_in_ran_out: bool,
+}
+
+impl Inner {
+    /// A list of the person who is signed in has arrived.
+    pub(crate) fn ready(&self) -> bool {
+        matches!((&self.session, &self.snapshot.user_id), (Some(s), Some(u)) if s.user_id == *u)
+    }
+
+    /// What one person could see says nothing about another, nor about nobody.
+    fn forget_person(&mut self) {
+        self.snapshot = Snapshot::default();
+        self.optimistic.clear();
+        self.path_index.clear();
+        self.fresh = Fresh::default();
+        self.sign_in_ran_out = false;
+    }
 }
 
 /// How long after the last authenticated add-in request we still consider the
@@ -263,9 +491,18 @@ const ADDIN_IDLE_MS: u64 = 90_000;
 /// dropped immediately, well before this.
 const OPTIMISTIC_TTL_MS: u64 = 5_000;
 
+/// How much later it is, in a test that does not wait an hour.
+#[cfg(test)]
+pub(crate) static LATER_MS: AtomicU64 = AtomicU64::new(0);
+
 /// Wall-clock millis since the Unix epoch (matches JS `Date.now()`).
 fn now_ms() -> u64 {
-    SystemTime::now()
+    #[cfg(test)]
+    let later = LATER_MS.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    let later = 0;
+    later
+        + SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
@@ -293,22 +530,43 @@ pub struct BridgeState {
     pub(crate) http: reqwest::Client,
     /// App handle, set at startup, used to emit blob-op events to the UI.
     app: OnceLock<AppHandle>,
-    /// In-flight forwarded blob ops, keyed by request id → reply channel.
-    pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
+    /// In-flight forwarded blob ops, and whether the UI is there to run them.
+    pub(crate) ops: ops::Ops,
+    /// This process's `bridge.json`, once it serves.
+    mine: OnceLock<discovery::Mine>,
+    /// Somebody writes `shell-state.json` off the threads that answer.
+    shell: OnceLock<std::sync::mpsc::Sender<()>>,
     /// Wall-clock millis of the last authenticated add-in request, or 0 if none
     /// yet. Updated by the request guard; read by the frontend (via
     /// `bridge_addin_active`) to gate the expensive vault-structure refresh.
     last_activity: AtomicU64,
     /// What SOLIDWORKS last said it holds, and when (wall-clock millis).
     sw_docs: Mutex<(Vec<SwDoc>, u64)>,
+    sw_year: Mutex<Option<u32>>,
     versions: Mutex<VersionCache>,
     busy: BusySet,
     /// Copies replaced here while SOLIDWORKS may hold the older bytes (a Get
     /// Latest on an open document). The next check-out has it load them again:
     /// unlocked in place, the older model could be saved over the newer one.
     reload_owed: Mutex<HashSet<String>>,
+    ui: Mutex<UiInfo>,
+    hashes: Mutex<HashCache>,
+    known: Mutex<KnownVersions>,
+    kept: Mutex<Kept>,
+    /// The newest version last heard of, by file: not for how long, unlike `versions`.
+    heads: Mutex<HashMap<String, String>>,
+    /// The SOLIDWORKS year of a local copy, by path, while its size and time hold.
+    years: Mutex<HashMap<String, (u64, SystemTime, Option<u32>)>>,
+    /// The team's last check-ins, and when they were read.
+    recent: Mutex<(Value, u64)>,
     inner: RwLock<Inner>,
+    /// Where a test hears what is said to the window.
+    #[cfg(test)]
+    pub(crate) ear: Mutex<Option<Ear>>,
 }
+
+#[cfg(test)]
+pub(crate) type Ear = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
 /// How long one native Supabase call may take. They are single rows. Without a
 /// limit a request that is never answered (a dead connection after sleep or a
@@ -330,13 +588,25 @@ impl BridgeState {
             token: random_token(),
             http: http_client(HTTP_TIMEOUT),
             app: OnceLock::new(),
-            pending: Mutex::new(HashMap::new()),
+            ops: ops::Ops::default(),
+            mine: OnceLock::new(),
+            shell: OnceLock::new(),
             last_activity: AtomicU64::new(0),
             sw_docs: Mutex::new((Vec::new(), 0)),
+            sw_year: Mutex::new(None),
             versions: Mutex::new(VersionCache::default()),
             busy: BusySet::default(),
             reload_owed: Mutex::new(HashSet::new()),
+            ui: Mutex::new(UiInfo::default()),
+            hashes: Mutex::new(HashCache::default()),
+            known: Mutex::new(KnownVersions::default()),
+            kept: Mutex::new(Kept::default()),
+            heads: Mutex::new(HashMap::new()),
+            years: Mutex::new(HashMap::new()),
+            recent: Mutex::new((Value::Null, 0)),
             inner: RwLock::new(Inner::default()),
+            #[cfg(test)]
+            ear: Mutex::new(None),
         }
     }
 
@@ -345,7 +615,30 @@ impl BridgeState {
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).get(file_id, now_ms())
     }
 
+    /// What a list of this file is true for: the newest version by both who know of one.
+    pub(crate) fn head_of(&self, f: &SnapshotFile) -> String {
+        let heard = self.heads.lock().unwrap_or_else(|e| e.into_inner()).get(&f.file_id).cloned();
+        format!("{}|{}", f.latest_version_id.as_deref().unwrap_or(""), heard.unwrap_or_default())
+    }
+
+    pub(crate) fn kept(&self, what: &str, f: &SnapshotFile, ms: Option<u64>) -> Option<Value> {
+        let head = self.head_of(f);
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{what} {}", f.file_id), &head, now_ms(), ms.unwrap_or(KEPT_MS))
+    }
+
+    /// `head`: as it was before the list was asked for.
+    pub(crate) fn keep(&self, what: &str, f: &SnapshotFile, head: &str, v: &Value) {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).put(&format!("{what} {}", f.file_id), head, v.clone(), now_ms());
+    }
+
     pub(crate) fn remember_version(&self, file_id: &str, row: Value) {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            let mut h = self.heads.lock().unwrap_or_else(|e| e.into_inner());
+            if h.len() > 30_000 {
+                h.clear();
+            }
+            h.insert(file_id.to_string(), id.to_string());
+        }
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).put(file_id, row, now_ms());
     }
 
@@ -356,11 +649,179 @@ impl BridgeState {
 
     fn forget_versions(&self) {
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Kept::default();
+        self.heads.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// A write that was sent and not answered: the window looks at the locks at once, and
+    /// what is said of it is said from a list that is newer than it.
+    pub(crate) fn unanswered(&self) {
+        let _ = self.emit("bridge://refresh-locks", &Value::Null);
+    }
+
+    /// It is in a vault that could not be read.
+    pub(crate) fn unread(&self, path: &str) -> bool {
+        let inner = self.read();
+        let s = &inner.snapshot;
+        let Some(root) = s.vault_root.as_deref().filter(|_| !s.unread.is_empty()) else { return false };
+        let (p, root) = (norm_path(path), norm_path(root));
+        let Some(rest) = p.strip_prefix(&root).and_then(|r| r.strip_prefix('/')) else { return false };
+        let top = rest.split('/').next().unwrap_or("");
+        s.unread.iter().any(|u| norm_path(u) == top)
+    }
+
+    /// The server took the token: whatever was said of the sign-in before is over.
+    pub(crate) fn signed_in_after_all(&self) {
+        if self.read().sign_in_ran_out {
+            self.write().sign_in_ran_out = false;
+        }
+    }
+
+    pub(crate) fn theme(&self) -> Option<String> {
+        self.ui.lock().unwrap_or_else(|e| e.into_inner()).theme.clone()
+    }
+
+    /// Read something of it.
+    pub(crate) fn ui<T>(&self, read: impl FnOnce(&UiInfo) -> T) -> T {
+        read(&self.ui.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Which SOLIDWORKS saved these copies, from the end of each file. Read once.
+    pub(crate) async fn saved_in(&self, paths: &[String]) -> Vec<Option<u32>> {
+        let list = paths.to_vec();
+        let stamps: Vec<Option<(u64, SystemTime)>> = off_thread(move || {
+            list.iter().map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))).collect()
+        })
+        .await
+        .unwrap_or_else(|| vec![None; paths.len()]);
+        let mut out: Vec<Option<Option<u32>>> = {
+            let y = self.years.lock().unwrap_or_else(|e| e.into_inner());
+            paths
+                .iter()
+                .zip(&stamps)
+                .map(|(p, s)| match (s, y.get(&norm_path(p))) {
+                    (None, _) => Some(None), // not here
+                    (Some((l, t)), Some((ol, ot, year))) if l == ol && t == ot => Some(*year),
+                    _ => None,
+                })
+                .collect()
+        };
+        let ask: Vec<usize> = (0..paths.len()).filter(|&i| out[i].is_none()).collect();
+        if !ask.is_empty() {
+            let list: Vec<String> = ask.iter().map(|&i| paths[i].clone()).collect();
+            let years = crate::commands::sw_version::sw_saved_in(list).await.unwrap_or_default();
+            let mut y = self.years.lock().unwrap_or_else(|e| e.into_inner());
+            if y.len() > 30_000 {
+                y.clear();
+            }
+            for (k, &i) in ask.iter().enumerate() {
+                let year = years.get(k).copied().flatten();
+                out[i] = Some(year);
+                if let Some((l, t)) = stamps[i] {
+                    y.insert(norm_path(&paths[i]), (l, t, year));
+                }
+            }
+        }
+        out.into_iter().map(Option::flatten).collect()
+    }
+
+    pub(crate) fn recent_cached(&self) -> Option<Value> {
+        let r = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        (now_ms().saturating_sub(r.1) < RECENT_MS).then(|| r.0.clone()).filter(|v| !v.is_null())
+    }
+
+    pub(crate) fn remember_recent(&self, rows: Value) {
+        *self.recent.lock().unwrap_or_else(|e| e.into_inner()) = (rows, now_ms());
+    }
+
+    fn set_ui(&self, ui: UiInfo) {
+        *self.ui.lock().unwrap_or_else(|e| e.into_inner()) = ui;
+    }
+
+    /// The hash of a local copy for showing, see [`HashCache`].
+    pub(crate) async fn shown_sha(&self, path: &str) -> Result<String, String> {
+        let meta = stat(path).await.map_err(|e| e.to_string())?;
+        let at = meta.modified().map_err(|e| e.to_string())?;
+        if let Some(sha) = self.hashes.lock().unwrap_or_else(|e| e.into_inner()).get(path, meta.len(), at) {
+            return Ok(sha);
+        }
+        let sha = crate::commands::scan_folder::file_sha256(path.to_string()).await?;
+        // Written meanwhile: these bytes are not what that time and size say.
+        let same = stat(path).await.map(|m| m.len() == meta.len() && m.modified().ok() == Some(at)).unwrap_or(false);
+        if same {
+            self.hashes.lock().unwrap_or_else(|e| e.into_inner()).put(path, meta.len(), at, sha.clone());
+        }
+        Ok(sha)
+    }
+
+    pub(crate) fn version_by_id(&self, id: &str) -> Option<Value> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).by_id.get(id).cloned()
+    }
+
+    pub(crate) fn remember_versions_by_id(&self, rows: &[Value]) {
+        let mut k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        k.bound();
+        for r in rows {
+            if let Some(id) = r.get("id").and_then(|v| v.as_str()) {
+                k.by_id.insert(id.to_string(), r.clone());
+            }
+        }
+    }
+
+    /// Outer None: not asked yet, or a "no version" answer that is too old.
+    pub(crate) fn version_of_bytes(&self, file_id: &str, sha: &str) -> Option<Option<i64>> {
+        let k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let (num, at) = k.by_sha.get(&(file_id.to_string(), sha.to_ascii_lowercase()))?;
+        (num.is_some() || now_ms().saturating_sub(*at) < VERSION_CACHE_MS).then_some(*num)
+    }
+
+    pub(crate) fn remember_bytes(&self, file_id: &str, sha: &str, num: Option<i64>) {
+        let mut k = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        k.bound();
+        k.by_sha.insert((file_id.to_string(), sha.to_ascii_lowercase()), (num, now_ms()));
     }
 
     /// See [`claim_busy`].
-    pub(crate) fn claim(&self, key: &str) -> Option<Busy> {
-        claim_busy(&self.busy, key)
+    pub(crate) fn claim(&self, key: &str, op: &'static str, name: &str, path: &str) -> Option<Busy> {
+        let work = Work { op, name: name.to_string(), path: path.to_string(), since: now_ms() };
+        claim_busy(&self.busy, key, work, self.app.get().cloned())
+    }
+
+    /// The writes under way, longest first.
+    pub(crate) fn working(&self) -> Vec<Work> {
+        let mut all: Vec<Work> = self.busy.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        all.sort_by_key(|w| w.since);
+        all
+    }
+
+    /// Wait, at most this long, for the writes under way: before Helios goes.
+    pub(crate) fn wait_idle(&self, limit: std::time::Duration) {
+        wait_idle(&self.busy, limit);
+    }
+
+    /// Another page is loading in Helios's window.
+    pub(crate) fn page_gone(&self) {
+        self.ops.page_gone();
+    }
+
+    /// Out of the way of an add-in that would look for a Helios that is gone.
+    pub(crate) fn retire(&self) {
+        if let Some(m) = self.mine.get() {
+            discovery::remove(&discovery_dir(), m);
+        }
+    }
+
+    /// The token was refused: have the UI renew it, and wait a moment for that.
+    pub(crate) async fn renewed(&self, old: &str) -> Option<Session> {
+        let _ = self.emit("bridge://refresh-session", &Value::Null);
+        for _ in 0..80 {
+            if let Some(s) = self.session().filter(|s| s.access_token != old) {
+                return Some(s);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        self.write().sign_in_ran_out = true;
+        None
     }
 
     /// See `reload_owed`.
@@ -384,6 +845,20 @@ impl BridgeState {
         let changed = sw_docs_news(&cur, &docs, now_ms());
         *cur = (docs, now_ms());
         changed
+    }
+
+    pub(crate) fn set_sw_year(&self, year: Option<u32>) {
+        *self.sw_year.lock().unwrap_or_else(|e| e.into_inner()) = year.filter(|y| (2000..2200).contains(y));
+    }
+
+    /// The year of the SOLIDWORKS that reports. None: none does, or it is an older add-in.
+    pub(crate) fn sw_year(&self) -> Option<u32> {
+        let at = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner()).1;
+        if sw_docs_stale(at, now_ms()) { None } else { *self.sw_year.lock().unwrap_or_else(|e| e.into_inner()) }
+    }
+
+    pub(crate) fn helios_folder(&self) -> Option<String> {
+        self.ui(|u| u.root.clone()).filter(|r| !r.is_empty())
     }
 
     /// The latest report, or nothing once SOLIDWORKS has gone quiet.
@@ -420,7 +895,12 @@ impl BridgeState {
     /// bridge-initiated check-out doesn't fire the in-app lock bus.
     pub(crate) fn mark_locked_by_me(&self, file_id: &str) {
         let Some(session) = self.session() else { return };
-        let lock = LockInfo { user_id: session.user_id, by_me: true };
+        let lock = LockInfo {
+            name: session.display_name.clone().or_else(|| session.email.clone()),
+            user_id: session.user_id,
+            by_me: true,
+            since: None,
+        };
         let mut inner = self.write();
         // Record the override FIRST so a concurrent snapshot push that lands
         // between the two writes still re-applies it on merge.
@@ -463,6 +943,10 @@ impl BridgeState {
     /// redundant and letting genuine later remote changes through.
     pub(crate) fn apply_snapshot(&self, snapshot: Snapshot) {
         let mut inner = self.write();
+        // Read as somebody who is not signed in now (or any more).
+        if snapshot.user_id.is_none() || inner.session.as_ref().map(|s| &s.user_id) != snapshot.user_id.as_ref() {
+            return;
+        }
         let Inner { snapshot: cur, optimistic, path_index, .. } = &mut *inner;
         *cur = merge_snapshot(snapshot, optimistic, now_ms());
         *path_index = build_path_index(cur);
@@ -480,6 +964,11 @@ impl BridgeState {
     pub(crate) fn write_shell_state(&self) {
         // No bridge (not Windows): nothing reads it.
         if !cfg!(any(windows, debug_assertions)) {
+            return;
+        }
+        // Not on a thread that answers the add-in, nor the UI's: a disk can be slow.
+        if let Some(tx) = self.shell.get() {
+            let _ = tx.send(());
             return;
         }
         self.write_shell_state_to(&discovery_dir());
@@ -508,37 +997,6 @@ impl BridgeState {
         }
     }
 
-    /// Register a forwarded blob op and return its id + reply receiver.
-    pub(crate) fn register_pending(&self) -> (String, oneshot::Receiver<Value>) {
-        let id = random_id();
-        let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone(), tx);
-        (id, rx)
-    }
-
-    /// Deliver a UI reply to whichever blob op is waiting on `id`.
-    pub(crate) fn resolve_pending(&self, id: &str, value: Value) {
-        if let Some(tx) = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id)
-        {
-            let _ = tx.send(value);
-        }
-    }
-
-    /// Drop a pending op (e.g. on timeout) so the map doesn't leak.
-    pub(crate) fn drop_pending(&self, id: &str) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
-    }
-
     /// The app handle, once startup has set it (used to resolve bundled
     /// resources like the SW read-only helper).
     pub(crate) fn app_handle(&self) -> Option<&AppHandle> {
@@ -548,6 +1006,11 @@ impl BridgeState {
     /// Emit an event to the UI (used to forward blob ops). Errors if the app
     /// handle isn't set yet (shouldn't happen post-setup).
     pub(crate) fn emit(&self, event: &str, payload: &Value) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(ear) = self.ear.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            ear(event, payload);
+            return Ok(());
+        }
         let app = self.app.get().ok_or("bridge: app handle not ready")?;
         app.emit(event, payload).map_err(|e| e.to_string())
     }
@@ -577,6 +1040,82 @@ impl Default for BridgeState {
     }
 }
 
+/// Several workers, and nothing that waits for a disk runs on one (`off_thread`):
+/// on a single thread one slow share kept `/health` from answering, and a Helios that
+/// is fine looked gone.
+fn bridge_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(3).thread_name("helios-bridge-io").enable_all().build()
+}
+
+/// Run something that may wait for a disk or a share. None: it panicked.
+pub(crate) async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(f).await.ok()
+}
+
+pub(crate) async fn stat(path: &str) -> std::io::Result<std::fs::Metadata> {
+    let path = path.to_string();
+    off_thread(move || std::fs::metadata(path)).await.unwrap_or_else(|| Err(std::io::Error::other("could not be looked at")))
+}
+
+pub(crate) async fn mark_readonly(path: &str, readonly: bool) -> Result<(), String> {
+    let path = path.to_string();
+    off_thread(move || crate::commands::set_readonly::set_path_readonly(path, readonly)).await.unwrap_or_else(|| Err("it failed".into()))
+}
+
+fn wait_idle(set: &BusySet, limit: std::time::Duration) {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < limit && !set.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// How long Quit and a relaunch wait for a write that is under way.
+const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Leave when the writes under way are done, but not later than [`LEAVE_WAIT`]. A
+/// second press leaves at once.
+pub fn leave_when_idle(app: &AppHandle, go: impl FnOnce(&AppHandle) + Send + 'static) {
+    static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(state) = app.try_state::<Arc<BridgeState>>().map(|s| s.inner().clone()) else {
+        go(app);
+        return;
+    };
+    let work = state.working();
+    if work.is_empty() || LEAVING.swap(true, Ordering::SeqCst) {
+        go(app);
+        return;
+    }
+    let message = format!("Helios closes when it has finished {}, in {} seconds at the latest.", work[0].name, LEAVE_WAIT.as_secs());
+    let _ = state.emit("bridge://note", &serde_json::json!({ "message": message }));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        state.wait_idle(LEAVE_WAIT);
+        go(&app);
+    });
+}
+
+/// Ask the UI whether it is there (see `ops`), take the discovery file over when its
+/// Helios is gone. While an add-in is connected: nobody else needs either.
+async fn look_after(state: Arc<BridgeState>) {
+    let mut since_ping = 0u32;
+    let mut ticks = 0u32;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        ticks += 1;
+        since_ping += 1;
+        let every = if !state.read().ready() { 2 } else if state.ops.waiting() { 5 } else { 10 };
+        if since_ping >= every && (state.addin_active() || state.ops.waiting()) {
+            since_ping = 0;
+            let _ = state.emit("bridge://ping", &Value::Null);
+        }
+        if cfg!(windows) && ticks % 5 == 0 {
+            if let Some(m) = state.mine.get().cloned() {
+                let _ = off_thread(move || discovery::keep(&discovery_dir(), &m)).await;
+            }
+        }
+    }
+}
+
 /// Start the bridge: bind a loopback port, advertise it + the token in the
 /// discovery file, and serve the API on a dedicated thread + runtime (kept off
 /// Tauri's runtime so it stays responsive regardless of UI/window state).
@@ -594,15 +1133,23 @@ pub fn start(app: AppHandle, state: Arc<BridgeState>) -> Result<(), String> {
         .set_nonblocking(true)
         .map_err(|e| format!("bridge: set_nonblocking: {e}"))?;
 
-    write_discovery_file(port, &state.token)?;
+    let mine = discovery::Mine::new(port, &state.token);
+    let _ = state.mine.set(mine.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let _ = state.shell.set(tx);
+    let shell = state.clone();
+    let _ = std::thread::Builder::new().name("helios-shell-state".into()).spawn(move || {
+        while rx.recv().is_ok() {
+            // Asked several times meanwhile: written once.
+            while rx.try_recv().is_ok() {}
+            shell.write_shell_state_to(&discovery_dir());
+        }
+    });
 
     std::thread::Builder::new()
         .name("helios-bridge".into())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let rt = match bridge_runtime() {
                 Ok(rt) => rt,
                 Err(e) => {
                     eprintln!("bridge: failed to build runtime: {e}");
@@ -617,6 +1164,12 @@ pub fn start(app: AppHandle, state: Arc<BridgeState>) -> Result<(), String> {
                         return;
                     }
                 };
+                // Only now: who reads it may ask at once. A file that could not be
+                // written is tried again (`look_after`).
+                if let Err(e) = discovery::write(&discovery_dir(), &mine) {
+                    eprintln!("{e}");
+                }
+                tokio::spawn(look_after(state.clone()));
                 if let Err(e) = axum::serve(listener, server::router(state)).await {
                     eprintln!("bridge: server exited: {e}");
                 }
@@ -635,22 +1188,6 @@ fn discovery_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Helios")
-}
-
-/// Write `{ port, token }` so the add-in can find and authenticate to the
-/// bridge. Lives under the user's profile, which is already user-scoped.
-fn write_discovery_file(port: u16, token: &str) -> Result<(), String> {
-    let dir = discovery_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("bridge: mkdir {}: {e}", dir.display()))?;
-    let path = dir.join("bridge.json");
-    let body = serde_json::json!({
-        "port": port,
-        "token": token,
-        "api": "helios-vault-bridge/1",
-    });
-    std::fs::write(&path, serde_json::to_vec_pretty(&body).unwrap())
-        .map_err(|e| format!("bridge: write {}: {e}", path.display()))?;
-    Ok(())
 }
 
 /// Normalize a filesystem path for matching: forward slashes, lowercase, no
@@ -678,6 +1215,16 @@ fn build_path_index(snapshot: &Snapshot) -> HashMap<String, usize> {
         index.entry(norm_path(&f.local_path)).or_insert(i);
     }
     index
+}
+
+/// Where a copy of an older version goes: never a vault folder, and a name that
+/// is not the file's own (SOLIDWORKS opens one document of a name). Chosen here
+/// alone, so no request says where bytes are written.
+pub(crate) fn copy_dest(dir: &std::path::Path, name: &str, num: i64, sha: &str) -> PathBuf {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let (stem, ext) = clean.rsplit_once('.').unwrap_or((clean.as_str(), ""));
+    let file = if ext.is_empty() { format!("{stem} (v{num})") } else { format!("{stem} (v{num}).{ext}") };
+    dir.join(sha.chars().filter(|c| c.is_ascii_hexdigit()).take(12).collect::<String>()).join(file)
 }
 
 /// Resolve `path` against a snapshot via its path index. Pure (no `self`) so it
@@ -837,15 +1384,55 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
     let other = state.read().session.as_ref().map(|s| s.user_id != session.user_id).unwrap_or(true);
     if other {
         state.forget_versions();
+        // Their people list and what their bytes were. (The theme is the computer's.)
+        state.set_ui(UiInfo { theme: state.theme(), root: state.helios_folder(), ..Default::default() });
+        *state.known.lock().unwrap_or_else(|e| e.into_inner()) = KnownVersions::default();
+        state.remember_recent(Value::Null);
     }
-    state.write().session = Some(session);
+    {
+        let mut inner = state.write();
+        if other {
+            inner.forget_person();
+        }
+        if inner.session.as_ref().map(|s| &s.access_token) != Some(&session.access_token) {
+            inner.sign_in_ran_out = false;
+        }
+        inner.session = Some(session);
+    }
+    if other {
+        state.write_shell_state();
+    }
 }
 
 /// Clear the session on sign-out, so the bridge stops answering as that user.
 #[tauri::command]
 pub fn bridge_clear_session(state: State<'_, Arc<BridgeState>>) {
-    state.write().session = None;
+    {
+        let mut inner = state.write();
+        inner.session = None;
+        // Their check-outs are not the next person's.
+        inner.forget_person();
+    }
     state.forget_versions();
+    state.write_shell_state();
+}
+
+/// The op handler is there, or is not any more (see `ops`).
+#[tauri::command]
+pub fn bridge_ui_ready(state: State<'_, Arc<BridgeState>>, ready: bool) {
+    state.ops.set_ready(ready);
+}
+
+/// The answer to a ping: the UI is alive, and this is what it works on.
+#[tauri::command]
+pub fn bridge_ui_beat(state: State<'_, Arc<BridgeState>>, ops: Vec<String>) {
+    state.ops.heard(&ops);
+}
+
+/// What a look at the server brought.
+#[tauri::command]
+pub fn bridge_fresh(state: State<'_, Arc<BridgeState>>, news: FreshNews) {
+    state.write().fresh.hear(&news, now_ms());
 }
 
 /// Push the current vault snapshot (vault root + per-file path/latest/lock), so
@@ -859,6 +1446,12 @@ pub fn bridge_set_snapshot(state: State<'_, Arc<BridgeState>>, snapshot: Snapsho
     // Refresh the Explorer shell-extension cache so overlay icons / columns
     // track the vault without each shell handler hitting the HTTP API.
     state.write_shell_state();
+}
+
+/// How Helios looks and who is who, for the task pane.
+#[tauri::command]
+pub fn bridge_set_ui(state: State<'_, Arc<BridgeState>>, ui: UiInfo) {
+    state.set_ui(ui);
 }
 
 /// The UI's reply to a forwarded blob op (`bridge://op`). `result` is whatever
@@ -875,7 +1468,7 @@ pub struct BridgeOpReply {
 /// the waiting HTTP request.
 #[tauri::command]
 pub fn bridge_respond(state: State<'_, Arc<BridgeState>>, reply: BridgeOpReply) {
-    state.resolve_pending(&reply.id, reply.result);
+    state.ops.resolve(&reply.id, reply.result);
 }
 
 /// Is the SOLIDWORKS add-in currently connected? The frontend gates the
@@ -884,6 +1477,12 @@ pub fn bridge_respond(state: State<'_, Arc<BridgeState>>, reply: BridgeOpReply) 
 #[tauri::command]
 pub fn bridge_addin_active(state: State<'_, Arc<BridgeState>>) -> bool {
     state.addin_active()
+}
+
+/// The year of the SOLIDWORKS that runs, from the add-in.
+#[tauri::command]
+pub fn bridge_sw_year(state: State<'_, Arc<BridgeState>>) -> Option<u32> {
+    state.sw_year()
 }
 
 /// What SOLIDWORKS holds unsaved, from the add-in. Empty without one.
@@ -949,12 +1548,12 @@ mod tests {
     fn a_second_write_on_a_file_waits_for_the_first() {
         // Not through BridgeState (see the_same_report_is_news_after_a_silence).
         let set = BusySet::default();
-        let first = claim_busy(&set, "f1");
+        let first = claim_busy(&set, "f1", Work::default(), None);
         assert!(first.is_some());
-        assert!(claim_busy(&set, "f1").is_none(), "one check-in of a file at a time");
-        assert!(claim_busy(&set, "f2").is_some(), "another file is not held up");
+        assert!(claim_busy(&set, "f1", Work::default(), None).is_none(), "one check-in of a file at a time");
+        assert!(claim_busy(&set, "f2", Work::default(), None).is_some(), "another file is not held up");
         drop(first);
-        assert!(claim_busy(&set, "f1").is_some(), "free again once the first is done");
+        assert!(claim_busy(&set, "f1", Work::default(), None).is_some(), "free again once the first is done");
     }
 
     #[test]
@@ -976,6 +1575,36 @@ mod tests {
         assert_eq!(clean_sw_docs((0..5000).map(|i| d(&format!("C:/{i:05}"))).collect()).len(), SW_DOCS_MAX);
     }
 
+    #[test]
+    fn a_copy_of_an_older_version_stays_in_its_folder() {
+        let d = std::path::Path::new("C:/cache");
+        let at = |n: &str| copy_dest(d, n, 4, "abcdef0123456789").to_string_lossy().replace('\\', "/");
+        assert_eq!(at("Frame.SLDASM"), "C:/cache/abcdef012345/Frame (v4).SLDASM");
+        assert_eq!(at("../../evil.SLDPRT"), "C:/cache/abcdef012345/.._.._evil (v4).SLDPRT");
+        assert_eq!(at("noext"), "C:/cache/abcdef012345/noext (v4)");
+    }
+
+    #[test]
+    fn a_hash_counts_only_for_the_file_it_was_read_from() {
+        let mut c = HashCache::default();
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        c.put(r"C:\Vault\A.SLDPRT", 10, t, "abc".into());
+        assert_eq!(c.get("c:/vault/a.sldprt", 10, t).as_deref(), Some("abc"));
+        assert!(c.get("c:/vault/a.sldprt", 11, t).is_none());
+        assert!(c.get("c:/vault/a.sldprt", 10, t + std::time::Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_lock_from_an_older_window_has_no_name_and_still_reads() {
+        let l: LockInfo = serde_json::from_str(r#"{"userId":"u","byMe":false}"#).unwrap();
+        assert_eq!((l.name, l.since), (None, None));
+        // and an older add-in gets the shape it knows.
+        let plain = LockInfo { user_id: "u".into(), by_me: true, ..Default::default() };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"userId":"u","byMe":true}"#);
+        // A name that arrives later is the same lock.
+        assert!(lock_matches(&Some(plain.clone()), &Some(LockInfo { name: Some("Ann".into()), ..plain })));
+    }
+
     fn sf(id: &str, path: &str, lock: Option<LockInfo>) -> SnapshotFile {
         SnapshotFile {
             file_id: id.into(),
@@ -994,10 +1623,10 @@ mod tests {
         // then can't launch as a bare test exe (STATUS_ENTRYPOINT_NOT_FOUND) and
         // fails `cargo test --workspace` for the whole crate.
         let snapshot = Snapshot {
-            vault_root: Some("C:/Vault".into()),
+            user_id: None, unread: Vec::new(), vault_root: Some("C:/Vault".into()),
             files: vec![
-                sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true })),
-                sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false })),
+                sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
+                sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() })),
                 sf("c", "C:/Vault/SDM26/Free.SLDPRT", None),
             ],
         };
@@ -1027,15 +1656,15 @@ mod tests {
 
     #[test]
     fn lock_matches_equivalence() {
-        let me = LockInfo { user_id: "me".into(), by_me: true };
-        let me2 = LockInfo { user_id: "me".into(), by_me: true };
-        let other = LockInfo { user_id: "him".into(), by_me: false };
+        let me = LockInfo { user_id: "me".into(), by_me: true, ..Default::default() };
+        let me2 = LockInfo { user_id: "me".into(), by_me: true, ..Default::default() };
+        let other = LockInfo { user_id: "him".into(), by_me: false, ..Default::default() };
         assert!(lock_matches(&None, &None));
         assert!(lock_matches(&Some(me.clone()), &Some(me2)));
         assert!(!lock_matches(&Some(me), &None));
         assert!(!lock_matches(&None, &Some(other.clone())));
         assert!(!lock_matches(
-            &Some(LockInfo { user_id: "me".into(), by_me: true }),
+            &Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }),
             &Some(other)
         ));
     }
@@ -1050,7 +1679,7 @@ mod tests {
         optimistic.insert(
             "f1".into(),
             OptimisticOverride {
-                lock: Some(Some(LockInfo { user_id: "me".into(), by_me: true })),
+                lock: Some(Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
                 latest_version_id: None,
                 applied_ms: 1_000_000,
             },
@@ -1059,7 +1688,7 @@ mod tests {
         // Stale UI push (still unlocked) — must be overridden back to locked-by-me.
         // All pushes here land inside the TTL window.
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1069,8 +1698,8 @@ mod tests {
         // UI catches up (now shows locked-by-me) — override confirmed + dropped.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true }))],
+                user_id: None, unread: Vec::new(), vault_root: None,
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_200,
@@ -1081,8 +1710,8 @@ mod tests {
         // A genuine later remote change (someone else takes it) now flows through.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false }))],
+                user_id: None, unread: Vec::new(), vault_root: None,
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_300,
@@ -1104,11 +1733,11 @@ mod tests {
             "f1".into(),
             OptimisticOverride { lock: Some(None), latest_version_id: None, applied_ms: 1_000_000 },
         );
-        let coworker = || Some(LockInfo { user_id: "him".into(), by_me: false });
+        let coworker = || Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() });
 
         // Inside the TTL the override still wins (that's the race it exists for).
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS - 1,
         );
@@ -1117,7 +1746,7 @@ mod tests {
 
         // Past the TTL it expires and the coworker's real lock shows through.
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS,
         );
@@ -1146,7 +1775,7 @@ mod tests {
 
         // Push 1: lock agrees (both unlocked) → confirmed; version lags → pending.
         merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, unread: Vec::new(), vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1157,8 +1786,8 @@ mod tests {
         // must flow through, not be re-cleared by the confirmed override.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
-                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false }))],
+                user_id: None, unread: Vec::new(), vault_root: None,
+                files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
             1_000_200,
@@ -1187,7 +1816,7 @@ mod tests {
     #[test]
     fn path_index_lookup_matches_linear_find() {
         let snapshot = Snapshot {
-            vault_root: Some("C:/Vault".into()),
+            user_id: None, unread: Vec::new(), vault_root: Some("C:/Vault".into()),
             files: vec![
                 sf("a", "C:/Vault/SDM26/Part.SLDPRT", None),
                 sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", None),
@@ -1217,12 +1846,12 @@ mod tests {
     #[test]
     fn path_index_stale_slot_falls_back_to_scan() {
         let old = Snapshot {
-            vault_root: None,
+            user_id: None, unread: Vec::new(), vault_root: None,
             files: vec![sf("a", "C:/V/a.sldprt", None), sf("b", "C:/V/b.sldprt", None)],
         };
         let index = build_path_index(&old);
         let new = Snapshot {
-            vault_root: None,
+            user_id: None, unread: Vec::new(), vault_root: None,
             files: vec![sf("b", "C:/V/b.sldprt", None), sf("a", "C:/V/a.sldprt", None)],
         };
         assert_eq!(lookup_by_path(&new, &index, "C:/V/a.sldprt").map(|f| f.file_id.as_str()), Some("a"));
@@ -1239,5 +1868,81 @@ mod tests {
         // Coming back after going idle IS a reconnect.
         assert!(reconnected(1_000_000, 1_000_000 + idle, idle));
         assert!(reconnected(1_000_000, 1_000_000 + 5 * idle, idle));
+    }
+
+    #[test]
+    fn health_answers_while_a_share_does_not() {
+        // The runtime the bridge is served on, with more stuck looks than it has workers.
+        let rt = bridge_runtime().unwrap();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        rt.block_on(async {
+            for _ in 0..12 {
+                let w = wait.clone();
+                tokio::spawn(off_thread(move || {
+                    let _ = w.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(std::time::Duration::from_secs(20));
+                }));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let app = axum::Router::new().route("/health", axum::routing::get(|| async { "ok" }));
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/health", l.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(l, app).await });
+            let begun = std::time::Instant::now();
+            let said = http_client(std::time::Duration::from_secs(5)).get(url).send().await.unwrap().text().await.unwrap();
+            assert_eq!(said, "ok");
+            assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
+        });
+        drop(go);
+        rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    }
+
+    fn person(id: &str) -> Session {
+        Session { supabase_url: String::new(), anon_key: String::new(), access_token: "t".into(), user_id: id.into(), display_name: None, email: None }
+    }
+
+    #[test]
+    fn nothing_is_known_before_a_list_of_this_person_came() {
+        let mut i = Inner::default();
+        assert!(!i.ready(), "nobody is signed in");
+        i.session = Some(person("a"));
+        assert!(!i.ready(), "no list yet");
+        i.snapshot = Snapshot { vault_root: Some("C:/H".into()), files: Vec::new(), user_id: Some("a".into()), unread: Vec::new() };
+        assert!(i.ready());
+        // Somebody else: what the last one had checked out is not theirs.
+        i.session = Some(person("b"));
+        assert!(!i.ready(), "a list of somebody else");
+        i.optimistic.insert("f".into(), OptimisticOverride::default());
+        i.forget_person();
+        assert!(i.snapshot.files.is_empty() && i.optimistic.is_empty() && i.path_index.is_empty() && i.snapshot.vault_root.is_none());
+    }
+
+    #[test]
+    fn how_fresh_it_is_counts_by_this_clock() {
+        let mut f = Fresh::default();
+        f.hear(&FreshNews { server_ok: Some(false), error: Some("no route".into()), ..Default::default() }, 10);
+        assert_eq!((f.locks_at, f.server_ok, f.error.as_deref()), (None, Some(false), Some("no route")));
+        f.hear(&FreshNews { locks: true, server_ok: Some(true), ..Default::default() }, 20);
+        assert_eq!((f.locks_at, f.files_at, f.error.clone()), (Some(20), None, None));
+        f.hear(&FreshNews { locks: true, took_ms: 5, server_ok: Some(true), ..Default::default() }, 25);
+        assert_eq!(f.locks_at, Some(20), "as old as its beginning");
+        f.hear(&FreshNews { server_ok: Some(false), offline: true, ..Default::default() }, 30);
+        assert_eq!((f.locks_at, f.offline), (Some(20), true), "what was read stays as old as it is");
+    }
+
+    #[test]
+    fn leaving_waits_for_a_write_and_not_for_ever() {
+        let set = BusySet::default();
+        let b = std::time::Instant::now();
+        wait_idle(&set, std::time::Duration::from_secs(5));
+        assert!(b.elapsed() < std::time::Duration::from_secs(2), "nothing to wait for");
+        let held = claim_busy(&set, "f1", Work::default(), None);
+        wait_idle(&set, std::time::Duration::from_millis(250));
+        assert!(b.elapsed() >= std::time::Duration::from_millis(250), "waited");
+        let s = set.clone();
+        let t = std::thread::spawn(move || wait_idle(&s, std::time::Duration::from_secs(60)));
+        drop(held);
+        t.join().unwrap();
+        assert!(b.elapsed() < std::time::Duration::from_secs(30), "over as soon as it is done");
     }
 }

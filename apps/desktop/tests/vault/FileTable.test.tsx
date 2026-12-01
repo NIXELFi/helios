@@ -64,6 +64,20 @@ describe("<FileTable>", () => {
     expect(screen.getByText("wheel.sldprt")).toBeInTheDocument();
   });
 
+  it("says what is left out of downloads, by whom and how to get it, only where it is missing", () => {
+    const folders = [{ id: "t", vault_id: "v", parent_id: null, name: "Testing" }] as any;
+    const inside = [{ ...files[0], id: "x", folder_id: "t", name: "run.bin" }, { ...files[0], id: "y", folder_id: null, name: "here.sldprt" }];
+    const leaveOut = (f: { folder_id: string | null }) => (f.folder_id === "t" ? { by: "team" as const, kind: "folder" as const, value: "t" } : null);
+    render(wrap(mockClient(), <FileTable files={inside} selected={null} locks={[]} currentUserId="u" onSelect={() => {}} vaultRoot="/v" localFiles={[]} folders={folders} childFolders={folders} leaveOut={leaveOut} />));
+    expect(screen.getByText("Not synced")).toBeInTheDocument();
+    expect(screen.getByText("Not local")).toBeInTheDocument();
+    const tips = screen.getAllByRole("img", { name: "Not synced" }).map((x) => x.title);
+    expect(tips).toEqual([
+      "Not synced. Left out of downloads for everyone. It is in the vault. To get it anyway, right-click it and choose Download.",
+      "Not synced. Testing is left out of downloads for everyone. It is in the vault. To get it anyway, right-click it and choose Download.",
+    ]);
+  });
+
   it("emits onSelect when a row is clicked", () => {
     const onSelect = vi.fn();
     render(
@@ -600,5 +614,40 @@ describe("<FileTable>", () => {
     );
     // f1 is vault-only and has a sha → Get Latest should appear
     expect(screen.getByRole("button", { name: /get latest/i })).toBeInTheDocument();
+  });
+});
+
+describe("dragging a row out of the table", () => {
+  const draw = () => {
+    const out = vi.fn();
+    render(wrap(mockClient(), <FileTable files={files} selected={null} locks={[{ id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null } as never]} currentUserId="u1" onSelect={() => {}} selectedIds={new Set(["f1", "f2"])} onToggleSelect={() => {}} onDragOut={out} localFiles={[{ basename: "frame.sldprt", relativePath: "frame.sldprt", absolutePath: "C:/v/frame.sldprt", sha256: "a", sizeBytes: 1, readonly: false } as never]} vaultRoot="C:/v" onRowMenu={() => {}} />));
+    const row = screen.getByText("frame.sldprt").closest("tr")!;
+    return { out, row };
+  };
+  const press = (el: Element, row: HTMLElement, out: ReturnType<typeof vi.fn>) => {
+    out.mockClear();
+    fireEvent.pointerDown(el, { button: 0 });
+    const may = row.draggable;
+    fireEvent.dragStart(row, { dataTransfer: { types: [], setData: () => {} } });
+    return { may, began: out.mock.calls.length > 0 };
+  };
+  it("begins on the row and on the name, not on what is pressed in it", () => {
+    const { out, row } = draw();
+    expect(press(screen.getByText("frame.sldprt"), row, out)).toEqual({ may: true, began: true });
+    expect(press(row.querySelector("td:nth-child(3)")!, row, out)).toEqual({ may: true, began: true });
+    for (const b of [...row.querySelectorAll("button")].filter((x) => x.textContent !== "frame.sldprt")) expect(press(b, row, out)).toEqual({ may: false, began: false });
+    expect(press(row.querySelector("input")!, row, out)).toEqual({ may: false, began: false });
+    expect(press(screen.getByText("frame.sldprt"), row, out)).toEqual({ may: true, began: true });
+  });
+  it("never begins in its dialogs, and the text of a note can be picked", async () => {
+    const { out, row } = draw();
+    fireEvent.click([...row.querySelectorAll("button")].find((x) => /check in/i.test(x.textContent ?? ""))!);
+    const box = await screen.findByRole("dialog", { name: /check-in comment/i });
+    const note = box.querySelector("textarea")!;
+    for (const el of [note, box, box.querySelector("h3")!, box.parentElement!]) expect(press(el, row, out)).toEqual({ may: false, began: false });
+    // The drag of its own text is not the row's.
+    out.mockClear();
+    fireEvent.dragStart(note, { dataTransfer: { types: [], setData: () => {} } });
+    expect(out).not.toHaveBeenCalled();
   });
 });

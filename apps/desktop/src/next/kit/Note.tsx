@@ -82,7 +82,7 @@ export function ToastNotes({ store }: { store: ToastStore }) {
     if (last) announce(last.message);
   }, [last]);
   if (!last) return null;
-  return <NoteBar note={{ text: last.message, tone: last.tone === "error" ? "error" : "plain" }} onClear={() => store.dismiss(last.id)} />;
+  return <NoteBar note={{ text: last.message, tone: last.tone === "error" ? "error" : "plain", ...(last.action ? { action: last.action } : {}) }} onClear={() => store.dismiss(last.id)} />;
 }
 const EMPTY: ToastItem[] = [];
 const latest = new WeakMap<ToastStore, ToastItem[]>();

@@ -1,3 +1,5 @@
+import { folderLeftOut } from "../data/leave-out";
+import { LeftOutBar, LeftOutIcon } from "../components/LeftOutMark";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { useSupabaseClient } from "@helios/auth";
@@ -8,7 +10,10 @@ import { useDeleteFile } from "../data/useDeleteFile";
 import { useVaultDropImport } from "../data/useVaultDropImport";
 import { folderPath, isDescendantOf, nearestLiveAncestor, selectionAfterPartialDelete } from "../data/folder-paths";
 import * as diskGuard from "../data/disk-guard";
+import { beginDrag, noteRunningYear, type DragFile } from "../data/drag-out";
+import { IS_WINDOWS } from "../../../lib/platform";
 import { matchLocal } from "../data/local-match";
+import { moveAsk, moveInTurn, movedText } from "../data/move-files";
 import { revealInExplorer } from "../data/reveal";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { useCreateFile } from "../data/useCreateFile";
@@ -142,10 +147,20 @@ export function BrowseScreen() {
   // At the vault root this expands to every file in the whole vault.
   // "Download everything" skips what is left out; a selection or a context menu does not.
   const vaultToDownload = useMemo(() => (leaveOut ? (allFiles ?? []).filter((f) => !leaveOut(f)) : allFiles ?? []), [allFiles, leaveOut]);
+  const leftHere = folderLeftOut(leaveOut, selectedFolder);
   const leftOutCount = (allFiles?.length ?? 0) - vaultToDownload.length;
   const filesToDownloadAll = useMemo(
     () => filesUnder(selectedFolder, allFiles ?? [], folders ?? []),
     [selectedFolder, allFiles, folders],
+  );
+  // In a left out folder: what is not here, or is here as an older clean copy. Edited copies are not touched.
+  const leftHereMissing = useMemo(
+    () => (!leftHere ? [] : filesToDownloadAll.filter((f) => {
+      if (!f.latest_version_id) return false;
+      const m = matchLocal(f, localFiles ?? null, versionsByFileId, folders ?? []);
+      return m.status === "vault-only" || m.status === "no-folder" || (m.status === "modified" && m.local?.readonly === true);
+    })),
+    [leftHere, filesToDownloadAll, localFiles, versionsByFileId, folders],
   );
 
   // File-area error/loading state (H1). Every file row now comes from the one
@@ -235,6 +250,14 @@ export function BrowseScreen() {
   });
   function handleTreeContextMenu(target: TreeContextTarget, x: number, y: number) {
     setCtxMenu({ x, y, target });
+  }
+  /** Right-click on nothing in particular: the folder on show. A row, a button and a field keep theirs. */
+  const [emptyMenu, setEmptyMenu] = useState<{ x: number; y: number } | null>(null);
+  function handleEmptyContextMenu(e: React.MouseEvent) {
+    if (e.defaultPrevented || (e.target as Element).closest('[data-row-kind], tr[role="button"], thead, button, a, input, textarea, select, [role="menu"], [role="dialog"]')) return;
+    e.preventDefault();
+    setCtxMenu(null);
+    setEmptyMenu({ x: e.clientX, y: e.clientY });
   }
 
   function toggleOne(id: FileId) {
@@ -403,31 +426,78 @@ export function BrowseScreen() {
 
   // Tree drag-to-move (vault admins — the files UPDATE policy is admin-only).
   const moveFile = useMoveFile();
-  const handleMoveFile = useCallback(
-    async (fileId: string, targetFolderId: FolderId | null) => {
-      const file = (allFiles ?? []).find((f) => f.id === fileId);
-      if (!file || !vaultId) return;
-      const ok = await moveFile.run(file, targetFolderId, {
-        vaultRoot: vaultFolderPath ?? null,
-        folders: folders ?? [],
-        vaultId,
-      });
-      if (ok) {
-        const destName =
-          targetFolderId === null
-            ? (vault?.name ?? "vault root")
-            : ((folders ?? []).find((f) => f.id === targetFolderId)?.name ?? "folder");
-        // The hook's state is stale here; its refs are not.
-        if (moveFile.leftRef.current) toast(`Moved ${file.name} to ${destName}. ${moveFile.leftRef.current}.`, "error");
-        else toast(`Moved ${file.name} to ${destName}`);
-        refetchAllFiles();
-        rescan();
-      } else {
-        toast(moveFile.errorRef.current?.message ?? `${file.name} was not moved.`, "error");
-      }
+  const moveLane = useRef<Promise<unknown>>(Promise.resolve());
+  // What is true when a file's turn comes, not when it was dropped.
+  const moveNow = useRef({ allFiles, locks, locksError, vaultId, vaultFolderPath, folders, user, holderEmailById, run: moveFile.run });
+  moveNow.current = { allFiles, locks, locksError, vaultId, vaultFolderPath, folders, user, holderEmailById, run: moveFile.run };
+  const handleMoveFiles = useCallback(
+    (dropped: FileId[], targetFolderId: FolderId | null) => {
+      if (!vaultId) return;
+      const where =
+        targetFolderId === null
+          ? (vault?.name ?? "the vault")
+          : ((folders ?? []).find((f) => f.id === targetFolderId)?.name ?? "the folder");
+      const fileOf = (id: string) => (moveNow.current.allFiles ?? []).find((f) => f.id === id);
+      const { ids, ask } = moveAsk(dropped, targetFolderId, fileOf, where);
+      if (ids.length === 0) return;
+      const go = () => {
+        moveLane.current = moveLane.current.then(async () => {
+          const r = await moveInTurn(ids, targetFolderId, {
+            file: fileOf,
+            lockOf: (id) => (moveNow.current.locks ?? []).find((l) => l.file_id === id && l.released_at === null) ?? null,
+            locksKnown: () => moveNow.current.locks !== null && !moveNow.current.locksError,
+            me: moveNow.current.user?.id ?? null,
+            nameOf: (id) => moveNow.current.holderEmailById.get(id) ?? "Somebody else",
+            run: (f) => moveNow.current.run(f, targetFolderId, { vaultRoot: moveNow.current.vaultFolderPath ?? null, folders: moveNow.current.folders ?? [], vaultId }),
+            // The hook's state is stale here; its refs are not.
+            error: () => moveFile.errorRef.current?.message ?? null,
+            left: () => moveFile.leftRef.current,
+            same: () => moveNow.current.vaultId === vaultId,
+          });
+          const said = movedText(r, where);
+          if (said) (said.error ? toast(said.text, "error") : toast(said.text));
+          if (r.moved.length === 0) return;
+          refetchAllFiles();
+          rescan();
+          // One that throws must not hold back those after it.
+        }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), "error"));
+      };
+      if (ask === null) return go();
+      setConfirm({ title: "Move files", body: ask, confirmLabel: `Move ${ids.length}`, onConfirm: go });
     },
-    [allFiles, vaultId, moveFile, vaultFolderPath, folders, vault, refetchAllFiles, rescan],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [vaultId, vault, folders, refetchAllFiles, rescan],
   );
+
+  // Out of Helios, into SolidWorks or a folder. Which files are here, older or of a newer
+  // SolidWorks is known before anybody drags: a drag cannot wait for it.
+  useEffect(() => {
+    if (!IS_WINDOWS) return;
+    const ask = () => void noteRunningYear();
+    ask();
+    const t = setInterval(ask, 20_000);
+    window.addEventListener("focus", ask);
+    return () => { clearInterval(t); window.removeEventListener("focus", ask); };
+  }, []);
+  const handleDragOut = (e: React.DragEvent, ids: FileId[], pickedFolders = 0) => {
+    e.stopPropagation();
+    const all = new Map((allFiles ?? []).map((f) => [f.id, f]));
+    const picked = ids.flatMap((id) => { const f = all.get(id); return f ? [f] : []; });
+    const get = (gets: string[]) => bulk.start(picked.filter((f) => gets.includes(f.id)));
+    void beginDrag(e, {
+      files: picked.map((f): DragFile => {
+        const m = matchLocal(f, localFiles ?? null, versionsByFileId, folders ?? []);
+        // A copy that nobody may write to and that is not the newest is an older one.
+        const older = m.status === "modified" && m.local?.readonly === true;
+        return { id: f.id, name: f.name, path: m.local?.absolutePath ?? null, sha: m.local?.sha256 ?? null, here: localFiles ? !!m.local : null, older: older ? { have: null, newest: f.latest?.version_num ?? null } : null };
+      }),
+      root: heliosRoot,
+      mayMove: isVaultAdmin,
+      folders: pickedFolders,
+      say: (s) => toast(s.text, s.error ? "error" : "info", s.action ? { action: s.action, durationMs: 12_000 } : undefined),
+      get,
+    });
+  };
 
   // Subfolders of the current view, shown as navigable rows in the file table
   // (file-manager convention) — a folder of folders is not a dead end.
@@ -516,7 +586,7 @@ export function BrowseScreen() {
             </button>
           )}
         </header>
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto" onContextMenu={handleEmptyContextMenu}>
           {/* Three distinct states: error (with retry) → loading → loaded.
               useFolders nulls `data` on error, so the error branch must come
               first or a failed query would sit on the loading placeholder
@@ -542,7 +612,9 @@ export function BrowseScreen() {
               onContextMenu={handleTreeContextMenu}
               dropHoverId={dropImport.hoverFolderId}
               holderLabelById={holderEmailById}
-              onMoveFile={isVaultAdmin ? handleMoveFile : undefined}
+              onMoveFiles={isVaultAdmin ? handleMoveFiles : undefined}
+              onDragOut={IS_WINDOWS ? handleDragOut : undefined}
+              leaveOut={leaveOut}
             />
           ) : foldersLoading ? (
             <SkeletonTree />
@@ -558,20 +630,21 @@ export function BrowseScreen() {
         />
         {/* Lock-dot legend — the tree's blue/red dots are otherwise learned by
             accident. One quiet line makes them self-explaining. */}
-        <div className="flex shrink-0 items-center gap-3 border-t border-helios-line px-3 py-1.5 text-[10px] text-helios-dim">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 whitespace-nowrap border-t border-helios-line px-3 py-1.5 text-[10px] text-helios-dim">
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full bg-sky-400" /> yours
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full bg-[#EF5350]" /> checked out
           </span>
+          {leaveOut && <span className="flex items-center gap-1"><LeftOutIcon /> not synced</span>}
           {isVaultAdmin && <span className="ml-auto italic">drag files to move</span>}
         </div>
       </div>
       {/* min-w-0 lets this flex child SHRINK below its content width — without
           it a narrow window clipped the toolbar and pushed the detail panel
           off-screen instead of truncating/wrapping (SQUEEZE). */}
-      <div className="min-w-0 flex-1 overflow-auto">
+      <div className="min-w-0 flex-1 overflow-auto" onContextMenu={handleEmptyContextMenu}>
         {/* selectedFolder === null means "vault root view", not "nothing
             selected" — files at the vault root were previously unreachable
             because the FileTable was gated behind this check. Now we always
@@ -613,6 +686,7 @@ export function BrowseScreen() {
               folders={folders ?? []}
               propertiesMap={vaultPropertiesMap}
               onPick={jumpToFile}
+              onDragOut={IS_WINDOWS ? handleDragOut : undefined}
             />
             <DetailPaneToggle hidden={detailPane.hidden} onToggle={detailPane.toggleHidden} />
           </div>
@@ -756,6 +830,16 @@ export function BrowseScreen() {
                 </button>
               )}
             </div>
+            {leftHere && selectedFolder && (
+              <LeftOutBar
+                l={leftHere}
+                folder={selectedFolder}
+                folders={folders ?? []}
+                count={leftHereMissing.length}
+                busy={bulk.running}
+                onDownload={() => bulk.start(leftHereMissing)}
+              />
+            )}
             {/* Three distinct states for the file list (H1): a failed query
                 shows an inline error + retry, an initial load shows a
                 placeholder, and the table (with its own per-row empty copy)
@@ -834,9 +918,11 @@ export function BrowseScreen() {
                   onRowMenu={(f, x, y) =>
                     handleTreeContextMenu({ kind: "files", files: [f] }, x, y)
                   }
+                  onDragOut={IS_WINDOWS ? handleDragOut : undefined}
                   childFolders={childFolders}
                   onOpenFolder={(id) => setSelectedFolder(id)}
                   fileCountByFolder={folderCounts}
+                  leaveOut={leaveOut}
                 />
               </>
             )}
@@ -1212,8 +1298,30 @@ export function BrowseScreen() {
           />
         );
       })()}
-      {folderBatch && (
-        <FolderBatchDialog
+      {emptyMenu && (
+        <TreeContextMenu
+          x={emptyMenu.x}
+          y={emptyMenu.y}
+          onClose={() => setEmptyMenu(null)}
+          actions={[
+            {
+              label: "New folder…",
+              disabledReason: !vaultId ? "No vault is open" : canEdit ? undefined : "You don't have edit access",
+              onClick: () => openPrompt("folder"),
+            },
+            {
+              label: `Reveal in ${FILE_MANAGER}`,
+              disabledReason: vaultFolderPath ? undefined : "No local folder set",
+              onClick: () => {
+                if (!vaultFolderPath) return;
+                const sub = selectedFolder ? folderPath(selectedFolder, folders ?? []) : "";
+                void revealInExplorer(sub ? `${vaultFolderPath}/${sub}` : vaultFolderPath);
+              },
+            },
+          ]}
+        />
+      )}
+      {folderBatch && (        <FolderBatchDialog
           op={folderBatch.op}
           scope={folderBatch.scope}
           scopeFiles={folderBatchFiles}

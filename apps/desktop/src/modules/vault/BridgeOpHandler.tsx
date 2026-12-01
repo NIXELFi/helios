@@ -16,6 +16,8 @@ import { normalizePathForCompare } from "./data/local-match";
 import { mtimeOf } from "./data/local-target";
 import { isStaleBaseError } from "./data/pg-errors";
 import { osNotify } from "./data/notify";
+import { beginBridgeOp } from "./data/bridge-ops";
+import { holdVault, registerBusy } from "../../shell/busy";
 import type { LocalFile } from "./data/useLocalFolderScan";
 import type { Vault } from "./data/types";
 
@@ -36,6 +38,9 @@ type OpPayload =
   /** The undo of a check-out whose changes the person agreed to lose. Rust sends
    *  it from cancel-checkout only, never from what a request says. */
   | { id: string; op: "restore"; sha: string; destPath: string }
+  /** An older version as a copy to look at, outside the vaults. Rust chooses the
+   *  place (`copy_dest`), never a request. */
+  | { id: string; op: "versionCopy"; sha: string; destPath: string }
   | { id: string; op: "ledger"; path: string }
   | { id: string; op: "add"; path: string };
 
@@ -87,6 +92,17 @@ export function isSafeVaultRelativePath(rel: string): boolean {
   if (rel.startsWith("/")) return false; // absolute
   if (/^[a-zA-Z]:/.test(rel)) return false; // Windows drive-relative (C:foo)
   return rel.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+}
+
+/** A copy of a version goes in the `Helios versions` folder Rust names, two levels
+ *  deep, and never inside the Helios folder. Exported for tests. */
+export function isVersionCopyPath(path: string, root: string | null): boolean {
+  const p = path.replace(/\\/g, "/");
+  const bits = p.split("/");
+  if (bits.some((b) => b === ".." || b === ".")) return false;
+  if (bits.at(-3) !== "Helios versions" || !/^[0-9a-f]{12}$/.test(bits.at(-2) ?? "") || !/ \(v\d+\)(\.[^.]+)?$/.test(bits.at(-1) ?? "")) return false;
+  const r = root?.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return !r || !p.toLowerCase().startsWith(`${r}/`);
 }
 
 /** Resolve which vault a local path belongs to (it lives at
@@ -180,12 +196,41 @@ export function BridgeOpHandler(): null {
     };
   }, []);
 
+  // What the bridge does by itself for the add-in (a lock, a hash) holds the updater's
+  // countdown as well.
+  useEffect(() => {
+    let active = true;
+    let off: (() => void) | undefined;
+    let release: (() => void) | null = null;
+    void listen<number>("bridge://busy", ({ payload: n }) => {
+      if (n > 0) release ??= registerBusy("vault:bridge", "The vault is sending or getting files");
+      else {
+        release?.();
+        release = null;
+      }
+    }).then((u) => (active ? (off = u) : u()), () => {});
+    return () => {
+      active = false;
+      off?.();
+      release?.();
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
+    const announce = (ready: boolean) => {
+      try {
+        void invoke("bridge_ui_ready", { ready }).catch(() => {});
+      } catch {
+        // Not under Tauri.
+      }
+    };
 
     void listen<OpPayload>("bridge://op", async (event) => {
       const p = event.payload;
+      const ended = beginBridgeOp(p.id);
+      const release = p.op === "ledger" ? null : holdVault();
       const respond = (result: Record<string, unknown>) =>
         void invoke("bridge_respond", { reply: { id: p.id, result } }).catch(() => {});
       try {
@@ -286,6 +331,15 @@ export function BridgeOpHandler(): null {
           if (ok) void ledgerRecord(resolvedDest.vaultId, ledgerKey(resolvedDest.relativePath), p.sha);
           // The reason goes back: a file SOLIDWORKS holds open cannot be replaced.
           respond(ok ? { ok: true } : { ok: false, error: downloadRef.current.errorRef?.current?.message ?? "download failed" });
+        } else if (p.op === "versionCopy") {
+          // The other way round from the rest: it must NOT be in a vault folder,
+          // where it would be taken for a file somebody put there.
+          if (!isVersionCopyPath(p.destPath, rootRef.current)) {
+            respond({ ok: false, error: "that is not a place for copies of versions" });
+            return;
+          }
+          const ok = await downloadRef.current.run(p.sha, p.destPath);
+          respond(ok ? { ok: true } : { ok: false, error: downloadRef.current.errorRef?.current?.message ?? "download failed" });
         } else if (p.op === "add") {
           const resolved = resolveVaultForPath(p.path, rootRef.current, vaultsRef.current);
           if (!resolved) {
@@ -311,14 +365,21 @@ export function BridgeOpHandler(): null {
         }
       } catch (e) {
         respond({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        ended();
+        release?.();
       }
     }).then((u) => {
-      if (active) unlisten = u;
-      else u();
-    });
+      if (active) {
+        unlisten = u;
+        // Only now can an op be run: the bridge refuses them until it hears so.
+        announce(true);
+      } else u();
+    }, () => {});
 
     return () => {
       active = false;
+      announce(false);
       unlisten?.();
     };
   }, []);

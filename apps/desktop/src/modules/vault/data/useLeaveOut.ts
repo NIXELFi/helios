@@ -50,6 +50,11 @@ export function useMyLeaveOut(vaultId: VaultId | null): { mine: LeaveOut; setMin
   return { mine, setMine };
 }
 
+/** Every vault's rules of this computer, as text: for a reader of all vaults at once. */
+export function useAllMyLeaveOut(): string {
+  return useSyncExternalStore(subscribe, () => JSON.stringify(read()));
+}
+
 /**
  * What nobody's Helios gets by itself. The vault list is read again on every
  * focus; only a changed value is a new object, so a refetch restarts no sync.

@@ -7,14 +7,14 @@
  * own instance); this file keeps the Vault's original function-style API.
  */
 
-import { createToastStore, type ToastTone } from "../../../lib/toast";
+import { createToastStore, type ToastOptions, type ToastTone } from "../../../lib/toast";
 
 export type { ToastItem, ToastTone } from "../../../lib/toast";
 
 export const vaultToasts = createToastStore();
 
-export function toast(message: string, tone: ToastTone = "success"): void {
-  vaultToasts.toast(message, tone);
+export function toast(message: string, tone: ToastTone = "success", options?: ToastOptions): void {
+  vaultToasts.toast(message, tone, options);
 }
 
 export const dismissToast = vaultToasts.dismiss;

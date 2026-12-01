@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isSafeVaultRelativePath, resolveVaultForPath } from "../BridgeOpHandler";
+import { isSafeVaultRelativePath, isVersionCopyPath, resolveVaultForPath } from "../BridgeOpHandler";
 import type { Vault } from "../data/types";
 
 /**
@@ -85,5 +85,19 @@ describe("resolveVaultForPath — vault-root confinement", () => {
     expect(
       resolveVaultForPath("C:\\Users\\nick\\Helios\\SDM26\\x.sldprt", root, siblings),
     ).toEqual({ vaultId: "vault-a", relativePath: "x.sldprt" });
+  });
+});
+
+describe("isVersionCopyPath", () => {
+  const ok = "C:\\Users\\x\\AppData\\Local\\Temp\\Helios versions\\abcdef012345\\Frame (v4).SLDASM";
+  it("is the folder for copies of versions and nothing else", () => {
+    expect(isVersionCopyPath(ok, "C:/Helios")).toBe(true);
+    expect(isVersionCopyPath("C:/Helios/SDM27/Frame.SLDASM", "C:/Helios")).toBe(false);
+    expect(isVersionCopyPath("C:/Temp/Helios versions/abcdef012345/../../Frame (v4).SLDASM", "C:/Helios")).toBe(false);
+    expect(isVersionCopyPath("C:/Temp/Helios versions/nothex/Frame (v4).SLDASM", "C:/Helios")).toBe(false);
+    expect(isVersionCopyPath("C:/Temp/Helios versions/abcdef012345/Frame.SLDASM", "C:/Helios")).toBe(false);
+  });
+  it("is never inside the Helios folder, where it would be added to a vault", () => {
+    expect(isVersionCopyPath("C:/Helios/SDM27/Helios versions/abcdef012345/Frame (v4).SLDASM", "c:\\helios\\")).toBe(false);
   });
 });

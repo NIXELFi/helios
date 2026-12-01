@@ -2,486 +2,353 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Threading.Tasks;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Windows.Forms.Integration;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using HeliosVault.Ui;
 
 namespace HeliosVault
 {
     /// <summary>
-    /// The contents of the "Helios Vault" Task Pane — a refined "ground station"
-    /// instrument panel. Talks to the running Helios desktop app over its
-    /// localhost bridge (see HeliosBridge): shows the active document's real
-    /// vault status and drives check-out / check-in / cancel / get-latest /
-    /// add-to-vault, plus an interactive vault + assembly tree (VaultTreePanel).
-    ///
-    /// Visuals live in HeliosTheme / HeliosWidgets / VaultTreePanel; this class
-    /// owns the data flow (bridge calls + the SOLIDWORKS read-only sync).
+    /// The window SolidWorks docks in its task pane: a WinForms shell around the WPF pane
+    /// (<see cref="PaneView"/>), the poll timer, the keyboard, and its own size.
     /// </summary>
     public class HeliosVaultControl : UserControl
     {
-        private const int Pad = 14;
+        private readonly PaneController _c;
+        private readonly ElementHost _host;
+        private readonly PaneView _view;
+        private readonly Timer _poll, _beat, _fit, _doc;
+        private readonly FileThemeStore _theme;
 
-        private readonly Func<string> _getActivePath;
-        private readonly Action _saveActiveDoc;
-        private readonly Func<string[]> _getComponents;
-        // Make the open active document read-write (SOLIDWORKS keeps it read-only
-        // for its whole open session even after the on-disk bit clears).
-        private readonly Action _makeActiveWritable;
-        // Restore the open document to read-only after a check-in.
-        private readonly Action _makeActiveReadonly;
-        // Documents SOLIDWORKS holds with unsaved changes (main thread only).
-        private readonly Func<List<SwDocState>> _getUnsavedDocs;
-        private readonly HeliosBridge _bridge = new HeliosBridge();
-
-        private HeliosHeaderPanel _header;
-        private FlowLayoutPanel _flow;
-        private HeliosStatusCard _statusCard;
-        private Label _swNote;
-        private int _tick;
-        private bool _reporting;
-        private System.Windows.Forms.Timer _pollTimer;
-        private HeliosButton _checkOut, _checkIn, _cancelCheckout, _getLatest, _addToVault, _refresh;
-        private VaultTreePanel _treePanel;
-        private readonly List<Control> _fullWidth = new List<Control>();
-
-        private string _activePath;
-        private bool _tracked, _checkedOut, _checkedOutByMe;
-        // Baseline for detecting EXTERNAL lock changes so SOLIDWORKS's read-only
-        // state can be synced. Reset when the active doc changes.
-        private string _syncedPath;
-        private bool _syncedCheckedOutByMe;
-
-        public HeliosVaultControl(Func<string> getActivePath, Action saveActiveDoc, Func<string[]> getComponents, Action makeActiveWritable = null, Action makeActiveReadonly = null, Func<List<SwDocState>> getUnsavedDocs = null)
+        internal HeliosVaultControl(ISwHost sw, IBridge bridge = null)
         {
-            _getActivePath = getActivePath;
-            _saveActiveDoc = saveActiveDoc;
-            _getComponents = getComponents;
-            _makeActiveWritable = makeActiveWritable;
-            _makeActiveReadonly = makeActiveReadonly;
-            _getUnsavedDocs = getUnsavedDocs;
-            BuildUi();
-
-            // Live connection/identity indicator — polls the bridge /health. Also
-            // a safety net for document changes if SW's doc-change events don't
-            // reach the add-in, and how the pane picks up check-out/in done from
-            // the Helios app (quiet poll → SyncReadOnlyToLock).
-            _pollTimer = new System.Windows.Forms.Timer { Interval = 4000 };
-            _pollTimer.Tick += async (s, e) =>
+            // A UserControl begins as 150 by 150, and that is what stood in the corner of a
+            // black pane whenever no document was open.
+            Size = new Size(330, 760);
+            try
             {
-                // Read on the SOLIDWORKS thread, before the first await. Every other
-                // tick (8 s): a large assembly holds hundreds of documents.
-                List<SwDocState> unsaved = null;
-                if (_getUnsavedDocs != null && _tick++ % 2 == 0)
+                var ctx = new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher);
+                _c = new PaneController(bridge ?? new HeliosBridge(), sw, ctx);
+                _theme = new FileThemeStore();
+                Ground();
+                _c.SetWatched(FileThemeStore.ReadLines("solidworks-watch.txt"));
+                _c.WatchChanged += () => FileThemeStore.WriteLines("solidworks-watch.txt", _c.Watched);
+                _view = new PaneView(_c, _theme);
+                _view.Loaded += (s, e) => PaneView.Safe(HookKeyboard);
+                _host = new Host { Dock = DockStyle.Fill, Child = _view, BackColor = BackColor };
+                Controls.Add(_host);
+                _c.Changed += () => PaneView.Safe(Ground);
+
+                // Also a safety net for a document change SolidWorks did not announce, and how
+                // what was done in the Helios window is noticed.
+                // Nothing is asked of SolidWorks from in here: it is still loading its add-ins.
+                _poll = Every(150, () => { _poll.Interval = 4000; _ = _c.Poll(); });
+                // Whether Helios is there, whatever else is being waited for.
+                _beat = Every(3000, () => { _ = _c.Beat(); });
+                // Only sizes are compared. No window of SolidWorks's is hooked for it.
+                _fit = Every(250, () => { Fit(); _c.Visible = Visible && IsHandleCreated && IsWindowVisible(Handle); });
+                // Opening an assembly announces a document many times over; looked at once.
+                _doc = Every(400, () => { _doc.Stop(); _ = _c.DocChanged(); });
+                _doc.Stop();
+            }
+            catch (Exception ex)
+            {
+                // WPF did not start. SolidWorks goes on, and the pane says so.
+                Controls.Clear();
+                Controls.Add(new Label { Dock = DockStyle.Fill, Padding = new Padding(16), Text = "The Helios pane could not be drawn. Check files out and in from Helios.\n\n" + ex.Message });
+            }
+        }
+
+        private static Timer Every(int ms, Action tick)
+        {
+            var t = new Timer { Interval = ms };
+            t.Tick += (s, e) => PaneView.Safe(tick);
+            t.Start();
+            return t;
+        }
+
+        /// <summary>The colour behind everything, so nothing else shows before the first paint.</summary>
+        private void Ground()
+        {
+            var want = _c.Dark(_theme.Choice) ? Color.FromArgb(0x1F, 0x1D, 0x1C) : Color.White;
+            if (BackColor == want) return;
+            BackColor = want;
+            if (_host != null) _host.BackColor = want;
+        }
+
+        /// <summary>
+        /// Says that it holds a control. Windows walks from the window with the keyboard (WPF's,
+        /// inside this one) to the next control of SolidWorks's pane, and one on the way that
+        /// does not say so can make it walk for ever.
+        /// </summary>
+        private sealed class Host : ElementHost
+        {
+            protected override CreateParams CreateParams
+            {
+                get
                 {
-                    try { unsaved = _getUnsavedDocs(); } catch { unsaved = null; }
+                    var p = base.CreateParams;
+                    p.ExStyle |= 0x10000; // WS_EX_CONTROLPARENT
+                    return p;
                 }
-                await RefreshConnection();
-                if (unsaved != null) await ReportUnsaved(unsaved);
-                await RefreshStatus(quiet: true);
-            };
-            _pollTimer.Start();
-            _ = RefreshConnection();
+            }
+        }
+
+        // -- its own size -----------------------------------------------------------
+        // SolidWorks sizes the window in its pane only while a document is open. So this fills
+        // its parent by itself, and leaves a size that SolidWorks gave it alone.
+
+        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+        [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] private struct WINDOWPOS { public IntPtr Hwnd, After; public int X, Y, W, H, Flags; }
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h, int flags);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref POINT p);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        private const int GA_PARENT = 1, SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
+        private const int WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGED = 0x47;
+
+        private IntPtr _parent;
+        private bool _fitting;
+        // What SolidWorks leaves free around us, when it sizes us itself.
+        private Padding _edge;
+        private Size _parentSize;
+        private int _fights;
+
+        /// <summary>Fill the parent. Cheap when it already does; never throws.</summary>
+        internal void Fit()
+        {
+            if (_quiet || _fitting || !IsHandleCreated || IsDisposed) return;
+            _fitting = true;
+            try
+            {
+                var p = GetAncestor(Handle, GA_PARENT);
+                NewParent(p);
+                if (p == IntPtr.Zero || !GetClientRect(p, out var area)) return;
+                var size = new Size(area.R - area.L, area.B - area.T);
+                // Collapsed, or not laid out yet.
+                if (size.Width < 2 || size.Height < 2) return;
+                if (size != _parentSize) { _parentSize = size; _fights = 0; }
+                int x = _edge.Left, y = _edge.Top, w = size.Width - _edge.Horizontal, h = size.Height - _edge.Vertical;
+                if (w < size.Width / 2 || h < size.Height / 2) { _edge = Padding.Empty; x = y = 0; w = size.Width; h = size.Height; }
+                var now = Here(p);
+                if (now.X == x && now.Y == y && now.Width == w && now.Height == h) return;
+                // Somebody else keeps putting it elsewhere at this size: theirs stands.
+                if (_fights > 6) return;
+                SetWindowPos(Handle, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            catch { /* the pane is closing */ }
+            finally { _fitting = false; }
+        }
+
+        private Rectangle Here(IntPtr parent)
+        {
+            GetWindowRect(Handle, out var r);
+            var p = new POINT { X = r.L, Y = r.T };
+            ScreenToClient(parent, ref p);
+            return new Rectangle(p.X, p.Y, r.R - r.L, r.B - r.T);
+        }
+
+        private void NewParent(IntPtr p)
+        {
+            if (_parent == p) return;
+            _parent = p;
+            _edge = Padding.Empty;
+            _parentSize = Size.Empty;
+        }
+
+        /// <summary>Sized by somebody else. A rim of a few points is a layout; a corner is not.</summary>
+        private void Placed()
+        {
+            if (_quiet) return;
+            var p = GetAncestor(Handle, GA_PARENT);
+            if (p == IntPtr.Zero || !GetClientRect(p, out var area)) return;
+            var now = Here(p);
+            var edge = new Padding(now.X, now.Y, area.R - now.Right, area.B - now.Bottom);
+            bool rim = new[] { edge.Left, edge.Top, edge.Right, edge.Bottom }.All(e => e >= 0 && e <= 48)
+                && now.Width * 10 >= (area.R - area.L) * 7 && now.Height * 10 >= (area.B - area.T) * 7;
+            if (rim) { _edge = edge; return; }
+            _fights++;
+            // Later: it is in the middle of its own layout.
+            BeginInvoke((Action)(() => PaneView.Safe(Fit)));
+        }
+
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            base.WndProc(ref m);
+            try
+            {
+                if (_quiet || _fitting || IsDisposed || !IsHandleCreated) return;
+                if (m.Msg == WM_WINDOWPOSCHANGED)
+                {
+                    var wp = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
+                    if ((wp.Flags & SWP_NOSIZE) == 0) Placed();
+                    else Fit(); // moved, shown, or given another parent
+                }
+                else if (m.Msg == WM_SHOWWINDOW) Fit();
+            }
+            catch { /* never out into SolidWorks */ }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Fit();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            Fit();
+        }
+
+        // -- the keyboard ------------------------------------------------------------
+
+        /// <summary>
+        /// SolidWorks takes the keys of a task pane for itself unless the window in it says
+        /// that it wants them; a WPF text box never says so on its own.
+        /// </summary>
+        private void HookKeyboard()
+        {
+            if (!(System.Windows.PresentationSource.FromVisual(_view) is HwndSource src)) return;
+            src.RemoveHook(Keys);
+            src.AddHook(Keys);
+        }
+
+        private static IntPtr Keys(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
+        {
+            const int WM_GETDLGCODE = 0x0087;
+            const int WANTARROWS = 0x1, WANTTAB = 0x2, WANTALLKEYS = 0x4, HASSETSEL = 0x8, WANTCHARS = 0x80;
+            if (msg != WM_GETDLGCODE) return IntPtr.Zero;
+            handled = true;
+            return new IntPtr(WANTARROWS | WANTTAB | WANTALLKEYS | HASSETSEL | WANTCHARS);
+        }
+
+        // -- told by SolidWorks --------------------------------------------------------
+
+        /// <summary>Another document is in front. Any thread; looked at later, when SolidWorks rests.</summary>
+        internal void DocChanged() => OnUi(() => { Fit(); _doc?.Stop(); _doc?.Start(); });
+
+        /// <summary>SolidWorks changed its own colours.</summary>
+        internal void ThemeChanged() => OnUi(() => { _c?.LookChanged(); _view?.Refresh(); Ground(); });
+
+        private void OnUi(Action a)
+        {
+            try
+            {
+                if (IsDisposed || _quiet) return;
+                // Always later: SolidWorks says so in the middle of its own work, and a
+                // document that is being closed must not be asked anything.
+                if (IsHandleCreated) BeginInvoke((Action)(() => { if (!IsDisposed && !_quiet) PaneView.Safe(a); }));
+            }
+            catch { /* it is being closed */ }
+        }
+
+        private bool _quiet, _final;
+
+        /// <summary>SolidWorks begins to close: no timer runs and nothing is asked of it. It can be taken back.</summary>
+        internal void Pause()
+        {
+            if (_quiet) return;
+            _quiet = true;
+            foreach (var t in new[] { _poll, _beat, _fit, _doc }) try { t?.Stop(); } catch { /* it has been */ }
+            try { _c?.Pause(); } catch { /* it has been */ }
+        }
+
+        /// <summary>It did not close.</summary>
+        internal void Resume()
+        {
+            if (!_quiet || _final || IsDisposed) return;
+            _quiet = false;
+            try { _c?.Resume(); } catch { /* the next look says */ }
+            if (_poll != null) _poll.Interval = 150;
+            foreach (var t in new[] { _poll, _beat, _fit }) try { t?.Start(); } catch { /* it stays as it is */ }
+        }
+
+        /// <summary>First of all when it closes, whoever says so: no timer runs, nothing is waited for,
+        /// nothing here asks SolidWorks anything again. Twice does nothing.</summary>
+        internal void Quiet()
+        {
+            if (_final) return;
+            _quiet = _final = true;
+            foreach (var t in new[] { _poll, _beat, _fit, _doc })
+                try { t?.Stop(); t?.Dispose(); } catch { /* it has been */ }
+            try { _c?.Close(); } catch { /* it has been */ }
+        }
+
+        /// <summary>SolidWorks took the window it is in away.</summary>
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (!RecreatingHandle) Quiet();
+            base.OnHandleDestroyed(e);
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _pollTimer?.Stop();
-                _pollTimer?.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-
-        /// <summary>Report what SOLIDWORKS holds unsaved, and say which of it is not
-        /// checked out: it changes assemblies that use an edited part, also ones
-        /// nobody opened.</summary>
-        private async Task ReportUnsaved(List<SwDocState> docs)
-        {
-            if (_reporting) return;
-            _reporting = true;
-            try
-            {
-                var res = await _bridge.SwDocsAsync(docs);
-                if (_swNote == null || IsDisposed) return;
-                var names = new List<string>();
-                int taken = 0;
-                if (res.Ok && res.Json != null && res.Json.TryGetValue("items", out var v) && v is System.Collections.IEnumerable items)
+                Quiet();
+                try
                 {
-                    foreach (var o in items)
+                    if (_view != null && System.Windows.PresentationSource.FromVisual(_view) is HwndSource src) src.RemoveHook(Keys);
+                }
+                catch { /* its window is gone */ }
+                try { _view?.Detach(); } catch { /* it is gone */ }
+                try
+                {
+                    if (_host != null)
                     {
-                        if (!(o is Dictionary<string, object> d)) continue;
-                        var n = GetStr(d, "name");
-                        if (string.IsNullOrEmpty(n)) continue;
-                        bool theirs = GetBool(d, "checkedOut");
-                        if (theirs) taken++;
-                        names.Add(theirs ? n + " (with another member)" : n);
+                        // Let go of before the window around it goes.
+                        _host.Child = null;
+                        Controls.Remove(_host);
+                        _host.Dispose();
                     }
                 }
-                if (names.Count == 0) { _swNote.Visible = false; return; }
-                var shown = names.Count > 5 ? names.GetRange(0, 5) : names;
-                var text = "SOLIDWORKS has unsaved changes in files you have not checked out:\n" + string.Join("\n", shown)
-                    + (names.Count > shown.Count ? "\nand " + (names.Count - shown.Count) + " more" : "")
-                    + "\nCheck them out in Helios to keep the changes, or close them without saving.";
-                _swNote.Text = text;
-                _swNote.ForeColor = taken > 0 ? HeliosTheme.Red : HeliosTheme.Gold;
-                _swNote.Height = TextRenderer.MeasureText(text, _swNote.Font, new Size(Math.Max(80, _swNote.Width), int.MaxValue), TextFormatFlags.WordBreak).Height + 6;
-                _swNote.Visible = true;
+                catch { /* SolidWorks is closing */ }
             }
-            catch { /* next time */ }
-            finally { _reporting = false; }
+            try { base.Dispose(disposing); } catch { /* SolidWorks is closing */ }
         }
 
-        private async Task RefreshConnection()
+        /// <summary>What was chosen, beside Helios's other files of this computer.</summary>
+        private sealed class FileThemeStore : ThemeStore
         {
-            var res = await _bridge.HealthAsync();
-            if (res.Unreachable || !res.Ok || res.Json == null)
+            private static string In(string file) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Helios", file);
+            private ThemeChoice? _choice;
+
+            public override ThemeChoice Choice
             {
-                _header.SetConnection(0, null);
-                return;
-            }
-            var u = GetObj(res.Json, "user");
-            var name = u != null ? (GetStr(u, "displayName") ?? GetStr(u, "email")) : null;
-            if (GetBool(res.Json, "hasSession") && !string.IsNullOrEmpty(name))
-                _header.SetConnection(2, name);
-            else
-                _header.SetConnection(1, null);
-        }
-
-        private void BuildUi()
-        {
-            BackColor = HeliosTheme.Base0;
-            ForeColor = HeliosTheme.Text;
-            Font = HeliosTheme.Body;
-
-            // Scrolling content area (added first so the docked header reserves
-            // the top and this fills the remainder).
-            _flow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                Padding = new Padding(Pad, Pad, Pad, Pad),
-                BackColor = HeliosTheme.Base0,
-            };
-            Controls.Add(_flow);
-
-            // Fixed branded header, edge-to-edge.
-            _header = new HeliosHeaderPanel { Dock = DockStyle.Top };
-            Controls.Add(_header);
-
-            _statusCard = new HeliosStatusCard { Margin = new Padding(0, 0, 0, 12) };
-            _fullWidth.Add(_statusCard);
-            _flow.Controls.Add(_statusCard);
-
-            _swNote = new Label
-            {
-                AutoSize = false,
-                Visible = false,
-                Font = HeliosTheme.Body,
-                BackColor = HeliosTheme.Base0,
-                Margin = new Padding(0, 0, 0, 12),
-            };
-            _fullWidth.Add(_swNote);
-            _flow.Controls.Add(_swNote);
-
-            _checkOut = MakeButton("Check Out", HeliosButtonVariant.Primary, HeliosTheme.GlyphUnlock, 0);
-            _checkIn = MakeButton("Check In", HeliosButtonVariant.Primary, HeliosTheme.GlyphSave);
-            _cancelCheckout = MakeButton("Cancel Check-Out", HeliosButtonVariant.Danger, HeliosTheme.GlyphUndo);
-            _getLatest = MakeButton("Get Latest", HeliosButtonVariant.Secondary, HeliosTheme.GlyphDownload);
-            _addToVault = MakeButton("Add to Vault", HeliosButtonVariant.Primary, HeliosTheme.GlyphAdd, 0);
-            _refresh = MakeButton("Refresh", HeliosButtonVariant.Ghost, HeliosTheme.GlyphRefresh);
-
-            _checkOut.Click += async (s, e) => await DoCheckOut();
-            _checkIn.Click += async (s, e) => await DoCheckIn();
-            _cancelCheckout.Click += async (s, e) => await DoCancelCheckout();
-            _getLatest.Click += async (s, e) => await DoGetLatest();
-            _addToVault.Click += async (s, e) => await DoAddToVault();
-            _refresh.Click += async (s, e) => await RefreshStatus();
-
-            // Order: the contextual primary (CheckOut/CheckIn/AddToVault) sits at
-            // the top; visibility is set per-state by ApplyActions.
-            foreach (var b in new[] { _addToVault, _checkOut, _checkIn, _cancelCheckout, _getLatest, _refresh })
-                _flow.Controls.Add(b);
-
-            // Interactive vault + open-assembly tree.
-            _treePanel = new VaultTreePanel(_bridge, _getComponents, SafeGetActivePath)
-            {
-                Height = 384,
-                Margin = new Padding(0, 14, 0, 8),
-            };
-            _fullWidth.Add(_treePanel);
-            _flow.Controls.Add(_treePanel);
-
-            ApplyActions("nodoc");
-            RelayoutWidths();
-        }
-
-        private HeliosButton MakeButton(string text, HeliosButtonVariant variant, string glyph, int topGap = 7)
-        {
-            var b = new HeliosButton
-            {
-                Text = text,
-                Variant = variant,
-                Glyph = glyph,
-                Height = 34,
-                Width = 200,
-                Margin = new Padding(0, topGap, 0, 0),
-            };
-            _fullWidth.Add(b);
-            return b;
-        }
-
-        protected override void OnSizeChanged(EventArgs e)
-        {
-            base.OnSizeChanged(e);
-            RelayoutWidths();
-        }
-
-        private void RelayoutWidths()
-        {
-            if (_flow == null) return;
-            // Reserve the scrollbar width unconditionally so toggling it can't set
-            // up a layout feedback loop (the classic FlowLayoutPanel pitfall).
-            int w = ClientSize.Width - (Pad * 2) - SystemInformation.VerticalScrollBarWidth;
-            if (w < 80) return;
-            foreach (var c in _fullWidth) c.Width = w;
-        }
-
-        /// <summary>Point the panel at a (possibly new) active document and refresh.</summary>
-        public void SetActiveDocument(string path)
-        {
-            _activePath = path;
-            _statusCard.SetDocument(string.IsNullOrEmpty(path) ? null : Path.GetFileName(path));
-            _ = RefreshStatus();
-        }
-
-        private async Task RefreshStatus(bool quiet = false)
-        {
-            var latest = SafeGetActivePath();
-            if (latest != null) _activePath = latest;
-
-            if (string.IsNullOrEmpty(_activePath))
-            {
-                _statusCard.SetDocument(null);
-                _statusCard.SetStatus("Open a part, assembly, or drawing.", HeliosTheme.TextDim);
-                _tracked = _checkedOut = _checkedOutByMe = false;
-                ApplyActions("nodoc");
-                if (!quiet && _treePanel != null) await _treePanel.RefreshActiveAsync();
-                return;
+                get
+                {
+                    if (_choice == null)
+                    {
+                        _choice = ThemeChoice.Match;
+                        if (Enum.TryParse(ReadLines("solidworks-pane.txt").FirstOrDefault() ?? "", out ThemeChoice c)) _choice = c;
+                    }
+                    return _choice.Value;
+                }
+                set
+                {
+                    _choice = value;
+                    WriteLines("solidworks-pane.txt", new[] { value.ToString() });
+                }
             }
 
-            await RefreshDocStatus(quiet);
-            if (!quiet && _treePanel != null) await _treePanel.RefreshActiveAsync();
-        }
-
-        private async Task RefreshDocStatus(bool quiet = false)
-        {
-            _statusCard.SetDocument(Path.GetFileName(_activePath));
-            if (!quiet) _statusCard.SetStatus("Checking…", HeliosTheme.TextDim);
-
-            var res = await _bridge.StatusAsync(_activePath);
-            if (res.Unreachable)
+            public static IEnumerable<string> ReadLines(string file)
             {
-                _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-                _tracked = _checkedOut = _checkedOutByMe = false;
-                ApplyActions("offline");
-                return;
-            }
-            if (!res.Ok || res.Json == null)
-            {
-                _statusCard.SetStatus(res.Error ?? "Couldn't read vault status.", HeliosTheme.Red);
-                ApplyActions("offline");
-                return;
+                try { return File.Exists(In(file)) ? File.ReadAllLines(In(file)).Select(l => l.Trim()).Where(l => l.Length > 0).Take(200).ToList() : new List<string>(); }
+                catch { return new List<string>(); } // as if never chosen
             }
 
-            _tracked = GetBool(res.Json, "tracked");
-            if (!_tracked)
+            public static void WriteLines(string file, IEnumerable<string> lines)
             {
-                _statusCard.SetStatus("Not in the vault — add it to start tracking.", HeliosTheme.TextDim);
-                ApplyActions("untracked");
-                return;
+                try { File.WriteAllLines(In(file), lines); } catch { /* kept until SolidWorks closes */ }
             }
-
-            _checkedOut = GetBool(res.Json, "checkedOut");
-            _checkedOutByMe = GetBool(res.Json, "checkedOutByMe");
-            SyncReadOnlyToLock();
-
-            var latestObj = GetObj(res.Json, "latest");
-            var verNum = latestObj != null ? GetLong(latestObj, "versionNum") : null;
-            var rev = latestObj != null ? GetLong(latestObj, "revision") : null;
-            var verText = verNum.HasValue ? $"v{verNum.Value}" : "—";
-            if (rev.HasValue) verText += $" · rev {rev.Value}";
-
-            if (!_checkedOut)
-            {
-                _statusCard.SetStatus("Available to check out", HeliosTheme.Green, verText);
-                ApplyActions("available");
-            }
-            else if (_checkedOutByMe)
-            {
-                _statusCard.SetStatus("Checked out by you", HeliosTheme.Gold, verText);
-                ApplyActions("out-me");
-            }
-            else
-            {
-                _statusCard.SetStatus("Checked out by another member", HeliosTheme.Red, verText);
-                ApplyActions("out-other");
-            }
-        }
-
-        private async Task DoCheckOut()
-        {
-            if (string.IsNullOrEmpty(_activePath)) return;
-            SetBusy("Checking out…");
-
-            var res = await _bridge.CheckoutAsync(_activePath);
-            if (res.Unreachable) _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-            else if (!res.Ok) _statusCard.SetStatus(res.Error ?? "Check out failed.", HeliosTheme.Red);
-            else InvokeOnUi(_makeActiveWritable);
-
-            await RefreshStatus();
-        }
-
-        private async Task DoCheckIn()
-        {
-            if (string.IsNullOrEmpty(_activePath)) return;
-            _saveActiveDoc?.Invoke(); // check-in reads from disk — save current edits first
-            SetBusy("Checking in…");
-
-            var res = await _bridge.CheckInAsync(_activePath, null);
-            if (res.Unreachable) _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-            else if (!res.Ok) _statusCard.SetStatus(res.Error ?? "Check in failed.", HeliosTheme.Red);
-            else InvokeOnUi(_makeActiveReadonly);
-
-            await RefreshStatus();
-        }
-
-        private async Task DoCancelCheckout()
-        {
-            if (string.IsNullOrEmpty(_activePath)) return;
-            var choice = MessageBox.Show(
-                "Cancel your check-out of this file?\n\nThis releases your lock without saving a new "
-                    + "version. Any edits you made won't be added to the vault.",
-                "Cancel Check-Out", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (choice != DialogResult.Yes) return;
-
-            SetBusy("Cancelling check-out…");
-            var res = await _bridge.CancelCheckoutAsync(_activePath);
-            if (res.Unreachable) _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-            else if (!res.Ok) _statusCard.SetStatus(res.Error ?? "Cancel check-out failed.", HeliosTheme.Red);
-            else InvokeOnUi(_makeActiveReadonly);
-
-            await RefreshStatus();
-        }
-
-        private async Task DoGetLatest()
-        {
-            if (string.IsNullOrEmpty(_activePath)) return;
-            SetBusy("Getting latest…");
-
-            var res = await _bridge.GetLatestAsync(_activePath);
-            if (res.Unreachable) _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-            else if (!res.Ok) _statusCard.SetStatus(res.Error ?? "Get latest failed.", HeliosTheme.Red);
-            else _statusCard.SetStatus("Got the latest version.", HeliosTheme.Green);
-
-            await RefreshStatus();
-        }
-
-        private async Task DoAddToVault()
-        {
-            if (string.IsNullOrEmpty(_activePath)) return;
-            _saveActiveDoc?.Invoke(); // upload current edits
-            SetBusy("Adding to vault…");
-
-            var res = await _bridge.AddToVaultAsync(_activePath);
-            if (res.Unreachable) _statusCard.SetStatus("Helios isn't running — open the Helios app.", HeliosTheme.Red);
-            else if (!res.Ok) _statusCard.SetStatus(res.Error ?? "Add to vault failed.", HeliosTheme.Red);
-
-            await RefreshStatus();
-        }
-
-        /// <summary>Run a SOLIDWORKS COM callback on the UI (SW) thread.</summary>
-        private void InvokeOnUi(Action action)
-        {
-            if (action == null) return;
-            try
-            {
-                if (IsHandleCreated && InvokeRequired) BeginInvoke(action);
-                else action();
-            }
-            catch { /* control tearing down */ }
-        }
-
-        private string SafeGetActivePath()
-        {
-            try { return _getActivePath?.Invoke(); }
-            catch { return null; }
-        }
-
-        /// <summary>Sync SOLIDWORKS's session read-only state to the lock when it
-        /// changes EXTERNALLY (Helios app / force-unlock) while a doc stays open.</summary>
-        private void SyncReadOnlyToLock()
-        {
-            if (!string.Equals(_syncedPath ?? "", _activePath ?? "", StringComparison.OrdinalIgnoreCase))
-            {
-                _syncedPath = _activePath;
-                _syncedCheckedOutByMe = _checkedOutByMe;
-                return;
-            }
-            if (_checkedOutByMe == _syncedCheckedOutByMe) return;
-            _syncedCheckedOutByMe = _checkedOutByMe;
-            InvokeOnUi(_checkedOutByMe ? _makeActiveWritable : _makeActiveReadonly);
-        }
-
-        /// <summary>Show only the actions that apply to the current state.</summary>
-        private void ApplyActions(string mode)
-        {
-            bool available = mode == "available";
-            bool outMe = mode == "out-me";
-            bool untracked = mode == "untracked";
-
-            Set(_addToVault, untracked);
-            Set(_checkOut, available);
-            Set(_checkIn, outMe);
-            Set(_cancelCheckout, outMe);
-            Set(_getLatest, available || outMe || mode == "out-other");
-            Set(_refresh, true);
-            RelayoutWidths();
-        }
-
-        private static void Set(HeliosButton b, bool show)
-        {
-            if (b == null) return;
-            b.Visible = show;
-            b.Enabled = show;
-        }
-
-        /// <summary>Disable the action row during an in-flight bridge op + show a
-        /// progress message; RefreshStatus re-applies the real state after.</summary>
-        private void SetBusy(string message)
-        {
-            _statusCard.SetStatus(message, HeliosTheme.TextDim);
-            foreach (var b in new[] { _checkOut, _checkIn, _cancelCheckout, _getLatest, _addToVault, _refresh })
-                if (b != null) b.Enabled = false;
-        }
-
-        // --- tiny JSON-dictionary helpers (JavaScriptSerializer shapes) --------
-
-        private static bool GetBool(Dictionary<string, object> d, string k) =>
-            d != null && d.TryGetValue(k, out var v) && v is bool b && b;
-
-        private static string GetStr(Dictionary<string, object> d, string k) =>
-            (d != null && d.TryGetValue(k, out var v) && v != null) ? Convert.ToString(v) : null;
-
-        private static Dictionary<string, object> GetObj(Dictionary<string, object> d, string k) =>
-            (d != null && d.TryGetValue(k, out var v)) ? v as Dictionary<string, object> : null;
-
-        private static long? GetLong(Dictionary<string, object> d, string k)
-        {
-            if (d == null || !d.TryGetValue(k, out var v) || v == null) return null;
-            try { return Convert.ToInt64(v); } catch { return null; }
         }
     }
 }

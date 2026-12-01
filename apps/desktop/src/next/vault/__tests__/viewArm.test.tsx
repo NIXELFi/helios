@@ -16,6 +16,8 @@ vi.mock("../Places", () => ({ Places: () => null }));
 vi.mock("../FirstRun", () => ({ FirstRun: () => null, welcomed: () => true }));
 vi.mock("../SwChanges", () => ({ SwChanges: () => null }));
 vi.mock("../SyncSwitch", () => ({ SyncSwitch: () => null }));
+// Floating things need the frame's host.
+vi.mock("../../kit", async (o) => ({ ...(await o<object>()), ConfirmDialog: (p: { title: string; confirm: string; list?: string[]; onConfirm: () => void; onClose: () => void }) => <div><h2>{p.title}</h2><p>{p.list?.join(", ")}</p><button onClick={p.onClose}>Cancel</button><button onClick={p.onConfirm}>{p.confirm}</button></div> }));
 vi.mock("../Lines", () => ({ Asks: () => null, DeleteLine: () => null, MoveLine: () => null, NameLine: () => null, movedNote: () => ({ text: "" }) }));
 vi.mock("../EveryonePane", () => ({ EVERYONE_BY: [], EVERYONE_SORT: [], EveryonePane: () => null, useEveryoneArranged: () => ({ by: "person", sort: { id: "age", dir: "desc" } }) }));
 vi.mock("../../../modules/vault/data/useVaultDropImport", () => ({ useVaultDropImport: () => ({ importing: false, results: [], total: 0, dragActive: false, hoverFolderId: null, clearResults: () => {} }) }));
@@ -28,7 +30,7 @@ import type { VaultFile } from "../../../modules/vault/data/types";
 
 const file = (id: string): VaultFile => ({ id, vault_id: "v", folder_id: null, name: `${id}.SLDPRT`, latest_version_id: "v4", created_at: "x", published_at: "x", created_by: "me", latest: { id: "v4", file_id: id, version_num: 4, sha256: "four", size_bytes: 10, author_id: null, comment: null, parent_version_id: null, revision: null, created_at: "2026-11-01" } });
 const behind: FileState = { here: "behind", who: "nobody", lock: null, draft: false, saved: "saved", local: { basename: "a", relativePath: "a", absolutePath: "/h/a", sha256: "three", sizeBytes: 1, readonly: true }, localNum: 3, baseNum: null };
-const verbs = { checkOut: vi.fn(), get: vi.fn() };
+const verbs = { checkOut: vi.fn(), get: vi.fn(), move: vi.fn(async () => ({ moved: [], failed: [] })) };
 function put() {
   const files = ["a", "b", "c"].map(file);
   vaultStore.set({
@@ -64,4 +66,31 @@ it("8. what a Get left is selected with Show them; 7. the list of updates has a 
   fireEvent.click(screen.getByText("Show them"));
   await settle();
   expect(screen.getByText("several: b.SLDPRT, c.SLDPRT")).toBeTruthy();
+});
+
+it("files dragged onto a folder are moved unasked when it is one, and asked about when more", async () => {
+  put();
+  const v = vaultStore.get()!;
+  vaultStore.set({ ...v, perms: { ...v.perms, isVaultAdmin: true }, folderById: new Map([["f1", { id: "f1", name: "Chassis", parent_id: null }]]) } as unknown as VaultServices);
+  h.place = null;
+  render(<View />);
+  await settle();
+  const drop = (ids: string[], to: string | null) => act(async () => (h.list as unknown as { onMoveDrop: (ids: string[], to: string | null) => void }).onMoveDrop(ids, to));
+  await drop(["a"], "f1");
+  expect(verbs.move.mock.calls).toEqual([[["a"], "f1", { vaultId: "v" }]]);
+  verbs.move.mockClear();
+  await drop(["a", "b", "c"], "f1");
+  expect(verbs.move).not.toHaveBeenCalled();
+  expect(screen.getByText("Move 3 files to Chassis?")).toBeTruthy();
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(verbs.move).not.toHaveBeenCalled();
+  expect(screen.queryByText("Move 3 files to Chassis?")).toBeNull();
+  await drop(["a", "b"], "f1");
+  await act(async () => fireEvent.click(screen.getByText("Move 2 files")));
+  expect(verbs.move.mock.calls).toEqual([[["a", "b"], "f1", { vaultId: "v" }]]);
+  verbs.move.mockClear();
+  // All of them are in it already.
+  await drop(["a", "b"], null);
+  expect(verbs.move).not.toHaveBeenCalled();
+  expect(screen.queryByText(/^Move \d/)).toBeNull();
 });

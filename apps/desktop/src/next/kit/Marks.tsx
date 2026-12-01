@@ -6,7 +6,7 @@ import { cx } from "./cx";
  * survive greyscale. Words go beside them; the mark alone is never the message.
  */
 export type MarkName =
-  | "cloud" | "newer" | "loose" | "gold" | "pencil" | "unsaved" | "fork" | "draft" | "nostore" | "ask" | "check" | "blocked" | "late";
+  | "cloud" | "newer" | "loose" | "gold" | "pencil" | "unsaved" | "fork" | "draft" | "nostore" | "ask" | "check" | "blocked" | "late" | "leftout";
 
 const TITLE: Record<MarkName, string> = {
   cloud: "Not on this computer",
@@ -22,10 +22,17 @@ const TITLE: Record<MarkName, string> = {
   check: "Done",
   blocked: "Blocked",
   late: "Late",
+  leftout: "Not synced",
 };
 
 const BODY: Record<MarkName, ReactNode> = {
   cloud: <path d="M4.2 11.2h5.9a2.4 2.4 0 0 0 .3-4.8a3.6 3.6 0 0 0-6.9-.6a2.8 2.8 0 0 0 .7 5.4z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />,
+  leftout: (
+    <>
+      <path d="M4.6 3.6a3.6 3.6 0 0 1 5.8 2.8a2.4 2.4 0 0 1 1 4.3M9.4 11.2H4.2a2.8 2.8 0 0 1-.8-5.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" />
+      <path d="M1.8 1.8l10.4 10.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </>
+  ),
   newer: (
     <>
       <circle cx="7" cy="7" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -89,7 +96,7 @@ const BODY: Record<MarkName, ReactNode> = {
   ),
 };
 
-const TONE: Partial<Record<MarkName, string>> = { loose: "nx-danger", fork: "nx-danger", cloud: "nx-dim", draft: "nx-dim", nostore: "nx-dim", check: "nx-okc" };
+const TONE: Partial<Record<MarkName, string>> = { loose: "nx-danger", fork: "nx-danger", cloud: "nx-dim", draft: "nx-dim", nostore: "nx-dim", check: "nx-okc", leftout: "nx-dim" };
 
 export function Mark({ name, title, className }: { name: MarkName; title?: string; className?: string }) {
   const t = title ?? TITLE[name];

@@ -29,6 +29,7 @@ export function VaultSearch({
   folders,
   propertiesMap = null,
   onPick,
+  onDragOut,
 }: {
   allFiles: VaultFile[];
   folders: Folder[];
@@ -36,6 +37,7 @@ export function VaultSearch({
    *  only filename matching is active. */
   propertiesMap?: VaultPropertiesMap | null;
   onPick: (fileId: FileId, folderId: FolderId | null) => void;
+  onDragOut?: (e: React.DragEvent, ids: FileId[]) => void;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -163,6 +165,8 @@ export function VaultSearch({
                 ref={i === activeIdx ? (el) => el?.scrollIntoView?.({ block: "nearest" }) : undefined}
                 aria-selected={i === activeIdx}
                 onMouseEnter={() => setActiveIdx(i)}
+                draggable={!!onDragOut}
+                onDragStart={onDragOut && ((e) => onDragOut(e, [h.file.id]))}
                 onClick={() => pick(h)}
                 className={
                   "block w-full px-3 py-1.5 text-left " +

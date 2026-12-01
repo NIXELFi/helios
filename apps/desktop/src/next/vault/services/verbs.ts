@@ -46,7 +46,7 @@ import type { FileId, FolderId, Lock, VaultFile, Version, VersionId } from "../.
 import type { LocalFile } from "../../../modules/vault/data/useLocalFolderScan";
 import { plural, sizeText, splitName } from "../../kit";
 import { hasEdits, isDraft, relKey, type FileState } from "../state";
-import { named, refusal, unclear } from "../words";
+import { heldOpen, openElsewhere, named, refusal, unclear } from "../words";
 import { anyBusy, jobWhy, markOwn, jobs, jobsStore, type FileJob, type Run } from "./jobs";
 import { makeStore, vaultStore, waitForVault, type VaultServices } from "./store";
 
@@ -506,7 +506,8 @@ export function useVerbs(input: VerbInput): Verbs {
               const savedHere = r.stage === "download" && !!r.rolledBack && !!hold && !(await hold());
               const text = savedHere ? CHANGED_HERE
                 : r.stage === "download"
-                ? r.rolledBack ? "The newest version did not arrive, so it was not checked out." : "The newest version did not arrive and the check out could not be undone. It is still yours: give it back under More."
+                ? r.rolledBack && heldOpen(r.error) ? `It was not checked out: the older copy here could not be replaced. ${openElsewhere(f.name, "check it out again")}`
+                : r.rolledBack ? "The newest version did not arrive, so it was not checked out." : "The newest version did not arrive and the check out could not be undone. It is still yours: give it back under More."
                 : race || r.stage === "disk" ? refusal(r.error, f.name)
                 : unclear(r.error) ? "No answer from the server. If it went through it shows as yours; nothing was changed here."
                 : `Not checked out. ${refusal(r.error, f.name)}`;
@@ -861,8 +862,13 @@ export function useVerbs(input: VerbInput): Verbs {
           const at = picked ? ` Your copy is ${picked}.` : "";
           if (r.kind !== "done") {
             after([id]);
-            const why = hold && !(await hold()) ? "The file was saved here meanwhile, so it was left as it is." : `v${want.version_num} did not arrive. The copy here is as it was.`;
-            return { ok: false, text: `${why}${at}` };
+            const error = r.kind === "failed" ? r.error : null;
+            const n = `v${want.version_num}`;
+            const because = error ? ` ${refusal(error, f.name).replace(/\.?$/, ".")}` : "";
+            const why = hold && !(await hold()) ? "The file was saved here meanwhile, so it was left as it is."
+              : heldOpen(error) ? `${n} was not put here. ${openElsewhere(f.name, `get ${n}`)} The copy here is as it was.`
+              : `${n} did not arrive.${because} The copy here is as it was.`;
+            return { ok: false, text: `${why}${at}`, ...(error ? { raw: error } : {}) };
           }
           if (mine) await setReadonly(r.dest, false);
           else flipSwReadonly(r.dest, true, { reason: "cancel" });

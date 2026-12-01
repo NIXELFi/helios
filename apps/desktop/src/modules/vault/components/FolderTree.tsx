@@ -1,4 +1,7 @@
+import { isOwnDrag, ownDragIds } from "../data/drag-out";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { folderLeftOut, type LeaveOutTest } from "../data/leave-out";
+import { LeftOutIcon, leftOutTip } from "./LeftOutMark";
 import type { FileId, Folder, FolderId, Lock, UserId, VaultFile } from "../data/types";
 
 /**
@@ -76,11 +79,16 @@ interface Props {
   holderLabelById?: Map<UserId, string>;
   /**
    * When set, file leaves become draggable and folder rows accept them —
-   * dropping moves the file into that folder (vault-admin affordance; the
+   * dropping moves them into that folder (vault-admin affordance; the
    * files UPDATE policy is admin-only). Internal drags use a custom MIME type
-   * so they never collide with OS file drops (which carry "Files").
+   * so they never collide with OS file drops (which carry "Files"). All that
+   * was dropped comes in one call: the parent asks, and moves one by one.
    */
-  onMoveFile?: (fileId: FileId, targetFolderId: FolderId | null) => void;
+  onMoveFiles?: (fileIds: FileId[], targetFolderId: FolderId | null) => void;
+  /** Begin dragging these files out of Helios (`folders`: picked along with them). The parent knows which are here, and says why not. */
+  onDragOut?: (e: React.DragEvent, ids: FileId[], folders: number) => void;
+  /** What is left out of downloads: those folders carry a mark that says so. */
+  leaveOut?: LeaveOutTest | null;
 }
 
 /** Custom drag payload type for internal file moves. */
@@ -205,7 +213,9 @@ export function FolderTree({
   onContextMenu,
   dropHoverId,
   holderLabelById,
-  onMoveFile,
+  onMoveFiles,
+  onDragOut,
+  leaveOut = null,
 }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Folder currently hovered by an INTERNAL file-move drag ("" = vault root).
@@ -321,6 +331,17 @@ export function FolderTree({
     };
   }, []);
 
+  // A drag that ends anywhere ends here too: the row under it may never be told.
+  useEffect(() => {
+    const over = () => setMoveHoverId(null);
+    window.addEventListener("drop", over, true);
+    window.addEventListener("dragend", over, true);
+    return () => {
+      window.removeEventListener("drop", over, true);
+      window.removeEventListener("dragend", over, true);
+    };
+  }, []);
+
   function toggleExpanded(id: string) {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -348,20 +369,21 @@ export function FolderTree({
 
   /** True when the drag in flight is an internal file move (not an OS drop). */
   function isMoveDrag(e: React.DragEvent): boolean {
-    return Array.from(e.dataTransfer.types).includes(MOVE_MIME);
+    return Array.from(e.dataTransfer.types).includes(MOVE_MIME) || isOwnDrag(e.dataTransfer);
   }
 
   /** Drag-over/drop handlers that make a row a move target. `target` is the
    *  folder id, or null for the vault root (hover-keyed as ""). */
   function moveTargetHandlers(target: string | null) {
-    if (!onMoveFile) return {};
+    if (!onMoveFiles) return {};
     const hoverKey = target ?? "";
     return {
       onDragOver: (e: React.DragEvent) => {
         if (!isMoveDrag(e)) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = "move";
+        // Dragged by Windows it is a copy to anybody else, and only that is allowed.
+        e.dataTransfer.dropEffect = Array.from(e.dataTransfer.types).includes("Files") ? "copy" : "move";
         setMoveHoverId(hoverKey);
       },
       onDragLeave: (e: React.DragEvent) => {
@@ -369,12 +391,13 @@ export function FolderTree({
         setMoveHoverId((prev) => (prev === hoverKey ? null : prev));
       },
       onDrop: (e: React.DragEvent) => {
+        setMoveHoverId(null);
         if (!isMoveDrag(e)) return;
         e.preventDefault();
         e.stopPropagation();
-        setMoveHoverId(null);
-        const fileId = e.dataTransfer.getData(MOVE_MIME);
-        if (fileId) onMoveFile(fileId, target);
+        const fileId = Array.from(e.dataTransfer.types).includes(MOVE_MIME) ? e.dataTransfer.getData(MOVE_MIME) : "";
+        const ids = fileId ? [fileId] : (ownDragIds(e.dataTransfer) ?? []);
+        if (ids.length > 0) onMoveFiles(ids, target);
       },
     };
   }
@@ -511,9 +534,10 @@ export function FolderTree({
         data-row-kind="file"
         data-row-id={file.id}
         title={lockTitle}
-        draggable={!!onMoveFile}
+        draggable={!!onMoveFiles || !!onDragOut}
         onDragStart={(e) => {
-          if (!onMoveFile) return;
+          if (onDragOut) return onDragOut(e, isMulti && treeSelection ? [...new Set([file.id, ...treeSelection.files])] : [file.id], isMulti && treeSelection ? treeSelection.folders.size : 0);
+          if (!onMoveFiles) return;
           e.dataTransfer.setData(MOVE_MIME, file.id);
           e.dataTransfer.effectAllowed = "move";
         }}
@@ -566,6 +590,7 @@ export function FolderTree({
     const folderFiles = filesByFolder.get(node.folder.id) ?? [];
     const hasContents = hasChildren || folderFiles.length > 0;
 
+    const left = folderLeftOut(leaveOut, node.folder.id);
     const isMultiFolder = treeSelection?.folders.has(node.folder.id) ?? false;
     return (
       <div key={node.folder.id}>
@@ -662,6 +687,7 @@ export function FolderTree({
             <FolderIcon open={isExpanded} />
           </span>
           <span className="truncate" title={node.folder.name}>{node.folder.name}</span>
+          {left && <LeftOutIcon title={leftOutTip(left, folders, node.folder.id) ?? undefined} />}
           {folderFiles.length > 0 && (
             <span className="ml-auto shrink-0 rounded bg-helios-line px-1.5 py-0.5 text-[10px] font-mono-num text-helios-dim transition-colors group-hover:text-helios-text">
               {folderFiles.length}
@@ -692,6 +718,8 @@ export function FolderTree({
   function onContainerMouseDown(e: React.MouseEvent) {
     if (e.button !== 0) return; // left button only
     const target = e.target as HTMLElement;
+    // A row that can be dragged is dragged, with all that is picked.
+    if (target.closest('[draggable="true"]')) return;
     const onRow = !!target.closest("[data-row-kind]");
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     const baseline = additive
@@ -703,6 +731,8 @@ export function FolderTree({
     let started = false;
     let curX = startX, curY = startY;
     function onMove(ev: MouseEvent) {
+      // Let go of where nobody told us: in another program, or by a drag that took the pointer.
+      if ((ev.buttons & 1) === 0) return stop();
       curX = ev.clientX;
       curY = ev.clientY;
       if (!started) {
@@ -715,7 +745,12 @@ export function FolderTree({
     function teardown() {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("dragstart", stop, true);
       dragTeardownRef.current = null;
+    }
+    function stop() {
+      teardown();
+      setMarquee(null);
     }
     function onUp() {
       teardown();
@@ -727,6 +762,7 @@ export function FolderTree({
     }
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("dragstart", stop, true);
     // Record the teardown so an unmount mid-drag can detach these listeners.
     dragTeardownRef.current = teardown;
   }

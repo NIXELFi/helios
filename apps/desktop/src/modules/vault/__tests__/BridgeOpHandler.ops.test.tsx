@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   flip: vi.fn(),
   toast: vi.fn(),
   osNotify: vi.fn(),
+  ready: [] as boolean[],
   mtimes: [] as (number | null)[],
   exists: vi.fn(),
   stat: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { reply: { id: string; result: Record<string, unknown> } }) => {
     if (cmd === "bridge_respond") h.replies.push(args.reply);
+    if (cmd === "bridge_ui_ready") h.ready.push((args as unknown as { ready: boolean }).ready);
     return Promise.resolve(null);
   },
 }));
@@ -63,6 +65,8 @@ vi.mock("../data/toast", () => ({ toast: (...a: unknown[]) => h.toast(...a) }));
 vi.mock("../data/notify", () => ({ osNotify: (...a: unknown[]) => h.osNotify(...a) }));
 
 import { BridgeOpHandler, STALE_IN_ADDIN } from "../BridgeOpHandler";
+import { activeBridgeOps } from "../data/bridge-ops";
+import { __resetBusy, busyReasons } from "../../../shell/busy";
 
 const PATH = "C:\\Vault\\SDM27\\Chassis\\frame.SLDPRT";
 const REL = "Chassis/frame.SLDPRT";
@@ -82,6 +86,8 @@ async function op(payload: Record<string, unknown>): Promise<Record<string, unkn
 beforeEach(() => {
   h.listeners.clear();
   h.replies.length = 0;
+  h.ready.length = 0;
+  __resetBusy();
   for (const m of [h.checkIn, h.download, h.add, h.ledgerShaFor, h.ledgerRecord, h.loadLedger, h.flip, h.toast, h.osNotify, h.exists, h.stat]) m.mockReset();
   h.downloadError.current = null;
   h.mtimes = [1000];
@@ -89,7 +95,44 @@ beforeEach(() => {
   h.loadLedger.mockResolvedValue({ entries: {} });
   h.exists.mockResolvedValue(true);
   h.stat.mockResolvedValue({ readonly: false });
-  render(<BridgeOpHandler />);
+  view = render(<BridgeOpHandler />);
+});
+
+let view: ReturnType<typeof render>;
+
+describe("whether there is anybody to run an op", () => {
+  it("is said once the handler listens, and again when it goes", async () => {
+    await waitFor(() => expect(h.ready).toEqual([true]));
+    expect(h.listeners.has("bridge://op")).toBe(true);
+    view.unmount();
+    expect(h.ready).toEqual([true, false]);
+  });
+
+  it("an op is named while it runs, and holds the updater; also when it fails", async () => {
+    for (const p of [{ op: "restore", sha: "s", destPath: PATH }, { op: "getLatest", sha: "s", destPath: PATH }]) {
+      let end: (v: boolean) => void = () => {};
+      h.exists.mockResolvedValue(false);
+      h.download.mockImplementation(() => new Promise((res, rej) => { end = (ok) => (ok ? res(true) : rej(new Error("no"))); }));
+      const asked = op(p);
+      await waitFor(() => expect(h.download).toHaveBeenCalled());
+      expect(activeBridgeOps()).toEqual([`op-${nextId}`]);
+      expect(busyReasons()).toEqual(["The vault is sending or getting files"]);
+      end(p.op === "restore");
+      await asked;
+      await waitFor(() => expect(activeBridgeOps()).toEqual([]));
+      expect(busyReasons()).toEqual([]);
+      h.download.mockReset();
+    }
+  });
+
+  it("what the bridge does by itself holds the updater too", async () => {
+    await waitFor(() => expect(h.listeners.has("bridge://busy")).toBe(true));
+    h.listeners.get("bridge://busy")!({ payload: 2 });
+    h.listeners.get("bridge://busy")!({ payload: 1 });
+    expect(busyReasons()).toHaveLength(1);
+    h.listeners.get("bridge://busy")!({ payload: 0 });
+    expect(busyReasons()).toEqual([]);
+  });
 });
 
 describe("bridge check-in", () => {

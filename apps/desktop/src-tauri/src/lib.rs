@@ -26,7 +26,7 @@ fn set_close_to_tray(state: tauri::State<'_, CloseBehavior>, enabled: bool) {
 }
 
 /// Show + focus the main window (from the tray).
-fn show_main(app: &tauri::AppHandle) {
+pub(crate) fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -252,7 +252,7 @@ pub fn run() {
                     .menu(&menu)
                     .on_menu_event(|app, e| match e.id().as_ref() {
                         "open" => show_main(app),
-                        "quit" => app.exit(0),
+                        "quit" => bridge::leave_when_idle(app, |app| app.exit(0)),
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
@@ -302,8 +302,12 @@ pub fn run() {
                 // else: let the close proceed — last window gone, app exits.
             }
         })
-        .on_page_load(|window, _payload| {
+        .on_page_load(|window, payload| {
             let app = window.app_handle();
+            // Whatever the page before was doing for the add-in, nobody does now.
+            if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                app.state::<Arc<bridge::BridgeState>>().page_gone();
+            }
             let state = app.state::<PendingOpenFiles>();
             let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
             if guard.is_empty() {
@@ -339,9 +343,15 @@ pub fn run() {
             bridge::bridge_set_session,
             bridge::bridge_clear_session,
             bridge::bridge_set_snapshot,
+            bridge::bridge_set_ui,
             bridge::bridge_respond,
+            bridge::bridge_ui_ready,
+            bridge::bridge_ui_beat,
+            bridge::bridge_fresh,
             bridge::bridge_addin_active,
             bridge::bridge_sw_docs,
+            bridge::bridge_sw_year,
+            commands::drag_out::vault_drag_out,
             set_autostart,
             get_autostart,
             provision_sw_addin,
@@ -381,6 +391,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Helios")
         .run(|_app, _event| {
+            // Every way out that this process takes itself (the tray, a relaunch, an update
+            // elsewhere than on Windows): the add-in then knows at once.
+            if let tauri::RunEvent::Exit = _event {
+                _app.state::<Arc<bridge::BridgeState>>().retire();
+            }
             // macOS counterpart of the Windows single-instance relaunch: a
             // Dock-icon click while the window is hidden-to-tray fires Reopen
             // (no second process), and without this the click does nothing.

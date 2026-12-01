@@ -10,6 +10,14 @@ import { subscribeLockChanges } from "./lock-events";
 import { subscribeVaultEvents } from "./vault-events";
 import { fetchVaultCursor } from "./vault-cursor";
 import { useInterval } from "./useInterval";
+import { fetchDirectory } from "./usePeopleNames";
+import { leaveOutTest, parseLeaveOut } from "./leave-out";
+import { useAllMyLeaveOut } from "./useLeaveOut";
+import { useTheme } from "../../../lib/theme";
+import { useAllDownloadModes } from "./useDownloadMode";
+import { faceFill } from "../../../next/kit/people";
+import { syncStore, useStoreSlice, vaultStore } from "../../../next/vault/services/store";
+import { activeBridgeOps } from "./bridge-ops";
 import type { Folder, Lock, Vault, VaultFile } from "./types";
 
 /**
@@ -45,6 +53,41 @@ const LOCKS_REFRESH_MS = 30_000; // 30 s — locks change on every check-in/out
  *  anyway, so the add-in's paths are at most this old. An archived
  *  vault (an old car) is pulled when its counts move, and once per session. */
 export const FULL_RELOAD_MS = 900_000;
+
+/** The first look after a sign-in, again: Helios that starts with the computer is there
+ *  before the network is, and until one look succeeds the add-in is told nothing. */
+export const FIRST_LOOK_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const;
+const AGAIN_MS = 10_000;
+/** A hidden window's timers come as late as once a minute. The bridge's ping (an event,
+ *  which is not held back) makes up for a refresh that is this late. */
+const LOCKS_LATE_MS = 45_000;
+const FILES_LATE_MS = FILES_REFRESH_MS * 1.3;
+/** Pings come every 10 s at the latest while an add-in is there. */
+const SLEPT_MS = 60_000;
+/** A look that is under way longer than this hangs on a dead connection. */
+const LOOK_HANGS_MS = 90_000;
+
+type VaultView = ReturnType<typeof vaultStore.get>;
+let updatesMemo: { files: unknown; states: unknown; test: unknown; text: string } | null = null;
+/** As text, so the same answer twice is one value; read once per list, as a store is
+ *  asked on every render. Null: no Vault is open in the new look, or it has not looked yet. */
+const updatesOf = (v: VaultView): string | null => {
+  if (v === null || !v.vaultId || v.files === null || v.localFiles === null) return null;
+  const test = v.leaveOut?.test ?? null;
+  if (updatesMemo && updatesMemo.files === v.files && updatesMemo.states === v.states && updatesMemo.test === test) return updatesMemo.text;
+  const ids = v.files.filter((f) => v.states.get(f.id)?.here === "behind" && !test?.(f)).slice(0, 200).map((f) => f.id);
+  updatesMemo = { files: v.files, states: v.states, test, text: JSON.stringify([v.vaultId, ids]) };
+  return updatesMemo.text;
+};
+
+/** Counted in steps: the bridge need not hear of every file. */
+const syncOf = (s: ReturnType<typeof syncStore.get>): string | null => {
+  if (!s?.enabled || !s.status.busy || s.status.totalTasks === 0) return null;
+  const step = Math.max(1, Math.floor(s.status.totalTasks / 20));
+  return JSON.stringify({ done: Math.floor(s.status.completedTasks / step) * step, total: s.status.totalTasks });
+};
+
+const NOBODY: ReadonlyMap<string, string> = new Map();
 
 /** One vault's part of the snapshot, with the counts it was read at. */
 interface VaultPart {
@@ -123,6 +166,7 @@ function folderSub(folderId: string | null, byId: Map<string, Folder>, depth = 0
 }
 
 export function useBridgeSync(): void {
+  const lastPush = useRef<{ built: unknown; locks: string; me: string | null; people: unknown; unread: unknown } | null>(null);
   const client = useSupabaseClientOrNull();
   const session = useSession();
   const user = useUser();
@@ -131,6 +175,8 @@ export function useBridgeSync(): void {
   // Push (or clear) the session on auth change — including token refresh.
   useEffect(() => {
     if (!session?.access_token || !user) {
+      // The bridge forgets what it was told, so the same list is news to it.
+      lastPush.current = null;
       safeInvoke("bridge_clear_session");
       return;
     }
@@ -154,6 +200,9 @@ export function useBridgeSync(): void {
       },
     });
   }, [session?.access_token, user?.id, user]);
+
+  const userId = useRef<string | null>(user?.id ?? null);
+  userId.current = user?.id ?? null;
 
   // Cross-vault data, fetched directly (not the per-vault hooks).
   const [vaults, setVaults] = useState<Vault[]>([]);
@@ -203,14 +252,64 @@ export function useBridgeSync(): void {
   // lock-change bus, intervals) — they must never reject, or an unfed bridge
   // turns into an unhandled rejection. On failure we log, arm the backoff, and
   // (for an auth failure) trigger a session refresh.
+  // Whether the server answered the last time it was asked. Null: not asked yet.
+  const [serverOk, setServerOk] = useState<boolean | null>(null);
+  // Whose files and locks have been read in full, so that there is something to say.
+  const [filesFor, setFilesFor] = useState<string | null>(null);
+  // Folders of vaults that could not be read: nothing is said of what is in them.
+  const [unread, setUnread] = useState<readonly string[]>([]);
+  const [locksFor, setLocksFor] = useState<string | null>(null);
+  const loaded = useRef<{ files: string | null; locks: string | null }>({ files: null, locks: null });
+  const heard = useCallback((news: { tookMs?: number; locks?: boolean; files?: boolean; serverOk: boolean; error?: string }) => {
+    setServerOk(news.serverOk);
+    safeInvoke("bridge_fresh", { news: { ...news, offline: typeof navigator !== "undefined" && navigator.onLine === false } });
+  }, []);
+  useEffect(() => {
+    const off = () => heard({ serverOk: false, error: "offline" });
+    window.addEventListener("offline", off);
+    return () => window.removeEventListener("offline", off);
+  }, [heard]);
+
+  // The first look again, until one succeeds: by a timer, or by a ping when that is late.
+  const firstTries = useRef(0);
+  const hiccup = useRef(false);
+  const retryAt = useRef<number | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const kickRef = useRef<() => void>(() => {});
+  const retrySoon = useCallback(() => {
+    const me = userId.current;
+    if (me === null || retryAt.current !== null) return;
+    let wait: number = AGAIN_MS;
+    if (loaded.current.files === me && loaded.current.locks === me) {
+      // One hiccup: once more soon, as the add-in does nothing meanwhile. After that the
+      // backoff, as before.
+      if (hiccup.current) return;
+      hiccup.current = true;
+    } else {
+      wait = FIRST_LOOK_MS[Math.min(firstTries.current, FIRST_LOOK_MS.length - 1)]!;
+      firstTries.current += 1;
+    }
+    retryAt.current = Date.now() + wait;
+    retryTimer.current = setTimeout(() => kickRef.current(), wait);
+  }, []);
+  useEffect(() => () => { if (retryTimer.current) clearTimeout(retryTimer.current); }, []);
+
   const onReloadError = useCallback((label: string, e: unknown) => {
+    heard({ serverOk: false, error: (e instanceof Error ? e.message : String(e ?? "")).slice(0, 200) });
     console.error(`useBridgeSync: failed to reload ${label}`, e);
     skipTicks.current = SKIP_AFTER_ERROR;
+    retrySoon();
     if (isAuthError(e)) refreshSession();
-  }, [refreshSession]);
+  }, [refreshSession, heard, retrySoon]);
 
+  const locksTried = useRef(0);
+  const locksSeq = useRef(0);
   const reloadLocks = useCallback(async () => {
     if (!client || !signedInRef.current) return;
+    const begun = Date.now();
+    locksTried.current = begun;
+    const seq = ++locksSeq.current;
+    const me = userId.current;
     try {
       const { rows, error } = await fetchAllRows<Lock>(
         () => (client.from("locks") as any)
@@ -219,18 +318,42 @@ export function useBridgeSync(): void {
           .order("id", { ascending: true }),
       );
       if (error) throw error;
+      // A later look has begun, or somebody else has signed in: not the news it was.
+      if (seq !== locksSeq.current || userId.current !== me) return;
       setLocks(rows);
+      loaded.current.locks = me;
+      setLocksFor(me);
+      // As old as its beginning: what was written while it ran may not be in it.
+      heard({ locks: true, tookMs: Math.max(0, Date.now() - begun), serverOk: true });
+      hiccup.current = false;
       skipTicks.current = 0;
     } catch (e) {
-      onReloadError("locks", e);
+      if (seq === locksSeq.current) onReloadError("locks", e);
     }
-  }, [client, onReloadError]);
+  }, [client, onReloadError, heard]);
+
+  // Who is who, so the pane can say who has a file. Once per sign-in, and only
+  // while there is a pane to say it.
+  const [people, setPeople] = useState<ReadonlyMap<string, string>>(NOBODY);
+  const peopleFor = useRef<string | null>(null);
+  const loadPeople = useCallback(() => {
+    const me = userId.current;
+    if (!client || !signedInRef.current || me === null || peopleFor.current === me) return;
+    peopleFor.current = me;
+    void (async () => {
+      try {
+        const m = await fetchDirectory(client);
+        if (userId.current === me) setPeople(m);
+      } catch {
+        // Names only: asked again at the next look.
+        if (peopleFor.current === me) peopleFor.current = null;
+      }
+    })();
+  }, [client]);
 
   // What was last read of each vault, for the signed-in person it was read as.
   const parts = useRef(new Map<string, VaultPart>());
   const partsFor = useRef<string | null>(null);
-  const userId = useRef<string | null>(user?.id ?? null);
-  userId.current = user?.id ?? null;
   const vaultsRef = useRef<Vault[]>([]);
   // Vaults the open Vault window heard a file or folder event for: a rename
   // there moves no count, so it is pulled at the next look.
@@ -240,14 +363,16 @@ export function useBridgeSync(): void {
   // else must not be answered with the look that began before it).
   const structureRun = useRef<Promise<void> | null>(null);
   const structureAgain = useRef(false);
+  const structureTried = useRef(0);
 
   const reloadStructure = useCallback((): Promise<void> => {
     if (!client || !signedInRef.current) return Promise.resolve();
-    if (structureRun.current) {
+    if (structureRun.current && Date.now() - structureTried.current < LOOK_HANGS_MS) {
       structureAgain.current = true;
       return structureRun.current;
     }
-    const run = (async () => {
+    structureTried.current = Date.now();
+    const run: Promise<void> = (async () => {
       // Live files only: without the deleted_at filter the add-in's path map
       // treated recycle-bin files as live, and a bridge getLatest could
       // re-materialize a teammate's deleted file — auto-add then resurrected
@@ -292,14 +417,17 @@ export function useBridgeSync(): void {
       const held = parts.current;
       let changed = false;
       let firstErr: unknown = null;
+      // The list of vaults came, so the server answers; and of one of them, at least.
+      let listed = false, some = false;
       try {
         // `*`: four rows, and `archived` is not there on an older database.
         const v = await fetchAllRows<Vault>(() => (client.from("vaults") as any)
           .select("*").order("id", { ascending: true }));
         // fetchAllRows resolves with an error field rather than rejecting.
         if (v.error) throw v.error;
+        listed = true;
         const was = vaultsRef.current;
-        if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name)) changed = true;
+        if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name || JSON.stringify(w.leave_out ?? null) !== JSON.stringify(v.rows[i]!.leave_out ?? null))) changed = true;
         vaultsRef.current = v.rows;
         for (const id of [...held.keys()]) {
           if (!v.rows.some((x) => x.id === id)) { held.delete(id); changed = true; }
@@ -335,6 +463,7 @@ export function useBridgeSync(): void {
           changed = true;
         }));
         firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason ?? null;
+        some = v.rows.length === 0 || results.some((r, i) => r.status === "fulfilled" && held.has(v.rows[i]!.id));
       } catch (e) {
         firstErr = e;
       }
@@ -349,9 +478,28 @@ export function useBridgeSync(): void {
         setFiles(all.flatMap((p) => p.files));
         setFolders(all.flatMap((p) => p.folders));
       }
-      if (firstErr) onReloadError("vault structure", firstErr);
-      else skipTicks.current = 0;
+      // One vault that cannot be read (its rows, its rights) says nothing about the server
+      // nor about the others.
+      const fine = listed && some;
+      if (fine && userId.current === me) {
+        const missing = vaultsRef.current.filter((x) => !held.has(x.id)).map((x) => sanitizeVaultName(x.name));
+        setUnread((u) => (u.length === missing.length && u.every((x, k) => x === missing[k]) ? u : missing));
+        loaded.current.files = me;
+        setFilesFor(me);
+      }
+      if (firstErr && !fine) onReloadError("vault structure", firstErr);
+      else if (firstErr) {
+        console.error("useBridgeSync: a vault could not be read", firstErr);
+        heard({ files: true, serverOk: true, error: (firstErr instanceof Error ? firstErr.message : String(firstErr)).slice(0, 200) });
+        if (isAuthError(firstErr)) refreshSession();
+        else retrySoon();
+      } else {
+        skipTicks.current = 0;
+        heard({ files: true, serverOk: true });
+      }
     })().finally(() => {
+      // One that hung and was given up on does not end the one after it.
+      if (structureRun.current !== run) return;
       structureRun.current = null;
       if (structureAgain.current) {
         structureAgain.current = false;
@@ -360,7 +508,7 @@ export function useBridgeSync(): void {
     });
     structureRun.current = run;
     return run;
-  }, [client, onReloadError]);
+  }, [client, onReloadError, heard, refreshSession, retrySoon]);
   const reloadRef = useRef(reloadStructure);
   reloadRef.current = reloadStructure;
 
@@ -377,6 +525,77 @@ export function useBridgeSync(): void {
     }
   }, []);
 
+  // Everything, now, whatever the backoff says: the network is back, the computer is
+  // awake, the sign-in was renewed, or the first look is due again.
+  const kick = useCallback(() => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+    retryAt.current = null;
+    void (async () => {
+      if (!signedInRef.current || !(await addinActive())) return;
+      skipTicks.current = 0;
+      void reloadStructure();
+      void reloadLocks();
+      loadPeople();
+    })();
+  }, [addinActive, reloadStructure, reloadLocks, loadPeople]);
+  kickRef.current = kick;
+
+  // Another person: their first look is yet to come.
+  useEffect(() => {
+    firstTries.current = 0;
+    retryAt.current = null;
+    loaded.current = { files: null, locks: null };
+    setFilesFor(null);
+    setUnread([]);
+    setLocksFor(null);
+  }, [user?.id]);
+
+  useEffect(() => {
+    window.addEventListener("online", kick);
+    return () => window.removeEventListener("online", kick);
+  }, [kick]);
+
+  // A renewed sign-in, while the first look has not succeeded.
+  useEffect(() => {
+    const me = userId.current;
+    if (session?.access_token && me !== null && (loaded.current.files !== me || loaded.current.locks !== me) && firstTries.current > 0) kick();
+  }, [session?.access_token, kick]);
+
+  // The bridge asks whether this window is there. Answered at once; and, since an event
+  // is not held back as a hidden window's timers are, what is late is done now.
+  const pinged = useRef(0);
+  useEffect(() => {
+    let cancelled = false;
+    const offs: (() => void)[] = [];
+    const keep = (u: () => void) => (cancelled ? u() : offs.push(u));
+    const onPing = () => {
+      safeInvoke("bridge_ui_beat", { ops: activeBridgeOps() });
+      const now = Date.now();
+      const gap = pinged.current === 0 ? 0 : now - pinged.current;
+      pinged.current = now;
+      if (!signedInRef.current) return;
+      if (gap > SLEPT_MS || (retryAt.current !== null && now >= retryAt.current)) kickRef.current();
+      else {
+        const late = skipTicks.current > 0 ? SKIP_AFTER_ERROR + 1 : 1;
+        if (locksTried.current > 0 && now - locksTried.current >= LOCKS_LATE_MS * late) void reloadLocks();
+        if (structureTried.current > 0 && now - structureTried.current >= FILES_LATE_MS) void reloadRef.current();
+      }
+    };
+    try {
+      void listen("bridge://ping", onPing).then(keep, () => {});
+      // A write of the add-in's that the server did not answer.
+      void listen("bridge://refresh-locks", () => void reloadLocks()).then(keep, () => {});
+      void listen("bridge://refresh-session", () => refreshSession()).then(keep, () => {});
+    } catch {
+      // Not under Tauri (tests).
+    }
+    return () => {
+      cancelled = true;
+      for (const u of offs) u();
+    };
+  }, [reloadLocks, refreshSession]);
+
   // Re-fetch on sign-in (user?.id), not only on mount: the first mount can fire
   // BEFORE the session is restored from storage, so the queries return 0 rows
   // under RLS. Gated on the add-in being connected — with no add-in there's
@@ -389,9 +608,10 @@ export function useBridgeSync(): void {
       if (await addinActive()) {
         void reloadStructure();
         void reloadLocks();
+        loadPeople();
       }
     })();
-  }, [reloadStructure, reloadLocks, addinActive, user?.id]);
+  }, [reloadStructure, reloadLocks, loadPeople, addinActive, user?.id]);
 
   // The bridge asks for an immediate snapshot the moment the add-in (re)connects
   // (see the guard in bridge/server.rs), so it never waits a whole interval for
@@ -404,6 +624,7 @@ export function useBridgeSync(): void {
         const un = await listen("bridge://addin-connected", () => {
           void reloadStructure();
           void reloadLocks();
+          loadPeople();
         });
         if (cancelled) un();
         else unlisten = un;
@@ -415,7 +636,7 @@ export function useBridgeSync(): void {
       cancelled = true;
       unlisten?.();
     };
-  }, [reloadStructure, reloadLocks]);
+  }, [reloadStructure, reloadLocks, loadPeople]);
 
   // Lock mutations refresh the bridge snapshot only while the add-in is
   // connected (its sole consumer); a (re)connect fires an immediate reload via
@@ -449,7 +670,7 @@ export function useBridgeSync(): void {
   // guaranteed anon 401, so the intervals stop entirely (delay null) and
   // re-arm the moment someone signs back in.
   useInterval(
-    () => void (async () => { if (backoffElapsed() && await addinActive()) void reloadStructure(); })(),
+    () => void (async () => { if (backoffElapsed() && await addinActive()) { void reloadStructure(); loadPeople(); } })(),
     client && user ? FILES_REFRESH_MS : null,
   );
   useInterval(
@@ -459,8 +680,12 @@ export function useBridgeSync(): void {
 
   // Expensive path resolution, memoized on the structural inputs only — so a
   // lock change (frequent) does NOT recompute every path.
+  const leftOutHere = useAllMyLeaveOut();
   const built = useMemo(() => {
     if (!root) return null;
+    // Only the folder rows of a vault are looked at for it: ids are unique.
+    const mine = JSON.parse(leftOutHere) as Record<string, unknown>;
+    const leftOut = new Map(vaults.map((v) => [v.id, leaveOutTest(parseLeaveOut(v.leave_out), parseLeaveOut(mine[v.id]), folders)]));
     const cleanRoot = root.replace(/[\\/]+$/, "");
     const folderById = new Map(folders.map((f) => [f.id, f]));
     const nameByVault = new Map(vaults.map((v) => [v.id, v.name]));
@@ -473,44 +698,78 @@ export function useBridgeSync(): void {
       const localPath = sub ? `${vaultRoot}/${sub}/${fileName}` : `${vaultRoot}/${fileName}`;
       return [{
         fileId: f.id,
+        vaultId: f.vault_id,
         vaultName,
         localPath,
         name: f.name,
         latestVersionId: f.latest_version_id ?? null,
+        ...(leftOut.get(f.vault_id)?.(f) ? { leftOut: true } : {}),
       }];
     });
     return { cleanRoot, base };
-  }, [files, folders, vaults, root]);
+  }, [files, folders, vaults, root, leftOutHere]);
+
+  // The directory lists every account there is: who is not in it has none anymore.
+  const names = useMemo(() => (user ? Object.fromEntries(people) : {}), [people, user]);
 
   // Merge lock state onto the memoized paths and push — debounced, off the
   // synchronous lock-change/click path. Compared first, so an identical snapshot
   // doesn't re-cross the IPC boundary: by the paths (they only change identity
   // when a pull changed something) and the locks. Not by the whole snapshot as
   // JSON, which was megabytes on every lock refresh.
-  const lastPush = useRef<{ built: unknown; locks: string; me: string | null } | null>(null);
   useEffect(() => {
-    if (!built) return;
+    // Before both were read, an empty list would say "not in the vault, nobody has it".
+    if (!built || !user || filesFor !== user.id || locksFor !== user.id) return;
     const handle = setTimeout(() => {
       const lockByFile = new Map<string, Lock>();
       let lockSig = "";
       for (const l of locks) {
         if (l.released_at) continue;
         lockByFile.set(l.file_id, l);
-        lockSig += `${l.file_id}:${l.user_id},`;
+        lockSig += `${l.file_id}:${l.user_id}:${l.acquired_at ?? ""},`;
       }
       const myId = user?.id ?? null;
       const was = lastPush.current;
-      if (was && was.built === built && was.locks === lockSig && was.me === myId) return;
-      lastPush.current = { built, locks: lockSig, me: myId };
+      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === names && was.unread === unread) return;
+      lastPush.current = { built, locks: lockSig, me: myId, people: names, unread };
       const snapFiles = built.base.map((b) => {
         const lock = lockByFile.get(b.fileId) ?? null;
         return {
           ...b,
-          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId } : null,
+          lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId, name: names[lock.user_id] ?? null, since: lock.acquired_at ?? null } : null,
         };
       });
-      safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles } });
+      safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles, userId: myId, unread } });
     }, 400);
     return () => clearTimeout(handle);
-  }, [built, locks, user?.id]);
+  }, [built, locks, names, user, filesFor, locksFor, unread]);
+
+  // How the pane should look, and the authors in a version list.
+  const theme = useTheme();
+  const modes = useAllDownloadModes();
+  const autoSync = useMemo(
+    () => JSON.stringify(Object.fromEntries(vaults.map((v) => [v.id, v.archived !== true && modes[v.id] === "auto"]))),
+    [vaults, modes],
+  );
+  // The new look's Vault knows what is older here and what a pass is doing. The
+  // classic one keeps that to itself: then nothing is said, not "nothing".
+  const updates = useStoreSlice(vaultStore, updatesOf);
+  const sync = useStoreSlice(syncStore, syncOf);
+  useEffect(() => {
+    const [updatesFor, ids] = updates === null ? [null, []] : (JSON.parse(updates) as [string, string[]]);
+    safeInvoke("bridge_set_ui", {
+      ui: {
+        theme,
+        people: names,
+        faces: Object.fromEntries(Object.values(names).map((n) => [n, faceFill(n)])),
+        serverOk,
+        autoSync: JSON.parse(autoSync) as Record<string, boolean>,
+        sync: sync === null ? null : (JSON.parse(sync) as { done: number; total: number }),
+        updatesFor,
+        updates: ids,
+        noFolder: !root,
+        root: root ?? null,
+      },
+    });
+  }, [theme, names, serverOk, autoSync, sync, updates, root]);
 }
