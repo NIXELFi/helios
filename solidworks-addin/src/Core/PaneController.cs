@@ -185,7 +185,7 @@ namespace HeliosVault
                 // its own closing it is not asked anything.
                 await Rest(1500);
                 // Every other time (8 s): a large assembly holds hundreds of documents.
-                var unsaved = _tick++ % 2 == 0 ? _sw.Unsaved() : null;
+                var unsaved = _tick++ % 2 == 0 ? _sw.Unsaved()?.Where(d => Whole(d.Path)).ToList() : null;
                 if (unsaved != null) _dirtyNow = new HashSet<string>(unsaved.Where(d => d.Dirty).Select(d => Key(d.Path)));
                 await Look();
                 if (_closed) return;
@@ -414,7 +414,12 @@ namespace HeliosVault
             {
                 var found = _sw.Parts();
                 PartsCut = found != null && _sw.PartsCut;
-                if (found == null) return; // SolidWorks is busy: what was known stands
+                if (found == null) return;
+                // As its list of recent files does it: a bare name after the path is no second
+                // file. One that comes alone says nothing of where it is.
+                var named = new HashSet<string>(found.Where(p => Whole(p.Path)).Select(p => VaultItem.FileName(p.Path)), StringComparer.OrdinalIgnoreCase);
+                found = found.Where(p => !string.IsNullOrEmpty(p.Path) && (p.Virtual || Whole(p.Path) || !named.Contains(p.Path))).ToList();
+                foreach (var p in found.Where(p => !p.Virtual && !Whole(p.Path))) p.Load = Load.NotLoaded; // SolidWorks is busy: what was known stands
                 list = new List<VaultItem> { new VaultItem { Path = doc.Path, Name = VaultItem.FileName(doc.Path), Count = 1, Dirty = doc.Dirty } };
                 list.AddRange(found.Where(p => !Same(p.Path, doc.Path))
                     .Select(p => new VaultItem { Path = p.Path, Name = PartName(p), Count = p.Count, Virtual = p.Virtual, Load = p.Load })

@@ -100,6 +100,19 @@ namespace HeliosVault.Tests
             Is(c.Note.ActText, "Get newest");
         }
 
+        public static void Lists_from_solidworks_count_only_whole_paths()
+        {
+            // As it answered for recent files: a path, and then its bare name.
+            var (c, b, sw) = New(File(), File(A));
+            sw.Bring(A);
+            sw.Components = new List<PartInfo> { new PartInfo { Path = P, Count = 2 }, new PartInfo { Path = "Tab.SLDPRT", Count = 2 }, new PartInfo { Path = "", Count = 1 } };
+            sw.Dirty.Add("Tab.SLDPRT");
+            c.Poll().Wait();
+            c.Go(Tab.Parts).Wait();
+            Is(string.Join(",", c.Parts.Select(p => p.Name + "=" + Words.RowFact(p, Now))), "Frame.SLDASM=,Tab.SLDPRT=");
+            Is(c.PartsTally.Outside, 0);
+        }
+
         // -- when ------------------------------------------------------------------------------
 
         public static void Drag_never_begins_while_solidworks_or_the_pane_is_at_something()
