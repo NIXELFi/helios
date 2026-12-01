@@ -14,6 +14,9 @@ import { fetchDirectory } from "./usePeopleNames";
 import { leaveOutTest, parseLeaveOut } from "./leave-out";
 import { useAllMyLeaveOut } from "./useLeaveOut";
 import { useTheme } from "../../../lib/theme";
+import { useAllDownloadModes } from "./useDownloadMode";
+import { faceFill } from "../../../next/kit/people";
+import { syncStore, useStoreSlice, vaultStore } from "../../../next/vault/services/store";
 import type { Folder, Lock, Vault, VaultFile } from "./types";
 
 /**
@@ -49,6 +52,26 @@ const LOCKS_REFRESH_MS = 30_000; // 30 s — locks change on every check-in/out
  *  anyway, so the add-in's paths are at most this old. An archived
  *  vault (an old car) is pulled when its counts move, and once per session. */
 export const FULL_RELOAD_MS = 900_000;
+
+type VaultView = ReturnType<typeof vaultStore.get>;
+let updatesMemo: { files: unknown; states: unknown; test: unknown; text: string } | null = null;
+/** As text, so the same answer twice is one value; read once per list, as a store is
+ *  asked on every render. Null: no Vault is open in the new look, or it has not looked yet. */
+const updatesOf = (v: VaultView): string | null => {
+  if (v === null || !v.vaultId || v.files === null || v.localFiles === null) return null;
+  const test = v.leaveOut?.test ?? null;
+  if (updatesMemo && updatesMemo.files === v.files && updatesMemo.states === v.states && updatesMemo.test === test) return updatesMemo.text;
+  const ids = v.files.filter((f) => v.states.get(f.id)?.here === "behind" && !test?.(f)).slice(0, 200).map((f) => f.id);
+  updatesMemo = { files: v.files, states: v.states, test, text: JSON.stringify([v.vaultId, ids]) };
+  return updatesMemo.text;
+};
+
+/** Counted in steps: the bridge need not hear of every file. */
+const syncOf = (s: ReturnType<typeof syncStore.get>): string | null => {
+  if (!s?.enabled || !s.status.busy || s.status.totalTasks === 0) return null;
+  const step = Math.max(1, Math.floor(s.status.totalTasks / 20));
+  return JSON.stringify({ done: Math.floor(s.status.completedTasks / step) * step, total: s.status.totalTasks });
+};
 
 const NOBODY: ReadonlyMap<string, string> = new Map();
 
@@ -212,7 +235,16 @@ export function useBridgeSync(): void {
   // lock-change bus, intervals) — they must never reject, or an unfed bridge
   // turns into an unhandled rejection. On failure we log, arm the backoff, and
   // (for an auth failure) trigger a session refresh.
+  // Whether the server answered the last time it was asked. Null: not asked yet.
+  const [serverOk, setServerOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    const off = () => setServerOk(false);
+    window.addEventListener("offline", off);
+    return () => window.removeEventListener("offline", off);
+  }, []);
+
   const onReloadError = useCallback((label: string, e: unknown) => {
+    setServerOk(false);
     console.error(`useBridgeSync: failed to reload ${label}`, e);
     skipTicks.current = SKIP_AFTER_ERROR;
     if (isAuthError(e)) refreshSession();
@@ -229,6 +261,7 @@ export function useBridgeSync(): void {
       );
       if (error) throw error;
       setLocks(rows);
+      setServerOk(true);
       skipTicks.current = 0;
     } catch (e) {
       onReloadError("locks", e);
@@ -376,7 +409,10 @@ export function useBridgeSync(): void {
         setFolders(all.flatMap((p) => p.folders));
       }
       if (firstErr) onReloadError("vault structure", firstErr);
-      else skipTicks.current = 0;
+      else {
+        skipTicks.current = 0;
+        setServerOk(true);
+      }
     })().finally(() => {
       structureRun.current = null;
       if (structureAgain.current) {
@@ -550,7 +586,29 @@ export function useBridgeSync(): void {
 
   // How the pane should look, and the authors in a version list.
   const theme = useTheme();
+  const modes = useAllDownloadModes();
+  const autoSync = useMemo(
+    () => JSON.stringify(Object.fromEntries(vaults.map((v) => [v.id, v.archived !== true && modes[v.id] === "auto"]))),
+    [vaults, modes],
+  );
+  // The new look's Vault knows what is older here and what a pass is doing. The
+  // classic one keeps that to itself: then nothing is said, not "nothing".
+  const updates = useStoreSlice(vaultStore, updatesOf);
+  const sync = useStoreSlice(syncStore, syncOf);
+  const names = useMemo(() => (user ? Object.fromEntries(people) : {}), [people, user]);
   useEffect(() => {
-    safeInvoke("bridge_set_ui", { ui: { theme, people: user ? Object.fromEntries(people) : {} } });
-  }, [theme, people, user?.id, user]);
+    const [updatesFor, ids] = updates === null ? [null, []] : (JSON.parse(updates) as [string, string[]]);
+    safeInvoke("bridge_set_ui", {
+      ui: {
+        theme,
+        people: names,
+        faces: Object.fromEntries(Object.values(names).map((n) => [n, faceFill(n)])),
+        serverOk,
+        autoSync: JSON.parse(autoSync) as Record<string, boolean>,
+        sync: sync === null ? null : (JSON.parse(sync) as { done: number; total: number }),
+        updatesFor,
+        updates: ids,
+      },
+    });
+  }, [theme, names, serverOk, autoSync, sync, updates]);
 }

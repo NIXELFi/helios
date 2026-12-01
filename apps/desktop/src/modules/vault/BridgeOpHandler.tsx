@@ -36,6 +36,9 @@ type OpPayload =
   /** The undo of a check-out whose changes the person agreed to lose. Rust sends
    *  it from cancel-checkout only, never from what a request says. */
   | { id: string; op: "restore"; sha: string; destPath: string }
+  /** An older version as a copy to look at, outside the vaults. Rust chooses the
+   *  place (`copy_dest`), never a request. */
+  | { id: string; op: "versionCopy"; sha: string; destPath: string }
   | { id: string; op: "ledger"; path: string }
   | { id: string; op: "add"; path: string };
 
@@ -87,6 +90,17 @@ export function isSafeVaultRelativePath(rel: string): boolean {
   if (rel.startsWith("/")) return false; // absolute
   if (/^[a-zA-Z]:/.test(rel)) return false; // Windows drive-relative (C:foo)
   return rel.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+}
+
+/** A copy of a version goes in the `Helios versions` folder Rust names, two levels
+ *  deep, and never inside the Helios folder. Exported for tests. */
+export function isVersionCopyPath(path: string, root: string | null): boolean {
+  const p = path.replace(/\\/g, "/");
+  const bits = p.split("/");
+  if (bits.some((b) => b === ".." || b === ".")) return false;
+  if (bits.at(-3) !== "Helios versions" || !/^[0-9a-f]{12}$/.test(bits.at(-2) ?? "") || !/ \(v\d+\)(\.[^.]+)?$/.test(bits.at(-1) ?? "")) return false;
+  const r = root?.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return !r || !p.toLowerCase().startsWith(`${r}/`);
 }
 
 /** Resolve which vault a local path belongs to (it lives at
@@ -285,6 +299,15 @@ export function BridgeOpHandler(): null {
           // saw an un-ledgered unmatched file and resurrected the deleted row.
           if (ok) void ledgerRecord(resolvedDest.vaultId, ledgerKey(resolvedDest.relativePath), p.sha);
           // The reason goes back: a file SOLIDWORKS holds open cannot be replaced.
+          respond(ok ? { ok: true } : { ok: false, error: downloadRef.current.errorRef?.current?.message ?? "download failed" });
+        } else if (p.op === "versionCopy") {
+          // The other way round from the rest: it must NOT be in a vault folder,
+          // where it would be taken for a file somebody put there.
+          if (!isVersionCopyPath(p.destPath, rootRef.current)) {
+            respond({ ok: false, error: "that is not a place for copies of versions" });
+            return;
+          }
+          const ok = await downloadRef.current.run(p.sha, p.destPath);
           respond(ok ? { ok: true } : { ok: false, error: downloadRef.current.errorRef?.current?.message ?? "download failed" });
         } else if (p.op === "add") {
           const resolved = resolveVaultForPath(p.path, rootRef.current, vaultsRef.current);

@@ -138,6 +138,33 @@ pub struct UiInfo {
     /// User id to name.
     #[serde(default)]
     pub people: HashMap<String, String>,
+    /// Name to the colour of their face in Helios (`#8A4B3C`).
+    #[serde(default)]
+    pub faces: HashMap<String, String>,
+    /// Whether Helios's last look at the server was answered. None: no look yet.
+    #[serde(default)]
+    pub server_ok: Option<bool>,
+    /// Vaults Helios keeps up to date by itself here: vault id to on or off.
+    #[serde(default)]
+    pub auto_sync: HashMap<String, bool>,
+    /// A sync pass under way.
+    #[serde(default)]
+    pub sync: Option<SyncNow>,
+    /// Files of `updates_for` that are older here, as the open Vault says it.
+    #[serde(default)]
+    pub updates: Vec<String>,
+    /// The vault that is about. None: no Vault is open, so nothing is known.
+    #[serde(default)]
+    pub updates_for: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncNow {
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
 }
 
 #[derive(Deserialize)]
@@ -373,6 +400,8 @@ pub struct BridgeState {
     ui: Mutex<UiInfo>,
     hashes: Mutex<HashCache>,
     known: Mutex<KnownVersions>,
+    /// The team's last check-ins, and when they were read.
+    recent: Mutex<(Value, u64)>,
     inner: RwLock<Inner>,
 }
 
@@ -405,6 +434,7 @@ impl BridgeState {
             ui: Mutex::new(UiInfo::default()),
             hashes: Mutex::new(HashCache::default()),
             known: Mutex::new(KnownVersions::default()),
+            recent: Mutex::new((Value::Null, 0)),
             inner: RwLock::new(Inner::default()),
         }
     }
@@ -433,6 +463,20 @@ impl BridgeState {
 
     pub(crate) fn name_of(&self, user_id: &str) -> Option<String> {
         self.ui.lock().unwrap_or_else(|e| e.into_inner()).people.get(user_id).cloned()
+    }
+
+    /// Read something of it.
+    pub(crate) fn ui<T>(&self, read: impl FnOnce(&UiInfo) -> T) -> T {
+        read(&self.ui.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn recent_cached(&self) -> Option<Value> {
+        let r = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        (now_ms().saturating_sub(r.1) < VERSION_CACHE_MS).then(|| r.0.clone()).filter(|v| !v.is_null())
+    }
+
+    pub(crate) fn remember_recent(&self, rows: Value) {
+        *self.recent.lock().unwrap_or_else(|e| e.into_inner()) = (rows, now_ms());
     }
 
     fn set_ui(&self, ui: UiInfo) {
@@ -809,6 +853,16 @@ fn build_path_index(snapshot: &Snapshot) -> HashMap<String, usize> {
     index
 }
 
+/// Where a copy of an older version goes: never a vault folder, and a name that
+/// is not the file's own (SOLIDWORKS opens one document of a name). Chosen here
+/// alone, so no request says where bytes are written.
+pub(crate) fn copy_dest(dir: &std::path::Path, name: &str, num: i64, sha: &str) -> PathBuf {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let (stem, ext) = clean.rsplit_once('.').unwrap_or((clean.as_str(), ""));
+    let file = if ext.is_empty() { format!("{stem} (v{num})") } else { format!("{stem} (v{num}).{ext}") };
+    dir.join(sha.chars().filter(|c| c.is_ascii_hexdigit()).take(12).collect::<String>()).join(file)
+}
+
 /// Resolve `path` against a snapshot via its path index. Pure (no `self`) so it
 /// is unit-testable without a `BridgeState`. The index is only ever rebuilt
 /// together with the snapshot (`apply_snapshot`), but a hit is still
@@ -969,6 +1023,7 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
         // Their people list and what their bytes were. (The theme is the computer's.)
         state.set_ui(UiInfo { theme: state.theme(), ..Default::default() });
         *state.known.lock().unwrap_or_else(|e| e.into_inner()) = KnownVersions::default();
+        state.remember_recent(Value::Null);
     }
     state.write().session = Some(session);
 }
@@ -1112,6 +1167,15 @@ mod tests {
         let a = clean_sw_docs(vec![d("C:/b"), d(""), d("C:/a"), d("C:/b")]);
         assert_eq!(a, vec![d("C:/a"), d("C:/b")]);
         assert_eq!(clean_sw_docs((0..5000).map(|i| d(&format!("C:/{i:05}"))).collect()).len(), SW_DOCS_MAX);
+    }
+
+    #[test]
+    fn a_copy_of_an_older_version_stays_in_its_folder() {
+        let d = std::path::Path::new("C:/cache");
+        let at = |n: &str| copy_dest(d, n, 4, "abcdef0123456789").to_string_lossy().replace('\\', "/");
+        assert_eq!(at("Frame.SLDASM"), "C:/cache/abcdef012345/Frame (v4).SLDASM");
+        assert_eq!(at("../../evil.SLDPRT"), "C:/cache/abcdef012345/.._.._evil (v4).SLDPRT");
+        assert_eq!(at("noext"), "C:/cache/abcdef012345/noext (v4)");
     }
 
     #[test]

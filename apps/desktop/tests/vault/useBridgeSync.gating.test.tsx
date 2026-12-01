@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 
 const pushes: unknown[] = [];
-const uis: { theme: string; people: Record<string, string> }[] = [];
+const uis: { theme: string; people: Record<string, string>; faces: Record<string, string>; serverOk: boolean | null; autoSync: Record<string, boolean>; updatesFor: string | null; updates: string[] }[] = [];
 const invokeMock = vi.fn((cmd: string, args?: { snapshot?: unknown; ui?: (typeof uis)[number] }) => {
   if (cmd === "bridge_set_ui" && args?.ui) uis.push(args.ui);
   if (cmd === "bridge_addin_active") return Promise.resolve(true);
@@ -235,12 +235,24 @@ describe("useBridgeSync: what a look pulls", () => {
     locks = [{ id: "l1", file_id: "f-live", user_id: "u2", released_at: null, acquired_at: "2026-12-01T10:00:00Z" }];
     await mounted();
     await waitFor(() => expect(uis.at(-1)?.people).toEqual({ u2: "Ann Lee" }));
+    expect(uis.at(-1)!.faces["Ann Lee"]).toMatch(/^#[0-9A-Fa-f]{6}$/);
     expect(["light", "dark"]).toContain(uis.at(-1)!.theme);
     await waitFor(() => {
       const f = (pushes.at(-1) as { files: { fileId: string; lock: unknown; vaultId: string }[] }).files.find((x) => x.fileId === "f-live")!;
       expect(f.lock).toEqual({ userId: "u2", byMe: false, name: "Ann Lee", since: "2026-12-01T10:00:00Z" });
       expect(f.vaultId).toBe(LIVE);
     });
+  });
+
+  it("says whether the server answers, what is kept up to date, and nothing about updates it does not know", async () => {
+    localStorage.setItem("helios.vault.downloadMode", JSON.stringify({ [LIVE]: "auto", [OLD]: "auto" }));
+    await mounted();
+    await waitFor(() => expect(uis.at(-1)?.serverOk).toBe(true));
+    // An archived vault is never kept up to date, whatever was chosen once.
+    expect(uis.at(-1)!.autoSync).toEqual({ [LIVE]: true, [OLD]: false });
+    expect(uis.at(-1)!.updatesFor).toBeNull();
+    act(() => void window.dispatchEvent(new Event("offline")));
+    await waitFor(() => expect(uis.at(-1)?.serverOk).toBe(false));
   });
 
   it("marks what is left out of downloads, for everyone and on this computer", async () => {

@@ -55,6 +55,12 @@ pub fn router(state: Arc<BridgeState>) -> Router {
         .route("/mine", get(mine))
         .route("/local", post(local))
         .route("/show", post(show))
+        .route("/people", get(people))
+        .route("/picture", get(picture))
+        .route("/home", get(home))
+        .route("/recent", get(recent))
+        .route("/refs", get(refs))
+        .route("/version-copy", post(version_copy))
         .route("/versions", get(versions))
         .route("/checkout", post(checkout))
         .route("/cancel-checkout", post(cancel_checkout))
@@ -113,8 +119,10 @@ async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
         "user": user,
         "vaultRoot": inner.snapshot.vault_root,
         "files": inner.snapshot.files.len(),
-        "api": 2,
+        "api": 3,
         "theme": theme,
+        "serverOk": state.ui(|u| u.server_ok),
+        "sync": state.ui(|u| u.sync.clone()),
     }))
 }
 
@@ -186,6 +194,8 @@ async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery
         "lock": f.lock,
         "here": here,
         "localVersion": local_version,
+        "autoSync": f.vault_id.as_deref().and_then(|v| state.ui(|u| u.auto_sync.get(v).copied())),
+        "leftOut": f.left_out,
     }))
     .into_response()
 }
@@ -647,16 +657,20 @@ struct CancelBody {
     path: String,
     #[serde(default)]
     discard: bool,
+    /// Only say whether it would be refused: nothing is released or replaced.
+    /// The task pane asks before it has SOLIDWORKS let go of the file.
+    #[serde(default)]
+    check: bool,
 }
 
 /// `POST /cancel-checkout {path, discard?}`: release the caller's lock WITHOUT
 /// checking in (no new version): the undo of a check-out. The copy goes back to
 /// read-only, since the file is no longer checked out.
 async fn cancel_checkout(State(state): State<Arc<BridgeState>>, Json(body): Json<CancelBody>) -> Response {
-    finish(cancel_work(state, body.path, body.discard)).await
+    finish(cancel_work(state, body.path, body.discard, body.check)).await
 }
 
-async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool) -> Response {
+async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check: bool) -> Response {
     let Some(file) = state.file_by_path(&path) else {
         return not_tracked(&path);
     };
@@ -691,7 +705,11 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool) -> Re
     };
     let mut as_of = modified(&path);
     let copy = local_copy(&path, &newest.sha256).await;
-    match cancel_step(&copy, discard) {
+    let step = cancel_step(&copy, discard);
+    if check && !matches!(step, CancelStep::KeepChanges | CancelStep::RefuseUnreadable(_)) {
+        return Json(json!({ "ok": true, "checked": true, "fileId": file.file_id })).into_response();
+    }
+    match step {
         CancelStep::Release => {}
         CancelStep::Fetch => {
             let payload = json!({ "op": "getLatest", "sha": newest.sha256, "destPath": path });
@@ -985,6 +1003,205 @@ async fn local(State(state): State<Arc<BridgeState>>, Json(body): Json<BatchBody
         items.push(json!({ "path": path, "here": here, "localVersion": num, "latestNum": row.get("version_num") }));
     }
     Json(json!({ "items": items })).into_response()
+}
+
+/// `GET /people`: who is who in the pane, and the colour of their face.
+async fn people(State(state): State<Arc<BridgeState>>) -> Response {
+    let me = state.session().map(|s| s.display_name.or(s.email));
+    let faces = state.ui(|u| u.faces.clone());
+    Json(json!({ "me": me, "faces": faces })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PictureQuery {
+    path: String,
+    /// An older version's bytes, from what this computer has seen.
+    #[serde(default)]
+    sha: Option<String>,
+    #[serde(default)]
+    size: Option<String>,
+}
+
+/// `GET /picture?path=`: the picture SOLIDWORKS saved in a vault file, as Helios
+/// shows it. Vault files only, inside the Helios folder only (`part_preview`
+/// checks the second again).
+async fn picture(State(state): State<Arc<BridgeState>>, Query(q): Query<PictureQuery>) -> Response {
+    let Some(file) = state.file_by_path(&q.path) else {
+        return not_tracked(&q.path);
+    };
+    let (Some(app), Some(root)) = (state.app_handle().cloned(), state.read().snapshot.vault_root.clone()) else {
+        return Json(json!({ "status": "none" })).into_response();
+    };
+    let reply = match q.sha {
+        Some(sha) => crate::commands::part_preview::cached_part_preview(app, sha, q.size).await,
+        None => crate::commands::part_preview::part_preview(app, root, file.local_path, None, q.size).await.map(Some),
+    };
+    match reply {
+        Ok(Some(r)) => Json(json!(r)).into_response(),
+        Ok(None) => Json(json!({ "status": "none" })).into_response(),
+        // Not here, or held by another program: nothing is known, which is not "none".
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "error": e, "code": "no_picture" }))).into_response(),
+    }
+}
+
+/// `GET /home`: what is newer in the vault that is open in Helios.
+async fn home(State(state): State<Arc<BridgeState>>) -> Response {
+    let (ids, vault) = state.ui(|u| (u.updates.iter().cloned().collect::<std::collections::HashSet<_>>(), u.updates_for.clone()));
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let mut files: Vec<&super::SnapshotFile> = inner.snapshot.files.iter().filter(|f| ids.contains(&f.file_id)).collect();
+    files.sort_by_key(|f| f.name.to_ascii_lowercase());
+    let items: Vec<serde_json::Value> = files.into_iter().map(|f| item(f, &root)).collect();
+    let name = vault.as_deref().and_then(|v| inner.snapshot.files.iter().find(|f| f.vault_id.as_deref() == Some(v)).and_then(|f| f.vault_name.clone()));
+    Json(json!({ "updates": items, "updatesFor": name, "known": vault.is_some() })).into_response()
+}
+
+/// `GET /recent`: the team's last check-ins, of files the person has.
+async fn recent(State(state): State<Arc<BridgeState>>) -> Response {
+    let Some(session) = state.session() else {
+        return no_session();
+    };
+    let rows = match state.recent_cached() {
+        Some(r) => r,
+        None => match supabase::recent_versions(&state.http, &session).await {
+            Ok(r) => {
+                state.remember_recent(r.clone());
+                r
+            }
+            Err(e) => return supa_error(e),
+        },
+    };
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    let by_id: std::collections::HashMap<&str, &super::SnapshotFile> = inner.snapshot.files.iter().map(|f| (f.file_id.as_str(), f)).collect();
+    let items: Vec<serde_json::Value> = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let f = by_id.get(r.get("file_id")?.as_str()?)?;
+            let mut i = item(f, &root);
+            let o = i.as_object_mut()?;
+            o.insert("versionNum".into(), json!(r.get("version_num")));
+            o.insert("author".into(), json!(author_of(&state, r)));
+            o.insert("at".into(), json!(r.get("created_at")));
+            o.insert("note".into(), json!(r.get("comment")));
+            Some(i)
+        })
+        .take(40)
+        .collect();
+    Json(json!({ "items": items })).into_response()
+}
+
+/// Drawings of a model, or the model of a drawing: the same name in the same
+/// vault, the nearest folder first.
+fn same_name<'a>(files: &'a [super::SnapshotFile], of: &super::SnapshotFile) -> Vec<&'a super::SnapshotFile> {
+    let split = |n: &str| n.rsplit_once('.').map(|(s, e)| (s.to_lowercase(), e.to_lowercase())).unwrap_or((n.to_lowercase(), String::new()));
+    let (stem, ext) = split(&of.name);
+    let want: &[&str] = if ext == "slddrw" { &["sldprt", "sldasm"] } else { &["slddrw"] };
+    let mut hits: Vec<&super::SnapshotFile> = files
+        .iter()
+        .filter(|f| f.vault_name == of.vault_name && f.file_id != of.file_id)
+        .filter(|f| {
+            let (s, e) = split(&f.name);
+            s == stem && want.contains(&e.as_str())
+        })
+        .collect();
+    let dir = |p: &str| super::norm_path(p).rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+    let home = dir(&of.local_path);
+    hits.sort_by_key(|f| (dir(&f.local_path) != home, f.local_path.len()));
+    hits
+}
+
+/// `GET /refs?path=`: what uses this file, what it uses, and its drawing, from
+/// what check-ins recorded. An assembly nobody has checked in since has none.
+async fn refs(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery>) -> Response {
+    let Some(file) = state.file_by_path(&q.path) else {
+        return not_tracked(&q.path);
+    };
+    let Some(session) = state.session() else {
+        return no_session();
+    };
+    let to = match supabase::refs_to(&state.http, &session, &file.file_id).await {
+        Ok(v) => v,
+        Err(e) => return supa_error(e),
+    };
+    let of = match &file.latest_version_id {
+        Some(v) => match supabase::refs_of(&state.http, &session, v).await {
+            Ok(v) => v,
+            Err(e) => return supa_error(e),
+        },
+        None => serde_json::Value::Null,
+    };
+    let heads: std::collections::HashSet<&str> =
+        to.as_array().into_iter().flatten().filter_map(|r| r.get("parent_version_id")?.as_str()).collect();
+    let kids: std::collections::HashSet<&str> =
+        of.as_array().into_iter().flatten().filter_map(|r| r.get("child_file_id")?.as_str()).collect();
+    let mut lost: Vec<String> = of
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("child_file_id").map(|c| c.is_null()).unwrap_or(true))
+        .filter_map(|r| r.get("child_path_hint")?.as_str().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()))
+        .collect();
+    lost.sort();
+    lost.dedup();
+    let inner = state.read();
+    let root = inner.snapshot.vault_root.clone().unwrap_or_default();
+    // Only a file's newest version counts as using it.
+    let list = |pick: &dyn Fn(&super::SnapshotFile) -> bool| -> Vec<serde_json::Value> {
+        let mut v: Vec<&super::SnapshotFile> = inner.snapshot.files.iter().filter(|f| pick(f)).collect();
+        v.sort_by_key(|f| f.name.to_ascii_lowercase());
+        v.into_iter().take(60).map(|f| item(f, &root)).collect()
+    };
+    let used_in = list(&|f| f.latest_version_id.as_deref().is_some_and(|v| heads.contains(v)));
+    let uses = list(&|f| kids.contains(f.file_id.as_str()));
+    let related: Vec<serde_json::Value> = same_name(&inner.snapshot.files, &file).into_iter().take(5).map(|f| item(f, &root)).collect();
+    Json(json!({ "usedIn": used_in, "uses": uses, "lost": lost, "related": related })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyBody {
+    path: String,
+    version_num: i64,
+}
+
+/// `POST /version-copy {path, versionNum}`: an older version as a read-only copy
+/// outside the vaults. The working copy is never touched, and where it goes is
+/// decided here (see `copy_dest`).
+async fn version_copy(State(state): State<Arc<BridgeState>>, Json(body): Json<CopyBody>) -> Response {
+    finish(version_copy_work(state, body)).await
+}
+
+async fn version_copy_work(state: Arc<BridgeState>, body: CopyBody) -> Response {
+    let Some(file) = state.file_by_path(&body.path) else {
+        return not_tracked(&body.path);
+    };
+    let Some(session) = state.session() else {
+        return no_session();
+    };
+    let row = match supabase::version_by_num(&state.http, &session, &file.file_id, body.version_num).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "there is no such version" }))).into_response(),
+        Err(e) => return supa_error(e),
+    };
+    let Some(sha) = row.get("sha256").and_then(|s| s.as_str()).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "that version cannot be read" }))).into_response();
+    };
+    let dest = super::copy_dest(&std::env::temp_dir().join("Helios versions"), &file.name, body.version_num, sha);
+    let path = dest.to_string_lossy().to_string();
+    // Read before and still what it was: nothing to fetch.
+    let have = crate::commands::scan_folder::file_sha256(path.clone()).await.map(|h| h.eq_ignore_ascii_case(sha)).unwrap_or(false);
+    if !have {
+        let payload = json!({ "op": "versionCopy", "sha": sha, "destPath": path });
+        if let Err(reason) = run_op(&state, payload, "the download did not complete").await {
+            return (StatusCode::BAD_GATEWAY, Json(json!({ "error": reason }))).into_response();
+        }
+    }
+    // A copy to look at: not to be mistaken for the file itself.
+    let _ = crate::commands::set_readonly::set_path_readonly(path.clone(), true);
+    Json(json!({ "ok": true, "path": path })).into_response()
 }
 
 /// `POST /show {path}`: the Helios window, at this file.
@@ -1426,6 +1643,27 @@ mod tests {
         assert_eq!(names("SDM27/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
         let (d, _) = list_dir(&files, "C:/V", "SDM27");
         assert_eq!((d["Chassis"].files, d["Chassis"].mine, d["Chassis"].others), (2, 1, 1));
+    }
+
+    #[test]
+    fn the_drawing_of_a_part_is_the_nearest_of_its_name() {
+        let f = |path: &str, vault: &str| super::super::SnapshotFile {
+            file_id: path.into(),
+            local_path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            vault_name: Some(vault.into()),
+            ..Default::default()
+        };
+        let files = vec![
+            f("C:/V/A/Drawings/Tab.SLDDRW", "A"),
+            f("C:/V/A/Parts/Tab.sldprt", "A"),
+            f("C:/V/A/Parts/tab.SLDDRW", "A"),
+            f("C:/V/B/Parts/Tab.SLDDRW", "B"),
+            f("C:/V/A/Parts/Tab2.SLDDRW", "A"),
+        ];
+        let names = |i: usize| same_name(&files, &files[i]).into_iter().map(|x| x.local_path.clone()).collect::<Vec<_>>();
+        assert_eq!(names(1), vec!["C:/V/A/Parts/tab.SLDDRW", "C:/V/A/Drawings/Tab.SLDDRW"]);
+        assert_eq!(names(2), vec!["C:/V/A/Parts/Tab.sldprt"]);
     }
 
     #[test]

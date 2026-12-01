@@ -137,8 +137,55 @@ pub async fn version_num_of(http: &reqwest::Client, s: &Session, file_id: &str, 
     Ok(rows.as_array().and_then(|r| r.first()).and_then(|r| r.get("version_num")).and_then(|n| n.as_i64()))
 }
 
+/// The newest check-ins the person can see, in every vault.
+pub async fn recent_versions(http: &reqwest::Client, s: &Session) -> SupaResult {
+    get_version_rows(http, s, &[
+        ("select", "id,file_id,version_num,author_id,comment,created_at".to_string()),
+        ("order", "created_at.desc".to_string()),
+        ("limit", "80".to_string()),
+    ])
+    .await
+}
+
+/// One version of a file by its number.
+pub async fn version_by_num(http: &reqwest::Client, s: &Session, file_id: &str, num: i64) -> Result<Option<Value>, SupaError> {
+    let rows = get_version_rows(http, s, &[
+        ("file_id", format!("eq.{file_id}")),
+        ("version_num", format!("eq.{num}")),
+        ("select", "id,version_num,sha256".to_string()),
+        ("limit", "1".to_string()),
+    ])
+    .await?;
+    Ok(rows.as_array().and_then(|r| r.first()).cloned())
+}
+
+/// What a version refers to (`pdm.refs`).
+pub async fn refs_of(http: &reqwest::Client, s: &Session, version_id: &str) -> SupaResult {
+    get_rows(http, s, "refs", &[
+        ("parent_version_id", format!("eq.{version_id}")),
+        ("select", "child_path_hint,child_file_id".to_string()),
+        ("limit", "1000".to_string()),
+    ])
+    .await
+}
+
+/// The versions that refer to a file. Not which are still a file's newest, which is all
+/// that counts: the caller knows those.
+pub async fn refs_to(http: &reqwest::Client, s: &Session, file_id: &str) -> SupaResult {
+    get_rows(http, s, "refs", &[
+        ("child_file_id", format!("eq.{file_id}")),
+        ("select", "parent_version_id".to_string()),
+        ("limit", "1000".to_string()),
+    ])
+    .await
+}
+
 async fn get_version_rows(http: &reqwest::Client, s: &Session, query: &[(&str, String)]) -> SupaResult {
-    let url = format!("{}/rest/v1/versions", s.supabase_url.trim_end_matches('/'));
+    get_rows(http, s, "versions", query).await
+}
+
+async fn get_rows(http: &reqwest::Client, s: &Session, table: &str, query: &[(&str, String)]) -> SupaResult {
+    let url = format!("{}/rest/v1/{table}", s.supabase_url.trim_end_matches('/'));
     let mut headers = base_headers(s)?;
     headers.insert(
         reqwest::header::HeaderName::from_static("accept-profile"),
