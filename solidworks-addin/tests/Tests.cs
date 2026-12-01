@@ -21,6 +21,8 @@ namespace HeliosVault.Tests
             int ok = 0, bad = 0;
             foreach (var m in typeof(Tests).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
+                Tests.Later = 0;
+                if (args.Length > 0 && !m.Name.StartsWith(args[0], StringComparison.Ordinal)) continue;
                 try { m.Invoke(null, null); ok++; }
                 catch (Exception ex) { bad++; Console.WriteLine("FAIL " + m.Name + ": " + (ex.InnerException ?? ex).Message); }
             }
@@ -42,12 +44,14 @@ namespace HeliosVault.Tests
         private static void Did(FakeSw sw, params string[] want) => Is(string.Join("; ", sw.Did), string.Join("; ", want), "SolidWorks");
         private static List<string> Writes(FakeBridge b) => b.Calls.Where(c => "checkout checkin cancel get add".Split(' ').Contains(c.Split(' ')[0])).ToList();
 
+        /// <summary>How much later it is.</summary>
+        internal static double Later;
         private static (PaneController, FakeBridge, FakeSw) New(params F[] files)
         {
             var b = new FakeBridge();
             b.All.AddRange(files);
-            var sw = new FakeSw();
-            return (new PaneController(b, sw, null, () => Now), b, sw);
+            var sw = new FakeSw { Disk = b.Find };
+            return (new PaneController(b, sw, null, () => Now.AddSeconds(Later)), b, sw);
         }
         private static F File(string path = P, string here = "current", int latest = 3, int local = 3) =>
             new F { Path = path, Folder = "CAR1/Chassis", Here = here, Latest = latest, Local = local };

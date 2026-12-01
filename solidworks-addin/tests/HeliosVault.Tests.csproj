@@ -15,6 +15,7 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Compile Include="*.cs" />
     <Compile Include="..\src\Core\*.cs;..\src\Ui\*.cs;..\src\HeliosBridge.cs;..\src\HeliosVaultControl.cs" LinkBase="Pane" />
+    <Compile Include="..\..\sw-helper\src\Rules.cs" LinkBase="Helper" />
     <EmbeddedResource Include="..\icons\icon_*.png" LogicalName="HeliosVault.%(Filename)%(Extension)" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Web.Extensions" />

@@ -345,6 +345,13 @@ namespace HeliosVault
         private readonly List<string> _released = new List<string>();
         private bool _closed;
 
+        /// <summary>SolidWorks begins to close.</summary>
+        public void Pause() => Close();
+        /// <summary>It did not after all.</summary>
+        public void Resume() { }
+        /// <summary>It can be seen: somebody may be looking at it.</summary>
+        public bool Visible = true;
+
         /// <summary>The pane is closing, on SolidWorks's thread. What SolidWorks had let go of it gets
         /// back; after that nothing here touches it, whatever still comes back from Helios.</summary>
         public void Close()

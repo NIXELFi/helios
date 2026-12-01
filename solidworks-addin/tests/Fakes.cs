@@ -12,6 +12,8 @@ namespace HeliosVault.Tests
         public int Latest = 1, Local;
         public int? Year;
         public bool Out, Mine, LeftOut;
+        /// <summary>Another number: other bytes on the disk.</summary>
+        public int Bytes = 1;
         public DateTime? Since;
         public List<object> Versions = new List<object>();
         public string Name => VaultItem.FileName(Path);
@@ -46,6 +48,9 @@ namespace HeliosVault.Tests
         public int Pid = 7;
         public long? UiAge, LocksAge;
         public readonly List<object> Working = new List<object>();
+        /// <summary>The folder of a vault Helios could not read.</summary>
+        public string Unread;
+        private bool Not(string p) => Unread != null && (p ?? "").StartsWith(Unread, StringComparison.OrdinalIgnoreCase);
         public bool Stopped;
         public void Stop() => Stopped = true;
 
@@ -83,6 +88,7 @@ namespace HeliosVault.Tests
         public Task<BridgeResult> Status(string path) => Say("status", path, () =>
         {
             var f = Find(path);
+            if (f == null && Not(path)) return Bad(503, "Helios has not read this vault yet.", "vault_not_read");
             if (f == null) return Ok(new { tracked = false, path });
             return Ok(new
             {
@@ -94,7 +100,7 @@ namespace HeliosVault.Tests
         });
 
         public Task<BridgeResult> StatusBatch(IEnumerable<string> paths) => Say("status-batch", null, () =>
-            Ok(new { items = paths.Select(p => { var f = Find(p); return f == null ? (object)new { path = p, tracked = false } : new { path = p, tracked = true, name = f.Name, checkedOut = f.Out, checkedOutByMe = f.Out && f.Mine, @lock = f.Lock }; }).ToArray() }));
+            Ok(new { items = paths.Select(p => { var f = Find(p); return f == null ? Not(p) ? new { path = p, unread = true } : (object)new { path = p, tracked = false } : new { path = p, tracked = true, name = f.Name, checkedOut = f.Out, checkedOutByMe = f.Out && f.Mine, @lock = f.Lock }; }).ToArray() }));
 
         public Task<BridgeResult> Local(IEnumerable<string> paths) => New("local", null, () =>
             Ok(new { items = paths.Select(Find).Where(f => f != null).Select(f => new { path = f.Path, here = f.Here, localVersion = f.Local == 0 ? (int?)null : f.Local, latestNum = f.Latest, savedIn = f.Year }).ToArray() }));
@@ -130,7 +136,7 @@ namespace HeliosVault.Tests
             f.Out = f.Mine = true;
             f.Since = new DateTime(2026, 12, 1, 9, 0, 0);
             bool fetched = f.Here == "behind";
-            if (fetched) { f.Here = "current"; f.Local = f.Latest; }
+            if (fetched) { f.Here = "current"; f.Local = f.Latest; f.Bytes++; }
             return Ok(new { ok = true, fetched });
         });
 
@@ -177,6 +183,7 @@ namespace HeliosVault.Tests
             var f = Find(path);
             if (check) return Ok(new { ok = true, @checked = true });
             if (f.Here == "edited" && !discard) return Bad(409, "changes", "local_changes");
+            if (f.Here == "edited") f.Bytes++;
             f.Out = f.Mine = false;
             f.Here = "current";
             return Ok(new { ok = true });
@@ -185,6 +192,7 @@ namespace HeliosVault.Tests
         public Task<BridgeResult> GetLatest(string path) => Say("get", path, () =>
         {
             var f = Find(path);
+            if (f.Here != "current") f.Bytes++;
             f.Here = "current";
             f.Local = f.Latest;
             return Ok(new { ok = true });
@@ -207,8 +215,17 @@ namespace HeliosVault.Tests
         /// <summary>Runs when the file is let go of: what somebody does meanwhile.</summary>
         public Action Meanwhile;
 
+        /// <summary>The bytes on disk, by Helios's file. With it, what SolidWorks shows is compared with them.</summary>
+        public Func<string, F> Disk;
+        private readonly Dictionary<string, int> _shows = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>What would have lost somebody's work: an older model that can be saved over newer bytes, or was.</summary>
+        public readonly List<string> Unsafe = new List<string>();
+        private bool Older(string path) => Disk?.Invoke(path) is F f && _shows.TryGetValue(path, out var b) && b != f.Bytes;
+        public void Shut(string path) { OpenDocs.Remove(path); Dirty.Remove(path); _shows.Remove(path); if (Front?.Path == path) Front = null; }
+
         public FakeSw Bring(string path, bool dirty = false)
         {
+            if (!OpenDocs.Contains(path) && Disk?.Invoke(path) is F f) _shows[path] = f.Bytes;
             Front = new DocInfo { Path = path, Title = VaultItem.FileName(path), Dirty = dirty, IsAssembly = path.EndsWith(".SLDASM", StringComparison.OrdinalIgnoreCase), Virtual = VaultItem.FileName(path).Contains("^") };
             OpenDocs.Add(path);
             if (dirty) Dirty.Add(path);
@@ -228,16 +245,24 @@ namespace HeliosVault.Tests
             if (!Dirty.Contains(path)) return true;
             Log("save", path);
             InCall?.Invoke();
+            if (Older(path)) Unsafe.Add("saved an older " + VaultItem.FileName(path) + " over the newest");
             if (SaveWorks) Dirty.Remove(path);
             return SaveWorks;
         }
-        public void SetWritable(string path, bool writable) => Log(writable ? "writable" : "readonly", path);
+        public void SetWritable(string path, bool writable)
+        {
+            Log(writable ? "writable" : "readonly", path);
+            if (writable && Older(path)) Unsafe.Add("an older " + VaultItem.FileName(path) + " can be saved over the newest");
+        }
         public bool ReleaseFile(string path) { Log("release", path); Meanwhile?.Invoke(); return true; }
         public bool Reload(string path, bool readOnly, bool discard)
         {
             if (!discard && Dirty.Contains(path)) { Log("reload-refused", path); return false; }
             Log("reload" + (readOnly ? " ro" : " rw") + (discard ? " discard" : ""), path);
             if (discard) Dirty.Remove(path);
+            if (!discard && !path.EndsWith(".SLDPRT", StringComparison.OrdinalIgnoreCase) && Dirty.Any(d => !string.Equals(d, path, StringComparison.OrdinalIgnoreCase)))
+                Unsafe.Add("read " + VaultItem.FileName(path) + " again over unsaved " + string.Join(", ", Dirty.Select(VaultItem.FileName)));
+            if (ReloadWorks && Disk?.Invoke(path) is F f) _shows[path] = f.Bytes;
             return ReloadWorks;
         }
         string ISwHost.Open(string path) { Log("open", path); return null; }

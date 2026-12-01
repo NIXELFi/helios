@@ -249,6 +249,8 @@ namespace HeliosVault
         }
 
         private bool _quiet;
+        internal void Pause() => Quiet();
+        internal void Resume() { }
 
         /// <summary>First of all when it closes, whoever says so: no timer runs, nothing is waited for,
         /// nothing here asks SolidWorks anything again. Twice does nothing.</summary>

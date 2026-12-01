@@ -60,30 +60,9 @@ namespace HeliosVault
             }
         }
 
-        private System.Threading.Tasks.TaskCompletionSource<bool> _idle = NewIdle();
-        private DateTime _idleAt = DateTime.MinValue;
-        private static System.Threading.Tasks.TaskCompletionSource<bool> NewIdle() =>
-            new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>SolidWorks has nothing to do. Very often: nothing is done here.</summary>
-        public void Idled()
-        {
-            _idleAt = DateTime.UtcNow;
-            if (_waits == 0) return;
-            _waits = 0;
-            var was = _idle;
-            _idle = NewIdle();
-            was.TrySetResult(true);
-        }
-        private int _waits;
-
-        /// <summary>It does not say so (or has not for two minutes, with its window enabled all along): what there is to go by is `Calm`.</summary>
-        public System.Threading.Tasks.Task Idle()
-        {
-            if (_sw == null || DateTime.UtcNow - _idleAt > TimeSpan.FromMinutes(2)) return System.Threading.Tasks.Task.CompletedTask;
-            _waits++;
-            return _idle.Task;
-        }
+        private readonly IdleGate _gate = new IdleGate();
+        public void Idled() => _gate.Idled();
+        public System.Threading.Tasks.Task Idle() => _sw == null ? System.Threading.Tasks.Task.CompletedTask : _gate.Next();
 
         private static T Try<T>(Func<T> f, T or)
         {
