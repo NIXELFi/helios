@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { IconArchive, IconBug, IconCopy, IconNotebook, IconRefresh, IconShoppingBag } from "@tabler/icons-react";
-import { Button, ConfirmDialog, Facts, Face, Icon, RadioList, Segmented, SubteamGlyph, Switch, OS, WORDS, plural, useIsDark, useNote, NoteBar } from "../../kit";
+import { Button, ConfirmDialog, Facts, Face, Icon, Popup, RadioList, Segmented, SubteamGlyph, Switch, OS, WORDS, plural, useIsDark, useNote, NoteBar } from "../../kit";
 import type { ShellServices } from "../../shell";
 import { useBusyReasons, useShell } from "../../shell";
-import type { LandingPref, ThemePref } from "../../../lib/prefs";
+import { DIM_AFTER, type LandingPref, type ThemePref } from "../../../lib/prefs";
 import { PLATFORM, diagnosticsText, openReleaseNotes, pushCloseToTray, revealAppData, useAutostart, useCfdDir, usePmSnapshots } from "../../../lib/app-settings";
 import { DEVICE_NOUN } from "../../../lib/platform";
 import { osNotify } from "../../../lib/os-notify";
@@ -121,6 +121,11 @@ export function Appearance({ s }: P) {
       <div className="nx-sys-body nx-scroll">
       <Rows title="Easier to see" note={OS === "mac" ? "Helios follows Increase contrast and Reduce motion in System Settings, Accessibility." : "Helios follows contrast themes and animation effects in Windows Settings, Accessibility."}>
         {null}
+      </Rows>
+      <Rows title="When you are away">
+        <Row label="Go almost black" note="After this long with nobody at the computer. Any key or a move of the mouse brings it back. Sync and downloads go on.">
+          <Popup label="Go almost black after" value={String(s.prefs.dimAfter)} options={DIM_AFTER.map((m) => ({ id: String(m), label: m === 0 ? "Off" : plural(m, "minute") }))} onChange={(v) => s.updatePrefs({ dimAfter: Number(v) })} />
+        </Row>
       </Rows>
       </div>
     </>

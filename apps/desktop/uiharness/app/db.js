@@ -15,7 +15,7 @@ const REL = {
   "finance.transactions": { txn_allocations: many("finance.txn_allocations", "txn_id") },
   "finance.reimbursements": { reimbursement_receipts: many("finance.reimbursement_receipts", "reimbursement_id") },
 };
-const PK = { "pm.task_owners": ["task_id", "owner_id"], "pm.task_subteams": ["task_id", "subteam_id"], "pm.task_dependencies": ["predecessor_id", "successor_id"], "pm.build_records": ["task_id"], "pm.project_hidden_subteams": ["project_id", "subteam_id"], "pm.project_subteams": ["project_id", "subteam_id"], "purchasing.approvals": ["item_id", "user_id"], "finance.discrepancy_resolutions": ["key"], "sim.runs": ["run_id"] };
+const PK = { "pm.task_owners": ["task_id", "owner_id"], "pm.task_subteams": ["task_id", "subteam_id"], "pm.task_dependencies": ["predecessor_id", "successor_id"], "pm.build_records": ["task_id"], "pm.project_hidden_subteams": ["project_id", "subteam_id"], "pm.project_subteams": ["project_id", "subteam_id"], "pm.project_cars": ["project_id"], "purchasing.approvals": ["item_id", "user_id"], "finance.discrepancy_resolutions": ["key"], "sim.runs": ["run_id"] };
 const SERIAL = new Set(["finance.transactions", "finance.txn_allocations", "finance.reimbursements", "finance.balance_entries", "finance.accounts", "purchasing.notifications", "finance.evidence", "finance.vendors"]);
 export class PgError extends Error { constructor(message, code = "P0001", status = 400) { super(message); this.code = code; this.status = status; } }
 

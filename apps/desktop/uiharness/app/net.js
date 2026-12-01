@@ -49,6 +49,7 @@ function rpc(name, args, r, u) {
 }
 function table(key, r, u, body) {
   const p = u.searchParams, prefer = r.headers.get("prefer") ?? "", back = prefer.includes("return=representation");
+  if (key === "pm.project_cars" && !db.has(key)) return E(new PgError("Could not find the table 'pm.project_cars' in the schema cache", "PGRST205", 404));
   if (!db.has(key)) misses.add("table " + key);
   const out = (rows, total = rows.length, off = 0, status = 200) => { const h = { "content-range": rows.length ? `${off}-${off + rows.length - 1}/${total}` : `*/${total}` }; if (r.method === "HEAD") return new Response(null, { status: 200, headers: h }); if (wantsOne(r)) return rows.length === 1 ? J(rows[0], h, status) : E(new PgError(`JSON object requested, multiple (or no) rows returned`, "PGRST116", 406)); return J(rows, h, status); };
   if (r.method === "GET" || r.method === "HEAD") { const s = db.select(key, p); return out(s.rows, s.total, s.off); }

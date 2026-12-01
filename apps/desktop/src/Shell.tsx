@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { AuthShell } from "./auth/AuthShell";
 import { ClassicFrame } from "./shell/ClassicFrame";
+import { AwayDim } from "./shell/AwayDim";
 import { useShellServices } from "./shell/useShellServices";
 import { Splash } from "./components/Splash";
 import { readPrefs } from "./lib/prefs";
@@ -21,6 +22,7 @@ export default function ShellRoot() {
   return (
     <AuthShell>
       <HeliosShell />
+      <AwayDim />
     </AuthShell>
   );
 }

@@ -10,7 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { useModalA11y } from "../lib/use-modal-a11y";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { usePrefs, type LandingPref, type ThemePref, type UiPref } from "../lib/prefs";
+import { DIM_AFTER, usePrefs, type LandingPref, type ThemePref, type UiPref } from "../lib/prefs";
 import { useBusyReasons } from "../shell/busy";
 import { osNotify } from "../lib/os-notify";
 import { IS_MAC, MOD_KEY } from "../lib/platform";
@@ -287,6 +287,16 @@ function GeneralTab() {
           />
         </Row>
         <LookRow />
+        <Row label="Dim when away" hint="The window goes almost black after this long with nobody at the computer. Any key or a move of the mouse brings it back.">
+          <select
+            aria-label="Dim when away"
+            value={prefs.dimAfter}
+            onChange={(e) => update({ dimAfter: Number(e.target.value) })}
+            className="rounded border border-helios-line bg-helios-base px-2 py-1 text-xs text-helios-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-asu-gold"
+          >
+            {DIM_AFTER.map((m) => <option key={m} value={m}>{m === 0 ? "Off" : `${m} min`}</option>)}
+          </select>
+        </Row>
       </Section>
       <Section title="Startup">
         <Row label="Open Helios on" hint="Which module a signed-in launch shows first. Signed out, Helios always opens on Logs.">

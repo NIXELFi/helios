@@ -42,6 +42,8 @@ export interface Prefs {
   /** Install + restart on its own when an update is found (after a short
    *  visible countdown) instead of waiting for the user to click Install. */
   autoUpdate: boolean;
+  /** Minutes with nobody at the computer until the window goes almost black. 0: never. */
+  dimAfter: number;
   notifications: {
     enabled: boolean;
     vault: boolean;
@@ -59,6 +61,7 @@ export const DEFAULT_PREFS: Prefs = {
   lastModule: null,
   closeToTray: true,
   autoUpdate: true,
+  dimAfter: 0,
   notifications: {
     enabled: true,
     vault: true,
@@ -70,6 +73,8 @@ export const DEFAULT_PREFS: Prefs = {
 
 const LANDING: ReadonlySet<string> = new Set<LandingPref>(["pm", "logs", "last"]);
 const THEMES: ReadonlySet<string> = new Set<ThemePref>(["system", "dark", "light"]);
+/** Off, then minutes. */
+export const DIM_AFTER: readonly number[] = [0, 1, 2, 5, 10, 15, 30, 60];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -89,6 +94,7 @@ export function sanitize(raw: unknown): Prefs {
     lastModule: typeof r.lastModule === "string" ? r.lastModule : null,
     closeToTray: bool(r.closeToTray, d.closeToTray),
     autoUpdate: bool(r.autoUpdate, d.autoUpdate),
+    dimAfter: DIM_AFTER.includes(r.dimAfter as number) ? (r.dimAfter as number) : d.dimAfter,
     notifications: {
       enabled: bool(n.enabled, d.notifications.enabled),
       vault: bool(n.vault, d.notifications.vault),
