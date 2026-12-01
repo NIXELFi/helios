@@ -15,6 +15,7 @@ a loopback connection (`apps/desktop/src-tauri/src/bridge/`), which decides and 
 | `src/SwHost.cs` | Everything asked of SOLIDWORKS (save, reload, read-only, open, insert, colours). |
 | `src/HeliosBridge.cs` | The client of the Helios app. |
 | `src/Core/PaneLine.cs` | Whether Helios is there and what it says is live; work that the line was cut under. |
+| `src/Core/PaneDrag.cs`, `src/Ui/DragOut.cs` | Dragging files out of the pane: what may be, and Windows's own drag. |
 | `src/Core/GuardedSw.cs` | SOLIDWORKS until the pane is closed; after that nothing touches it. |
 | `src/Core/Verdict.cs` | Whether a file is synced, and the checks that rests on. Not known is a dash, never a check. |
 | `src/Core/` | What the pane knows and does, and its sentences. No WPF, no SOLIDWORKS: this is what the tests run. |
@@ -109,6 +110,31 @@ while anything else is unsaved. Undoing a check-out discards only after the ques
 says what is deleted. Before SOLIDWORKS lets go for an undo, Helios is asked whether it
 would be refused; if it is refused after all, unsaved changes are saved, so SOLIDWORKS has
 its file again and nothing is lost.
+
+### Dragging files out
+
+A row of Vault, Parts, Yours or Home, or the picture of the file in front, is dragged as
+Explorer does it: Windows's own data object for the files (so SOLIDWORKS gets what it gets
+from Explorer), copy and link only. A move is not among what is allowed, so no target can take
+the vault's copy out of its folder. What is in the way is said when the drag would begin, and
+there is none: not here (with Get), saved in a newer SOLIDWORKS, not found, outside the Helios
+folder, saved inside the assembly, the open assembly itself. An older copy goes, with a warning
+that gets the newest. Nothing is got or checked out by dragging.
+
+Windows runs a message loop for as long as the button is down, on SOLIDWORKS's thread, with
+SOLIDWORKS's own handling of the drop inside it. Meanwhile:
+
+| | |
+|---|---|
+| `Poll`, `DocChanged`, `Refresh`, `Go`, pictures | run on, and find SOLIDWORKS in the middle of a call (`GuardedSw.Enter`): nothing is asked of it |
+| `Idle`, `Settled`, `Rest` | not at rest until the drag is over: what has to be done to a document waits |
+| `Beat` | goes on: whether Helios is there is no business of SOLIDWORKS's |
+| `Busy`, `CanAct` | no verb begins; none begins a drag either, nor does one begin inside another |
+| drawing | held back: the row that is dragged stays, and is drawn once after |
+| `Pause`, `Close`, the window gone | the drag is called off at its next step; what comes after finds a pane that is gone |
+
+One begins only with SOLIDWORKS at rest this moment (`RestedNow`). After a drop the parts are
+read again, soon and once more.
 
 ## Build and test
 

@@ -269,7 +269,7 @@ namespace HeliosVault
 
         private async Task Report(List<SwDocState> docs)
         {
-            var r = await _b.SwDocs(docs);
+            var r = await _b.SwDocs(docs, _sw.Year());
             if (!r.Ok) return;
             Unsaved = Json.List(r.Json, "items").Select(d => new VaultItem
             {

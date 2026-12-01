@@ -15,11 +15,11 @@ function Host(p: { deleted?: (r: string) => boolean | null; ask?: (n: string[]) 
   results = d.results;
   return <div ref={box} data-testid="box" />;
 }
-const drop = async (p: Parameters<typeof Host>[0], names = ["hub.SLDPRT"]) => {
+const drop = async (p: Parameters<typeof Host>[0], names = ["hub.SLDPRT"], own?: string) => {
   const r = render(<Host {...p} />);
   const files = names.map((name) => ({ name, arrayBuffer: async () => new ArrayBuffer(2) }));
   const e = new Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown };
-  e.dataTransfer = { types: ["Files"], items: files.map((f) => ({ kind: "file", webkitGetAsEntry: () => null, getAsFile: () => f })) };
+  e.dataTransfer = { types: ["Files", ...(own ? [own] : [])], getData: () => '["f1"]', files, items: files.map((f) => ({ kind: "file", webkitGetAsEntry: () => null, getAsFile: () => f })) };
   await act(async () => { r.getByTestId("box").dispatchEvent(e); await new Promise((x) => setTimeout(x, 20)); });
   r.unmount();
 };
@@ -52,4 +52,13 @@ it("with refuseExisting nothing that is there is written over, read only or not"
   h.there = false;
   await drop({ refuse: true });
   expect(h.write.mock.calls[0]!.at(2 as never)).toEqual({ createNew: true });
+});
+
+it("our own files, dragged out and dropped back, are never added", async () => {
+  await drop({}, ["hub.SLDPRT"], "application/x-helios-vault-files");
+  expect(h.add).not.toHaveBeenCalled();
+  expect(h.write).not.toHaveBeenCalled();
+  // Somebody else's are, as ever.
+  await drop({}, ["hub.SLDPRT"]);
+  expect(h.add).toHaveBeenCalledTimes(1);
 });

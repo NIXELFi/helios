@@ -2,7 +2,7 @@ import { IconAlertTriangle, IconDatabase, IconFolder, IconSettings, IconTrash, I
 import { Mark, type MenuItem } from "../kit";
 import { ModulePlaces, Place, PlaceHead } from "../shell";
 import { useBrowser } from "./ctx";
-import { DRAG_TYPE } from "./ListPane";
+import { ownDragIds } from "../../modules/vault/data/drag-out";
 import { leftFolder } from "./leftOut";
 import { folderMenu } from "./menus";
 import { usePlaceCounts } from "./useRows";
@@ -14,11 +14,8 @@ export function Places({ vaultMenu, onMoveDrop }: { vaultMenu: () => MenuItem[];
   const n = usePlaceCounts(v);
   const on = (k: string) => place.kind === k;
   const drop = (to: string | null) => (v.perms.isVaultAdmin ? (e: React.DragEvent) => {
-    const raw = e.dataTransfer.getData(DRAG_TYPE);
-    if (!raw) return;
-    try {
-      onMoveDrop(JSON.parse(raw) as string[], to);
-    } catch { /* not ours */ }
+    const ids = ownDragIds(e.dataTransfer);
+    if (ids?.length) onMoveDrop(ids, to);
   } : undefined);
   const pins = b.pins.map((id) => v.folderById.get(id)).filter((f): f is NonNullable<typeof f> => !!f);
   const inPin = place.kind === "folder" && place.folderId !== null && pins.some((p) => p.id === place.folderId);

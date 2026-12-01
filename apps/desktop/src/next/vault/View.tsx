@@ -25,6 +25,7 @@ import { useRows, RECENT_DAYS } from "./useRows";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
+import { noteRunningYear } from "../../modules/vault/data/drag-out";
 import { useSupabaseClient } from "@helios/auth";
 import { contextOf } from "../../modules/vault/data/useInContext";
 import { filesOf as filesOfRefs } from "./services/inContext";
@@ -110,6 +111,16 @@ function BrowserView({ v }: { v: VaultServices }) {
   const { open: openModule, openSearch } = useShell();
   const active = useModuleActive();
   const vaultId = v.vaultId!;
+
+  // What SolidWorks can open has to be known before somebody drags: a drag cannot wait.
+  useEffect(() => {
+    if (!active) return;
+    const ask = () => void noteRunningYear();
+    ask();
+    const t = setInterval(ask, 20_000);
+    window.addEventListener("focus", ask);
+    return () => { clearInterval(t); window.removeEventListener("focus", ask); };
+  }, [active]);
 
   /* ---------- where ---------- */
   const [raw, goRaw, coldPlace] = useModulePlace<unknown>("vault", null);

@@ -129,7 +129,13 @@ namespace HeliosVault.Tests
 
         public Task<BridgeResult> Mine() => New("mine", null, () => Ok(new { items = All.Where(f => f.Out && f.Mine).Select(Item).ToArray() }));
         public Task<BridgeResult> Show(string path) => New("show", path, () => Ok(new { ok = true }));
-        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs) => Say("sw-docs", null, () => Ok(new { items = Unsaved.ToArray() }));
+        public int Told;
+        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs, int year = 0)
+        {
+            Told = year;
+            return SwDocs1();
+        }
+        private Task<BridgeResult> SwDocs1() => Say("sw-docs", null, () => Ok(new { items = Unsaved.ToArray() }));
 
         public Task<BridgeResult> CheckOut(string path) => Say("checkout", path, () =>
         {

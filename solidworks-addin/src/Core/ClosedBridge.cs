@@ -24,7 +24,7 @@ namespace HeliosVault
         public Task<BridgeResult> Refs(string path) => Nothing;
         public Task<BridgeResult> Resolve(IEnumerable<string> paths) => Nothing;
         public Task<BridgeResult> VersionCopy(string path, long num) => Nothing;
-        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs) => Nothing;
+        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs, int year = 0) => Nothing;
         public Task<BridgeResult> CheckOut(string path) => Nothing;
         public Task<BridgeResult> CheckIn(string path, string note) => Nothing;
         public Task<BridgeResult> CancelCheckOut(string path, bool discard, bool check = false) => Nothing;

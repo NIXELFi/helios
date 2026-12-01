@@ -32,6 +32,8 @@ export interface SearchHit {
   /** Drawn at the right, 320 wide, when this hit has the keyboard. */
   preview?: () => ReactNode;
   open: () => void;
+  /** A file that can be dragged out of Helios. */
+  drag?: { draggable?: true; onDragStart?: (e: import("react").DragEvent) => void };
   /** Bigger is better. Use `matchScore`. */
   score: number;
 }

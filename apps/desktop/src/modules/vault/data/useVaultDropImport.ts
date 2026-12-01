@@ -1,3 +1,4 @@
+import { isOwnDrag } from "./drag-out";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { mkdir, writeFile, exists, stat } from "@tauri-apps/plugin-fs";
 import { useAddLocalFile, sha256Hex } from "./useAddLocalFile";
@@ -139,8 +140,10 @@ export function useVaultDropImport({
     // drags (board cards, workspace tabs) don't — ignore those entirely so
     // this hook never interferes with in-app drag-and-drop. Arrow consts (not
     // hoisted function declarations) so TS narrows `container` inside them.
+    // Files of the vault that were dragged out of Helios come back as "Files" too:
+    // those are ours already, and are never added again.
     const isFileDrag = (e: DragEvent): boolean =>
-      Array.from(e.dataTransfer?.types ?? []).includes("Files");
+      Array.from(e.dataTransfer?.types ?? []).includes("Files") && !isOwnDrag(e.dataTransfer);
 
     const onDragOver = (e: DragEvent) => {
       if (!isFileDrag(e)) return;

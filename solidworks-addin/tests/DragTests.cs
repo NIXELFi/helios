@@ -113,6 +113,22 @@ namespace HeliosVault.Tests
             Is(c.PartsTally.Outside, 0);
         }
 
+        public static void Drag_helios_is_told_which_solidworks_runs()
+        {
+            var (c, b, sw) = New(File());
+            sw.SwYear = 2024;
+            c.Poll().Wait();
+            Is(b.Told, 2024);
+            using (var p = new Port(_ => Port.Http(200, "{\"items\":[]}")))
+            using (var l = new Line1().Say(p.Number))
+            {
+                In(l.B.SwDocs(new SwDocState[0], 2024));
+                Yes(p.Heard[0].Contains("\"year\":2024"), p.Heard[0]);
+                In(l.B.SwDocs(new SwDocState[0]));
+                Yes(p.Heard[1].Contains("\"year\":null"), p.Heard[1]);
+            }
+        }
+
         // -- when ------------------------------------------------------------------------------
 
         public static void Drag_never_begins_while_solidworks_or_the_pane_is_at_something()

@@ -26,6 +26,7 @@ interface Row {
   preview?: () => ReactNode;
   run: () => void;
   score: number;
+  drag?: SearchHit["drag"];
 }
 
 const THINGS = "things";
@@ -177,13 +178,13 @@ function Open({ initial, onClose }: { initial: string; onClose: () => void }) {
     if (!query) {
       const here = cmds.filter((_, i) => !commands[i]!.quiet && (commands[i]!.module === s.active || commands[i]!.module === undefined)).slice(0, 8).map((r) => ({ ...r, group: "Commands here" }));
       return [
-        ...recent.map(({ r, hit }): Row => ({ key: r.key, group: "Recent", kind: hit.kind, title: hit.title, fact: hit.fact, icon: hit.picture ? undefined : (KIND_ICON[hit.kind] ?? IconFile), picture: hit.picture, preview: hit.preview, run: hit.open, score: 0 })),
+        ...recent.map(({ r, hit }): Row => ({ key: r.key, group: "Recent", kind: hit.kind, title: hit.title, fact: hit.fact, icon: hit.picture ? undefined : (KIND_ICON[hit.kind] ?? IconFile), picture: hit.picture, preview: hit.preview, run: hit.open, score: 0, drag: hit.drag })),
         ...here,
         ...places,
         ...own,
       ];
     }
-    const things: Row[] = sources.flatMap((src) => (hits[src.id] ?? []).map((h): Row => ({ key: `${src.id}:${h.id}`, group: THINGS, kind: h.kind, title: h.title, fact: h.fact, icon: h.picture ? undefined : (KIND_ICON[h.kind] ?? IconFile), picture: h.picture, preview: h.preview ?? (() => <PlainPreview icon={KIND_ICON[h.kind] ?? IconFile} title={h.title} lines={[h.fact, src.scope]} />), run: h.open, score: h.score })));
+    const things: Row[] = sources.flatMap((src) => (hits[src.id] ?? []).map((h): Row => ({ key: `${src.id}:${h.id}`, group: THINGS, kind: h.kind, title: h.title, fact: h.fact, icon: h.picture ? undefined : (KIND_ICON[h.kind] ?? IconFile), picture: h.picture, preview: h.preview ?? (() => <PlainPreview icon={KIND_ICON[h.kind] ?? IconFile} title={h.title} lines={[h.fact, src.scope]} />), run: h.open, score: h.score, drag: h.drag })));
     return arrange(things, places.filter((r) => r.score > 0), [...cmds, ...own].filter((r) => r.score > (query && r.group === "Commands" ? 16 : 0)));
   }, [q, s, commands, sources, tools, hits, recent, open, openHelp]);
 
@@ -253,6 +254,7 @@ function Open({ initial, onClose }: { initial: string; onClose: () => void }) {
                     className="nx-hit"
                     data-tip={r.why ?? undefined}
                     onPointerMove={(e) => (e.movementX || e.movementY) && i !== at && setAt(i)}
+                    {...(r.drag ?? {})}
                     onClick={() => go(r)}
                     onContextMenu={(e) => openContextMenu(e, [{ label: "Open", keys: "Enter", run: () => go(r), why: r.why }, r.kind !== "place" && r.kind !== "command" && { label: "Copy name", run: () => void navigator.clipboard?.writeText(r.title) }])}
                   >

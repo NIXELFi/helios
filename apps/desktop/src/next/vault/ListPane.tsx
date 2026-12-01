@@ -1,4 +1,4 @@
-import { forwardRef, useMemo, type DragEvent, type ReactNode, type Ref } from "react";
+import { forwardRef, useMemo, type ReactNode, type Ref } from "react";
 import { DataList, Face, FileName, FolderTile, OS, cx, PartPicture, firstName, nameWidth, plural, sizeText, useSize, type Column, type DataListHandle, type ListGroup, type MenuItem, type Selection } from "../kit";
 import { HereCell, RowPicture, hereMark, WithCell, FolderHere, FolderWith } from "./cells";
 import { changedAt, shelves, type Row, type Shelf, type Sort } from "./rows";
@@ -8,6 +8,8 @@ import { changedText, describe, filesText, hereFull, withText } from "./words";
 import type { Rows } from "./useRows";
 import { useAnyPicture } from "./usePictured";
 import { useBrowser } from "./ctx";
+import { canMove, dragProps, draggedRows } from "./dragOut";
+import { ownDragIds } from "../../modules/vault/data/drag-out";
 import { useRowJobs } from "./services/jobs";
 
 const NAME_GROW = 1.6;
@@ -16,7 +18,6 @@ const HERE_W = 178;
 const HERE_WIN = 196;
 const WITH_W = 112;
 const WITH_WIN = 124;
-export const DRAG_TYPE = "application/x-helios-vault-files";
 
 interface Props {
   rows: Rows;
@@ -186,7 +187,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
     }] : []),
   ], [showNote, showChanged, rows.rolls, jobFiles, nameOf, p.folders, v.folderById, v.vault, v.leaveOut?.test, onlyFolders, hereW, withW, longRoom]);
 
-  const canMove = v.perms.isVaultAdmin && !v.offlineSince;
+  const mayMove = canMove(v);
   return (
     <div ref={box} className="nx-vault-pane">
       <DataList<Row>
@@ -216,29 +217,18 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
         rowProps={(r) => ({
           className: !showNote ? undefined : isLong(r) ? "nx-vault-long" : isOpen(r) ? "nx-vault-run" : undefined,
           ...(r.kind === "folder" ? { "data-folder-id": r.folder.id } : {}),
-          ...(canMove && r.kind === "file"
-            ? {
-                draggable: true,
-                onDragStart: (e: DragEvent) => {
-                  const ids = p.sel.ids.has(r.id) ? [...p.sel.ids].filter((id) => rows.byId.get(id)?.kind === "file") : [r.id];
-                  e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
-                  e.dataTransfer.effectAllowed = "move";
-                },
-              }
-            : {}),
+          ...(r.kind === "folder" ? {} : dragProps(b, () => draggedRows(r, p.sel.ids, rows.byId))),
         })}
         canDropAt={(r, e) => {
-          const types = [...e.dataTransfer.types];
+          // Our own come back as files too, when Windows drags them: a move for who may, nothing for others.
+          if (ownDragIds(e.dataTransfer) !== null) return mayMove && r?.kind === "folder";
           // Files from Explorer or Finder are taken by the import, which also reads the folder under the pointer.
-          if (types.includes("Files")) return r?.kind === "folder";
-          return types.includes(DRAG_TYPE) && r?.kind === "folder";
+          return [...e.dataTransfer.types].includes("Files") && r?.kind === "folder";
         }}
         onDropAt={(r, e) => {
-          const raw = e.dataTransfer.getData(DRAG_TYPE);
-          if (!raw || r?.kind !== "folder") return;
-          try {
-            p.onMoveDrop(JSON.parse(raw) as string[], r.folder.id);
-          } catch { /* not ours */ }
+          const ids = ownDragIds(e.dataTransfer);
+          if (!ids?.length || !mayMove || r?.kind !== "folder") return;
+          p.onMoveDrop(ids, r.folder.id);
         }}
       />
     </div>

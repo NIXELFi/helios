@@ -1,3 +1,8 @@
+import { beginDrag } from "../../modules/vault/data/drag-out";
+import { toast } from "../../modules/vault/data/toast";
+import { IS_WINDOWS } from "../../lib/platform";
+import { dragFile } from "../vault/dragOut";
+import { vaultStore } from "../vault/services/store";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconBook, IconFolder, IconShoppingBag } from "@tabler/icons-react";
 import type { TaskRow } from "@helios/pm-ui";
@@ -44,6 +49,28 @@ export default function Sources({ enabled }: { enabled: boolean }) {
 
 const MAX = 24;
 
+/** A file out of the results. What is in the way is said in the Vault, where it can be got. */
+export function searchDrag(id: string, show: () => void): SearchHit["drag"] {
+  if (!IS_WINDOWS) return undefined;
+  return {
+    draggable: true,
+    onDragStart: (e) => {
+      const v = vaultStore.get();
+      const f = v?.fileById.get(id);
+      const st = v?.states.get(id);
+      const here = v && f && st ? [dragFile(f, st)] : [];
+      void beginDrag(e, {
+        files: here, root: v?.root ?? null, mayMove: false,
+        say: (s) => {
+          toast(s.text, s.error ? "error" : "info");
+          if (s.error) show();
+        },
+        get: () => show(),
+      });
+    },
+  };
+}
+
 function Files() {
   const { open } = useShell();
   const v = useTodayVault(useSearchOpen());
@@ -60,6 +87,7 @@ function Files() {
       picture: <PartPicture path={f.local?.path ?? null} sha={f.local?.sha ?? f.latestSha} name={f.name} mini dashed={f.state === "draft"} />,
       preview: () => <FilePreview file={f} words={f.state === "draft" ? "Private to you until you check it in." : stageWords({ ...f, note: null }, { now: new Date() }) || (f.size ? sizeText(f.size) : "")} extra={extra ? `Property ${extra}` : null} />,
       open: () => open("vault", { kind: "file", fileId: f.id }),
+      drag: searchDrag(f.id, () => open("vault", { kind: "file", fileId: f.id })),
     };
   };
   useSearchSource({

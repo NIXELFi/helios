@@ -44,6 +44,15 @@ export function ToastHost({ store }: { store: ToastStore }) {
             >
               {t.message}
             </span>
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => { store.dismiss(t.id); t.action!.run(); }}
+                className="shrink-0 rounded border border-asu-gold/60 px-1.5 py-0.5 text-helios-text hover:bg-asu-gold/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-asu-gold"
+              >
+                {t.action.label}
+              </button>
+            )}
             <button
               type="button"
               aria-label="Dismiss notification"

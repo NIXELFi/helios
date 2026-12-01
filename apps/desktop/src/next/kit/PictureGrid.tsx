@@ -1,4 +1,4 @@
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode, type Ref } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode, type Ref, type HTMLAttributes } from "react";
 import { cx } from "./cx";
 import { OS } from "./os";
 import { openContextMenu, openMenu, type MenuItem } from "./float";
@@ -37,6 +37,8 @@ export interface PictureGridProps<T> {
   empty?: ReactNode;
   cellTestId?: string;
   cellClass?: (item: T) => string | undefined;
+  /** More on a cell: what makes it draggable. */
+  cellProps?: (item: T) => HTMLAttributes<HTMLElement>;
 }
 
 interface Seg<T> { group: ListGroup<T>; col: number; span: number }
@@ -68,9 +70,9 @@ export function packGroups(groups: readonly { items: number; wide: boolean; alon
   return out;
 }
 
-const Cell = memo(function Cell({ id, selected, focused, cold, lead, cursor, col, label, picture, caption, testId, className }: { id: string; cursor: boolean; col: number; selected: boolean; focused: boolean; cold: boolean; lead: boolean; label: string; picture: ReactNode; caption: ReactNode; testId?: string; className?: string }) {
+const Cell = memo(function Cell({ id, selected, focused, cold, lead, cursor, col, label, picture, caption, testId, className, props }: { props?: HTMLAttributes<HTMLElement>; id: string; cursor: boolean; col: number; selected: boolean; focused: boolean; cold: boolean; lead: boolean; label: string; picture: ReactNode; caption: ReactNode; testId?: string; className?: string }) {
   return (
-    <div role="option" id={`nx-cell-${id}`} aria-selected={selected} aria-label={label} data-id={id} data-t={testId} className={cx("nx-gcell", selected && "nx-sel", focused && "nx-foc", cold && "nx-cold", lead && "nx-lead", cursor && "nx-cursor", className)} style={{ gridColumnStart: col + 1 }}>
+    <div {...props} role="option" id={`nx-cell-${id}`} aria-selected={selected} aria-label={label} data-id={id} data-t={testId} className={cx("nx-gcell", selected && "nx-sel", focused && "nx-foc", cold && "nx-cold", lead && "nx-lead", cursor && "nx-cursor", className)} style={{ gridColumnStart: col + 1 }}>
       <div className="nx-gpic">{picture}</div>
       <div className="nx-gcap">{caption}</div>
     </div>
@@ -244,7 +246,18 @@ function Inner<T>(p: PictureGridProps<T>, handle: Ref<DataListHandle>) {
         const r = from(e);
         if (presses.strayed(r?.id ?? null, e)) return;
         if (!r) onSelect({ ...selection, ids: new Set(), anchor: null, hand: true });
-        else onSelect(click(selection, order, r.id, { shift: e.shiftKey, mod: OS === "mac" ? e.metaKey : e.ctrlKey }));
+        else {
+          const m = { shift: e.shiftKey, mod: OS === "mac" ? e.metaKey : e.ctrlKey };
+          // Pressing inside a selection keeps it for a drag; the release narrows it.
+          if (selection.ids.has(r.id) && !m.shift && !m.mod && selection.ids.size > 1) return;
+          onSelect(click(selection, order, r.id, m));
+        }
+      }}
+      onClick={(e) => {
+        if ((e.target as Element).closest("button, a, input")) return;
+        const r = from(e);
+        const m = { shift: e.shiftKey, mod: OS === "mac" ? e.metaKey : e.ctrlKey };
+        if (r && selection.ids.size > 1 && selection.ids.has(r.id) && !m.shift && !m.mod && e.detail === 1) onSelect(click(selection, order, r.id, {}));
       }}
       onDoubleClick={(e) => {
         const id = presses.opened(from(e)?.id ?? null);
@@ -286,7 +299,7 @@ function Inner<T>(p: PictureGridProps<T>, handle: Ref<DataListHandle>) {
                   const selected = selection.ids.has(id);
                   const row: RowState = { selected, lead: selection.lead === id, focused: selected && hasFocus && selection.hand, cold: selected && !selection.hand };
                   return (
-                    <Cell key={id} id={id} {...row} cursor={cursor === id} col={col} label={describe ? `${getLabel(item)}, ${describe(item)}` : getLabel(item)} picture={p.picture(item)} caption={p.caption(item, row, cellW)} testId={p.cellTestId} className={p.cellClass?.(item)} />
+                    <Cell key={id} id={id} {...row} cursor={cursor === id} col={col} label={describe ? `${getLabel(item)}, ${describe(item)}` : getLabel(item)} picture={p.picture(item)} caption={p.caption(item, row, cellW)} testId={p.cellTestId} className={p.cellClass?.(item)} props={p.cellProps?.(item)} />
                   );
                 })}
               </div>

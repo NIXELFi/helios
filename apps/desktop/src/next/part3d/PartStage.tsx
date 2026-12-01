@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode, type Ref } from "react";
-import { IconRotate3d, IconArrowsMaximize, IconFocusCentered, IconPhoto, IconRotate2, IconZoomIn, IconZoomOut } from "@tabler/icons-react";
+import { IconDragDrop, IconRotate3d, IconArrowsMaximize, IconFocusCentered, IconPhoto, IconRotate2, IconZoomIn, IconZoomOut } from "@tabler/icons-react";
 import { cx } from "../kit/cx";
 import { ToolButton } from "../kit/Button";
 import { Stage } from "../kit/Stage";
@@ -40,6 +40,8 @@ export interface PartViewState {
 }
 
 export interface PartViewProps {
+  /** What makes the picture draggable out of Helios. */
+  dragOut?: { draggable?: true; onDragStart?: (e: React.DragEvent) => void };
   /** Local file and the LOCAL sha, or null and a version's sha. See `usePartPreview`. */
   path: string | null | undefined;
   sha: string | null | undefined;
@@ -89,7 +91,7 @@ const STEP = Math.PI / 12;
  * parent. Use `PartStage` unless you lay out the stage yourself.
  */
 export const PartView = forwardRef(function PartView(
-  { path, sha, name, live = true, wheel = "always", pad = 16, className, onState, model: given, link, rest = true, spin = false, turnButton }: PartViewProps,
+  { path, sha, name, live = true, wheel = "always", pad = 16, className, onState, model: given, link, rest = true, spin = false, turnButton, dragOut }: PartViewProps,
   ref: Ref<PartHandle>,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -356,6 +358,8 @@ export const PartView = forwardRef(function PartView(
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onLostPointerCapture={onUp}
+      // A part that can be turned is turned by dragging it: then only the tool drags the file.
+      {...(up || canTurn ? {} : dragOut ?? {})}
       onDoubleClick={up ? () => scene.current?.fit() : undefined}
       onKeyDown={up ? onKey : undefined}
     >
@@ -422,6 +426,7 @@ export const PartStage = forwardRef(function PartStage(
         on || can || tools || onFullWindow ? (
           <>
             {tools}
+            {(on || can) && view.dragOut && <span className="nx-p3d-drag" {...view.dragOut}><ToolButton icon={IconDragDrop} label="Drag into SolidWorks" testId="stage-drag" onClick={() => {}} /></span>}
             {can && <ToolButton icon={IconRotate3d} label="Turn in 3D" testId="stage-3d" onClick={() => { inner.current?.turnOn(true); inner.current?.focus(); }} />}
             {on && posted && view.rest !== false && <ToolButton icon={IconPhoto} label="Back to the picture" onClick={() => inner.current?.turnOn(false)} />}
             {on && (

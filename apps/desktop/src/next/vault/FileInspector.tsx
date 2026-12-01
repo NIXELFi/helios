@@ -14,6 +14,7 @@ import type { VaultFile, Version } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
 import { formatMass, parseMassGrams } from "../../modules/vault/lib/massStats";
 import { useBrowser } from "./ctx";
+import { dragFile, dragProps } from "./dragOut";
 import { FileLine } from "./Lines";
 import { bytesWhy, checkInWhy, checkOutWhy, getFileWhy, getVersionWhy, getWhy, putBackWhy, serverWhy, writeWhy } from "./guards";
 import { addLocals, fileMenu, localMenu, openPart, putBackLocal, putBackLocalWhy } from "./menus";
@@ -74,6 +75,8 @@ export function FileInspector({ file, st, versions, stageH, side }: { file: Vaul
       height={stageH}
       onFullWindow={() => b.openViewer({ kind: "part" })}
       stageClassName="nx-vault-stage"
+      // An older version shown here is no file on this computer.
+      dragOut={old ? undefined : dragProps(b, () => [dragFile(file, st)])}
     />
   );
   const body = (

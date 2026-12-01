@@ -10,6 +10,8 @@ import { useDeleteFile } from "../data/useDeleteFile";
 import { useVaultDropImport } from "../data/useVaultDropImport";
 import { folderPath, isDescendantOf, nearestLiveAncestor, selectionAfterPartialDelete } from "../data/folder-paths";
 import * as diskGuard from "../data/disk-guard";
+import { beginDrag, noteRunningYear, type DragFile } from "../data/drag-out";
+import { IS_WINDOWS } from "../../../lib/platform";
 import { matchLocal } from "../data/local-match";
 import { revealInExplorer } from "../data/reveal";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -449,6 +451,35 @@ export function BrowseScreen() {
     [allFiles, vaultId, moveFile, vaultFolderPath, folders, vault, refetchAllFiles, rescan],
   );
 
+  // Out of Helios, into SolidWorks or a folder. Which files are here, older or of a newer
+  // SolidWorks is known before anybody drags: a drag cannot wait for it.
+  useEffect(() => {
+    if (!IS_WINDOWS) return;
+    const ask = () => void noteRunningYear();
+    ask();
+    const t = setInterval(ask, 20_000);
+    window.addEventListener("focus", ask);
+    return () => { clearInterval(t); window.removeEventListener("focus", ask); };
+  }, []);
+  const handleDragOut = (e: React.DragEvent, ids: FileId[]) => {
+    e.stopPropagation();
+    const all = new Map((allFiles ?? []).map((f) => [f.id, f]));
+    const picked = ids.flatMap((id) => { const f = all.get(id); return f ? [f] : []; });
+    const get = (gets: string[]) => bulk.start(picked.filter((f) => gets.includes(f.id)));
+    void beginDrag(e, {
+      files: picked.map((f): DragFile => {
+        const m = matchLocal(f, localFiles ?? null, versionsByFileId, folders ?? []);
+        // A copy that nobody may write to and that is not the newest is an older one.
+        const older = m.status === "modified" && m.local?.readonly === true;
+        return { id: f.id, name: f.name, path: m.local?.absolutePath ?? null, sha: m.local?.sha256 ?? null, here: localFiles ? !!m.local : null, older: older ? { have: null, newest: f.latest?.version_num ?? null } : null };
+      }),
+      root: heliosRoot,
+      mayMove: isVaultAdmin,
+      say: (s) => toast(s.text, s.error ? "error" : "info", s.action ? { action: s.action, durationMs: 12_000 } : undefined),
+      get,
+    });
+  };
+
   // Subfolders of the current view, shown as navigable rows in the file table
   // (file-manager convention) — a folder of folders is not a dead end.
   const childFolders = useMemo(
@@ -563,6 +594,7 @@ export function BrowseScreen() {
               dropHoverId={dropImport.hoverFolderId}
               holderLabelById={holderEmailById}
               onMoveFile={isVaultAdmin ? handleMoveFile : undefined}
+              onDragOut={IS_WINDOWS ? handleDragOut : undefined}
               leaveOut={leaveOut}
             />
           ) : foldersLoading ? (
@@ -635,6 +667,7 @@ export function BrowseScreen() {
               folders={folders ?? []}
               propertiesMap={vaultPropertiesMap}
               onPick={jumpToFile}
+              onDragOut={IS_WINDOWS ? handleDragOut : undefined}
             />
             <DetailPaneToggle hidden={detailPane.hidden} onToggle={detailPane.toggleHidden} />
           </div>
@@ -866,6 +899,7 @@ export function BrowseScreen() {
                   onRowMenu={(f, x, y) =>
                     handleTreeContextMenu({ kind: "files", files: [f] }, x, y)
                   }
+                  onDragOut={IS_WINDOWS ? handleDragOut : undefined}
                   childFolders={childFolders}
                   onOpenFolder={(id) => setSelectedFolder(id)}
                   fileCountByFolder={folderCounts}

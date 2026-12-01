@@ -196,3 +196,38 @@ describe("<FolderTree>", () => {
     expect(next.files.has("x2")).toBe(true);
   });
 });
+
+describe("dragging files out of the tree, and back", () => {
+  const files = [{ id: "a", vault_id: "v", folder_id: null, name: "Tab.SLDPRT", latest_version_id: null, created_at: "x" }, { id: "b", vault_id: "v", folder_id: null, name: "Rib.SLDPRT", latest_version_id: null, created_at: "x" }] as unknown as VaultFile[];
+  const OWN = "application/x-helios-vault-files";
+  const back = { types: ["Files", OWN], getData: (t: string) => (t === OWN ? '["a","b"]' : ""), files: [], dropEffect: "" };
+
+  it("a leaf begins it with all that is picked", () => {
+    const out = vi.fn();
+    const sel = { files: new Set(["a", "b"]), folders: new Set<string>() };
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} treeSelection={sel} onTreeSelectionChange={() => {}} onDragOut={out} />);
+    const leaf = screen.getByText("Tab.SLDPRT").closest('[data-row-kind="file"]')!;
+    expect(leaf).toHaveAttribute("draggable", "true");
+    fireEvent.dragStart(leaf, { dataTransfer: { types: [], setData: () => {} } });
+    expect(out.mock.calls[0]![1]).toEqual(["a", "b"]);
+  });
+
+  it("our own come back as files and are moved by an admin", () => {
+    const onMoveFile = vi.fn();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFile={onMoveFile} onDragOut={() => {}} />);
+    const row = screen.getByRole("button", { name: "chassis" });
+    fireEvent.dragOver(row, { dataTransfer: back });
+    fireEvent.drop(row, { dataTransfer: back });
+    expect(onMoveFile.mock.calls).toEqual([["a", "f1"], ["b", "f1"]]);
+  });
+
+  it("nothing is done with them for others, nor with files from Explorer", () => {
+    const onMoveFile = vi.fn();
+    const r = render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onDragOut={() => {}} />);
+    fireEvent.drop(screen.getByRole("button", { name: "chassis" }), { dataTransfer: back });
+    r.unmount();
+    render(<FolderTree folders={folders} selected={null} onSelect={() => {}} files={files} onMoveFile={onMoveFile} />);
+    fireEvent.drop(screen.getByRole("button", { name: "chassis" }), { dataTransfer: { types: ["Files"], getData: () => "", files: [] } });
+    expect(onMoveFile).not.toHaveBeenCalled();
+  });
+});

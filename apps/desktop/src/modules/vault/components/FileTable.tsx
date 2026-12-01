@@ -61,6 +61,8 @@ interface Props {
    * about right-click.
    */
   onRowMenu?: (file: VaultFile, x: number, y: number) => void;
+  /** Begin dragging this file (all that are ticked, when it is) out of Helios. */
+  onDragOut?: (e: React.DragEvent, ids: FileId[]) => void;
   /**
    * Direct subfolders of the current view, rendered as navigable rows ABOVE
    * the files (file-manager convention). Without these, a folder containing
@@ -291,6 +293,7 @@ export function FileTable({
   downloadMode = "auto",
   openInSw,
   onRowMenu,
+  onDragOut,
   childFolders = [],
   onOpenFolder,
   fileCountByFolder,
@@ -473,6 +476,8 @@ export function FileTable({
               // In, Get Latest, …) into its own name (FileTable aria-label
               // a11y smell).
               aria-labelledby={`file-row-name-${f.id}`}
+              draggable={!!onDragOut}
+              onDragStart={onDragOut && ((e) => onDragOut(e, selectedIds?.has(f.id) ? [...selectedIds] : [f.id]))}
               onClick={() => onSelect(f.id)}
               // Double-click = file-manager convention: jump to the local
               // copy in Explorer when one exists (single click already opens

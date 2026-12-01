@@ -53,7 +53,7 @@ namespace HeliosVault
         Task<BridgeResult> Refs(string path);
         Task<BridgeResult> Resolve(IEnumerable<string> paths);
         Task<BridgeResult> VersionCopy(string path, long num);
-        Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs);
+        Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs, int year = 0);
         Task<BridgeResult> CheckOut(string path);
         Task<BridgeResult> CheckIn(string path, string note);
         /// <summary>`discard`: the person said yes to losing the changes in the copy.</summary>
@@ -295,8 +295,8 @@ namespace HeliosVault
         /// <summary>Tell Helios which documents SOLIDWORKS holds with unsaved
         /// changes, including assemblies it loaded behind the open part. The reply
         /// lists those the user has not checked out.</summary>
-        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs) =>
-            Post("/sw-docs", new { docs = docs.Select(d => new { path = d.Path, dirty = d.Dirty, readOnly = d.ReadOnly, visible = d.Visible }).ToArray() }, Quick);
+        public Task<BridgeResult> SwDocs(IEnumerable<SwDocState> docs, int year = 0) =>
+            Post("/sw-docs", new { docs = docs.Select(d => new { path = d.Path, dirty = d.Dirty, readOnly = d.ReadOnly, visible = d.Visible }).ToArray(), year = year > 0 ? year : (int?)null }, Quick);
 
         public Task<BridgeResult> CheckOut(string path) => Post("/checkout", new { path }, Long);
         public Task<BridgeResult> CheckIn(string path, string note) =>

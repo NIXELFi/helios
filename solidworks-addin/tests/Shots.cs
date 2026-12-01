@@ -165,6 +165,8 @@ namespace HeliosVault.Tests
             yield return ("old", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); s.B.LocksAge = 400000; s.C.Beat().Wait(); }, null);
             yield return ("starting", s => { s.B.ListThere = false; s.C.Beat().Wait(); }, null);
             yield return ("unsure", s => { Doc(s, D + "COREV2.SLDPRT"); s.B.Next["checkin"] = p => new BridgeResult { Dropped = true, Error = "cut" }; s.C.AskCheckIn(new[] { D + "COREV2.SLDPRT" }); s.C.CommitLine().Wait(); }, null);
+            yield return ("drag-refused", s => { Doc(s, Asm); s.C.Go(Tab.Vault).Wait(); s.C.OpenDir("CAR1/Cooling/Radiator").Wait(); s.C.Drag(s.C.Files.Where(f => f.Here == Here.NotHere).Take(1), p => false); }, null);
+            yield return ("drag-older", s => { Doc(s, Asm); s.C.Go(Tab.Vault).Wait(); s.C.OpenDir("CAR1/Cooling/Radiator").Wait(); s.C.Drag(s.C.Files.Where(f => f.Here == Here.Behind).Take(1), p => false); }, null);
             yield return ("parts-picked", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); }, v => Pick(v, Tab.Parts, 3, 5));
             yield return ("parts-attention", s => { Doc(s, Asm); s.C.Go(Tab.Parts).Wait(); s.C.SetAttention(true); }, null);
             yield return ("parts-none", s => { Doc(s, Rest); s.C.Go(Tab.Parts).Wait(); }, null);

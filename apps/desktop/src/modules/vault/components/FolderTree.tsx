@@ -1,3 +1,4 @@
+import { isOwnDrag, ownDragIds } from "../data/drag-out";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { folderLeftOut, type LeaveOutTest } from "../data/leave-out";
 import { LeftOutIcon, leftOutTip } from "./LeftOutMark";
@@ -83,6 +84,8 @@ interface Props {
    * so they never collide with OS file drops (which carry "Files").
    */
   onMoveFile?: (fileId: FileId, targetFolderId: FolderId | null) => void;
+  /** Begin dragging these files out of Helios. The parent knows which are here, and says why not. */
+  onDragOut?: (e: React.DragEvent, ids: FileId[]) => void;
   /** What is left out of downloads: those folders carry a mark that says so. */
   leaveOut?: LeaveOutTest | null;
 }
@@ -210,6 +213,7 @@ export function FolderTree({
   dropHoverId,
   holderLabelById,
   onMoveFile,
+  onDragOut,
   leaveOut = null,
 }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -353,7 +357,7 @@ export function FolderTree({
 
   /** True when the drag in flight is an internal file move (not an OS drop). */
   function isMoveDrag(e: React.DragEvent): boolean {
-    return Array.from(e.dataTransfer.types).includes(MOVE_MIME);
+    return Array.from(e.dataTransfer.types).includes(MOVE_MIME) || isOwnDrag(e.dataTransfer);
   }
 
   /** Drag-over/drop handlers that make a row a move target. `target` is the
@@ -366,7 +370,8 @@ export function FolderTree({
         if (!isMoveDrag(e)) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = "move";
+        // Dragged by Windows it is a copy to anybody else, and only that is allowed.
+        e.dataTransfer.dropEffect = Array.from(e.dataTransfer.types).includes("Files") ? "copy" : "move";
         setMoveHoverId(hoverKey);
       },
       onDragLeave: (e: React.DragEvent) => {
@@ -379,7 +384,8 @@ export function FolderTree({
         e.stopPropagation();
         setMoveHoverId(null);
         const fileId = e.dataTransfer.getData(MOVE_MIME);
-        if (fileId) onMoveFile(fileId, target);
+        const ids = fileId ? [fileId] : (ownDragIds(e.dataTransfer) ?? []);
+        for (const id of ids) onMoveFile(id, target);
       },
     };
   }
@@ -516,8 +522,9 @@ export function FolderTree({
         data-row-kind="file"
         data-row-id={file.id}
         title={lockTitle}
-        draggable={!!onMoveFile}
+        draggable={!!onMoveFile || !!onDragOut}
         onDragStart={(e) => {
+          if (onDragOut) return onDragOut(e, isMulti && treeSelection ? [...new Set([file.id, ...treeSelection.files])] : [file.id]);
           if (!onMoveFile) return;
           e.dataTransfer.setData(MOVE_MIME, file.id);
           e.dataTransfer.effectAllowed = "move";

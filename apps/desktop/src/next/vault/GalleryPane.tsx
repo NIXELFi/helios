@@ -9,6 +9,7 @@ import { changedAt, type Row, type Rollup } from "./rows";
 import { codeOf } from "./state";
 import { changedText, describe, filesText, heldText, hereText } from "./words";
 import { useBrowser } from "./ctx";
+import { dragProps, draggedRows } from "./dragOut";
 import { useRowJobs } from "./services/jobs";
 
 export const SIZES = [60, 82, 112, 150] as const;
@@ -156,6 +157,7 @@ export const GalleryPane = forwardRef(function GalleryPane(p: Props, ref: Ref<Da
         backgroundMenu={p.backgroundMenu}
         onToggleGroup={p.onToggleGroup}
         empty={p.empty}
+        cellProps={(r) => (r.kind === "folder" ? {} : dragProps(b, () => draggedRows(r, p.sel.ids, p.rows.byId)))}
         cellTestId="file-cell"
       />
     </div>

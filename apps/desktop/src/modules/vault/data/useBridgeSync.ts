@@ -768,6 +768,7 @@ export function useBridgeSync(): void {
         updatesFor,
         updates: ids,
         noFolder: !root,
+        root: root ?? null,
       },
     });
   }, [theme, names, serverOk, autoSync, sync, updates, root]);
