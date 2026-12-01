@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.8.1] - 2026-12-01
+
 ### Added
 - New look, Vault: get any version of a file, and get the newest on a conflict, from the side panel, the right-click menu or the version strip. Your edited copy is kept first unless you say otherwise, and a check-out stays.
 - New look, Vault: Give back several files at once, Get buttons for files that are not downloaded or left out, and "Show them" for files a Get left alone.
