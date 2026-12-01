@@ -14,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const pushes: unknown[] = [];
 const uis: { theme: string; people: Record<string, string>; faces: Record<string, string>; serverOk: boolean | null; autoSync: Record<string, boolean>; updatesFor: string | null; updates: string[] }[] = [];
 const beats: string[][] = [];
-const news: { locks?: boolean; files?: boolean; serverOk: boolean; error?: string }[] = [];
+const news: { tookMs?: number; locks?: boolean; files?: boolean; serverOk: boolean; error?: string }[] = [];
 const invokeMock = vi.fn((cmd: string, args?: { snapshot?: unknown; ui?: (typeof uis)[number]; ops?: string[]; news?: (typeof news)[number] }) => {
   if (cmd === "bridge_ui_beat") beats.push(args!.ops!);
   if (cmd === "bridge_fresh") news.push(args!.news!);
@@ -59,6 +59,7 @@ let pulls: string[] = [];
 let lockReads = 0;
 let failFiles = false;
 let failLocks = false;
+let failVault: string | null = null;
 const refreshed = vi.fn().mockResolvedValue({});
 
 function makeClient(): SupabaseClient {
@@ -80,6 +81,7 @@ function makeClient(): SupabaseClient {
         if (from === 0 && (table === "files" || table === "folders")) pulls.push(`${table}:${vault ?? "every vault"}`);
         if (from === 0 && table === "locks") lockReads++;
         if (table === "locks" && failLocks) return Promise.resolve({ data: null, error: { message: "offline" } });
+        if (table === "files" && vault === failVault) return Promise.resolve({ data: null, error: { message: "permission denied" } });
         if (table === "files" && failFiles) return Promise.resolve({ data: null, error: { message: "offline" } });
         return Promise.resolve({ data: rows(table, vault).slice(from, to + 1), error: null });
       },
@@ -140,6 +142,7 @@ describe("useBridgeSync: what a look pulls", () => {
     lockReads = 0;
     failFiles = false;
     failLocks = false;
+    failVault = null;
     beats.length = 0;
     news.length = 0;
     handlers.clear();
@@ -177,6 +180,46 @@ describe("useBridgeSync: what a look pulls", () => {
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({ userId: "u1", vaultRoot: "C:/Vault" });
     quiet.mockRestore();
+  });
+
+  it("one vault that cannot be read keeps the others from nothing, and the server is not said to be gone", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    failVault = OLD;
+    renderHook(() => useBridgeSync(), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(pushes).toHaveLength(1);
+    // Nothing is claimed of what is in the one that failed.
+    expect(pushes[0]).toMatchObject({ userId: "u1", unread: ["SDM25"] });
+    expect((pushes[0] as { files: { fileId: string }[] }).files.map((f) => f.fileId)).toEqual(["f-live"]);
+    expect(news.at(-1)).toMatchObject({ serverOk: true });
+    // It is read when it can be.
+    failVault = null;
+    await act(async () => { window.dispatchEvent(new Event("online")); await vi.advanceTimersByTimeAsync(100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(pushes.at(-1)).toMatchObject({ unread: [] });
+    quiet.mockRestore();
+  });
+
+  it("a server that answers nothing is said to", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    failFiles = true;
+    renderHook(() => useBridgeSync(), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(pushes).toEqual([]);
+    expect(news.some((n) => n.serverOk === false)).toBe(true);
+    quiet.mockRestore();
+  });
+
+  it("looks at the locks at once when the bridge asks, and says how long that took", async () => {
+    await mounted();
+    const had = lockReads;
+    await act(async () => { handlers.get("bridge://refresh-locks")?.(); });
+    await settle();
+    expect(lockReads).toBe(had + 1);
+    expect(news.filter((n) => n.locks).at(-1)!.tookMs).toBeGreaterThanOrEqual(0);
   });
 
   it("a first look that fails is made again soon, not in five minutes", async () => {

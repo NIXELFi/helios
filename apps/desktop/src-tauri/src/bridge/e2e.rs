@@ -365,3 +365,49 @@ fn a_vault_that_could_not_be_read_is_not_known_and_the_rest_is() {
         assert_eq!((s, &b["code"]), (503, &json!("vault_not_read")), "{b}");
     });
 }
+
+/// Not a check: what the bridge asks of the server in an hour, by what the pane asks of it
+/// (one `/status` per poll of 4 s; `/versions` and `/refs` per document; `/recent` at home).
+/// Moves the clock of the whole process, so alone: `--ignored what_an_hour_costs --nocapture`.
+#[test]
+#[ignore]
+fn what_an_hour_costs() {
+    run(async {
+        let rows = |n: i64| {
+            json!((1..=n).rev().map(|i| json!({ "id": format!("0b6f2f0e-7c1e-4f0e-9a55-{i:012}"), "file_id": "6a1f2f0e-7c1e-4f0e-9a55-000000000000", "version_num": i, "sha256": sha(NEW), "revision": 1,
+                "author_id": "2c6f2f0e-7c1e-4f0e-9a55-000000000000", "comment": "Moved the boss 2 mm so the hose clears", "created_at": "2026-12-01T10:00:00.000000+00:00", "size_bytes": 4_200_000 })).collect::<Vec<_>>())
+        };
+        let refs40 = json!((0..40).map(|i| json!({ "child_path_hint": format!("C:/Helios/CAR1/Chassis/Part {i}.SLDPRT"), "child_file_id": "6a1f2f0e-7c1e-4f0e-9a55-000000000000" })).collect::<Vec<_>>());
+        for (what, docs, every, home, old) in [("idle, a part open, 3.9.1", 1, 900, false, true), ("idle, a part open, now", 1, 900, false, false), ("nothing open, 3.9.1", 0, 900, false, true), ("nothing open, home on show, now", 0, 900, true, false), ("working, another of 10 documents every 2 min, 3.9.1", 10, 30, false, true), ("working, another of 10 documents every 2 min, now", 10, 30, false, false)] {
+            let refs40 = refs40.clone();
+            let w = world("hour", false, Box::new(move |m, u| {
+                if u.contains("/refs") { return Some((200, refs40.clone())); }
+                if u.contains("order=created_at") { return Some((200, rows(80))); }
+                if u.contains("/versions") { return Some((200, rows(if u.contains("limit=1") { 1 } else { 12 }))); }
+                newest(m, u)
+            })).await;
+            let mut snap = w.state.read().snapshot.clone();
+            snap.files = (0..docs.max(1)).map(|i| SnapshotFile { file_id: format!("f{i}"), local_path: w.path(&format!("P{i}.SLDPRT")), name: format!("P{i}.SLDPRT"), latest_version_id: Some("0b6f".into()), ..Default::default() }).collect();
+            w.state.apply_snapshot(snap);
+            let mut doc = usize::MAX;
+            for tick in 0..900usize {
+                super::super::LATER_MS.fetch_add(4_000, std::sync::atomic::Ordering::Relaxed);
+                if docs > 0 {
+                    let now = (tick / every) % docs;
+                    let p = w.path(&format!("P{now}.SLDPRT"));
+                    let _ = status(State(w.state.clone()), at(&p)).await;
+                    if now != doc && !old {
+                        let _ = versions(State(w.state.clone()), at(&p)).await;
+                        let _ = refs(State(w.state.clone()), at(&p)).await;
+                    }
+                    doc = now;
+                }
+                if home && tick % 150 == 0 {
+                    let _ = recent(State(w.state.clone())).await;
+                }
+            }
+            let a = w.asked.lock().unwrap();
+            println!("{what}: {} requests, {:.1} KB of answers", a.len(), a.iter().map(|x| x.bytes).sum::<usize>() as f64 / 1024.0);
+        }
+    });
+}

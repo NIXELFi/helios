@@ -80,7 +80,8 @@ pub async fn get_versions(
         .query(&[
             ("file_id", format!("eq.{file_id}")),
             ("order", "version_num.desc".to_string()),
-            ("select", "*".to_string()),
+            // Named: a row also has the data card, which is large and not shown there.
+            ("select", "id,file_id,version_num,sha256,revision,author_id,comment,created_at,size_bytes".to_string()),
         ])
         .send()
         .await

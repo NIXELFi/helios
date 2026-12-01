@@ -31,9 +31,15 @@ Rules that must hold:
   runs in the middle of a load or a rebuild, so timers do too). What is only looked at is
   skipped and what was known stands; what must be done waits. A walk over every document or
   part has a limit, and no file is looked for on its thread.
+- What SOLIDWORKS shows may be older than the disk (`_owed`, `Core/PaneStep.cs`): a reload that
+  was refused, or a version that came under an open document. Such a document never becomes
+  writable and is not checked out or in until it was read again or closed (`Reread`, `Owes`).
+  Every reload goes through `Reread`, which asks what else is unsaved right before.
+- Who has what is settled after an interrupted op only from a list read after it (`ListKnows`).
+- Every document reference is got through `With` or `Front`, which give it back.
 - The event handlers touch nothing. `FileCloseNotify` and `FileOpenPostNotify` are not used:
   they come once per file of an assembly, and in the middle of a close.
-- Closing (`DisconnectFromSW`): timers and calls first, then the events one by one, the pane,
+- `DestroyNotify` pauses (nothing is read again) and an idle some seconds later, with the window there, resumes. Closing (`DisconnectFromSW`): timers and calls first, then the events one by one, the pane,
   its window, the references. No window of SOLIDWORKS's is subclassed, nothing waits for the
   finalizers, the Dispatcher is left alone. References to documents are given back as soon as
   they are done with (`Done`), as often as they were got.
@@ -117,6 +123,11 @@ pnpm --filter @helios/desktop build:addin       # build and put the DLL in the a
 Other interop folder: `-p:SolidWorksApiPath="..."`. The DLL in
 `apps/desktop/src-tauri/resources/addin/` is committed and shipped as it is: rebuild and
 commit it after every change here.
+
+The bridge has tests of its endpoints against a fake server: `cargo test --lib --features
+bridge-e2e bridge::` (on Windows the test binary needs a manifest beside it, see the note in
+`bridge/mod.rs`). `--ignored what_an_hour_costs --nocapture` prints what an hour of the pane
+asks of the server.
 
 ## How it gets to people
 

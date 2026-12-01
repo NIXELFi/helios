@@ -72,11 +72,13 @@ namespace HeliosVault
         public bool Outside;
         /// <summary>Its vault could not be read: nothing is known of it.</summary>
         public bool Unread;
+        /// <summary>SolidWorks shows an older one than is on disk.</summary>
+        public bool ShowsOlder;
         /// <summary>Helios keeps its vault up to date by itself. Null: not said.</summary>
         public bool? AutoSync;
 
         /// <summary>Proven: the newest version is here, and nothing else is in memory.</summary>
-        public bool Synced => Tracked && !Virtual && Match == Match.Exact && Here == Here.Current && !Dirty;
+        public bool Synced => Tracked && !Virtual && Match == Match.Exact && Here == Here.Current && !Dirty && !ShowsOlder;
 
         public bool Loose => Tracked && Here == Here.Edited && Who != Who.Me;
 

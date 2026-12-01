@@ -50,6 +50,11 @@ namespace HeliosVault
 
         public Verdict Verdict => Doc == null ? null
             : File != null && Live && StillUnsure(File) != null ? new Verdict { Kind = VerdictKind.Unknown, Title = "Not known yet", Sub = StillUnsure(File), Checks = { new Check(Mark.Dash, "Newest version here"), new Check(Mark.Dash, "Checked in"), new Check(Mark.Dash, "Who has it") } }
+            : File != null && Live && Busy == null && _owed.Contains(Key(File.Path)) ? new Verdict
+            {
+                Kind = VerdictKind.Loose, Title = "SolidWorks shows an older one", Sub = "A newer one is on disk, and SolidWorks still shows the older one. Close it without saving and open it again.",
+                Checks = { new Check(Mark.Yes, "In the vault"), new Check(Mark.Warn, "SolidWorks shows an older version"), File.Dirty ? new Check(Mark.Warn, "Unsaved changes in SolidWorks, made on the older one") : new Check(Mark.Yes, "Saved in SolidWorks") },
+            }
             : !FileFresh && Live ? HeliosVault.Verdict.Of(File, Latest, InRoot, Link.Stale, FileAt, null, false, Now)
             : HeliosVault.Verdict.Of(File, Latest, InRoot, Link, Answered, Busy, Asking, Now);
 

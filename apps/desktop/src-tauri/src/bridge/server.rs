@@ -195,6 +195,9 @@ struct PathBody {
 /// simply omitted. `tracked:false` means the path isn't a known vault file.
 async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery>) -> Response {
     let Some(f) = state.file_by_path(&q.path) else {
+        if state.unread(&q.path) {
+            return vault_not_read();
+        }
         return Json(json!({ "tracked": false, "path": q.path })).into_response();
     };
 
@@ -355,14 +358,24 @@ async fn versions(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQue
     let Some(session) = state.session() else {
         return no_session();
     };
-    match once_more(&state, session, |s| async { let s = s; supabase::get_versions(&state.http, &s, &file.file_id).await }).await {
+    let head = state.head_of(&file);
+    let rows = match state.kept("versions", &file, None) {
+        Some(rows) => Ok(rows),
+        None => {
+            let r = once_more(&state, session, |s| async { let s = s; supabase::get_versions(&state.http, &s, &file.file_id).await }).await;
+            if let Ok(rows) = &r {
+                state.keep("versions", &file, &head, rows);
+            }
+            r
+        }
+    };
+    match rows {
         Ok(mut rows) => {
-            // Who, by name. The data card is not shown there and can be large.
+            // Who, by name: from what is known now, as the names may come after the rows.
             for r in rows.as_array_mut().into_iter().flatten() {
                 let author = author_of(&state, r);
                 if let Some(o) = r.as_object_mut() {
                     o.insert("author".into(), json!(author));
-                    o.remove("properties");
                 }
             }
             Json(json!({ "fileId": file.file_id, "versions": rows })).into_response()
@@ -440,7 +453,11 @@ where
     Fut: Future<Output = Result<T, supabase::SupaError>>,
 {
     let old = session.access_token.clone();
-    again_when_renewed(session, read, state.renewed(&old)).await
+    let r = again_when_renewed(session, read, state.renewed(&old)).await;
+    if r.is_ok() {
+        state.signed_in_after_all();
+    }
+    r
 }
 
 async fn again_when_renewed<T, F, Fut>(
@@ -751,10 +768,19 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
                 note_base(&state, &path, &v.sha256);
             }
             // `fetched`: for an add-in that reloads the document itself.
-            Json(json!({ "ok": true, "fileId": file.file_id, "lock": lock, "fetched": fetched })).into_response()
+            Json(json!({ "ok": true, "fileId": file.file_id, "lock": lock, "fetched": fetched, "reload": reload })).into_response()
         }
         Err(e) => {
-            reprotect().await;
+            if e.unanswered {
+                // The lock may be theirs: read-only, their own check-out would look like a clean
+                // copy, and sync would put another one over what they do in it.
+                if fetched {
+                    state.owe_reload(&path);
+                }
+                state.unanswered();
+            } else {
+                reprotect().await;
+            }
             supa_error(e)
         }
     }
@@ -889,7 +915,12 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
             }
             Json(json!({ "ok": true, "fileId": file.file_id })).into_response()
         }
-        Err(e) => supa_error(e),
+        Err(e) => {
+            if e.unanswered {
+                state.unanswered();
+            }
+            supa_error(e)
+        }
     }
 }
 
@@ -1307,16 +1338,27 @@ async fn refs(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery>)
         return no_session();
     };
     let was = session.clone();
-    let to = match once_more(&state, session, |s| async { let s = s; supabase::refs_to(&state.http, &s, &file.file_id).await }).await {
-        Ok(v) => v,
-        Err(e) => return supa_error(e),
-    };
-    let of = match &file.latest_version_id {
-        Some(v) => match supabase::refs_of(&state.http, &state.session().unwrap_or(was), v).await {
-            Ok(v) => v,
+    let head = state.head_of(&file);
+    let to = match state.kept("used-in", &file, Some(super::USED_IN_MS)) {
+        Some(v) => v,
+        None => match once_more(&state, session, |s| async { let s = s; supabase::refs_to(&state.http, &s, &file.file_id).await }).await {
+            Ok(v) => {
+                state.keep("used-in", &file, &head, &v);
+                v
+            }
             Err(e) => return supa_error(e),
         },
-        None => serde_json::Value::Null,
+    };
+    let of = match (&file.latest_version_id, state.kept("uses", &file, None)) {
+        (_, Some(v)) => v,
+        (Some(id), None) => match supabase::refs_of(&state.http, &state.session().unwrap_or(was), id).await {
+            Ok(v) => {
+                state.keep("uses", &file, &head, &v);
+                v
+            }
+            Err(e) => return supa_error(e),
+        },
+        (None, None) => serde_json::Value::Null,
     };
     let heads: std::collections::HashSet<&str> =
         to.as_array().into_iter().flatten().filter_map(|r| r.get("parent_version_id")?.as_str()).collect();
@@ -1425,6 +1467,8 @@ async fn status_batch(State(state): State<Arc<BridgeState>>, Json(body): Json<Ba
         .paths
         .iter()
         .map(|p| match state.file_by_path(p) {
+            // Nothing is known of it, which is not "not in the vault".
+            None if state.unread(p) => json!({ "path": p, "unread": true }),
             None => json!({ "path": p, "tracked": false }),
             Some(f) => json!({
                 "path": p,
@@ -1470,6 +1514,9 @@ async fn add_to_vault(State(state): State<Arc<BridgeState>>, Json(body): Json<Pa
 async fn add_work(state: Arc<BridgeState>, path: String) -> Response {
     if state.session().is_none() {
         return no_session();
+    }
+    if state.unread(&path) {
+        return vault_not_read();
     }
     if state.file_by_path(&path).is_some() {
         return (StatusCode::CONFLICT, Json(json!({ "error": "already in the vault" }))).into_response();
@@ -1688,6 +1735,14 @@ fn not_tracked(path: &str) -> Response {
     (
         StatusCode::NOT_FOUND,
         Json(json!({ "error": "not a tracked vault file", "path": path, "tracked": false })),
+    )
+        .into_response()
+}
+
+fn vault_not_read() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "error": "Helios could not read this vault yet. It tries again by itself.", "code": "vault_not_read" })),
     )
         .into_response()
 }

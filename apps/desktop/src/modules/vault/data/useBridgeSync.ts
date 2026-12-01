@@ -166,7 +166,7 @@ function folderSub(folderId: string | null, byId: Map<string, Folder>, depth = 0
 }
 
 export function useBridgeSync(): void {
-  const lastPush = useRef<{ built: unknown; locks: string; me: string | null; people: unknown } | null>(null);
+  const lastPush = useRef<{ built: unknown; locks: string; me: string | null; people: unknown; unread: unknown } | null>(null);
   const client = useSupabaseClientOrNull();
   const session = useSession();
   const user = useUser();
@@ -256,9 +256,11 @@ export function useBridgeSync(): void {
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   // Whose files and locks have been read in full, so that there is something to say.
   const [filesFor, setFilesFor] = useState<string | null>(null);
+  // Folders of vaults that could not be read: nothing is said of what is in them.
+  const [unread, setUnread] = useState<readonly string[]>([]);
   const [locksFor, setLocksFor] = useState<string | null>(null);
   const loaded = useRef<{ files: string | null; locks: string | null }>({ files: null, locks: null });
-  const heard = useCallback((news: { locks?: boolean; files?: boolean; serverOk: boolean; error?: string }) => {
+  const heard = useCallback((news: { tookMs?: number; locks?: boolean; files?: boolean; serverOk: boolean; error?: string }) => {
     setServerOk(news.serverOk);
     safeInvoke("bridge_fresh", { news: { ...news, offline: typeof navigator !== "undefined" && navigator.onLine === false } });
   }, []);
@@ -304,7 +306,8 @@ export function useBridgeSync(): void {
   const locksSeq = useRef(0);
   const reloadLocks = useCallback(async () => {
     if (!client || !signedInRef.current) return;
-    locksTried.current = Date.now();
+    const begun = Date.now();
+    locksTried.current = begun;
     const seq = ++locksSeq.current;
     const me = userId.current;
     try {
@@ -320,7 +323,8 @@ export function useBridgeSync(): void {
       setLocks(rows);
       loaded.current.locks = me;
       setLocksFor(me);
-      heard({ locks: true, serverOk: true });
+      // As old as its beginning: what was written while it ran may not be in it.
+      heard({ locks: true, tookMs: Math.max(0, Date.now() - begun), serverOk: true });
       hiccup.current = false;
       skipTicks.current = 0;
     } catch (e) {
@@ -413,12 +417,15 @@ export function useBridgeSync(): void {
       const held = parts.current;
       let changed = false;
       let firstErr: unknown = null;
+      // The list of vaults came, so the server answers; and of one of them, at least.
+      let listed = false, some = false;
       try {
         // `*`: four rows, and `archived` is not there on an older database.
         const v = await fetchAllRows<Vault>(() => (client.from("vaults") as any)
           .select("*").order("id", { ascending: true }));
         // fetchAllRows resolves with an error field rather than rejecting.
         if (v.error) throw v.error;
+        listed = true;
         const was = vaultsRef.current;
         if (was.length !== v.rows.length || was.some((w, i) => w.id !== v.rows[i]!.id || w.name !== v.rows[i]!.name || JSON.stringify(w.leave_out ?? null) !== JSON.stringify(v.rows[i]!.leave_out ?? null))) changed = true;
         vaultsRef.current = v.rows;
@@ -456,6 +463,7 @@ export function useBridgeSync(): void {
           changed = true;
         }));
         firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason ?? null;
+        some = v.rows.length === 0 || results.some((r, i) => r.status === "fulfilled" && held.has(v.rows[i]!.id));
       } catch (e) {
         firstErr = e;
       }
@@ -470,13 +478,23 @@ export function useBridgeSync(): void {
         setFiles(all.flatMap((p) => p.files));
         setFolders(all.flatMap((p) => p.folders));
       }
-      if (firstErr) onReloadError("vault structure", firstErr);
-      else {
+      // One vault that cannot be read (its rows, its rights) says nothing about the server
+      // nor about the others.
+      const fine = listed && some;
+      if (fine && userId.current === me) {
+        const missing = vaultsRef.current.filter((x) => !held.has(x.id)).map((x) => sanitizeVaultName(x.name));
+        setUnread((u) => (u.length === missing.length && u.every((x, k) => x === missing[k]) ? u : missing));
+        loaded.current.files = me;
+        setFilesFor(me);
+      }
+      if (firstErr && !fine) onReloadError("vault structure", firstErr);
+      else if (firstErr) {
+        console.error("useBridgeSync: a vault could not be read", firstErr);
+        heard({ files: true, serverOk: true, error: (firstErr instanceof Error ? firstErr.message : String(firstErr)).slice(0, 200) });
+        if (isAuthError(firstErr)) refreshSession();
+        else retrySoon();
+      } else {
         skipTicks.current = 0;
-        if (userId.current === me) {
-          loaded.current.files = me;
-          setFilesFor(me);
-        }
         heard({ files: true, serverOk: true });
       }
     })().finally(() => {
@@ -490,7 +508,7 @@ export function useBridgeSync(): void {
     });
     structureRun.current = run;
     return run;
-  }, [client, onReloadError, heard]);
+  }, [client, onReloadError, heard, refreshSession, retrySoon]);
   const reloadRef = useRef(reloadStructure);
   reloadRef.current = reloadStructure;
 
@@ -529,6 +547,7 @@ export function useBridgeSync(): void {
     retryAt.current = null;
     loaded.current = { files: null, locks: null };
     setFilesFor(null);
+    setUnread([]);
     setLocksFor(null);
   }, [user?.id]);
 
@@ -565,6 +584,8 @@ export function useBridgeSync(): void {
     };
     try {
       void listen("bridge://ping", onPing).then(keep, () => {});
+      // A write of the add-in's that the server did not answer.
+      void listen("bridge://refresh-locks", () => void reloadLocks()).then(keep, () => {});
       void listen("bridge://refresh-session", () => refreshSession()).then(keep, () => {});
     } catch {
       // Not under Tauri (tests).
@@ -709,8 +730,8 @@ export function useBridgeSync(): void {
       }
       const myId = user?.id ?? null;
       const was = lastPush.current;
-      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === names) return;
-      lastPush.current = { built, locks: lockSig, me: myId, people: names };
+      if (was && was.built === built && was.locks === lockSig && was.me === myId && was.people === names && was.unread === unread) return;
+      lastPush.current = { built, locks: lockSig, me: myId, people: names, unread };
       const snapFiles = built.base.map((b) => {
         const lock = lockByFile.get(b.fileId) ?? null;
         return {
@@ -718,10 +739,10 @@ export function useBridgeSync(): void {
           lock: lock ? { userId: lock.user_id, byMe: lock.user_id === myId, name: names[lock.user_id] ?? null, since: lock.acquired_at ?? null } : null,
         };
       });
-      safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles, userId: myId } });
+      safeInvoke("bridge_set_snapshot", { snapshot: { vaultRoot: built.cleanRoot, files: snapFiles, userId: myId, unread } });
     }, 400);
     return () => clearTimeout(handle);
-  }, [built, locks, names, user, filesFor, locksFor]);
+  }, [built, locks, names, user, filesFor, locksFor, unread]);
 
   // How the pane should look, and the authors in a version list.
   const theme = useTheme();

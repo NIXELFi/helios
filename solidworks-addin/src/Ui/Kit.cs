@@ -177,6 +177,7 @@ namespace HeliosVault.Ui
         {
             if (i.Virtual) return "";
             if (i.Unread) return "unknown";
+            if (i.ShowsOlder) return "warn";
             if (i.Match == Match.None) return "cloudOff";
             if (i.TooNew) return "warn";
             if (i.Match == Match.Many || i.Match == Match.Name) return "unknown";

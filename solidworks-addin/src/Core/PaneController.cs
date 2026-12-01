@@ -432,6 +432,7 @@ namespace HeliosVault
                 if (seq != _partsSeq || !Same(Doc?.Path, doc.Path)) return;
                 ask = list.Where(p => !p.Virtual && !p.Lost).ToList();
             }
+            foreach (var p in list) p.ShowsOlder = _owed.Contains(Key(p.Path));
             // Only what SolidWorks really has from elsewhere is outside: a path it did not find is no place.
             foreach (var p in list) p.Outside = !p.Tracked && !p.Unread && !p.Virtual && !p.Lost && p.Load == Load.Loaded && !UnderRoot(p.Path);
             Parts = list;

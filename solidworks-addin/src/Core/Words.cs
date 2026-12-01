@@ -114,6 +114,7 @@ namespace HeliosVault
         {
             if (i.Virtual) return "In assembly";
             if (i.Unread) return "Not known";
+            if (i.ShowsOlder) return "Shows an older one";
             if (i.Match == Match.None) return "Not found";
             if (i.Match == Match.Many) return "Found in " + i.Places + " places";
             if (i.TooNew) return "SolidWorks " + i.SavedIn;

@@ -260,6 +260,32 @@ impl HashCache {
     }
 }
 
+/// Lists that are the same for as long as a file's newest version is: its versions, and
+/// what it uses. The pane asks on every change of document, and each was a page of rows.
+#[derive(Default)]
+pub(crate) struct Kept(HashMap<String, (String, Value, u64)>);
+
+/// A list is asked for again after this in any case.
+const KEPT_MS: u64 = 3_600_000;
+/// What uses a file changes with other files' check-ins.
+pub(crate) const USED_IN_MS: u64 = 600_000;
+/// The team's last check-ins.
+const RECENT_MS: u64 = 600_000;
+
+impl Kept {
+    fn get(&self, key: &str, head: &str, now: u64, ms: u64) -> Option<Value> {
+        let (h, v, at) = self.0.get(key)?;
+        (h == head && now.saturating_sub(*at) < ms).then(|| v.clone())
+    }
+
+    fn put(&mut self, key: &str, head: &str, v: Value, now: u64) {
+        if self.0.len() >= 2000 {
+            self.0.clear();
+        }
+        self.0.insert(key.to_string(), (head.to_string(), v, now));
+    }
+}
+
 /// Version rows never change once written, so they are kept by id; and which
 /// version some bytes are, by file and hash. `None`: they are no version, which
 /// may change (a check-in), so it is forgotten with the file's newest version.
@@ -348,6 +374,9 @@ pub struct FreshNews {
     pub locks: bool,
     #[serde(default)]
     pub files: bool,
+    /// How long the look took: what it brought is as old as its beginning.
+    #[serde(default)]
+    pub took_ms: u64,
     #[serde(default)]
     pub server_ok: Option<bool>,
     #[serde(default)]
@@ -359,7 +388,7 @@ pub struct FreshNews {
 impl Fresh {
     fn hear(&mut self, n: &FreshNews, now: u64) {
         if n.locks {
-            self.locks_at = Some(now);
+            self.locks_at = Some(now.saturating_sub(n.took_ms));
         }
         if n.files {
             self.files_at = Some(now);
@@ -456,9 +485,18 @@ const ADDIN_IDLE_MS: u64 = 90_000;
 /// dropped immediately, well before this.
 const OPTIMISTIC_TTL_MS: u64 = 5_000;
 
+/// How much later it is, in a test that does not wait an hour.
+#[cfg(test)]
+pub(crate) static LATER_MS: AtomicU64 = AtomicU64::new(0);
+
 /// Wall-clock millis since the Unix epoch (matches JS `Date.now()`).
 fn now_ms() -> u64 {
-    SystemTime::now()
+    #[cfg(test)]
+    let later = LATER_MS.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    let later = 0;
+    later
+        + SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
@@ -507,6 +545,9 @@ pub struct BridgeState {
     ui: Mutex<UiInfo>,
     hashes: Mutex<HashCache>,
     known: Mutex<KnownVersions>,
+    kept: Mutex<Kept>,
+    /// The newest version last heard of, by file: not for how long, unlike `versions`.
+    heads: Mutex<HashMap<String, String>>,
     /// The SOLIDWORKS year of a local copy, by path, while its size and time hold.
     years: Mutex<HashMap<String, (u64, SystemTime, Option<u32>)>>,
     /// The team's last check-ins, and when they were read.
@@ -551,6 +592,8 @@ impl BridgeState {
             ui: Mutex::new(UiInfo::default()),
             hashes: Mutex::new(HashCache::default()),
             known: Mutex::new(KnownVersions::default()),
+            kept: Mutex::new(Kept::default()),
+            heads: Mutex::new(HashMap::new()),
             years: Mutex::new(HashMap::new()),
             recent: Mutex::new((Value::Null, 0)),
             inner: RwLock::new(Inner::default()),
@@ -564,7 +607,30 @@ impl BridgeState {
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).get(file_id, now_ms())
     }
 
+    /// What a list of this file is true for: the newest version by both who know of one.
+    pub(crate) fn head_of(&self, f: &SnapshotFile) -> String {
+        let heard = self.heads.lock().unwrap_or_else(|e| e.into_inner()).get(&f.file_id).cloned();
+        format!("{}|{}", f.latest_version_id.as_deref().unwrap_or(""), heard.unwrap_or_default())
+    }
+
+    pub(crate) fn kept(&self, what: &str, f: &SnapshotFile, ms: Option<u64>) -> Option<Value> {
+        let head = self.head_of(f);
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).get(&format!("{what} {}", f.file_id), &head, now_ms(), ms.unwrap_or(KEPT_MS))
+    }
+
+    /// `head`: as it was before the list was asked for.
+    pub(crate) fn keep(&self, what: &str, f: &SnapshotFile, head: &str, v: &Value) {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).put(&format!("{what} {}", f.file_id), head, v.clone(), now_ms());
+    }
+
     pub(crate) fn remember_version(&self, file_id: &str, row: Value) {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            let mut h = self.heads.lock().unwrap_or_else(|e| e.into_inner());
+            if h.len() > 30_000 {
+                h.clear();
+            }
+            h.insert(file_id.to_string(), id.to_string());
+        }
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).put(file_id, row, now_ms());
     }
 
@@ -575,6 +641,32 @@ impl BridgeState {
 
     fn forget_versions(&self) {
         self.versions.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Kept::default();
+        self.heads.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// A write that was sent and not answered: the window looks at the locks at once, and
+    /// what is said of it is said from a list that is newer than it.
+    pub(crate) fn unanswered(&self) {
+        let _ = self.emit("bridge://refresh-locks", &Value::Null);
+    }
+
+    /// It is in a vault that could not be read.
+    pub(crate) fn unread(&self, path: &str) -> bool {
+        let inner = self.read();
+        let s = &inner.snapshot;
+        let Some(root) = s.vault_root.as_deref().filter(|_| !s.unread.is_empty()) else { return false };
+        let (p, root) = (norm_path(path), norm_path(root));
+        let Some(rest) = p.strip_prefix(&root).and_then(|r| r.strip_prefix('/')) else { return false };
+        let top = rest.split('/').next().unwrap_or("");
+        s.unread.iter().any(|u| norm_path(u) == top)
+    }
+
+    /// The server took the token: whatever was said of the sign-in before is over.
+    pub(crate) fn signed_in_after_all(&self) {
+        if self.read().sign_in_ran_out {
+            self.write().sign_in_ran_out = false;
+        }
     }
 
     pub(crate) fn theme(&self) -> Option<String> {
@@ -627,7 +719,7 @@ impl BridgeState {
 
     pub(crate) fn recent_cached(&self) -> Option<Value> {
         let r = self.recent.lock().unwrap_or_else(|e| e.into_inner());
-        (now_ms().saturating_sub(r.1) < VERSION_CACHE_MS).then(|| r.0.clone()).filter(|v| !v.is_null())
+        (now_ms().saturating_sub(r.1) < RECENT_MS).then(|| r.0.clone()).filter(|v| !v.is_null())
     }
 
     pub(crate) fn remember_recent(&self, rows: Value) {
@@ -1804,6 +1896,8 @@ mod tests {
         assert_eq!((f.locks_at, f.server_ok, f.error.as_deref()), (None, Some(false), Some("no route")));
         f.hear(&FreshNews { locks: true, server_ok: Some(true), ..Default::default() }, 20);
         assert_eq!((f.locks_at, f.files_at, f.error.clone()), (Some(20), None, None));
+        f.hear(&FreshNews { locks: true, took_ms: 5, server_ok: Some(true), ..Default::default() }, 25);
+        assert_eq!(f.locks_at, Some(20), "as old as its beginning");
         f.hear(&FreshNews { server_ok: Some(false), offline: true, ..Default::default() }, 30);
         assert_eq!((f.locks_at, f.offline), (Some(20), true), "what was read stays as old as it is");
     }

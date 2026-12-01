@@ -424,6 +424,24 @@ namespace HeliosVault.Tests
             Safe(sw);
         }
 
+        public static void R09_a_document_that_shows_an_older_one_is_never_said_to_be_synced()
+        {
+            var (c, b, sw) = New(Newer());
+            sw.Bring(P);
+            c.Poll().Wait();
+            sw.ReloadWorks = false;
+            c.Get(new[] { P }).Wait();
+            c.Poll().Wait();
+            Yes(c.Verdict.Kind != VerdictKind.Synced && c.Verdict.Sub.Contains("older one"), c.Verdict.Title + ": " + c.Verdict.Sub);
+            Yes(!c.Verdict.Checks.Any(k => k.Mark == Mark.Yes && k.Text.StartsWith("Newest")), Marks(c.Verdict));
+            b.All.Add(File(A));
+            sw.Bring(A);
+            sw.Components = new List<PartInfo> { new PartInfo { Path = P, Count = 1 } };
+            c.Poll().Wait();
+            c.Go(Tab.Parts).Wait();
+            Is(c.PartsTally.Synced, 1, "the part in the assembly");
+        }
+
         // -- 11: what is asked while nobody looks -----------------------------------------------------------
 
         private static void Hour(PaneController c, int step = 4) { for (int i = 0; i < 3600 / step; i++) { Later += step; c.Beat().Wait(); c.Poll().Wait(); } }
