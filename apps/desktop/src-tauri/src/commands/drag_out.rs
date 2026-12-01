@@ -419,7 +419,9 @@ mod tests {
                 })
                 .collect();
             ReleaseStgMedium(&mut m);
-            assert_eq!(got, paths.iter().map(|p| p.components().collect::<PathBuf>()).collect::<Vec<_>>());
+            // The same files: Windows spells a short name (RUNNER~1) out.
+            let real = |v: &[PathBuf]| v.iter().map(|p| std::fs::canonicalize(p).unwrap()).collect::<Vec<_>>();
+            assert_eq!(real(&got), real(&paths));
             assert!(o.QueryGetData(&f(RegisterClipboardFormatW(w!("Shell IDList Array")) as u16)).is_ok());
             let mut m = o.GetData(&f(RegisterClipboardFormatW(w!("Preferred DropEffect")) as u16)).expect("prefers nothing");
             let want = *(GlobalLock(m.u.hGlobal) as *const u32);
