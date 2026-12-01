@@ -19,6 +19,9 @@ namespace HeliosVault
         public Tone Tone;
         /// <summary>The file it is about. Null: a run over several.</summary>
         public string Path;
+        /// <summary>What can be done about it, in a word, and that.</summary>
+        public string ActText;
+        public Action Act;
     }
 
     /// <summary>An open question in the pane, in place of a message box.</summary>
@@ -146,6 +149,8 @@ namespace HeliosVault
 
         private void Draw()
         {
+            // The row that is dragged stays as it is, and so does the list it is in.
+            if (Dragging) { _drawAfter = true; return; }
             try { Changed?.Invoke(); } catch { /* the next change draws */ }
         }
 

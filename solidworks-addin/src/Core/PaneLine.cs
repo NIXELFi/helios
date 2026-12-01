@@ -65,7 +65,7 @@ namespace HeliosVault
 
         /// <summary>What is on show is live, so it may be acted on.</summary>
         public bool Live => Link == Link.On;
-        public bool CanAct => Busy == null && Live;
+        public bool CanAct => Busy == null && Live && !Dragging;
 
         /// <summary>Why nothing can be done now, or null.</summary>
         public string NotNow
@@ -92,7 +92,7 @@ namespace HeliosVault
 
         private bool Blocked()
         {
-            if (Busy != null) return true;
+            if (Busy != null || Dragging) return true;
             var why = NotNow;
             if (why == null) return false;
             Say(why + " Nothing was done.", Tone.Bad);

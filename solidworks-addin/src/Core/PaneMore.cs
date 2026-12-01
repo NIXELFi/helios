@@ -153,7 +153,8 @@ namespace HeliosVault
                         if (b != null) pic = new Pic { Bytes = b, Kind = "plain" };
                     }
                     _pics[key] = new PicSlot { Pic = pic, Done = true, At = Now };
-                    if (pic != null) try { PictureCame?.Invoke(); } catch { /* drawn with the next change */ }
+                    if (pic != null && Dragging) PicturesAfter = true;
+                    else if (pic != null) try { PictureCame?.Invoke(); } catch { /* drawn with the next change */ }
                 }
             }
             finally { _picRuns--; }

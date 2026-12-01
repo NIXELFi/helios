@@ -194,6 +194,8 @@ namespace HeliosVault
         bool Calm { get; }
         /// <summary>The next moment it has nothing to do. Done already when it never says so.</summary>
         System.Threading.Tasks.Task Idle();
+        /// <summary>It rests this moment: what has to begin at once, with the button down, may.</summary>
+        bool RestedNow { get; }
         /// <summary>Not all parts of the last <see cref="Parts"/>: there was no time for more.</summary>
         bool PartsCut { get; }
         DocInfo Active();

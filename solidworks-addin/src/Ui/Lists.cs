@@ -54,10 +54,50 @@ namespace HeliosVault.Ui
                 Menu(r);
                 e.Handled = true;
             });
+            DragOut.Attach(_list, v.C, o => DragItems(At(o)), PressEnded);
+            _list.PreviewMouseLeftButtonDown += (s, e) => PaneView.Safe(() =>
+            {
+                if (PressKeeps(ItemAt(e.OriginalSource), Keyboard.Modifiers, e.ClickCount)) e.Handled = true;
+            });
             AutomationProperties.SetName(_list, tab.ToString());
         }
 
         internal ListBox List => _list;
+
+        /// <summary>What a drag from this row takes along: all that is picked when it is, else itself.</summary>
+        internal List<VaultItem> DragItems(Row r)
+        {
+            if (r?.Item == null) return new List<VaultItem>();
+            return _list.SelectedItems.Contains(r) ? Picked() : new List<VaultItem> { r.Item };
+        }
+
+        private Row _held;
+
+        /// <summary>A press on one of several picked rows: it may be the beginning of a drag of them all, so they stay picked until it is not.</summary>
+        internal bool PressKeeps(ListBoxItem at, ModifierKeys keys, int clicks)
+        {
+            _held = null;
+            if (at == null || clicks != 1 || keys != ModifierKeys.None || !at.IsSelected || _list.SelectedItems.Count < 2) return false;
+            _held = at.Content as Row;
+            at.Focus();
+            return true;
+        }
+
+        internal void PressEnded(bool dragged)
+        {
+            var r = _held;
+            _held = null;
+            if (r == null || dragged) return;
+            _list.SelectedItem = r;
+            foreach (var other in _list.SelectedItems.OfType<Row>().Where(x => x != r).ToList()) _list.SelectedItems.Remove(other);
+        }
+
+        private static ListBoxItem ItemAt(object source)
+        {
+            for (var at = source as DependencyObject; at != null; at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at))
+                if (at is ListBoxItem i) return i;
+            return null;
+        }
 
         private static Row At(object source)
         {

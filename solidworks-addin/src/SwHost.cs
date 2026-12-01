@@ -70,6 +70,7 @@ namespace HeliosVault
 
         private readonly IdleGate _gate = new IdleGate();
         public void Idled() => _gate.Idled();
+        public bool RestedNow => Calm && _gate.Lately;
         public System.Threading.Tasks.Task Idle() => _sw == null ? System.Threading.Tasks.Task.CompletedTask : _gate.Next();
 
         private static T Try<T>(Func<T> f, T or)

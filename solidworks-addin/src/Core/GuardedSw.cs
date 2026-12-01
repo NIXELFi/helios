@@ -33,6 +33,15 @@ namespace HeliosVault
             if (_closed) return Task.CompletedTask;
             try { return _sw.Idle(); } catch { return Task.CompletedTask; }
         }
+        public bool RestedNow
+        {
+            get { try { return Can && _sw.RestedNow; } catch { return false; } }
+        }
+
+        /// <summary>Windows's own loop for a drag: as one long call.</summary>
+        public void Enter() => _depth++;
+        public void Leave() => _depth--;
+
         public bool PartsCut { get { try { return !_closed && _sw.PartsCut; } catch { return false; } } }
 
         private T Do<T>(Func<T> ask, T otherwise)

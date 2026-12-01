@@ -290,6 +290,7 @@ namespace HeliosVault.Tests
         /// <summary>It says when it rests, and has not.</summary>
         public TaskCompletionSource<bool> Resting;
         public bool Calm => CalmNow;
+        public bool RestedNow => CalmNow && Resting == null;
         public Task Idle() => Resting?.Task ?? Task.CompletedTask;
         public bool Cut;
         public bool PartsCut => Cut;

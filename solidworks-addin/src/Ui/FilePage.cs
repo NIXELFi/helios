@@ -57,6 +57,7 @@ namespace HeliosVault.Ui
             if (stage > 0 && !doc.Virtual)
             {
                 var pic = new PicView(_c, shown, stage: true) { Height = stage };
+                if (f != null) DragOut.Attach(pic, _c, f);
                 body.Children.Add(pic);
             }
             var head = Head(doc, f);

@@ -210,6 +210,7 @@ namespace HeliosVault.Ui
 
         public void Refresh() => Safe(() =>
         {
+            if (_c.Dragging) return;
             ApplyTheme();
             TabWords();
             foreach (var kv in _tabs)
@@ -254,7 +255,7 @@ namespace HeliosVault.Ui
 
         private void DrawNote()
         {
-            var sign = _c.Busy + "|" + _c.BusyMore + "|" + _c.CanStop + "|" + _c.Note?.Text + "|" + _c.Note?.Tone;
+            var sign = _c.Busy + "|" + _c.BusyMore + "|" + _c.CanStop + "|" + _c.Note?.Text + _c.Note?.ActText + "|" + _c.Note?.Tone;
             if (sign == _noteSign) return;
             _noteSign = sign;
             _noteSlot.Content = null;
@@ -271,6 +272,16 @@ namespace HeliosVault.Ui
                 mark = _c.Note.Tone == Tone.Bad ? "loose" : _c.Note.Tone == Tone.Good ? "check" : "";
                 text = _c.Note.Text;
                 act = K.Tool("x", "Close", _c.Dismiss);
+                if (_c.Note.Act != null)
+                {
+                    var n = _c.Note;
+                    var go = K.Button(n.ActText, "cmd", () => n.Act());
+                    var both = new StackPanel { Orientation = Orientation.Horizontal };
+                    go.Margin = new Thickness(0, 3, 2, 0);
+                    both.Children.Add(go);
+                    both.Children.Add(act);
+                    act = both;
+                }
             }
             else return;
             var d = new DockPanel { Margin = new Thickness(16, 6, 6, 6), LastChildFill = true };

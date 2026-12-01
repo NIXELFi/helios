@@ -314,6 +314,7 @@ namespace HeliosVault.Ui
             var b = Press(g, press);
             if (tip != null) K.Tip(b, tip);
             AutomationProperties.SetName(b, i.Name ?? "");
+            DragOut.Attach(b, c, i);
             return b;
         }
 
