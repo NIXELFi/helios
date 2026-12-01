@@ -105,6 +105,10 @@ export function named(name: string, text: string): string {
 /** Nothing answered: it may have gone through. Never say that it did not. */
 export const unclear = (message: string | null | undefined): boolean => isUnreached(message);
 
+/** Windows would not let the copy here be replaced: somebody holds it open. Not the server's doing. */
+export const heldOpen = (error: string | null | undefined): boolean => /access is denied|os error (5|32)|being used by another process|sharing violation/i.test(error ?? "");
+export const openElsewhere = (name: string, then: string): string => `${name} is open in SolidWorks or another program, or an open assembly uses it. Close it there, then ${then}.`;
+
 /** Refusals the server writes for machines. Everything else passes through. */
 export function refusal(message: string | null | undefined, nameOf?: string): string {
   const m = (message ?? "").replace(/\s*[\u2013\u2014]\s*/g, ", ").trim();

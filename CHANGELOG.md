@@ -37,6 +37,7 @@ follow [semver](https://semver.org/).
 - SOLIDWORKS add-in: the vault tree was always empty and the parts of an assembly always looked untracked. A part saved inside an assembly is shown as that.
 - SOLIDWORKS add-in: a check-in that takes longer than 15 seconds no longer reads as failed, a refusal stays until you close it, a file that SOLIDWORKS could not save is not checked in, and undoing a check-out says what is deleted before it deletes it.
 - Settings (the Helios folder, auto sync, what is left out, which look, and the rest) reach the disk promptly. They could take ten minutes, and a Helios that was killed or lost power before then forgot them. The Projects copy kept for an instant open now has a place of its own.
+- New look, Vault: getting or checking out a version of a file that SOLIDWORKS holds open says so and names what to close, instead of "did not arrive". Other failures give their reason.
 - New look, Vault settings: folders left out of downloads show their names when Settings is opened before the Vault, instead of "A folder that is gone".
 
 ## [6.8.2] - 2026-12-01
