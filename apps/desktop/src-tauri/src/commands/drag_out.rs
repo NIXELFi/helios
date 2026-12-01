@@ -18,6 +18,7 @@ use tauri::State;
 use crate::bridge::BridgeState;
 
 /// What a file of the vault is dragged as inside Helios (next/vault).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const MARK: &str = "application/x-helios-vault-files";
 const MAX_FILES: usize = 500;
 
@@ -49,6 +50,7 @@ pub(crate) fn resolve(root: &str, rel: &str) -> Result<PathBuf, String> {
 
 /// The data of a page's own drag types, as Chromium keeps it (a pickle: its size, how many,
 /// then each text with its length, filled up to four bytes).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn custom_mime(pairs: &[(&str, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend((pairs.len() as u32).to_le_bytes());
