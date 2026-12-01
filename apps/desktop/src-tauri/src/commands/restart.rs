@@ -58,12 +58,15 @@ use tauri::AppHandle;
 
 #[tauri::command]
 pub fn helios_relaunch(app: AppHandle) {
-    if let Err(e) = perform_relaunch(&app) {
-        eprintln!("[helios] relaunch failed: {e}");
-    }
-    // Whether or not the new instance fired, exit. The user will at worst
-    // need to launch from /Applications manually — same as today.
-    app.exit(0);
+    // After what the add-in asked for and is still being done, for a bounded while.
+    crate::bridge::leave_when_idle(&app, |app| {
+        if let Err(e) = perform_relaunch(app) {
+            eprintln!("[helios] relaunch failed: {e}");
+        }
+        // Whether or not the new instance fired, exit. The user will at worst
+        // need to launch from /Applications manually — same as today.
+        app.exit(0);
+    });
 }
 
 #[cfg(target_os = "macos")]

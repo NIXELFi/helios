@@ -18,6 +18,8 @@
 //! snapshot of the vault (`bridge_set_snapshot`) so path↔file_id resolution and
 //! lock/version reads don't need to wake the webview.
 
+mod discovery;
+mod ops;
 mod server;
 mod supabase;
 
@@ -29,8 +31,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
-use tokio::sync::oneshot;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The current Supabase session, pushed from the frontend. Holds everything the
 /// Rust side needs to make authenticated REST calls as the signed-in user.
@@ -111,6 +112,11 @@ pub struct Snapshot {
     /// folder yet.
     pub vault_root: Option<String>,
     pub files: Vec<SnapshotFile>,
+    /// Whose list this is, once their files AND locks were read. Until that is the
+    /// person signed in, nothing is answered from it: "not in the vault" said from an
+    /// empty list is wrong.
+    #[serde(default)]
+    pub user_id: Option<String>,
 }
 
 /// A document SOLIDWORKS holds in memory.
@@ -156,6 +162,9 @@ pub struct UiInfo {
     /// The vault that is about. None: no Vault is open, so nothing is known.
     #[serde(default)]
     pub updates_for: Option<String>,
+    /// No Helios folder is chosen, so there will be no file list.
+    #[serde(default)]
+    pub no_folder: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -268,27 +277,99 @@ impl KnownVersions {
     }
 }
 
+/// A write under way, as the pane and the updater hear of it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Work {
+    pub op: &'static str,
+    pub name: String,
+    pub path: String,
+    pub since: u64,
+}
+
 /// Files with a write under way (check-out, check-in, cancel, get latest, add).
-type BusySet = Arc<Mutex<HashSet<String>>>;
+type BusySet = Arc<Mutex<HashMap<String, Work>>>;
 
 /// Held while one runs; the file is free again when it is dropped.
 pub(crate) struct Busy {
     set: BusySet,
     key: String,
+    app: Option<AppHandle>,
+}
+
+/// The UI holds the updater's countdown while there is any.
+fn tell_busy(app: Option<&AppHandle>, set: &BusySet) {
+    if let Some(app) = app {
+        let n = set.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let _ = app.emit("bridge://busy", n);
+    }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
         self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        tell_busy(self.app.as_ref(), &self.set);
     }
 }
 
 /// None: another one is still running for this file. The add-in gives up
 /// waiting after 15 s while Helios works on, and a second press used to start
 /// the same upload again.
-pub(crate) fn claim_busy(set: &BusySet, key: &str) -> Option<Busy> {
-    let fresh = set.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string());
-    fresh.then(|| Busy { set: set.clone(), key: key.to_string() })
+pub(crate) fn claim_busy(set: &BusySet, key: &str, work: Work, app: Option<AppHandle>) -> Option<Busy> {
+    {
+        let mut all = set.lock().unwrap_or_else(|e| e.into_inner());
+        if all.contains_key(key) {
+            return None;
+        }
+        all.insert(key.to_string(), work);
+    }
+    tell_busy(app.as_ref(), set);
+    Some(Busy { set: set.clone(), key: key.to_string(), app })
+}
+
+/// What the UI last heard from the server, kept in this side's own clock: a page that
+/// hangs cannot say that it does.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fresh {
+    pub locks_at: Option<u64>,
+    pub files_at: Option<u64>,
+    pub server_ok: Option<bool>,
+    pub offline: bool,
+    pub error: Option<String>,
+}
+
+/// What the UI says after a look at the server.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreshNews {
+    #[serde(default)]
+    pub locks: bool,
+    #[serde(default)]
+    pub files: bool,
+    #[serde(default)]
+    pub server_ok: Option<bool>,
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl Fresh {
+    fn hear(&mut self, n: &FreshNews, now: u64) {
+        if n.locks {
+            self.locks_at = Some(now);
+        }
+        if n.files {
+            self.files_at = Some(now);
+        }
+        if n.locks || n.files {
+            self.error = None;
+        }
+        if n.error.is_some() {
+            self.error = n.error.clone();
+        }
+        self.server_ok = n.server_ok;
+        self.offline = n.offline;
+    }
 }
 
 /// SOLIDWORKS holds this path with changes that are not on disk.
@@ -335,6 +416,25 @@ pub struct Inner {
     /// mutators only touch lock/version fields, never paths, so they don't
     /// invalidate it.
     pub path_index: HashMap<String, usize>,
+    pub(crate) fresh: Fresh,
+    /// The server refused the token, also after it was asked to be renewed.
+    pub(crate) sign_in_ran_out: bool,
+}
+
+impl Inner {
+    /// A list of the person who is signed in has arrived.
+    pub(crate) fn ready(&self) -> bool {
+        matches!((&self.session, &self.snapshot.user_id), (Some(s), Some(u)) if s.user_id == *u)
+    }
+
+    /// What one person could see says nothing about another, nor about nobody.
+    fn forget_person(&mut self) {
+        self.snapshot = Snapshot::default();
+        self.optimistic.clear();
+        self.path_index.clear();
+        self.fresh = Fresh::default();
+        self.sign_in_ran_out = false;
+    }
 }
 
 /// How long after the last authenticated add-in request we still consider the
@@ -383,8 +483,12 @@ pub struct BridgeState {
     pub(crate) http: reqwest::Client,
     /// App handle, set at startup, used to emit blob-op events to the UI.
     app: OnceLock<AppHandle>,
-    /// In-flight forwarded blob ops, keyed by request id → reply channel.
-    pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
+    /// In-flight forwarded blob ops, and whether the UI is there to run them.
+    pub(crate) ops: ops::Ops,
+    /// This process's `bridge.json`, once it serves.
+    mine: OnceLock<discovery::Mine>,
+    /// Somebody writes `shell-state.json` off the threads that answer.
+    shell: OnceLock<std::sync::mpsc::Sender<()>>,
     /// Wall-clock millis of the last authenticated add-in request, or 0 if none
     /// yet. Updated by the request guard; read by the frontend (via
     /// `bridge_addin_active`) to gate the expensive vault-structure refresh.
@@ -427,7 +531,9 @@ impl BridgeState {
             token: random_token(),
             http: http_client(HTTP_TIMEOUT),
             app: OnceLock::new(),
-            pending: Mutex::new(HashMap::new()),
+            ops: ops::Ops::default(),
+            mine: OnceLock::new(),
+            shell: OnceLock::new(),
             last_activity: AtomicU64::new(0),
             sw_docs: Mutex::new((Vec::new(), 0)),
             versions: Mutex::new(VersionCache::default()),
@@ -471,8 +577,12 @@ impl BridgeState {
 
     /// Which SOLIDWORKS saved these copies, from the end of each file. Read once.
     pub(crate) async fn saved_in(&self, paths: &[String]) -> Vec<Option<u32>> {
-        let stamp = |p: &str| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let stamps: Vec<_> = paths.iter().map(|p| stamp(p)).collect();
+        let list = paths.to_vec();
+        let stamps: Vec<Option<(u64, SystemTime)>> = off_thread(move || {
+            list.iter().map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))).collect()
+        })
+        .await
+        .unwrap_or_else(|| vec![None; paths.len()]);
         let mut out: Vec<Option<Option<u32>>> = {
             let y = self.years.lock().unwrap_or_else(|e| e.into_inner());
             paths
@@ -519,14 +629,14 @@ impl BridgeState {
 
     /// The hash of a local copy for showing, see [`HashCache`].
     pub(crate) async fn shown_sha(&self, path: &str) -> Result<String, String> {
-        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        let meta = stat(path).await.map_err(|e| e.to_string())?;
         let at = meta.modified().map_err(|e| e.to_string())?;
         if let Some(sha) = self.hashes.lock().unwrap_or_else(|e| e.into_inner()).get(path, meta.len(), at) {
             return Ok(sha);
         }
         let sha = crate::commands::scan_folder::file_sha256(path.to_string()).await?;
         // Written meanwhile: these bytes are not what that time and size say.
-        let same = std::fs::metadata(path).map(|m| m.len() == meta.len() && m.modified().ok() == Some(at)).unwrap_or(false);
+        let same = stat(path).await.map(|m| m.len() == meta.len() && m.modified().ok() == Some(at)).unwrap_or(false);
         if same {
             self.hashes.lock().unwrap_or_else(|e| e.into_inner()).put(path, meta.len(), at, sha.clone());
         }
@@ -561,8 +671,46 @@ impl BridgeState {
     }
 
     /// See [`claim_busy`].
-    pub(crate) fn claim(&self, key: &str) -> Option<Busy> {
-        claim_busy(&self.busy, key)
+    pub(crate) fn claim(&self, key: &str, op: &'static str, name: &str, path: &str) -> Option<Busy> {
+        let work = Work { op, name: name.to_string(), path: path.to_string(), since: now_ms() };
+        claim_busy(&self.busy, key, work, self.app.get().cloned())
+    }
+
+    /// The writes under way, longest first.
+    pub(crate) fn working(&self) -> Vec<Work> {
+        let mut all: Vec<Work> = self.busy.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        all.sort_by_key(|w| w.since);
+        all
+    }
+
+    /// Wait, at most this long, for the writes under way: before Helios goes.
+    pub(crate) fn wait_idle(&self, limit: std::time::Duration) {
+        wait_idle(&self.busy, limit);
+    }
+
+    /// Another page is loading in Helios's window.
+    pub(crate) fn page_gone(&self) {
+        self.ops.page_gone();
+    }
+
+    /// Out of the way of an add-in that would look for a Helios that is gone.
+    pub(crate) fn retire(&self) {
+        if let Some(m) = self.mine.get() {
+            discovery::remove(&discovery_dir(), m);
+        }
+    }
+
+    /// The token was refused: have the UI renew it, and wait a moment for that.
+    pub(crate) async fn renewed(&self, old: &str) -> Option<Session> {
+        let _ = self.emit("bridge://refresh-session", &Value::Null);
+        for _ in 0..80 {
+            if let Some(s) = self.session().filter(|s| s.access_token != old) {
+                return Some(s);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        self.write().sign_in_ran_out = true;
+        None
     }
 
     /// See `reload_owed`.
@@ -670,6 +818,10 @@ impl BridgeState {
     /// redundant and letting genuine later remote changes through.
     pub(crate) fn apply_snapshot(&self, snapshot: Snapshot) {
         let mut inner = self.write();
+        // Read as somebody who is not signed in now (or any more).
+        if snapshot.user_id.is_none() || inner.session.as_ref().map(|s| &s.user_id) != snapshot.user_id.as_ref() {
+            return;
+        }
         let Inner { snapshot: cur, optimistic, path_index, .. } = &mut *inner;
         *cur = merge_snapshot(snapshot, optimistic, now_ms());
         *path_index = build_path_index(cur);
@@ -687,6 +839,11 @@ impl BridgeState {
     pub(crate) fn write_shell_state(&self) {
         // No bridge (not Windows): nothing reads it.
         if !cfg!(any(windows, debug_assertions)) {
+            return;
+        }
+        // Not on a thread that answers the add-in, nor the UI's: a disk can be slow.
+        if let Some(tx) = self.shell.get() {
+            let _ = tx.send(());
             return;
         }
         self.write_shell_state_to(&discovery_dir());
@@ -713,37 +870,6 @@ impl BridgeState {
             }
             Err(e) => eprintln!("bridge: serialize shell-state failed: {e}"),
         }
-    }
-
-    /// Register a forwarded blob op and return its id + reply receiver.
-    pub(crate) fn register_pending(&self) -> (String, oneshot::Receiver<Value>) {
-        let id = random_id();
-        let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone(), tx);
-        (id, rx)
-    }
-
-    /// Deliver a UI reply to whichever blob op is waiting on `id`.
-    pub(crate) fn resolve_pending(&self, id: &str, value: Value) {
-        if let Some(tx) = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id)
-        {
-            let _ = tx.send(value);
-        }
-    }
-
-    /// Drop a pending op (e.g. on timeout) so the map doesn't leak.
-    pub(crate) fn drop_pending(&self, id: &str) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
     }
 
     /// The app handle, once startup has set it (used to resolve bundled
@@ -784,6 +910,82 @@ impl Default for BridgeState {
     }
 }
 
+/// Several workers, and nothing that waits for a disk runs on one (`off_thread`):
+/// on a single thread one slow share kept `/health` from answering, and a Helios that
+/// is fine looked gone.
+fn bridge_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(3).thread_name("helios-bridge-io").enable_all().build()
+}
+
+/// Run something that may wait for a disk or a share. None: it panicked.
+pub(crate) async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(f).await.ok()
+}
+
+pub(crate) async fn stat(path: &str) -> std::io::Result<std::fs::Metadata> {
+    let path = path.to_string();
+    off_thread(move || std::fs::metadata(path)).await.unwrap_or_else(|| Err(std::io::Error::other("could not be looked at")))
+}
+
+pub(crate) async fn mark_readonly(path: &str, readonly: bool) -> Result<(), String> {
+    let path = path.to_string();
+    off_thread(move || crate::commands::set_readonly::set_path_readonly(path, readonly)).await.unwrap_or_else(|| Err("it failed".into()))
+}
+
+fn wait_idle(set: &BusySet, limit: std::time::Duration) {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < limit && !set.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// How long Quit and a relaunch wait for a write that is under way.
+const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Leave when the writes under way are done, but not later than [`LEAVE_WAIT`]. A
+/// second press leaves at once.
+pub fn leave_when_idle(app: &AppHandle, go: impl FnOnce(&AppHandle) + Send + 'static) {
+    static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(state) = app.try_state::<Arc<BridgeState>>().map(|s| s.inner().clone()) else {
+        go(app);
+        return;
+    };
+    let work = state.working();
+    if work.is_empty() || LEAVING.swap(true, Ordering::SeqCst) {
+        go(app);
+        return;
+    }
+    let message = format!("Helios closes when it has finished {}, in {} seconds at the latest.", work[0].name, LEAVE_WAIT.as_secs());
+    let _ = state.emit("bridge://note", &serde_json::json!({ "message": message }));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        state.wait_idle(LEAVE_WAIT);
+        go(&app);
+    });
+}
+
+/// Ask the UI whether it is there (see `ops`), take the discovery file over when its
+/// Helios is gone. While an add-in is connected: nobody else needs either.
+async fn look_after(state: Arc<BridgeState>) {
+    let mut since_ping = 0u32;
+    let mut ticks = 0u32;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        ticks += 1;
+        since_ping += 1;
+        let every = if !state.read().ready() { 2 } else if state.ops.waiting() { 5 } else { 10 };
+        if since_ping >= every && (state.addin_active() || state.ops.waiting()) {
+            since_ping = 0;
+            let _ = state.emit("bridge://ping", &Value::Null);
+        }
+        if cfg!(windows) && ticks % 5 == 0 {
+            if let Some(m) = state.mine.get().cloned() {
+                let _ = off_thread(move || discovery::keep(&discovery_dir(), &m)).await;
+            }
+        }
+    }
+}
+
 /// Start the bridge: bind a loopback port, advertise it + the token in the
 /// discovery file, and serve the API on a dedicated thread + runtime (kept off
 /// Tauri's runtime so it stays responsive regardless of UI/window state).
@@ -801,15 +1003,23 @@ pub fn start(app: AppHandle, state: Arc<BridgeState>) -> Result<(), String> {
         .set_nonblocking(true)
         .map_err(|e| format!("bridge: set_nonblocking: {e}"))?;
 
-    write_discovery_file(port, &state.token)?;
+    let mine = discovery::Mine::new(port, &state.token);
+    let _ = state.mine.set(mine.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let _ = state.shell.set(tx);
+    let shell = state.clone();
+    let _ = std::thread::Builder::new().name("helios-shell-state".into()).spawn(move || {
+        while rx.recv().is_ok() {
+            // Asked several times meanwhile: written once.
+            while rx.try_recv().is_ok() {}
+            shell.write_shell_state_to(&discovery_dir());
+        }
+    });
 
     std::thread::Builder::new()
         .name("helios-bridge".into())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let rt = match bridge_runtime() {
                 Ok(rt) => rt,
                 Err(e) => {
                     eprintln!("bridge: failed to build runtime: {e}");
@@ -824,6 +1034,12 @@ pub fn start(app: AppHandle, state: Arc<BridgeState>) -> Result<(), String> {
                         return;
                     }
                 };
+                // Only now: who reads it may ask at once. A file that could not be
+                // written is tried again (`look_after`).
+                if let Err(e) = discovery::write(&discovery_dir(), &mine) {
+                    eprintln!("{e}");
+                }
+                tokio::spawn(look_after(state.clone()));
                 if let Err(e) = axum::serve(listener, server::router(state)).await {
                     eprintln!("bridge: server exited: {e}");
                 }
@@ -842,22 +1058,6 @@ fn discovery_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Helios")
-}
-
-/// Write `{ port, token }` so the add-in can find and authenticate to the
-/// bridge. Lives under the user's profile, which is already user-scoped.
-fn write_discovery_file(port: u16, token: &str) -> Result<(), String> {
-    let dir = discovery_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("bridge: mkdir {}: {e}", dir.display()))?;
-    let path = dir.join("bridge.json");
-    let body = serde_json::json!({
-        "port": port,
-        "token": token,
-        "api": "helios-vault-bridge/1",
-    });
-    std::fs::write(&path, serde_json::to_vec_pretty(&body).unwrap())
-        .map_err(|e| format!("bridge: write {}: {e}", path.display()))?;
-    Ok(())
 }
 
 /// Normalize a filesystem path for matching: forward slashes, lowercase, no
@@ -1059,14 +1259,50 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
         *state.known.lock().unwrap_or_else(|e| e.into_inner()) = KnownVersions::default();
         state.remember_recent(Value::Null);
     }
-    state.write().session = Some(session);
+    {
+        let mut inner = state.write();
+        if other {
+            inner.forget_person();
+        }
+        if inner.session.as_ref().map(|s| &s.access_token) != Some(&session.access_token) {
+            inner.sign_in_ran_out = false;
+        }
+        inner.session = Some(session);
+    }
+    if other {
+        state.write_shell_state();
+    }
 }
 
 /// Clear the session on sign-out, so the bridge stops answering as that user.
 #[tauri::command]
 pub fn bridge_clear_session(state: State<'_, Arc<BridgeState>>) {
-    state.write().session = None;
+    {
+        let mut inner = state.write();
+        inner.session = None;
+        // Their check-outs are not the next person's.
+        inner.forget_person();
+    }
     state.forget_versions();
+    state.write_shell_state();
+}
+
+/// The op handler is there, or is not any more (see `ops`).
+#[tauri::command]
+pub fn bridge_ui_ready(state: State<'_, Arc<BridgeState>>, ready: bool) {
+    state.ops.set_ready(ready);
+}
+
+/// The answer to a ping: the UI is alive, and this is what it works on.
+#[tauri::command]
+pub fn bridge_ui_beat(state: State<'_, Arc<BridgeState>>, ops: Vec<String>) {
+    state.ops.heard(&ops);
+}
+
+/// What a look at the server brought.
+#[tauri::command]
+pub fn bridge_fresh(state: State<'_, Arc<BridgeState>>, news: FreshNews) {
+    state.write().fresh.hear(&news, now_ms());
 }
 
 /// Push the current vault snapshot (vault root + per-file path/latest/lock), so
@@ -1102,7 +1338,7 @@ pub struct BridgeOpReply {
 /// the waiting HTTP request.
 #[tauri::command]
 pub fn bridge_respond(state: State<'_, Arc<BridgeState>>, reply: BridgeOpReply) {
-    state.resolve_pending(&reply.id, reply.result);
+    state.ops.resolve(&reply.id, reply.result);
 }
 
 /// Is the SOLIDWORKS add-in currently connected? The frontend gates the
@@ -1176,12 +1412,12 @@ mod tests {
     fn a_second_write_on_a_file_waits_for_the_first() {
         // Not through BridgeState (see the_same_report_is_news_after_a_silence).
         let set = BusySet::default();
-        let first = claim_busy(&set, "f1");
+        let first = claim_busy(&set, "f1", Work::default(), None);
         assert!(first.is_some());
-        assert!(claim_busy(&set, "f1").is_none(), "one check-in of a file at a time");
-        assert!(claim_busy(&set, "f2").is_some(), "another file is not held up");
+        assert!(claim_busy(&set, "f1", Work::default(), None).is_none(), "one check-in of a file at a time");
+        assert!(claim_busy(&set, "f2", Work::default(), None).is_some(), "another file is not held up");
         drop(first);
-        assert!(claim_busy(&set, "f1").is_some(), "free again once the first is done");
+        assert!(claim_busy(&set, "f1", Work::default(), None).is_some(), "free again once the first is done");
     }
 
     #[test]
@@ -1251,7 +1487,7 @@ mod tests {
         // then can't launch as a bare test exe (STATUS_ENTRYPOINT_NOT_FOUND) and
         // fails `cargo test --workspace` for the whole crate.
         let snapshot = Snapshot {
-            vault_root: Some("C:/Vault".into()),
+            user_id: None, vault_root: Some("C:/Vault".into()),
             files: vec![
                 sf("a", "C:/Vault/SDM26/Part.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() })),
                 sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() })),
@@ -1316,7 +1552,7 @@ mod tests {
         // Stale UI push (still unlocked) — must be overridden back to locked-by-me.
         // All pushes here land inside the TTL window.
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1326,7 +1562,7 @@ mod tests {
         // UI catches up (now shows locked-by-me) — override confirmed + dropped.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
+                user_id: None, vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "me".into(), by_me: true, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1338,7 +1574,7 @@ mod tests {
         // A genuine later remote change (someone else takes it) now flows through.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
+                user_id: None, vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1365,7 +1601,7 @@ mod tests {
 
         // Inside the TTL the override still wins (that's the race it exists for).
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS - 1,
         );
@@ -1374,7 +1610,7 @@ mod tests {
 
         // Past the TTL it expires and the coworker's real lock shows through.
         let merged = merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
+            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", coworker())] },
             &mut optimistic,
             1_000_000 + OPTIMISTIC_TTL_MS,
         );
@@ -1403,7 +1639,7 @@ mod tests {
 
         // Push 1: lock agrees (both unlocked) → confirmed; version lags → pending.
         merge_snapshot(
-            Snapshot { vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
+            Snapshot { user_id: None, vault_root: None, files: vec![sf("f1", "C:/v/a.SLDPRT", None)] },
             &mut optimistic,
             1_000_100,
         );
@@ -1414,7 +1650,7 @@ mod tests {
         // must flow through, not be re-cleared by the confirmed override.
         let merged = merge_snapshot(
             Snapshot {
-                vault_root: None,
+                user_id: None, vault_root: None,
                 files: vec![sf("f1", "C:/v/a.SLDPRT", Some(LockInfo { user_id: "him".into(), by_me: false, ..Default::default() }))],
             },
             &mut optimistic,
@@ -1444,7 +1680,7 @@ mod tests {
     #[test]
     fn path_index_lookup_matches_linear_find() {
         let snapshot = Snapshot {
-            vault_root: Some("C:/Vault".into()),
+            user_id: None, vault_root: Some("C:/Vault".into()),
             files: vec![
                 sf("a", "C:/Vault/SDM26/Part.SLDPRT", None),
                 sf("b", "C:\\Vault\\SDM26\\Other.SLDPRT", None),
@@ -1474,12 +1710,12 @@ mod tests {
     #[test]
     fn path_index_stale_slot_falls_back_to_scan() {
         let old = Snapshot {
-            vault_root: None,
+            user_id: None, vault_root: None,
             files: vec![sf("a", "C:/V/a.sldprt", None), sf("b", "C:/V/b.sldprt", None)],
         };
         let index = build_path_index(&old);
         let new = Snapshot {
-            vault_root: None,
+            user_id: None, vault_root: None,
             files: vec![sf("b", "C:/V/b.sldprt", None), sf("a", "C:/V/a.sldprt", None)],
         };
         assert_eq!(lookup_by_path(&new, &index, "C:/V/a.sldprt").map(|f| f.file_id.as_str()), Some("a"));
@@ -1496,5 +1732,79 @@ mod tests {
         // Coming back after going idle IS a reconnect.
         assert!(reconnected(1_000_000, 1_000_000 + idle, idle));
         assert!(reconnected(1_000_000, 1_000_000 + 5 * idle, idle));
+    }
+
+    #[test]
+    fn health_answers_while_a_share_does_not() {
+        // The runtime the bridge is served on, with more stuck looks than it has workers.
+        let rt = bridge_runtime().unwrap();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        rt.block_on(async {
+            for _ in 0..12 {
+                let w = wait.clone();
+                tokio::spawn(off_thread(move || {
+                    let _ = w.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(std::time::Duration::from_secs(20));
+                }));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let app = axum::Router::new().route("/health", axum::routing::get(|| async { "ok" }));
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/health", l.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(l, app).await });
+            let begun = std::time::Instant::now();
+            let said = http_client(std::time::Duration::from_secs(5)).get(url).send().await.unwrap().text().await.unwrap();
+            assert_eq!(said, "ok");
+            assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
+        });
+        drop(go);
+        rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    }
+
+    fn person(id: &str) -> Session {
+        Session { supabase_url: String::new(), anon_key: String::new(), access_token: "t".into(), user_id: id.into(), display_name: None, email: None }
+    }
+
+    #[test]
+    fn nothing_is_known_before_a_list_of_this_person_came() {
+        let mut i = Inner::default();
+        assert!(!i.ready(), "nobody is signed in");
+        i.session = Some(person("a"));
+        assert!(!i.ready(), "no list yet");
+        i.snapshot = Snapshot { vault_root: Some("C:/H".into()), files: Vec::new(), user_id: Some("a".into()) };
+        assert!(i.ready());
+        // Somebody else: what the last one had checked out is not theirs.
+        i.session = Some(person("b"));
+        assert!(!i.ready(), "a list of somebody else");
+        i.optimistic.insert("f".into(), OptimisticOverride::default());
+        i.forget_person();
+        assert!(i.snapshot.files.is_empty() && i.optimistic.is_empty() && i.path_index.is_empty() && i.snapshot.vault_root.is_none());
+    }
+
+    #[test]
+    fn how_fresh_it_is_counts_by_this_clock() {
+        let mut f = Fresh::default();
+        f.hear(&FreshNews { server_ok: Some(false), error: Some("no route".into()), ..Default::default() }, 10);
+        assert_eq!((f.locks_at, f.server_ok, f.error.as_deref()), (None, Some(false), Some("no route")));
+        f.hear(&FreshNews { locks: true, server_ok: Some(true), ..Default::default() }, 20);
+        assert_eq!((f.locks_at, f.files_at, f.error.clone()), (Some(20), None, None));
+        f.hear(&FreshNews { server_ok: Some(false), offline: true, ..Default::default() }, 30);
+        assert_eq!((f.locks_at, f.offline), (Some(20), true), "what was read stays as old as it is");
+    }
+
+    #[test]
+    fn leaving_waits_for_a_write_and_not_for_ever() {
+        let set = BusySet::default();
+        let b = std::time::Instant::now();
+        wait_idle(&set, std::time::Duration::from_secs(5));
+        assert!(b.elapsed() < std::time::Duration::from_secs(2), "nothing to wait for");
+        let held = claim_busy(&set, "f1", Work::default(), None);
+        wait_idle(&set, std::time::Duration::from_millis(250));
+        assert!(b.elapsed() >= std::time::Duration::from_millis(250), "waited");
+        let s = set.clone();
+        let t = std::thread::spawn(move || wait_idle(&s, std::time::Duration::from_secs(60)));
+        drop(held);
+        t.join().unwrap();
+        assert!(b.elapsed() < std::time::Duration::from_secs(30), "over as soon as it is done");
     }
 }

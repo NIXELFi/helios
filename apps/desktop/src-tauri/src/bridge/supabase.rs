@@ -20,11 +20,23 @@ use super::Session;
 pub struct SupaError {
     pub status: u16,
     pub message: String,
+    /// A write that was sent and not answered: it may have gone through.
+    pub unanswered: bool,
 }
 
 impl SupaError {
     fn new(status: u16, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self { status, message: message.into(), unanswered: false }
+    }
+
+    /// Nobody heard the request when it could not even connect.
+    fn unanswered(what: &str, e: &reqwest::Error) -> Self {
+        Self { status: 502, message: format!("{what}: {e}"), unanswered: !e.is_connect() && !e.is_builder() }
+    }
+
+    #[cfg(test)]
+    pub fn plain(status: u16, message: &str) -> Self {
+        Self::new(status, message)
     }
 }
 
@@ -229,7 +241,7 @@ pub async fn acquire_lock(
         .json(&body)
         .send()
         .await
-        .map_err(|e| SupaError::new(502, format!("checkout request failed: {e}")))?;
+        .map_err(|e| SupaError::unanswered("checkout request failed", &e))?;
 
     // PostgREST returns the inserted rows as an array; unwrap to the single row.
     match parse_json(resp).await {
@@ -263,7 +275,7 @@ pub async fn cancel_checkout(
         .json(&body)
         .send()
         .await
-        .map_err(|e| SupaError::new(502, format!("cancel-checkout request failed: {e}")))?;
+        .map_err(|e| SupaError::unanswered("cancel-checkout request failed", &e))?;
 
     // The function returns void (empty body on success) — parse_json maps that to
     // Value::Null, which the caller treats as success.

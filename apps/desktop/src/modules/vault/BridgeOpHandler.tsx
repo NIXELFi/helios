@@ -16,6 +16,8 @@ import { normalizePathForCompare } from "./data/local-match";
 import { mtimeOf } from "./data/local-target";
 import { isStaleBaseError } from "./data/pg-errors";
 import { osNotify } from "./data/notify";
+import { beginBridgeOp } from "./data/bridge-ops";
+import { holdVault, registerBusy } from "../../shell/busy";
 import type { LocalFile } from "./data/useLocalFolderScan";
 import type { Vault } from "./data/types";
 
@@ -194,12 +196,41 @@ export function BridgeOpHandler(): null {
     };
   }, []);
 
+  // What the bridge does by itself for the add-in (a lock, a hash) holds the updater's
+  // countdown as well.
+  useEffect(() => {
+    let active = true;
+    let off: (() => void) | undefined;
+    let release: (() => void) | null = null;
+    void listen<number>("bridge://busy", ({ payload: n }) => {
+      if (n > 0) release ??= registerBusy("vault:bridge", "The vault is sending or getting files");
+      else {
+        release?.();
+        release = null;
+      }
+    }).then((u) => (active ? (off = u) : u()), () => {});
+    return () => {
+      active = false;
+      off?.();
+      release?.();
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
+    const announce = (ready: boolean) => {
+      try {
+        void invoke("bridge_ui_ready", { ready }).catch(() => {});
+      } catch {
+        // Not under Tauri.
+      }
+    };
 
     void listen<OpPayload>("bridge://op", async (event) => {
       const p = event.payload;
+      const ended = beginBridgeOp(p.id);
+      const release = p.op === "ledger" ? null : holdVault();
       const respond = (result: Record<string, unknown>) =>
         void invoke("bridge_respond", { reply: { id: p.id, result } }).catch(() => {});
       try {
@@ -334,14 +365,21 @@ export function BridgeOpHandler(): null {
         }
       } catch (e) {
         respond({ ok: false, error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        ended();
+        release?.();
       }
     }).then((u) => {
-      if (active) unlisten = u;
-      else u();
-    });
+      if (active) {
+        unlisten = u;
+        // Only now can an op be run: the bridge refuses them until it hears so.
+        announce(true);
+      } else u();
+    }, () => {});
 
     return () => {
       active = false;
+      announce(false);
       unlisten?.();
     };
   }, []);

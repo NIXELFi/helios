@@ -35,7 +35,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{supabase, BridgeState};
+use super::{mark_readonly, ops::{self, OpErr}, stat, supabase, BridgeState};
+
+tokio::task_local! {
+    /// Told when the UI has gone quiet over the work of this request (see `finish`).
+    static QUIET: Arc<tokio::sync::Notify>;
+}
 
 /// Build the router for the bridge API. Split out so it can be unit-tested
 /// without binding a socket.
@@ -97,11 +102,36 @@ async fn guard(State(state): State<Arc<BridgeState>>, req: Request, next: Next) 
             // next periodic refresh.
             if state.touch_activity() {
                 let _ = state.emit("bridge://addin-connected", &json!({}));
+                let _ = state.emit("bridge://ping", &serde_json::Value::Null);
+            }
+            if let Some(not_yet) = not_yet(&state, req.uri().path()) {
+                return not_yet;
             }
             next.run(req).await
         }
         _ => (StatusCode::UNAUTHORIZED, "bad or missing bearer token").into_response(),
     }
+}
+
+/// Before a file list of the person who is signed in has come, nothing is known of any
+/// file: said from an empty list, everything is "not in the vault".
+fn not_yet(state: &Arc<BridgeState>, path: &str) -> Option<Response> {
+    if matches!(path, "/health" | "/people" | "/sw-docs") {
+        return None;
+    }
+    let inner = state.read();
+    if inner.session.is_none() {
+        return Some(no_session());
+    }
+    if inner.ready() {
+        return None;
+    }
+    let (code, error) = if state.ui(|u| u.no_folder) {
+        ("no_folder", "No Helios folder is chosen on this computer. Choose one in Helios.")
+    } else {
+        ("not_ready", "Helios is still starting. This fills in by itself.")
+    };
+    Some((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error, "code": code }))).into_response())
 }
 
 /// Liveness + readiness probe. The add-in polls this to know the bridge is up
@@ -113,16 +143,35 @@ async fn health(State(state): State<Arc<BridgeState>>) -> impl IntoResponse {
     let user = inner.session.as_ref().map(|s| {
         json!({ "displayName": s.display_name, "email": s.email, "userId": s.user_id })
     });
+    let now = super::now_ms();
+    let age = |at: Option<u64>| at.map(|a| now.saturating_sub(a));
+    let work: Vec<serde_json::Value> = state
+        .working()
+        .iter()
+        .map(|w| json!({ "op": w.op, "name": w.name, "path": w.path, "forMs": now.saturating_sub(w.since) }))
+        .collect();
     Json(json!({
         "ok": true,
         "service": "helios-vault-bridge",
+        "pid": std::process::id(),
+        // A list of this person has come; false: nothing is said of any file yet.
+        "ready": inner.ready(),
+        "noFolder": state.ui(|u| u.no_folder),
+        "uiReady": state.ops.ready(),
+        "uiAgeMs": state.ops.beat_age(),
+        "locksAgeMs": age(inner.fresh.locks_at),
+        "filesAgeMs": age(inner.fresh.files_at),
+        "offline": inner.fresh.offline,
+        "serverError": inner.fresh.error,
+        "signInRanOut": inner.sign_in_ran_out,
+        "working": work,
         "hasSession": inner.session.is_some(),
         "user": user,
         "vaultRoot": inner.snapshot.vault_root,
         "files": inner.snapshot.files.len(),
         "api": 3,
         "theme": theme,
-        "serverOk": state.ui(|u| u.server_ok),
+        "serverOk": inner.fresh.server_ok.or_else(|| state.ui(|u| u.server_ok)),
         "sync": state.ui(|u| u.sync.clone()),
     }))
 }
@@ -152,7 +201,7 @@ async fn status(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery
     let row = match (state.cached_version(&f.file_id), state.session()) {
         (Some(row), _) => Some(row),
         (None, Some(session)) => {
-            match supabase::get_newest_version(&state.http, &session, &f.file_id).await {
+            match once_more(&state, session, |s| async { let s = s; supabase::get_newest_version(&state.http, &s, &f.file_id).await }).await {
                 Ok(row) => {
                     state.remember_version(&f.file_id, row.clone());
                     Some(row)
@@ -264,7 +313,7 @@ async fn here_shown(
     ) else {
         return (None, None);
     };
-    let readonly = match std::fs::metadata(&f.local_path) {
+    let readonly = match stat(&f.local_path).await {
         Ok(m) => m.permissions().readonly(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Some(Here::NotHere.word()), None),
         Err(_) => return (None, None),
@@ -280,7 +329,7 @@ async fn here_shown(
         Some(k) => k,
         None => {
             let Some(session) = state.session() else { return (None, None) };
-            match supabase::version_num_of(&state.http, &session, &f.file_id, &local).await {
+            match once_more(state, session, |s| async { let s = s; supabase::version_num_of(&state.http, &s, &f.file_id, &local).await }).await {
                 Ok(k) => {
                     state.remember_bytes(&f.file_id, &local, k);
                     k
@@ -306,7 +355,7 @@ async fn versions(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQue
     let Some(session) = state.session() else {
         return no_session();
     };
-    match supabase::get_versions(&state.http, &session, &file.file_id).await {
+    match once_more(&state, session, |s| async { let s = s; supabase::get_versions(&state.http, &s, &file.file_id).await }).await {
         Ok(mut rows) => {
             // Who, by name. The data card is not shown there and can be large.
             for r in rows.as_array_mut().into_iter().flatten() {
@@ -326,8 +375,8 @@ async fn versions(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQue
 /// along (`bridge://sw-flip`, see BridgeOpHandler). `marked` false: the disk did
 /// not take it, which the user has to hear about. `reload`: newer bytes were just
 /// put on disk, so SOLIDWORKS loads them instead of unlocking what it holds.
-fn mark_and_flip(state: &Arc<BridgeState>, path: &str, readonly: bool, reason: &str, reload: bool) {
-    let marked = match crate::commands::set_readonly::set_path_readonly(path.to_string(), readonly) {
+async fn mark_and_flip(state: &Arc<BridgeState>, path: &str, readonly: bool, reason: &str, reload: bool) {
+    let marked = match mark_readonly(path, readonly).await {
         Ok(()) => true,
         Err(e) => {
             eprintln!("bridge: read-only={readonly} failed: {e}");
@@ -356,10 +405,59 @@ async fn finish<F>(work: F) -> Response
 where
     F: Future<Output = Response> + Send + 'static,
 {
-    match to_the_end(work).await {
-        Some(r) => r,
-        None => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Helios could not finish the request" })))
-            .into_response(),
+    let quiet = Arc::new(tokio::sync::Notify::new());
+    finish_within(quiet.clone(), QUIET.scope(quiet, work)).await
+}
+
+/// The caller is told that it is not known once `quiet` is; the work goes on, and what
+/// follows it (the lock, the version, the read-only mark) happens when it ends.
+async fn finish_within<F>(quiet: Arc<tokio::sync::Notify>, work: F) -> Response
+where
+    F: Future<Output = Response> + Send + 'static,
+{
+    tokio::select! {
+        r = to_the_end(work) => match r {
+            Some(r) => r,
+            None => op_err(OpErr::unknown("Helios could not finish this. It may or may not have gone through.")),
+        },
+        _ = quiet.notified() => op_err(OpErr {
+            status: StatusCode::GATEWAY_TIMEOUT,
+            code: "unknown",
+            message: "Helios has gone quiet over this. It may or may not have gone through.".into(),
+        }),
+    }
+}
+
+fn op_err(e: OpErr) -> Response {
+    (e.status, Json(json!({ "error": e.message, "code": e.code }))).into_response()
+}
+
+/// Read as the person signed in. A token the server refuses is renewed once: Helios was
+/// asleep, and its own timer for that is late.
+async fn once_more<T, F, Fut>(state: &Arc<BridgeState>, session: super::Session, read: F) -> Result<T, supabase::SupaError>
+where
+    F: Fn(super::Session) -> Fut,
+    Fut: Future<Output = Result<T, supabase::SupaError>>,
+{
+    let old = session.access_token.clone();
+    again_when_renewed(session, read, state.renewed(&old)).await
+}
+
+async fn again_when_renewed<T, F, Fut>(
+    session: super::Session,
+    read: F,
+    renew: impl Future<Output = Option<super::Session>>,
+) -> Result<T, supabase::SupaError>
+where
+    F: Fn(super::Session) -> Fut,
+    Fut: Future<Output = Result<T, supabase::SupaError>>,
+{
+    match read(session).await {
+        Err(e) if e.status == 401 => match renew.await {
+            Some(s) => read(s).await,
+            None => Err(e),
+        },
+        r => r,
     }
 }
 
@@ -386,7 +484,7 @@ async fn newest_version(
     session: &super::Session,
     file_id: &str,
 ) -> Result<Option<Newest>, supabase::SupaError> {
-    let row = supabase::get_newest_version(&state.http, session, file_id).await?;
+    let row = once_more(state, session.clone(), |s| async { let s = s; supabase::get_newest_version(&state.http, &s, file_id).await }).await?;
     state.remember_version(file_id, row.clone());
     Ok(newest_of(&row))
 }
@@ -404,7 +502,7 @@ enum LocalCopy {
 }
 
 async fn local_copy(path: &str, newest_sha: &str) -> LocalCopy {
-    let readonly = match std::fs::metadata(path) {
+    let readonly = match stat(path).await {
         Ok(meta) => meta.permissions().readonly(),
         // Only a definite "not there" counts as absent (see `get_latest`).
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return LocalCopy::Missing,
@@ -417,8 +515,8 @@ async fn local_copy(path: &str, newest_sha: &str) -> LocalCopy {
     }
 }
 
-fn modified(path: &str) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+async fn modified(path: &str) -> Option<std::time::SystemTime> {
+    stat(path).await.and_then(|m| m.modified()).ok()
 }
 
 /// What a check-out does about the copy before the lock is asked for.
@@ -524,7 +622,7 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
         )
             .into_response();
     }
-    let Some(_busy) = state.claim(&file.file_id) else {
+    let Some(_busy) = state.claim(&file.file_id, "checkout", &file.name, &path) else {
         return busy(&file.name);
     };
     let name = &file.name;
@@ -606,10 +704,10 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
     }
     // A fetched copy is writable until somebody marks it. Not checked out after
     // all: it is a clean copy again, and SOLIDWORKS may still hold the older one.
-    let reprotect = || {
+    let reprotect = || async {
         if fetched {
             state.owe_reload(&path);
-            if let Err(e) = crate::commands::set_readonly::set_path_readonly(path.clone(), true) {
+            if let Err(e) = mark_readonly(&path, true).await {
                 eprintln!("bridge: read-only=true failed: {e}");
             }
         }
@@ -622,7 +720,7 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
             if let (Some(was), Ok(Some(now))) = (&newest, newest_version(&state, &session, &file.file_id).await) {
                 if now.id != was.id {
                     let rolled_back = supabase::cancel_checkout(&state.http, &session, &file.file_id).await.is_ok();
-                    reprotect();
+                    reprotect().await;
                     if !rolled_back {
                         state.mark_locked_by_me(&file.file_id);
                         state.write_shell_state();
@@ -647,7 +745,7 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
             // The UI flips an already-open SOLIDWORKS doc as well, in its one
             // checked queue, and says so when either did not work.
             let reload = state.take_reload(&path) || fetched;
-            mark_and_flip(&state, &path, false, "checkin", reload);
+            mark_and_flip(&state, &path, false, "checkin", reload).await;
             // The copy is the newest version (a fetch records that itself).
             if let (Some(v), true) = (&newest, is_newest) {
                 note_base(&state, &path, &v.sha256);
@@ -656,7 +754,7 @@ async fn checkout_work(state: Arc<BridgeState>, path: String) -> Response {
             Json(json!({ "ok": true, "fileId": file.file_id, "lock": lock, "fetched": fetched })).into_response()
         }
         Err(e) => {
-            reprotect();
+            reprotect().await;
             supa_error(e)
         }
     }
@@ -694,7 +792,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
     if !file.lock.as_ref().map(|l| l.by_me).unwrap_or(false) {
         return not_checked_out();
     }
-    let Some(_busy) = state.claim(&file.file_id) else {
+    let Some(_busy) = state.claim(&file.file_id, "cancel", &file.name, &path) else {
         return busy(&file.name);
     };
     let name = &file.name;
@@ -715,7 +813,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
         }
         Err(e) => return supa_error(e),
     };
-    let mut as_of = modified(&path);
+    let mut as_of = modified(&path).await;
     let copy = local_copy(&path, &newest.sha256).await;
     let step = cancel_step(&copy, discard);
     if check && !matches!(step, CancelStep::KeepChanges | CancelStep::RefuseUnreadable(_)) {
@@ -733,7 +831,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
                     format!("{name} is not on this computer and the vault version could not be fetched ({reason}). It is still checked out to you."),
                 );
             }
-            as_of = modified(&path);
+            as_of = modified(&path).await;
         }
         CancelStep::Restore => {
             let payload = json!({ "op": "restore", "sha": newest.sha256, "destPath": path });
@@ -747,7 +845,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
                 );
             }
             state.owe_reload(&path);
-            as_of = modified(&path);
+            as_of = modified(&path).await;
         }
         // The task pane's question says the edits won't be added to the vault,
         // not that they are deleted, and the Explorer menu asks nothing.
@@ -777,7 +875,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
             state.write_shell_state(); // refresh Explorer overlays/columns
             // Saved while this ran: read-only would make that newer edit look
             // like a clean copy, and sync would replace it.
-            if modified(&path) != as_of {
+            if modified(&path).await != as_of {
                 let message = format!("{name} was saved again while its check-out was cancelled. It is no longer checked out to you, and the newer edit was left writable on this computer. Check it out again to keep it.");
                 let _ = state.emit("bridge://note", &json!({ "message": message }));
                 return Json(json!({ "ok": true, "fileId": file.file_id, "savedAgain": true })).into_response();
@@ -785,7 +883,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
             // Re-protect the local copy: with the lock gone it must be read-only
             // again so nobody edits without checking out (mirrors check-in). The
             // mark means "clean copy" here, and by now it is one.
-            mark_and_flip(&state, &path, true, "cancel", false);
+            mark_and_flip(&state, &path, true, "cancel", false).await;
             if copy == LocalCopy::Newest {
                 note_base(&state, &path, &newest.sha256);
             }
@@ -797,7 +895,7 @@ async fn cancel_work(state: Arc<BridgeState>, path: String, discard: bool, check
 
 /// Forward an op to the UI. `Err(reason)` when it did not happen.
 async fn run_op(state: &Arc<BridgeState>, payload: serde_json::Value, fallback: &str) -> Result<serde_json::Value, String> {
-    let reply = forward(state, payload).await.map_err(|(_, msg)| msg)?;
+    let reply = forward(state, payload).await.map_err(|e| e.message)?;
     if op_ok(&reply) {
         Ok(reply)
     } else {
@@ -1003,7 +1101,7 @@ async fn local(State(state): State<Arc<BridgeState>>, Json(body): Json<BatchBody
         .filter(|id| state.version_by_id(id).is_none() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .collect();
     if !ask.is_empty() {
-        match supabase::versions_by_ids(&state.http, &session, &ask).await {
+        match once_more(&state, session, |s| async { let s = s; supabase::versions_by_ids(&state.http, &s, &ask).await }).await {
             Ok(rows) => state.remember_versions_by_id(rows.as_array().map(Vec::as_slice).unwrap_or_default()),
             Err(e) => return supa_error(e),
         }
@@ -1076,7 +1174,7 @@ async fn recent(State(state): State<Arc<BridgeState>>) -> Response {
     };
     let rows = match state.recent_cached() {
         Some(r) => r,
-        None => match supabase::recent_versions(&state.http, &session).await {
+        None => match once_more(&state, session, |s| async { let s = s; supabase::recent_versions(&state.http, &s).await }).await {
             Ok(r) => {
                 state.remember_recent(r.clone());
                 r
@@ -1208,12 +1306,13 @@ async fn refs(State(state): State<Arc<BridgeState>>, Query(q): Query<PathQuery>)
     let Some(session) = state.session() else {
         return no_session();
     };
-    let to = match supabase::refs_to(&state.http, &session, &file.file_id).await {
+    let was = session.clone();
+    let to = match once_more(&state, session, |s| async { let s = s; supabase::refs_to(&state.http, &s, &file.file_id).await }).await {
         Ok(v) => v,
         Err(e) => return supa_error(e),
     };
     let of = match &file.latest_version_id {
-        Some(v) => match supabase::refs_of(&state.http, &session, v).await {
+        Some(v) => match supabase::refs_of(&state.http, &state.session().unwrap_or(was), v).await {
             Ok(v) => v,
             Err(e) => return supa_error(e),
         },
@@ -1282,7 +1381,7 @@ async fn version_copy_work(state: Arc<BridgeState>, body: CopyBody) -> Response 
     let Some(session) = state.session() else {
         return no_session();
     };
-    let row = match supabase::version_by_num(&state.http, &session, &file.file_id, body.version_num).await {
+    let row = match once_more(&state, session, |s| async { let s = s; supabase::version_by_num(&state.http, &s, &file.file_id, body.version_num).await }).await {
         Ok(Some(r)) => r,
         Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "there is no such version" }))).into_response(),
         Err(e) => return supa_error(e),
@@ -1301,7 +1400,7 @@ async fn version_copy_work(state: Arc<BridgeState>, body: CopyBody) -> Response 
         }
     }
     // A copy to look at: not to be mistaken for the file itself.
-    let _ = crate::commands::set_readonly::set_path_readonly(path.clone(), true);
+    let _ = mark_readonly(&path, true).await;
     Json(json!({ "ok": true, "path": path })).into_response()
 }
 
@@ -1375,14 +1474,14 @@ async fn add_work(state: Arc<BridgeState>, path: String) -> Response {
     if state.file_by_path(&path).is_some() {
         return (StatusCode::CONFLICT, Json(json!({ "error": "already in the vault" }))).into_response();
     }
-    let Some(_busy) = state.claim(&super::norm_path(&path)) else {
+    let Some(_busy) = state.claim(&super::norm_path(&path), "add", path.rsplit(['/', '\\']).next().unwrap_or(&path), &path) else {
         return busy(path.rsplit(['/', '\\']).next().unwrap_or(&path));
     };
     let payload = json!({ "op": "add", "path": path });
     match forward(&state, payload).await {
         Ok(v) if op_ok(&v) => Json(json!({ "ok": true, "result": v })).into_response(),
         Ok(v) => op_failed(&v, "add to vault failed"),
-        Err((code, msg)) => (code, Json(json!({ "error": msg }))).into_response(),
+        Err(e) => op_err(e),
     }
 }
 
@@ -1412,7 +1511,7 @@ async fn checkin_work(state: Arc<BridgeState>, body: CheckinBody) -> Response {
     if !file.lock.as_ref().map(|l| l.by_me).unwrap_or(false) {
         return not_checked_out();
     }
-    let Some(_busy) = state.claim(&file.file_id) else {
+    let Some(_busy) = state.claim(&file.file_id, "checkin", &file.name, &body.path) else {
         return busy(&file.name);
     };
     // What the upload is compared with. Not known (the lookup failed): the UI
@@ -1442,12 +1541,12 @@ async fn checkin_work(state: Arc<BridgeState>, body: CheckinBody) -> Response {
             // the upload ran: read-only would make that newer edit look like an
             // old clean copy, and sync would replace it.
             if !v.get("savedAgain").and_then(|b| b.as_bool()).unwrap_or(false) {
-                mark_and_flip(&state, &body.path, true, "checkin", false);
+                mark_and_flip(&state, &body.path, true, "checkin", false).await;
             }
             Json(json!({ "ok": true, "fileId": file.file_id, "result": v })).into_response()
         }
         Ok(v) => op_failed(&v, "check-in failed"),
-        Err((code, msg)) => (code, Json(json!({ "error": msg }))).into_response(),
+        Err(e) => op_err(e),
     }
 }
 
@@ -1477,7 +1576,7 @@ async fn get_latest_work(state: Arc<BridgeState>, body: PathBody) -> Response {
     // copy — destroying unsaved edits with no recoverable copy. Standing repo
     // rule: never act on an unverifiable absence. Only a definitive NotFound
     // means "safe to materialize"; anything else is unknown and we refuse.
-    match std::fs::metadata(&body.path) {
+    match stat(&body.path).await {
         Ok(meta) if !meta.permissions().readonly() => {
             return (
                 StatusCode::CONFLICT,
@@ -1508,7 +1607,7 @@ async fn get_latest_work(state: Arc<BridgeState>, body: PathBody) -> Response {
     let Some(session) = state.session() else {
         return no_session();
     };
-    let Some(_busy) = state.claim(&file.file_id) else {
+    let Some(_busy) = state.claim(&file.file_id, "get", &file.name, &body.path) else {
         return busy(&file.name);
     };
     let newest = match newest_version(&state, &session, &file.file_id).await {
@@ -1525,14 +1624,14 @@ async fn get_latest_work(state: Arc<BridgeState>, body: PathBody) -> Response {
             // The download leaves its copy writable. Nobody has it checked out
             // (unless the caller does), so it is a clean copy: marked as one.
             if !file.lock.as_ref().map(|l| l.by_me).unwrap_or(false) {
-                if let Err(e) = crate::commands::set_readonly::set_path_readonly(body.path.clone(), true) {
+                if let Err(e) = mark_readonly(&body.path, true).await {
                     eprintln!("bridge: read-only=true failed: {e}");
                 }
             }
             Json(json!({ "ok": true, "result": v })).into_response()
         }
         Ok(v) => op_failed(&v, "get-latest failed"),
-        Err((code, msg)) => (code, Json(json!({ "error": msg }))).into_response(),
+        Err(e) => op_err(e),
     }
 }
 
@@ -1545,33 +1644,33 @@ struct CheckinBody {
 }
 
 /// Forward a blob op to the UI and await its reply (the UI runs the actual
-/// upload/download). Times out so a hung/closed UI doesn't wedge the request.
-async fn forward(
-    state: &Arc<BridgeState>,
-    payload: serde_json::Value,
-) -> Result<serde_json::Value, (StatusCode, String)> {
-    forward_within(state, payload, std::time::Duration::from_secs(180)).await
+/// upload/download), as long as the UI says it is at it (see `ops`).
+async fn forward(state: &Arc<BridgeState>, mut payload: serde_json::Value) -> Result<serde_json::Value, OpErr> {
+    state.ops.until_ready(ops::READY_GRACE).await?;
+    let (id, rx) = state.ops.register();
+    payload["id"] = json!(id);
+    if let Err(e) = state.emit("bridge://op", &payload) {
+        state.ops.forget(&id);
+        return Err(OpErr { status: StatusCode::SERVICE_UNAVAILABLE, code: "ui_not_ready", message: e });
+    }
+    let quiet = QUIET.try_with(|q| q.clone()).ok();
+    state.ops.reply(&id, rx, ops::SILENCE, ops::FOREVER, quiet.as_deref()).await
 }
 
+/// A look at something the UI keeps: no answer soon is no answer.
 async fn forward_within(
     state: &Arc<BridgeState>,
     mut payload: serde_json::Value,
     wait: std::time::Duration,
-) -> Result<serde_json::Value, (StatusCode, String)> {
-    let (id, rx) = state.register_pending();
+) -> Result<serde_json::Value, OpErr> {
+    state.ops.until_ready(ops::READY_GRACE).await?;
+    let (id, rx) = state.ops.register();
     payload["id"] = json!(id);
     if let Err(e) = state.emit("bridge://op", &payload) {
-        state.drop_pending(&id);
-        return Err((StatusCode::SERVICE_UNAVAILABLE, e));
+        state.ops.forget(&id);
+        return Err(OpErr { status: StatusCode::SERVICE_UNAVAILABLE, code: "ui_not_ready", message: e });
     }
-    match tokio::time::timeout(wait, rx).await {
-        Ok(Ok(v)) => Ok(v),
-        Ok(Err(_)) => Err((StatusCode::BAD_GATEWAY, "Helios UI dropped the request".into())),
-        Err(_) => {
-            state.drop_pending(&id);
-            Err((StatusCode::GATEWAY_TIMEOUT, "timed out waiting for Helios".into()))
-        }
-    }
+    state.ops.reply(&id, rx, wait, wait, None).await
 }
 
 fn op_ok(v: &serde_json::Value) -> bool {
@@ -1596,16 +1695,28 @@ fn not_tracked(path: &str) -> Response {
 fn no_session() -> Response {
     (
         StatusCode::CONFLICT,
-        Json(json!({ "error": "Helios has no signed-in session; open Helios and sign in" })),
+        Json(json!({ "error": "Helios has no signed-in session; open Helios and sign in", "code": "no_session" })),
     )
         .into_response()
 }
 
-/// Relay a Supabase failure to the add-in, preserving the upstream status when
-/// it's a sane HTTP code (else 502).
+/// Relay a Supabase failure to the add-in. Never its bare 401 or 403: from this port
+/// those say that the caller's own token is wrong. A write that was sent and not answered
+/// is not known to have failed.
 fn supa_error(e: supabase::SupaError) -> Response {
-    let code = StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_GATEWAY);
-    (code, Json(json!({ "error": e.message }))).into_response()
+    let (status, code, message) = supa_words(&e);
+    (status, Json(json!({ "error": message, "code": code }))).into_response()
+}
+
+fn supa_words(e: &supabase::SupaError) -> (StatusCode, Option<&'static str>, String) {
+    if e.unanswered {
+        return (StatusCode::BAD_GATEWAY, Some("unknown"), format!("The server did not answer ({}). It may or may not have gone through.", e.message));
+    }
+    match e.status {
+        401 => (StatusCode::CONFLICT, Some("sign_in_ran_out"), "Your sign in ran out. Open Helios and sign in again.".into()),
+        403 => (StatusCode::CONFLICT, Some("denied"), e.message.clone()),
+        s => (StatusCode::from_u16(s).unwrap_or(StatusCode::BAD_GATEWAY), None, e.message.clone()),
+    }
 }
 
 #[cfg(test)]
@@ -1728,7 +1839,7 @@ mod tests {
             f("C:/V/CAR1/Chassis/Tabs/Tab.SLDPRT", Some(false)),
             f("C:/V/CAR1/Chassis2/Odd.SLDPRT", None),
             f("C:/V/CAR1/Readme.txt", None),
-            f("C:/V/SDM26/Old.SLDPRT", None),
+            f("C:/V/CAR0/Old.SLDPRT", None),
         ]
     }
 
@@ -1739,7 +1850,7 @@ mod tests {
             let (d, f) = list_dir(&files, "C:\\V\\", dir);
             (d.keys().cloned().collect::<Vec<_>>(), f.iter().map(|x| x.name.clone()).collect::<Vec<_>>())
         };
-        assert_eq!(names(""), (vec!["SDM26".to_string(), "CAR1".into()], vec![]));
+        assert_eq!(names(""), (vec!["CAR0".to_string(), "CAR1".into()], vec![]));
         assert_eq!(names("sdm27"), (vec!["Chassis".to_string(), "Chassis2".into()], vec!["Readme.txt".to_string()]));
         assert_eq!(names("CAR1/Chassis"), (vec!["Tabs".to_string()], vec!["Frame.SLDASM".to_string()]));
         let (d, _) = list_dir(&files, "C:/V", "CAR1");
@@ -1828,5 +1939,64 @@ mod tests {
         assert_eq!(newest_of(&row), Some(Newest { id: "v8".into(), num: 8, sha256: "abc".into() }));
         // A file without a version answers Null.
         assert_eq!(newest_of(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn a_refused_token_is_renewed_once_and_never_relayed_as_one_of_ours() {
+        use std::sync::atomic::AtomicUsize;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let who = |t: &str| super::super::Session { supabase_url: String::new(), anon_key: String::new(), access_token: t.into(), user_id: "u".into(), display_name: None, email: None };
+        rt.block_on(async {
+            let asked = AtomicUsize::new(0);
+            let read = |s: super::super::Session| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                async move { if s.access_token == "new" { Ok(7) } else { Err(supabase::SupaError::plain(401, "JWT expired")) } }
+            };
+            assert_eq!(again_when_renewed(who("old"), read, async { Some(who("new")) }).await.ok(), Some(7));
+            assert_eq!(asked.load(Ordering::SeqCst), 2);
+            let e = again_when_renewed(who("old"), read, async { None }).await.unwrap_err();
+            assert_eq!(asked.load(Ordering::SeqCst), 3, "not asked again with the same one");
+            let (status, code, said) = supa_words(&e);
+            assert_eq!((status, code), (StatusCode::CONFLICT, Some("sign_in_ran_out")));
+            assert!(said.contains("sign in ran out"), "{said}");
+            // Another refusal is no reason to renew.
+            let no = |_: super::super::Session| async { Err::<i32, _>(supabase::SupaError::plain(403, "row level security")) };
+            let e = again_when_renewed(who("old"), no, async { panic!("renewed") }).await.unwrap_err();
+            assert_eq!(supa_words(&e).0, StatusCode::CONFLICT);
+        });
+        // Sent and not answered.
+        let e = supabase::SupaError { unanswered: true, ..supabase::SupaError::plain(502, "timed out") };
+        assert_eq!(supa_words(&e).1, Some("unknown"));
+    }
+
+    #[test]
+    fn who_waits_is_told_of_silence_and_the_work_goes_on() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let quiet = Arc::new(tokio::sync::Notify::new());
+            let (go, wait) = tokio::sync::oneshot::channel::<()>();
+            let after = Arc::new(AtomicBool::new(false));
+            let (a, q) = (after.clone(), quiet.clone());
+            let r = finish_within(quiet, async move {
+                q.notify_one();
+                let _ = wait.await;
+                // What follows a check-in: the lock, the version, the read-only mark.
+                a.store(true, Ordering::SeqCst);
+                StatusCode::OK.into_response()
+            })
+            .await;
+            assert_eq!(r.status(), StatusCode::GATEWAY_TIMEOUT);
+            let body = axum::body::to_bytes(r.into_body(), 9_999).await.unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"], "unknown");
+            assert!(!after.load(Ordering::SeqCst));
+            go.send(()).unwrap();
+            for _ in 0..500 {
+                if after.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(after.load(Ordering::SeqCst), "the late reply was followed up");
+        });
     }
 }
