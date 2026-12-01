@@ -39,6 +39,12 @@ follow [semver](https://semver.org/).
 - Vault, both looks: a folder or file that is left out of downloads has a mark, a cloud with a line through it, and reads Not synced. Hover it for whether that is for everyone or only on your computer, and how to get it anyway. Inside such a folder a line says so, with a button that gets what is missing. It stays left out: newer versions come when you get them.
 
 ### Fixed
+- SOLIDWORKS add-in: parts that SOLIDWORKS did not load were all called "Not in vault", because an assembly keeps the paths it was saved with on somebody else's computer. The pane now says where they were found, which are missing and can be got, which were saved in a newer SOLIDWORKS, and never acts on a file it only found by name.
+- SOLIDWORKS add-in: when Helios is hidden, starting, frozen, restarted, signed out or offline, the pane says which and shows nothing as live; what was typed and picked stays, and it fills in by itself. Whether Helios is there is asked for apart from everything else, so a long check-in no longer makes the pane look frozen.
+- SOLIDWORKS add-in: work that is cut off is never called failed. The pane says it may or may not have gone through, looks when Helios answers again, says which, and brings the open document in step.
+- A check-in from SOLIDWORKS that takes longer than three minutes is waited for as long as Helios is at it, and its lock, version and read-only mark are applied also when the answer comes late.
+- Helios tells the add-in nothing about files before its list of the person signed in has come; a sign-out or another person leaves nothing of the last one behind. After a start without a network it looks again within seconds instead of five minutes.
+- Two Helios at once (a preview beside the released one): the one that stays takes the add-in over when the other closes. Quit and a relaunch wait up to 20 seconds for what SOLIDWORKS asked for.
 - SOLIDWORKS add-in: the pane fills its space while no document is open (it was a small square on black), and a version's author is never blank.
 - SOLIDWORKS add-in: the vault tree was always empty and the parts of an assembly always looked untracked. A part saved inside an assembly is shown as that.
 - SOLIDWORKS add-in: a check-in that takes longer than 15 seconds no longer reads as failed, a refusal stays until you close it, a file that SOLIDWORKS could not save is not checked in, and undoing a check-out says what is deleted before it deletes it.

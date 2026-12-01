@@ -239,7 +239,7 @@ namespace HeliosVault.Ui
             if (to.Content == _line) return;
             _lineSlot.Content = null;
             _fileLineSlot.Content = null;
-            _line.Margin = inFile ? new Thickness(0, 12, 0, 2) : new Thickness(12, 10, 12, 12);
+            _line.Margin = inFile ? new Thickness(12, 0, 12, 12) : new Thickness(12, 10, 12, 12);
             to.Content = _line;
             Motion.FadeIn(_line);
             _line.Begin();

@@ -14,6 +14,8 @@ a loopback connection (`apps/desktop/src-tauri/src/bridge/`), which decides and 
 | `src/HeliosVaultControl.cs` | The WinForms window SOLIDWORKS docks: hosts the WPF pane, polls, asks for the keyboard. |
 | `src/SwHost.cs` | Everything asked of SOLIDWORKS (save, reload, read-only, open, insert, colours). |
 | `src/HeliosBridge.cs` | The client of the Helios app. |
+| `src/Core/PaneLine.cs` | Whether Helios is there and what it says is live; work that the line was cut under. |
+| `src/Core/GuardedSw.cs` | SOLIDWORKS until the pane is closed; after that nothing touches it. |
 | `src/Core/Verdict.cs` | Whether a file is synced, and the checks that rests on. Not known is a dash, never a check. |
 | `src/Core/` | What the pane knows and does, and its sentences. No WPF, no SOLIDWORKS: this is what the tests run. |
 | `src/Ui/` | How it looks. `Nx.cs` holds the new look's colours, name for name from `apps/desktop/src/next/styles/tokens.css`. |
@@ -37,6 +39,49 @@ Rules that must hold:
   with `/people`, `/picture`, `/home`, `/recent`, `/refs`, `/version-copy`, and `check` in
   `/cancel-checkout` (an older Helios does not know that word and would undo: it is never
   sent to one).
+
+### When Helios is not simply there
+
+`/health` is asked every 3 s by its own timer and on connections of its own. An answer older
+than 14 s is not live. "Dead" below: actions are disabled with the reason, a press says
+"Nothing was done", no check mark stands, lists are faint, nothing is asked of SOLIDWORKS.
+
+| State | How it is known | The pane says | Reading | Actions | Open question, picks, place |
+|---|---|---|---|---|---|
+| Live | answers, list there, check-outs under 2 min old | Connected to Helios | yes | yes | kept |
+| One miss | one refused connect | Looking for Helios again | last known, faint | dead | kept |
+| Not running | its process is gone (`pid` and start in bridge.json), or two misses | Helios is not running | last known / a page that says so | dead | kept |
+| Hangs | no answer for 14 s | Helios is not answering, last answer ... | last known, faint | dead | kept |
+| Window hangs or crashed | no answer to pings for 50 s (`uiAgeMs`) | Helios's window is not answering | last known | dead | kept |
+| Starting | `ready: false` | Helios is still starting | nothing is said of any file | dead | kept |
+| No folder | `noFolder` | No Helios folder is chosen | none | dead | kept |
+| No server | `serverOk: false` | No answer from the server | last known | dead | kept |
+| Old check-outs | `locksAgeMs` over 2 min (hidden, asleep, offline) | As of 10:02 | last known | dead | kept |
+| Sign in ran out | `signInRanOut`, after one try to renew it | Your sign in ran out | last known | dead | kept |
+| Signed out, or somebody else | `hasSession`, `userId` | Nobody is signed in | nothing of the last person's is kept | dead | the note is kept |
+| Another Helios or program | a plain 401/403 twice, or another `service` | Another Helios is answering | none | dead | kept |
+| Back, or another Helios | any of these over, or another `pid` | as it is | everything read again by itself | yes | as they were left |
+
+What an action ends as:
+
+| What comes back | Said | SOLIDWORKS | Then |
+|---|---|---|---|
+| done | what was done | in step | |
+| refused (JSON) | Helios's reason | has its file again | |
+| nobody took it | "nothing was done" | as it was, or has its file again | a check-in's note is asked again |
+| `ui_not_ready`, `not_ready` | Helios's reason, nothing done | as it was | the same |
+| cut, half an answer, silence, `unknown` | "may or may not have gone through" | has its file again (unsaved edits are saved) | read when Helios answers and is not at it (`working`); said which; check-out: writable, check-in and undo: read-only unless saved again, get: read again |
+| in a run of several | done / not known / not started | as each | the rest is not tried; a check-in asks for it again |
+| pane closed | | what it had let go of is read again, then nothing | calls are cancelled |
+| document closed | | nothing | |
+
+Helios's side: an op is refused at once (`ui_not_ready`) while no op handler is there, waited
+for as long as the window names it in its answer to a ping (every 5 s), called not known to
+the caller after 60 s without a word, and still followed up when its answer comes later. The
+claim on the file lasts as long as the work. Pings are events from Rust: a hidden window's
+timers come as late as once a minute, so a ping also does what they are late with (check-outs
+after 45 s, files after 6.5 min, everything after a sleep). A realtime heartbeat of a hidden
+window may be late; the bridge does not rest on it.
 
 ### Putting a newer version under an open document
 

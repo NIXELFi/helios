@@ -226,14 +226,15 @@ namespace HeliosVault.Ui
             var workers = _c.Workers();
             int need = all?.Count(p => p.NeedsAttention) ?? 0;
             bool on = _c.CanAct;
-            var sign = all == null ? "" : string.Join("|", _c.Live, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
+            var sign = all == null ? "" : string.Join("|", _c.Live, ActualWidth > 0 && ActualWidth < 290, t.Total, t.Synced, t.Rest(), give.Count, get.Count, add.Count, outside.Count, need, string.Join(",", workers.Select(w => w.Name + w.Count)), _c.PartsAttention, _c.PartsLooking, on, _c.CheckInsHere().Count, missing.Count, elsewhere, t.TooNew, _c.PartsMode);
             if (sign == _partsHeadSign) return;
             _partsHeadSign = sign;
             if (all == null) { _partsHead.Content = null; return; }
 
             var st = new StackPanel { Margin = new Thickness(16, 12, 16, 10) };
             var line = new DockPanel();
-            if (workers.Count > 0)
+            bool narrow = ActualWidth > 0 && ActualWidth < 290;
+            if (workers.Count > 0 && !narrow)
             {
                 var faces = new StackPanel { Orientation = Orientation.Horizontal };
                 foreach (var w in workers.Take(4))
