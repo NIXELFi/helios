@@ -366,6 +366,22 @@ fn a_vault_that_could_not_be_read_is_not_known_and_the_rest_is() {
     });
 }
 
+#[test]
+fn the_year_of_the_solidworks_that_runs_is_kept_while_it_reports() {
+    run(async {
+        let w = world("year", false, Box::new(newest)).await;
+        assert_eq!(w.state.sw_year(), None);
+        let body = |t: &str| serde_json::from_str::<super::super::SwDocsBody>(t).unwrap();
+        let _ = sw_docs(State(w.state.clone()), Json(body(r#"{"docs":[],"year":2025}"#))).await;
+        assert_eq!(w.state.sw_year(), Some(2025));
+        // An older add-in, and nonsense.
+        let _ = sw_docs(State(w.state.clone()), Json(body(r#"{"docs":[]}"#))).await;
+        assert_eq!(w.state.sw_year(), None);
+        let _ = sw_docs(State(w.state.clone()), Json(body(r#"{"docs":[],"year":3}"#))).await;
+        assert_eq!(w.state.sw_year(), None);
+    });
+}
+
 /// Not a check: what the bridge asks of the server in an hour, by what the pane asks of it
 /// (one `/status` per poll of 4 s; `/versions` and `/refs` per document; `/recent` at home).
 /// Moves the clock of the whole process, so alone: `--ignored what_an_hour_costs --nocapture`.

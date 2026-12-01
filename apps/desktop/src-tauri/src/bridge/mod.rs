@@ -168,6 +168,9 @@ pub struct UiInfo {
     /// No Helios folder is chosen, so there will be no file list.
     #[serde(default)]
     pub no_folder: bool,
+    /// The Helios folder: all that is ever handed out of this computer is in it.
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -182,6 +185,9 @@ pub struct SyncNow {
 #[derive(Deserialize)]
 pub(crate) struct SwDocsBody {
     pub docs: Vec<SwDoc>,
+    /// The year of the SOLIDWORKS that runs. An older add-in does not say.
+    #[serde(default)]
+    pub year: Option<u32>,
 }
 
 /// The add-in reports every 8 s; three missed reports and it is gone.
@@ -536,6 +542,7 @@ pub struct BridgeState {
     last_activity: AtomicU64,
     /// What SOLIDWORKS last said it holds, and when (wall-clock millis).
     sw_docs: Mutex<(Vec<SwDoc>, u64)>,
+    sw_year: Mutex<Option<u32>>,
     versions: Mutex<VersionCache>,
     busy: BusySet,
     /// Copies replaced here while SOLIDWORKS may hold the older bytes (a Get
@@ -586,6 +593,7 @@ impl BridgeState {
             shell: OnceLock::new(),
             last_activity: AtomicU64::new(0),
             sw_docs: Mutex::new((Vec::new(), 0)),
+            sw_year: Mutex::new(None),
             versions: Mutex::new(VersionCache::default()),
             busy: BusySet::default(),
             reload_owed: Mutex::new(HashSet::new()),
@@ -837,6 +845,20 @@ impl BridgeState {
         let changed = sw_docs_news(&cur, &docs, now_ms());
         *cur = (docs, now_ms());
         changed
+    }
+
+    pub(crate) fn set_sw_year(&self, year: Option<u32>) {
+        *self.sw_year.lock().unwrap_or_else(|e| e.into_inner()) = year.filter(|y| (2000..2200).contains(y));
+    }
+
+    /// The year of the SOLIDWORKS that reports. None: none does, or it is an older add-in.
+    pub(crate) fn sw_year(&self) -> Option<u32> {
+        let at = self.sw_docs.lock().unwrap_or_else(|e| e.into_inner()).1;
+        if sw_docs_stale(at, now_ms()) { None } else { *self.sw_year.lock().unwrap_or_else(|e| e.into_inner()) }
+    }
+
+    pub(crate) fn helios_folder(&self) -> Option<String> {
+        self.ui(|u| u.root.clone()).filter(|r| !r.is_empty())
     }
 
     /// The latest report, or nothing once SOLIDWORKS has gone quiet.
@@ -1363,7 +1385,7 @@ pub fn bridge_set_session(state: State<'_, Arc<BridgeState>>, session: Session) 
     if other {
         state.forget_versions();
         // Their people list and what their bytes were. (The theme is the computer's.)
-        state.set_ui(UiInfo { theme: state.theme(), ..Default::default() });
+        state.set_ui(UiInfo { theme: state.theme(), root: state.helios_folder(), ..Default::default() });
         *state.known.lock().unwrap_or_else(|e| e.into_inner()) = KnownVersions::default();
         state.remember_recent(Value::Null);
     }
@@ -1455,6 +1477,12 @@ pub fn bridge_respond(state: State<'_, Arc<BridgeState>>, reply: BridgeOpReply) 
 #[tauri::command]
 pub fn bridge_addin_active(state: State<'_, Arc<BridgeState>>) -> bool {
     state.addin_active()
+}
+
+/// The year of the SOLIDWORKS that runs, from the add-in.
+#[tauri::command]
+pub fn bridge_sw_year(state: State<'_, Arc<BridgeState>>) -> Option<u32> {
+    state.sw_year()
 }
 
 /// What SOLIDWORKS holds unsaved, from the add-in. Empty without one.

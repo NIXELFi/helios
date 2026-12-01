@@ -350,6 +350,8 @@ pub fn run() {
             bridge::bridge_fresh,
             bridge::bridge_addin_active,
             bridge::bridge_sw_docs,
+            bridge::bridge_sw_year,
+            commands::drag_out::vault_drag_out,
             set_autostart,
             get_autostart,
             provision_sw_addin,

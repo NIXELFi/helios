@@ -1490,6 +1490,7 @@ async fn status_batch(State(state): State<Arc<BridgeState>>, Json(body): Json<Ba
 /// (see `bridge_sw_docs`) and announced. Replies with those that are vault files
 /// the user has NOT checked out, so the task pane can say so too.
 async fn sw_docs(State(state): State<Arc<BridgeState>>, Json(body): Json<super::SwDocsBody>) -> Response {
+    state.set_sw_year(body.year);
     let docs = super::clean_sw_docs(body.docs);
     let items: Vec<serde_json::Value> = docs
         .iter()

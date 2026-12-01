@@ -2209,6 +2209,8 @@ dependencies = [
  "tokio",
  "ulid",
  "uuid",
+ "windows",
+ "windows-core 0.61.2",
  "winreg 0.52.0",
 ]
 
