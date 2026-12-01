@@ -1,3 +1,5 @@
+import { folderLeftOut, type LeaveOutTest } from "../data/leave-out";
+import { LeftOutIcon, leftOutTip } from "./LeftOutMark";
 import { useMemo } from "react";
 import { CheckOutButton, CheckInButton, CancelButton, GetLatestButton } from "./RowActions";
 import { matchLocal, vaultRelativePath, normalizePathForCompare, type LocalMatch } from "../data/local-match";
@@ -69,6 +71,8 @@ interface Props {
   onOpenFolder?: (id: string) => void;
   /** Recursive file count per folder id, for the subfolder rows' detail. */
   fileCountByFolder?: Map<string, number>;
+  /** What is left out of downloads: a file or folder that is not here because of it says so. */
+  leaveOut?: LeaveOutTest | null;
 }
 
 /** Compact relative time for the Modified column ("3h ago", "2d ago"). */
@@ -290,6 +294,7 @@ export function FileTable({
   childFolders = [],
   onOpenFolder,
   fileCountByFolder,
+  leaveOut = null,
 }: Props) {
   const hasMultiSelect = selectedIds !== undefined && onToggleSelect !== undefined;
   const versionsMap = useMemo(
@@ -378,6 +383,7 @@ export function FileTable({
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((folder) => {
             const count = fileCountByFolder?.get(folder.id);
+            const leftTip = leftOutTip(folderLeftOut(leaveOut, folder.id), folders, folder.id);
             return (
               <tr
                 key={`folder-${folder.id}`}
@@ -412,10 +418,11 @@ export function FileTable({
                       <path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4Z" />
                     </svg>
                     <span className="block max-w-[14rem] xl:max-w-[22rem] truncate text-[13px]" title={folder.name}>{folder.name}</span>
+                    {leftTip && <LeftOutIcon title={leftTip} />}
                   </div>
                 </td>
-                <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim">
-                  Folder{count !== undefined ? ` · ${count} file${count === 1 ? "" : "s"}` : ""}
+                <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim" title={leftTip ?? undefined}>
+                  {leftTip ? "Not synced · " : ""}Folder{count !== undefined ? ` · ${count} file${count === 1 ? "" : "s"}` : ""}
                 </td>
                 <td className="hidden px-2.5 py-1.5 font-mono-num text-xs text-helios-dim lg:table-cell">—</td>
                 <td className="whitespace-nowrap px-2.5 py-1.5 text-xs text-helios-dim opacity-40 transition-opacity group-hover:opacity-100">
@@ -440,11 +447,13 @@ export function FileTable({
           const isSel = selected === f.id;
           const lk = lockStateFor(f, locks, currentUserId);
           const localMatch = localMatchById?.get(f.id) ?? null;
-          const info = deriveRowState(
+          let info = deriveRowState(
             lk,
             localMatch?.status,
             holderEmails,
           );
+          const leftTip = info.state === "vault-only" ? leftOutTip(leaveOut?.(f), folders) : null;
+          if (leftTip) info = { ...info, label: "Not synced", glyph: undefined };
           // Open-in-SolidWorks: a `~$` sidecar for this file was seen by the
           // scan. Compute the row's expected relative path exactly like
           // matchLocal (vaultRelativePath → normalize) so the key lines up.
@@ -555,12 +564,13 @@ Click to reveal in ${FILE_MANAGER}`}
               </td>
               <td className="px-2.5 py-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {leftTip && <LeftOutIcon title={leftTip} />}
                   <StatusPill
                     info={info}
                     title={
-                      lk.kind !== "none"
+                      leftTip ?? (lk.kind !== "none"
                         ? `${info.label} — since ${ago(lk.lock.acquired_at)}`
-                        : info.label
+                        : info.label)
                     }
                   />
                   {isOpenInSw && <OpenInSwBadge />}

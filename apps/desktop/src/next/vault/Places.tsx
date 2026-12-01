@@ -3,6 +3,7 @@ import { Mark, type MenuItem } from "../kit";
 import { ModulePlaces, Place, PlaceHead } from "../shell";
 import { useBrowser } from "./ctx";
 import { DRAG_TYPE } from "./ListPane";
+import { leftFolder } from "./leftOut";
 import { folderMenu } from "./menus";
 import { usePlaceCounts } from "./useRows";
 
@@ -27,7 +28,7 @@ export function Places({ vaultMenu, onMoveDrop }: { vaultMenu: () => MenuItem[];
       {(n.differs > 0 || on("differs")) && <Place label="Needs attention" icon={IconAlertTriangle} count={n.differs} current={on("differs")} onOpen={() => b.go({ kind: "differs" })} testId="place-differs" />}
       {(n.newer > 0 || on("newer")) && <Place label="Updates available" lead={<Mark name="newer" />} count={n.newer} current={on("newer")} onOpen={() => b.go({ kind: "newer" })} />}
       {pins.length > 0 && <PlaceHead>Pinned</PlaceHead>}
-      {pins.map((f) => <Place key={f.id} label={f.name} icon={IconFolder} current={place.kind === "folder" && place.folderId === f.id} onOpen={() => b.openFolder(f.id)} menu={() => folderMenu(b, f)} onDrop={drop(f.id)} />)}
+      {pins.map((f) => <Place key={f.id} label={f.name} icon={IconFolder} lead={leftFolder(v, f.id) ? <Mark name="leftout" title="Not synced" /> : undefined} current={place.kind === "folder" && place.folderId === f.id} onOpen={() => b.openFolder(f.id)} menu={() => folderMenu(b, f)} onDrop={drop(f.id)} />)}
       {pins.length > 0 && <PlaceHead>Vault</PlaceHead>}
       <Place label={v.vault?.name ?? "Vault"} icon={IconDatabase} current={place.kind === "folder" && !inPin} onOpen={() => b.openFolder(null)} menu={vaultMenu} onDrop={drop(null)} testId="place-vault" />
       <Place label="All check-outs" icon={IconUsers} current={on("everyone")} onOpen={() => b.go({ kind: "everyone" })} />

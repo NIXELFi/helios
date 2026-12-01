@@ -21,7 +21,10 @@ export function hereMark(f: VaultFile, s: FileState): { mark: MarkName; text: st
   return mark ? { mark, text } : null;
 }
 
-export const HereCell = memo(function HereCell({ row, job }: { row: Row; job: FileJob | null }) {
+/** Left out of downloads: said where somebody would otherwise wonder why it is not here. */
+export const NotSynced = ({ tip }: { tip: string }) => <span className="nx-vault-quiet" data-tip={tip}><MarkText name="leftout" title="">Not synced</MarkText></span>;
+
+export const HereCell = memo(function HereCell({ row, job, left }: { row: Row; job: FileJob | null; /** It is left out, and what to say about that. */ left?: string | null }) {
   if (job && job.phase !== "failed") {
     return <MarkText name="ask" title={job.phase === "asking" ? "Asking the vault" : "Moving"}>{job.phase === "asking" ? "Asking" : job.verb === "get" ? "Getting" : job.verb === "checkin" ? "Sending" : "Working"}</MarkText>;
   }
@@ -35,6 +38,7 @@ export const HereCell = memo(function HereCell({ row, job }: { row: Row; job: Fi
   const h = hereMark(row.file, row.st);
   const full = hereFull(row.file, row.st);
   if (full === "Up to date") return <span className="nx-vault-quiet"><MarkText name="check" title="This computer has the newest version">{full}</MarkText></span>;
+  if (full === "Not downloaded" && left) return <NotSynced tip={left} />;
   if (full === "Not downloaded") return <span className="nx-vault-quiet"><MarkText name="cloud" title="In the vault, not on this computer">{full}</MarkText></span>;
   if (!h) return null;
   return h.text ? <MarkText name={h.mark} title={h.tip}>{h.text}</MarkText> : <Mark name={h.mark} title={h.tip} />;
@@ -57,8 +61,10 @@ export const WithCell = memo(function WithCell({ row, nameOf }: { row: Row; name
 });
 
 /** A folder says what inside it needs somebody. Nothing when nothing does. */
-export function FolderHere({ r }: { r: Rollup | undefined }) {
+export function FolderHere({ r, left }: { r: Rollup | undefined; left?: string | null }) {
+  if (left && !r?.danger && !r?.newer) return <NotSynced tip={left} />;
   if (!r) return null;
+  if (left) return <span className="nx-mkt"><span data-tip={left}><Mark name="leftout" title="" /></span><FolderHere r={r} /></span>;
   if (r.danger) return <MarkText name="loose" title={`${plural(r.danger, "file")} inside edited without a check out, or on two versions`}>{r.danger === 1 ? "1 needs you" : `${r.danger} need you`}</MarkText>;
   if (r.newer) return <MarkText name="newer" title={`${plural(r.newer, "file")} inside newer in the vault`}>{r.newer} newer</MarkText>;
   return null;

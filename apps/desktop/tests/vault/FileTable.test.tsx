@@ -64,6 +64,20 @@ describe("<FileTable>", () => {
     expect(screen.getByText("wheel.sldprt")).toBeInTheDocument();
   });
 
+  it("says what is left out of downloads, by whom and how to get it, only where it is missing", () => {
+    const folders = [{ id: "t", vault_id: "v", parent_id: null, name: "Testing" }] as any;
+    const inside = [{ ...files[0], id: "x", folder_id: "t", name: "run.bin" }, { ...files[0], id: "y", folder_id: null, name: "here.sldprt" }];
+    const leaveOut = (f: { folder_id: string | null }) => (f.folder_id === "t" ? { by: "team" as const, kind: "folder" as const, value: "t" } : null);
+    render(wrap(mockClient(), <FileTable files={inside} selected={null} locks={[]} currentUserId="u" onSelect={() => {}} vaultRoot="/v" localFiles={[]} folders={folders} childFolders={folders} leaveOut={leaveOut} />));
+    expect(screen.getByText("Not synced")).toBeInTheDocument();
+    expect(screen.getByText("Not local")).toBeInTheDocument();
+    const tips = screen.getAllByRole("img", { name: "Not synced" }).map((x) => x.title);
+    expect(tips).toEqual([
+      "Not synced. Left out of downloads for everyone. It is in the vault. To get it anyway, right-click it and choose Download.",
+      "Not synced. Testing is left out of downloads for everyone. It is in the vault. To get it anyway, right-click it and choose Download.",
+    ]);
+  });
+
   it("emits onSelect when a row is clicked", () => {
     const onSelect = vi.fn();
     render(

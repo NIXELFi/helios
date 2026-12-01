@@ -1,6 +1,7 @@
 /** Context menus and More. The whole set of verbs, in words, with the reason when one is off. */
 import { folderNamePath } from "../../modules/vault/data/folder-paths";
 import { folderPath } from "../../modules/vault/data/folder-paths";
+import { leftFolder } from "./leftOut";
 import { applyRule, leaveOutTest } from "../../modules/vault/data/leave-out";
 import type { Folder, VaultFile } from "../../modules/vault/data/types";
 import type { LocalFile } from "../../modules/vault/data/useLocalFolderScan";
@@ -129,9 +130,9 @@ export function splitLeftOut(b: Browser, files: readonly VaultFile[]): { now: Va
 const editedOf = (b: Browser, files: readonly VaultFile[]): string[] => files.filter((f) => { const s = b.v.states.get(f.id); return !!s && hasEdits(s); }).map((f) => f.id);
 
 /** Get of what is older or not here among these: a plan above `most`, and what is left out on its own. */
-export function getsOf(b: Browser, files: readonly VaultFile[], name: string | null, most = 20): { now: VaultFile[]; left: VaultFile[]; act: { label: string; why: string | null; run: () => void } | null; leftAct: { label: string; why: string | null; run: () => void } | null } {
+export function getsOf(b: Browser, files: readonly VaultFile[], name: string | null, most = 20, /** The place itself is left out: a Get in it asks for exactly that. */ asked = false): { now: VaultFile[]; left: VaultFile[]; act: { label: string; why: string | null; run: () => void } | null; leftAct: { label: string; why: string | null; run: () => void } | null } {
   const all = files.filter((f) => { const h = b.v.states.get(f.id)?.here; return h === "behind" || (h === "notHere" && !!f.latest); });
-  const { now, left } = splitLeftOut(b, all);
+  const { now, left } = asked ? { now: all, left: [] } : splitLeftOut(b, all);
   const edited = editedOf(b, files);
   const run = (list: readonly VaultFile[]) => () => (list.length > most ? b.setPlan({ op: "get", name, ids: list.map((f) => f.id) }) : b.get(list.map((f) => f.id), edited));
   return {
@@ -169,7 +170,9 @@ export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
   const files = b.filesOf([`folder:${folder.id}`]);
   const ids = files.map((f) => f.id);
   const all = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
-  const { now: get, left } = splitLeftOut(b, all);
+  const asked = leftFolder(v, folder.id) !== null;
+  const { now: get, left } = asked ? { now: all, left: [] } : splitLeftOut(b, all);
+  const big = asked && get.length > 20;
   const none = files.length ? null : "It has no files";
   const pinned = b.pins.includes(folder.id);
   return [
@@ -178,7 +181,7 @@ export function folderMenu(b: Browser, folder: Folder): MenuItem[] {
     { label: `Show in ${FILE_MANAGER}`, why: v.vaultPath ? null : "No Helios folder is chosen", run: () => { const p = folderPath(folder.id, v.folders ?? []); if (v.vaultPath && p) void v.verbs.show(`${v.vaultPath}/${p}`); } },
     { label: "Copy vault path", run: () => copy(b, folderNamePath(folder.id, v.folders ?? []), "Path") },
     "-",
-    { label: get.length ? `Get ${get.length}, ${sizeText(bytesOf(get))}` : "Get", why: none ?? (get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything in it is here"), run: () => b.get(get.map((f) => f.id), editedOf(b, files)) },
+    { label: get.length ? `Get ${get.length.toLocaleString("en-US")}, ${sizeText(bytesOf(get))}${big ? "..." : ""}` : "Get", why: none ?? (get.length ? getWhy(v) : left.length ? "What is not here is left out" : "Everything in it is here"), run: () => (big ? b.setPlan({ op: "get", name: folder.name, ids: get.map((f) => f.id) }) : b.get(get.map((f) => f.id), editedOf(b, files))) },
     getLeft(b, left, all, folder.name),
     leaveOutItem(b, folder),
     { label: "Check out everything in it...", why: none ?? writeWhy(v), run: () => b.setPlan({ op: "checkout", name: folder.name, ids }) },
@@ -264,7 +267,7 @@ export function hereMenu(b: Browser): MenuItem[] {
   const folder = folderId ? v.folderById.get(folderId) : null;
   const files = b.place.kind === "folder" ? b.filesOf([`folder:${folderId ?? ""}`]) : [];
   const all = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
-  const { now: get, left } = splitLeftOut(b, all);
+  const { now: get, left } = leftFolder(v, folderId) ? { now: all, left: [] } : splitLeftOut(b, all);
   if (b.place.kind !== "folder") return [{ label: "Look again", keys: "F5", run: v.refresh }];
   return [
     { label: "New folder...", why: writeWhy(v), run: () => b.openLine({ kind: "newFolder", parent: folderId }) },

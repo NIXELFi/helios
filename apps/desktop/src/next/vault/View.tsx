@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { IconArrowLeft, IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList } from "@tabler/icons-react";
 import {
-  Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
+  Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
   dateText, plural, prune, readStored, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
   type DataListHandle, type ListGroup, type MenuItem, type NoteSpec, type Selection,
 } from "../kit";
@@ -15,7 +15,7 @@ import { useVaultDropImport } from "../../modules/vault/data/useVaultDropImport"
 import { useCanCreateVault } from "../../modules/vault/data/useVaultRole";
 import { vaultToasts } from "../../modules/vault/data/toast";
 import type { FileId, FolderId, VaultFile } from "../../modules/vault/data/types";
-import { BrowserContext, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
+import { BrowserContext, useBrowser, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
 import { engineDead } from "./engineDead";
 import { LISTS, ROOT, fileOfPlace, readPlace, type VaultPlace } from "./place";
 import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
@@ -44,6 +44,7 @@ import { VaultSettings } from "./VaultSettings";
 import { Compare, PartViewer } from "./Viewer";
 import { FirstRun, welcomed } from "./FirstRun";
 import { Places } from "./Places";
+import { leftFolder, leftFolderWhy } from "./leftOut";
 import { addLocals, backText, fileCommands, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
 import { filesText, getResult, named } from "./words";
 import { jobsStore, useOwn } from "./services/jobs";
@@ -526,7 +527,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       }
       // The list of updates is by folder: every group of it is one.
       if (g.state === "differs" || g.state === "newer" || g.state === "notHere" || place.kind === "newer") {
-        const gets = getsOf(b, g.items.flatMap((r) => (r.kind === "file" ? [r.file] : [])), g.title ?? "Get", 200);
+        const gets = getsOf(b, g.items.flatMap((r) => (r.kind === "file" ? [r.file] : [])), g.title ?? "Get", 200, place.kind === "folder" && leftFolder(v, place.folderId) !== null);
         const act = gets.act ?? gets.leftAct;
         const add = g.items.flatMap((r) => (r.kind === "local" && (r.why === "unmatched" || r.why === "failed") ? [r.local] : []));
         return (
@@ -867,6 +868,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       >
         <div className="nx-vault-main">
           {isList && rows && <SwChanges />}
+          {isList && place.kind === "folder" && rows && <LeftBar folder={place.folderId} files={under} />}
           {isList && place.kind === "folder" && rows && v.vaultPath && !v.rootMissing && <StatusBar files={under} folder={place.folderId} />}
           {filter && isList && rows && rows.shown.length > 0 && view !== "assembly" && (
             <div className="nx-vault-held"><span>{countText}, filtered by {filter}.</span>{rows.below > 0 && <Command onClick={() => setDeep(true)}>Look in subfolders, {rows.below.toLocaleString("en-US")} more</Command>}<Command onClick={() => setFilter("")}>Show all</Command></div>
@@ -1002,6 +1004,20 @@ function useNoteLife(n: NoteSpec | null, clear: () => void, v: VaultServices) {
       was = now;
     });
   }, [clear]);
+}
+
+/** In a folder that is left out: that it is, why, and the way to have it. */
+function LeftBar({ folder, files }: { folder: string | null; files: readonly VaultFile[] }) {
+  const b = useBrowser();
+  const why = leftFolderWhy(b.v, folder);
+  if (!why || !folder) return null;
+  const gets = getsOf(b, files, b.v.folderById.get(folder)?.name ?? null, 20, true);
+  return (
+    <div className="nx-vault-held" data-t="left-out">
+      <span className="nx-vault-leftline"><Mark name="leftout" title="" /><span><b className="nx-b5">Not synced.</b> {why} Newer versions come when you get them.</span></span>
+      {gets.act && <Command why={gets.act.why} testId="left-out-get" onClick={gets.act.run}>{gets.act.label}</Command>}
+    </div>
+  );
 }
 
 /** An empty list names what is hiding the rest, or the one thing to do. */

@@ -3,6 +3,7 @@ import { Command, Mark, type MarkName } from "../kit";
 import type { FolderId, VaultFile } from "../../modules/vault/data/types";
 import { useBrowser } from "./ctx";
 import { SyncSwitch } from "./SyncSwitch";
+import { leftFolder } from "./leftOut";
 import { getsOf } from "./menus";
 import { bytesOf } from "./rows";
 import { hasEdits, isDanger } from "./state";
@@ -53,8 +54,9 @@ export function StatusBar({ files, folder }: { files: readonly VaultFile[]; fold
     return { files: all.length, bytes: bytesOf(all) };
   }, [v.mode, v.files, v.states, test]);
   const name = (folder ? v.folderById.get(folder)?.name : v.vault?.name) ?? null;
-  const updates = getsOf(b, t.newer, name);
-  const missing = getsOf(b, t.missing, name);
+  const asked = leftFolder(v, folder) !== null;
+  const updates = getsOf(b, t.newer, name, 20, asked);
+  const missing = getsOf(b, t.missing, name, 20, asked);
   const item = (mark: MarkName, text: string, act?: { label: string; run: () => void; why?: string | null }, tone?: string, more?: boolean) => (
     <span className={more ? "nx-vault-stat nx-vault-statmore" : "nx-vault-stat"} key={text}>
       <Mark name={mark} />
@@ -71,7 +73,7 @@ export function StatusBar({ files, folder }: { files: readonly VaultFile[]; fold
       {t.newer.length > 0 && item("newer", updates.left.length ? `${num(t.newer.length)} update${t.newer.length === 1 ? "" : "s"}, ${num(updates.left.length)} left out` : `${num(t.newer.length)} update${t.newer.length === 1 ? "" : "s"} available`, updates.act ?? updates.leftAct ?? undefined)}
       {t.mine > 0 && item("gold", `${num(t.mine)} checked out by you${t.edited ? `, ${num(t.edited)} edited` : ""}`, { label: "Show", run: () => b.go({ kind: "yours" }) })}
       {t.others > 0 && item("blocked", `${num(t.others)} by others`, { label: "Show", run: () => b.go({ kind: "everyone" }) }, undefined, true)}
-      {t.missing.length > 0 && item("cloud", `${num(t.missing.length)} not downloaded${missing.left.length ? `, ${num(missing.left.length)} left out` : ""}`, missing.act ?? missing.leftAct ?? undefined, undefined, true)}
+      {t.missing.length > 0 && item("cloud", `${num(t.missing.length)} not downloaded${missing.left.length ? `, ${num(missing.left.length)} left out` : ""}`, asked ? undefined : missing.act ?? missing.leftAct ?? undefined, undefined, true)}
       {item("check", allHere ? `All ${num(t.current)} up to date` : `${num(t.current)} up to date`)}
       {v.vault && <span className="nx-vault-statmode"><SyncSwitch vault={v.vault} why={v.root ? null : "Choose the Helios folder first"} gets={gets} /></span>}
     </div>

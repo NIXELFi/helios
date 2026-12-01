@@ -1,3 +1,5 @@
+import { folderLeftOut } from "../data/leave-out";
+import { LeftOutBar, LeftOutIcon } from "../components/LeftOutMark";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { useSupabaseClient } from "@helios/auth";
@@ -142,10 +144,20 @@ export function BrowseScreen() {
   // At the vault root this expands to every file in the whole vault.
   // "Download everything" skips what is left out; a selection or a context menu does not.
   const vaultToDownload = useMemo(() => (leaveOut ? (allFiles ?? []).filter((f) => !leaveOut(f)) : allFiles ?? []), [allFiles, leaveOut]);
+  const leftHere = folderLeftOut(leaveOut, selectedFolder);
   const leftOutCount = (allFiles?.length ?? 0) - vaultToDownload.length;
   const filesToDownloadAll = useMemo(
     () => filesUnder(selectedFolder, allFiles ?? [], folders ?? []),
     [selectedFolder, allFiles, folders],
+  );
+  // In a left out folder: what is not here, or is here as an older clean copy. Edited copies are not touched.
+  const leftHereMissing = useMemo(
+    () => (!leftHere ? [] : filesToDownloadAll.filter((f) => {
+      if (!f.latest_version_id) return false;
+      const m = matchLocal(f, localFiles ?? null, versionsByFileId, folders ?? []);
+      return m.status === "vault-only" || m.status === "no-folder" || (m.status === "modified" && m.local?.readonly === true);
+    })),
+    [leftHere, filesToDownloadAll, localFiles, versionsByFileId, folders],
   );
 
   // File-area error/loading state (H1). Every file row now comes from the one
@@ -543,6 +555,7 @@ export function BrowseScreen() {
               dropHoverId={dropImport.hoverFolderId}
               holderLabelById={holderEmailById}
               onMoveFile={isVaultAdmin ? handleMoveFile : undefined}
+              leaveOut={leaveOut}
             />
           ) : foldersLoading ? (
             <SkeletonTree />
@@ -558,13 +571,14 @@ export function BrowseScreen() {
         />
         {/* Lock-dot legend — the tree's blue/red dots are otherwise learned by
             accident. One quiet line makes them self-explaining. */}
-        <div className="flex shrink-0 items-center gap-3 border-t border-helios-line px-3 py-1.5 text-[10px] text-helios-dim">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 whitespace-nowrap border-t border-helios-line px-3 py-1.5 text-[10px] text-helios-dim">
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full bg-sky-400" /> yours
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-2 rounded-full bg-[#EF5350]" /> checked out
           </span>
+          {leaveOut && <span className="flex items-center gap-1"><LeftOutIcon /> not synced</span>}
           {isVaultAdmin && <span className="ml-auto italic">drag files to move</span>}
         </div>
       </div>
@@ -756,6 +770,16 @@ export function BrowseScreen() {
                 </button>
               )}
             </div>
+            {leftHere && selectedFolder && (
+              <LeftOutBar
+                l={leftHere}
+                folder={selectedFolder}
+                folders={folders ?? []}
+                count={leftHereMissing.length}
+                busy={bulk.running}
+                onDownload={() => bulk.start(leftHereMissing)}
+              />
+            )}
             {/* Three distinct states for the file list (H1): a failed query
                 shows an inline error + retry, an initial load shows a
                 placeholder, and the table (with its own per-row empty copy)
@@ -837,6 +861,7 @@ export function BrowseScreen() {
                   childFolders={childFolders}
                   onOpenFolder={(id) => setSelectedFolder(id)}
                   fileCountByFolder={folderCounts}
+                  leaveOut={leaveOut}
                 />
               </>
             )}
