@@ -7,7 +7,7 @@ import { loadWorkspaces, saveWorkspaces } from "../../lib/workspace-storage";
 import { mergeImported } from "../../lib/workspace-bundle";
 import { processBundlePaths } from "../../lib/use-file-opener";
 import type { TileSpec, Workspace } from "../../workspaces/types";
-import { layoutFromWorkspace, type Layout } from "./layouts";
+import { layoutFromWorkspace, skippedText, type Layout } from "./layouts";
 import { addLayouts, ui } from "./model";
 import { notes } from "./note";
 
@@ -73,8 +73,8 @@ export function takeIn(list: Workspace[]): void {
   const got = list.map(layoutFromWorkspace);
   const before = ui.getState().layouts;
   addLayouts(got.map((l) => ({ ...l, label: l.label.replace(/^From /, "") })));
-  const skipped = got.flatMap((l) => l.skipped ?? []).length;
-  notes.undo(`Opened ${got.length === 1 ? got[0]!.label.replace(/^From /, "") : `${got.length} layouts`}.${skipped ? ` ${skipped} ${skipped === 1 ? "tile" : "tiles"} not carried over.` : ""}`, () => {
+  const skipped = got.flatMap((l) => l.skipped ?? []);
+  notes.undo(`Opened ${got.length === 1 ? got[0]!.label.replace(/^From /, "") : `${got.length} layouts`}.${skipped.length ? ` ${skippedText(skipped)}` : ""}`, () => {
     const keep = new Set(before.map((l) => l.id));
     ui.setState({ layouts: before, layoutId: keep.has(ui.getState().layoutId) ? ui.getState().layoutId : before[0]!.id });
   });
