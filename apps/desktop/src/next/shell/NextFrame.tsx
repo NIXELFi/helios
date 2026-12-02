@@ -29,6 +29,7 @@ import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
 import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
+import { openCarMenu } from "../system/car/CarSwitch";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -278,6 +279,10 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.back)]: (e) => (isEditable(e.target) ? false : back()),
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
+      // Always taken, also with one car: WebView2 would print the page.
+      [normalChord(KEYS.car)]: () => {
+        openCarMenu();
+      },
       F1: () => setHelp((h) => !h),
       // What is this, for anything on screen: the next press explains, Esc stops.
       "Shift+F1": () => {
@@ -319,6 +324,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
     };
     const onBubble = (e: KeyboardEvent) => {
       if (whatsThisOn()) return;
+      // Under a dialog too: never the print dialog of the web view.
+      if (chordOf(e) === normalChord(KEYS.car)) e.preventDefault();
       if (dispatchModuleKey(e, sRef.current.active)) return;
       // Only when the module did not answer Undo itself, so it never undoes twice.
       if (pressNoteUndo(e, sRef.current.active)) return;

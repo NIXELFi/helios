@@ -34,8 +34,13 @@ follow [semver](https://semver.org/).
 - New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
 - New look: Search also finds Help's own pages.
 - New look, Today: a countdown under the date, such as "42 days to Competition", one per car and the same for everyone. Admins of the car right-click the date to set, change or remove it, and can fill it from a milestone. It shows "Today: Competition" on the day and goes away after. Needs the server update `20261202100000_pm_project_countdowns`; until then Today shows the date alone.
+- New look: one car for the whole window. Its name is at the top of the sidebar (or of the bar when the sidebar is hidden); press it, or Ctrl+Shift+P (Cmd+Shift+P on a Mac), to switch. Projects, the Vault, Agora and Today all follow, and it is remembered on this computer. With one car it only shows the name.
+- New look: switching cars opens that car's vault, where you left it, when Admin, Cars knows the car's master assembly. While files are being sent or got, or while a check in line, plan or question is open in the Vault, the vault waits and switches when they are done or closed; the menu can switch it now (never during a transfer) or keep it where it is, also after a restart.
+- New look: opening a task or a file of the other car (from Search, a notification or the Vault's menu) switches the car with it, and says so beside the switcher.
 
 ### Changed
+- New look, Projects: the season list in the title menu and the Season place is the car switcher's list; choosing there switches the whole window. Rename and New season stay.
+- New look, Agora: new requests are for the car the window is on, and a sheet showing one car follows a switch. Both cars stays both cars.
 - New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.
 - New look, Vault: Ctrl+E on several files checks them all out at once when each one simply can. Files that are edited here, open, held by somebody, a folder, or more than 20 still show the plan first.
 - New look: opening a person from Search lists their open tasks across every subteam in Projects.

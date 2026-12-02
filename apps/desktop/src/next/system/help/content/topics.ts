@@ -101,6 +101,25 @@ export const TOPICS: readonly HelpTopic[] = [
     ],
   },
 
+  {
+    id: "cars", title: "Switching cars", module: "general", kind: "task",
+    summary: "The car at the top left is the one Helios is on. Choose another there, and Projects, Vault, Agora and Today follow.",
+    also: "car project season switch change vault electric combustion ev ic",
+    body: [
+      { p: "A team that builds more than one car works on one at a time. Its name is at the top of the sidebar, or of the bar when the sidebar is hidden. Press it, or [[car]], and choose another." },
+      { list: [
+        "Projects shows that car's season.",
+        "Vault opens the car's vault, where it was left. Admin, Cars says which vault that is: the vault of the car's master assembly. A car with none chosen leaves the vault where it is.",
+        "Agora asks new requests for that car, and a sheet showing one car shows this one. Both cars stays both cars.",
+        "Today shows that car's plan and vault.",
+      ] },
+      { p: "Opening something of the other car, a task from Search or a file from a notice, switches to that car. The switcher says so for a moment." },
+      { note: "While files are being sent or got, or while a line, plan or question is open in the Vault, the vault waits: it switches when they are done or closed. The switcher shows a turning mark until then. Its menu can switch the vault now (never during a transfer) or keep it where it is." },
+      { p: "Helios remembers the car on this computer, for your account." },
+    ],
+    related: ["vault", "pm", "agora"],
+  },
+
   /* ---------- Today ---------- */
   {
     id: "today", title: "Today", module: "today", kind: "place",

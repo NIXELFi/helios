@@ -25,6 +25,7 @@ import { setUi, useUi } from "./ui";
 import { requestGroups, sumCost, daysLate } from "./model/words";
 import { BallotMark, Slip } from "./parts/bits";
 import { say } from "./act";
+import { useCurrentCar } from "../system/car/store";
 import { ballotNow, clearMarks, cycleMark, pruneMarks, segmentsOf, sendBallot, setMark, useBallot, whyNotVote, retryMark, lineKey } from "./votes/ballot";
 
 /** What the sidebar does not count. */
@@ -308,11 +309,14 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
   /* ---------- the form ---------- */
   const formOpen = place.form && (kind === "requests" || kind === "team");
   const homeTeam = place.team ?? a.can.mine[0]?.id ?? a.can.ask[0]?.id ?? null;
+  // The car the window is on, then the one Agora was left on.
+  const onCar = useCurrentCar().car?.id ?? null;
   const homeCar = useMemo(() => {
+    if (onCar && a.pur.projects.some((x) => x.id === onCar)) return onCar;
     try { const p = localStorage.getItem("helios:purchasing:project"); if (p && a.pur.projects.some((x) => x.id === p)) return p; } catch { /* private mode */ }
     const of = a.pur.items.filter((i) => i.item_allocations[0]?.subteam_id === homeTeam).at(-1)?.item_allocations[0]?.project_id;
     return of ?? a.pur.projects.find((p) => a.pur.carSubteams.some((c) => c.project_id === p.id && c.subteam_id === homeTeam))?.id ?? a.pur.projects[0]?.id ?? null;
-  }, [homeTeam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [homeTeam, onCar]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const editing = ui.edit ? a.byId.get(ui.edit) : null;
   const insp = formOpen && a.can.ask.length

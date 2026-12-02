@@ -42,6 +42,8 @@ export const KEYS = {
   forward: OS === "mac" ? "Mod+]" : "Alt+ArrowRight",
   sidebar: "Mod+Alt+S",
   inspector: "Mod+Alt+I",
+  /** The car the whole window works on. */
+  car: "Mod+Shift+P",
   refresh: OS === "mac" ? "Mod+R" : "F5",
   rename: OS === "mac" ? "Enter" : "F2",
   trash: OS === "mac" ? "Mod+Backspace" : "Delete",

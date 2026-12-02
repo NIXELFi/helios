@@ -1,10 +1,13 @@
 import { KEYS, keyText } from "../../kit";
 import { VIEW_IDS, VIEW_WORD } from "../../projects/place";
+import { carStore } from "../car/store";
 
 /** Every key of the new look, in one place: Settings and Help draw this. Keys of a module work while it is on screen. */
 export interface KeyRow {
   act: string;
   chords: string[];
+  /** Listed only while this holds. */
+  when?: () => boolean;
 }
 export interface KeyGroup {
   title: string;
@@ -23,6 +26,7 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Filter this list", KEYS.filter),
       k("Next pane", "F6"),
       k("Sidebar", KEYS.sidebar),
+      { ...k("Switch car", KEYS.car), when: () => (carStore.get().cars?.length ?? 0) > 1 },
       k("Details", KEYS.inspector),
       k("Undo", KEYS.undo),
       k("Redo", KEYS.redo),
@@ -61,6 +65,9 @@ export const KEY_GROUPS: KeyGroup[] = [
   },
   { title: "Agora", rows: [k("Approve", "y"), k("Decline", "n"), k("Clear the mark", "Delete")] },
 ];
+
+/** The rows of a group that apply now. */
+export const shownRows = (g: KeyGroup): KeyRow[] => g.rows.filter((r) => !r.when || r.when());
 
 export const chordsText = (r: KeyRow): string[] => r.chords.map((c) => keyText(c));
 /** `Mod+1` to `Mod+9` reads as a range, the arrows as two keys. */

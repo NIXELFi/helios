@@ -22,6 +22,9 @@ export function readPlace(p: unknown): VaultPlace {
 
 export const ROOT: VaultPlace = { kind: "folder", folderId: null };
 
+/** Where each vault was left, on this computer: opening it again goes back there. */
+export const placeKey = (vaultId: string): string => `helios.next.vault.${vaultId}`;
+
 /** Places that list files, and so have a selection, a filter and a gallery. */
 export const LISTS: ReadonlySet<PlaceKind> = new Set<PlaceKind>(["folder", "yours", "newer", "differs", "recent"]);
 

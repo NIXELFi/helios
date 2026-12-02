@@ -3,9 +3,19 @@
  * help and the updater. Slots only; nothing here is a place of its own.
  */
 import { Suspense, lazy, type ComponentType } from "react";
-import type { NextModule, SlotProps } from "../shell";
+import type { NextModule, ProviderProps, SlotProps } from "../shell";
 import "./help/want";
 import { HelpHost } from "./help/host";
+import { CarHost } from "./car/Host";
+
+/** "What's this?" on every menu and Shift F1; the car the whole window works on. */
+function SystemHost(p: ProviderProps) {
+  return (
+    <HelpHost {...p}>
+      <CarHost {...p}>{p.children}</CarHost>
+    </HelpHost>
+  );
+}
 
 /** Each is loaded when it is first needed. Nothing is drawn while it loads: it is local and quick. */
 function later<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
@@ -20,8 +30,7 @@ function later<P extends object>(load: () => Promise<{ default: ComponentType<P>
 }
 
 export const module: NextModule = {
-  /** "What's this?" on every menu, and Shift F1. */
-  Provider: HelpHost,
+  Provider: SystemHost,
   slots: {
     settings: later<SlotProps>(() => import("./settings/SettingsPanel").then((m) => ({ default: m.SettingsPanel }))),
     auth: later<SlotProps>(() => import("./auth/AuthScreen").then((m) => ({ default: m.AuthScreen }))),
