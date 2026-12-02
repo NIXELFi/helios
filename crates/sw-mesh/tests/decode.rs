@@ -128,6 +128,20 @@ fn an_assembly_places_its_parts() {
 }
 
 #[test]
+fn the_assembly_override_newer_files_keep_by_tag_alone_wins() {
+    let mut a = assembly();
+    a.components[1].over = Some([30, 30, 30, 255]);
+    a.components[1].tagged = true;
+    let m = open(&a.file());
+    let colour = |tris: usize, face: usize| m.meshes.iter().find(|g| g.geo.tris.len() == tris).unwrap().colours[face];
+    assert_eq!(colour(48 + 44, 0), Some([30, 30, 30, 255]));
+    assert!(m.meshes.iter().find(|g| g.geo.tris.len() == 48 + 44).unwrap().colours.iter().all(|c| *c == Some([30, 30, 30, 255])));
+    // The plate's own colours still come through.
+    assert_eq!(colour(12, 0), Some([200, 0, 0, 255]));
+    assert_eq!(colour(12, 1), Some([10, 20, 30, 255]));
+}
+
+#[test]
 fn directories_parse_to_the_last_byte() {
     let s = assembly().streams();
     let d = &s.iter().find(|(n, _)| n.ends_with("Directory")).unwrap().1;
