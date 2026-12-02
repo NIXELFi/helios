@@ -1,10 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { whatsNew } from "./vite-plugins/whatsNew";
+import { bootSplash } from "./vite-plugins/bootSplash";
 import path from "node:path";
 
 export default defineConfig({
-  plugins: [react(), whatsNew()],
+  plugins: [react(), whatsNew(), bootSplash()],
   clearScreen: false,
   server: {
     port: 1420,

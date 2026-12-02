@@ -1,0 +1,679 @@
+/* Start-up and restore animations. Inlined into <head> by
+   vite-plugins/bootSplash.ts so it is parsed before the first paint; the app
+   bundle never has to load for the first frame to be right.
+
+   State lives on <html>:
+     data-boot-anim  mark | sunrise | trace | cascade | settle   (variants.ts)
+     data-boot-ui    classic | next       which look is coming (its background)
+     data-theme      dark | light         (set by the theme script before this)
+     data-boot       in    the overlay's intro (and its waiting loop)
+                     out   the hand-off: overlay leaves, the app arrives
+                     back  the app returning from minimized / the tray
+     data-boot-away  the window is minimized or hidden: hold the "back" pose
+   Only transform, opacity and filter move. */
+
+:root {
+  --hb-bg: #0e0e10;
+  --hb-ink2: #8b8d96;
+  --hb-line: rgba(255, 255, 255, 0.09);
+  --hb-gold: #ffc627;
+  /* Hairlines drawn in gold: ASU gold on dark, a deeper gold that holds up on white. */
+  --hb-stroke: #ffc627;
+  --hb-gold-deep: #f2a900;
+  --hb-garnet: #8c1d40;
+  --hb-glow: rgba(255, 198, 39, 0.34);
+  --hb-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --hb-in: cubic-bezier(0.25, 0.7, 0.2, 1);
+  --hb-back-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+html[data-theme="light"] {
+  --hb-bg: #ffffff;
+  --hb-ink2: #6b6e76;
+  --hb-line: rgba(0, 0, 0, 0.08);
+  --hb-glow: rgba(244, 185, 40, 0.3);
+  --hb-stroke: #d39b00;
+}
+html[data-boot-ui="next"] {
+  --hb-bg: #1f1d1c;
+  --hb-ink2: #b3aba4;
+  --hb-line: rgba(255, 240, 225, 0.09);
+}
+html[data-boot-ui="next"][data-theme="light"] {
+  --hb-bg: #ffffff;
+  --hb-ink2: #655e58;
+  --hb-line: #e7e2dc;
+}
+html,
+body {
+  margin: 0;
+  background: var(--hb-bg);
+}
+
+/* ---------- the overlay ---------- */
+
+#helios-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  font: 12px/16px "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+}
+html[data-boot="in"] #helios-boot,
+html[data-boot="out"] #helios-boot {
+  display: block;
+}
+/* The overlay never takes input: the custom title bar under it must keep
+   dragging, minimizing and closing however long sign-in takes (the Splash
+   under it already covers the panes). */
+.hb-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--hb-bg);
+}
+#helios-boot > :not(.hb-veil) {
+  display: none;
+}
+html[data-boot-anim="mark"] #helios-boot > :is(.hb-mark, .hb-wait),
+html[data-boot-anim="settle"] #helios-boot > :is(.hb-mark, .hb-wait),
+html[data-boot-anim="cascade"] #helios-boot > :is(.hb-mark, .hb-wait),
+html[data-boot-anim="sunrise"] #helios-boot > :is(.hb-sky, .hb-corona, .hb-horizon, .hb-wait),
+html[data-boot-anim="trace"] #helios-boot > :is(.hb-trace, .hb-wait) {
+  display: block;
+}
+
+/* The mark: the app icon, 84 px, a little above centre. */
+.hb-mark {
+  position: absolute;
+  inset: 0 0 6vh 0;
+  margin: auto;
+  width: 84px;
+  height: 84px;
+}
+.hb-mark::before {
+  content: "";
+  position: absolute;
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--hb-glow), transparent);
+  opacity: 0;
+}
+.hb-fly {
+  position: absolute;
+  inset: 0;
+}
+.hb-edge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hb-edge path {
+  fill: none;
+  stroke: var(--hb-stroke);
+  stroke-width: 1.8px;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.hb-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 21%;
+  opacity: 0;
+  user-select: none;
+}
+
+/* Sunrise: a disc under a hairline horizon at 58 % height. */
+.hb-sky {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 58%;
+  overflow: hidden;
+}
+.hb-disc {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  width: 84px;
+  height: 84px;
+  margin-left: -42px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #ffe6a0, var(--hb-gold) 52%, var(--hb-gold-deep));
+  box-shadow: 0 0 36px 4px var(--hb-glow);
+  transform: translateY(132px);
+}
+.hb-corona {
+  position: absolute;
+  left: 50%;
+  top: calc(58% - 68px - 60vmin);
+  width: 120vmin;
+  height: 120vmin;
+  margin-left: -60vmin;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgba(255, 198, 39, 0.42),
+    rgba(255, 168, 39, 0.16) 26%,
+    rgba(140, 29, 64, 0.16) 52%,
+    rgba(140, 29, 64, 0) 82%
+  );
+  opacity: 0;
+}
+html[data-theme="light"] .hb-corona {
+  background: radial-gradient(
+    closest-side,
+    rgba(255, 198, 39, 0.32),
+    rgba(232, 140, 60, 0.12) 38%,
+    rgba(140, 29, 64, 0.06) 62%,
+    rgba(140, 29, 64, 0) 100%
+  );
+}
+.hb-horizon {
+  position: absolute;
+  top: 58%;
+  left: 50%;
+  width: 56vw;
+  margin-left: -28vw;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--hb-gold) 50%, transparent);
+  transform: scaleX(0);
+}
+
+/* Trace: a lap's speed trace across the middle. */
+.hb-trace {
+  position: absolute;
+  inset: 0 0 4vh 0;
+  margin: auto;
+  width: min(60vw, 760px);
+  height: auto;
+  aspect-ratio: 5 / 1;
+  overflow: visible;
+}
+.hb-trace-grid {
+  fill: none;
+  stroke: var(--hb-line);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+}
+.hb-trace-line {
+  fill: none;
+  stroke: var(--hb-stroke);
+  stroke-width: 1.8px;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+html[data-theme="dark"] .hb-trace-line {
+  filter: drop-shadow(0 0 5px rgba(255, 198, 39, 0.45));
+}
+
+/* Still loading: a hairline and one quiet line of text, after 1.1 s. */
+.hb-wait {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(47vh + 62px);
+  text-align: center;
+  color: var(--hb-ink2);
+  opacity: 0;
+}
+html[data-boot-anim="sunrise"] .hb-wait {
+  top: calc(58% + 30px);
+}
+html[data-boot-anim="trace"] .hb-wait {
+  top: calc(48vh + 86px);
+}
+.hb-bar {
+  display: block;
+  position: relative;
+  width: 112px;
+  height: 1px;
+  margin: 0 auto 12px;
+  overflow: hidden;
+  background: var(--hb-line);
+}
+.hb-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--hb-gold), transparent);
+  transform: translateX(-100%);
+}
+
+/* ---------- intro (runs whenever the overlay is shown) ---------- */
+
+html[data-boot-anim="mark"] .hb-edge path {
+  animation: hb-draw 380ms var(--hb-in) 40ms both;
+}
+html[data-boot-anim="mark"] .hb-edge {
+  animation: hb-fade-out 160ms ease-out 400ms both;
+}
+html[data-boot-anim="mark"] .hb-art {
+  animation: hb-flood-up 300ms cubic-bezier(0.5, 0, 0.2, 1) 240ms both;
+}
+html[data-boot-anim="settle"] .hb-edge,
+html[data-boot-anim="cascade"] .hb-edge {
+  display: none;
+}
+html[data-boot-anim="settle"] .hb-art {
+  animation: hb-fill 360ms var(--hb-ease) 40ms both;
+}
+/* Cascade has no splash: the mark appears only if the app is slow. */
+html[data-boot-anim="cascade"] .hb-art {
+  animation: hb-fill 400ms var(--hb-ease) 1100ms both;
+}
+
+html[data-boot-anim="sunrise"] .hb-horizon {
+  animation: hb-horizon 360ms var(--hb-ease) 0ms both;
+}
+html[data-boot-anim="sunrise"] .hb-disc {
+  animation: hb-rise-sun 480ms var(--hb-in) 60ms both;
+}
+html[data-boot-anim="sunrise"] .hb-corona {
+  animation: hb-corona 620ms var(--hb-in) 60ms both;
+}
+
+html[data-boot-anim="trace"] .hb-trace-grid {
+  animation: hb-fade-in 260ms ease-out both;
+}
+html[data-boot-anim="trace"] .hb-trace-line {
+  animation:
+    hb-draw 500ms cubic-bezier(0.45, 0.05, 0.25, 1) 40ms both,
+    hb-sweep 1800ms cubic-bezier(0.45, 0.05, 0.25, 1) 1400ms infinite;
+}
+
+/* Waiting: the bar sweeps, the glow under the mark breathes. */
+.hb-wait {
+  animation: hb-fade-in 400ms ease-out 1100ms both;
+}
+.hb-bar::after {
+  animation: hb-bar 1500ms cubic-bezier(0.45, 0.05, 0.25, 1) 1100ms infinite;
+}
+/* The same bar in the in-app Splash (src/components/Splash.tsx) sweeps at once. */
+.hb-bar.hb-now {
+  margin: 0;
+}
+.hb-bar.hb-now::after {
+  animation-delay: 0ms;
+}
+html:is([data-boot-anim="mark"], [data-boot-anim="settle"], [data-boot-anim="cascade"]) .hb-mark::before {
+  animation: hb-breathe 2400ms ease-in-out 1100ms infinite alternate;
+}
+html[data-boot-anim="sunrise"] .hb-corona {
+  animation:
+    hb-corona 620ms var(--hb-in) 60ms both,
+    hb-corona-breathe 2400ms ease-in-out 1300ms infinite alternate;
+}
+
+/* ---------- hand-off (data-boot="out") ---------- */
+
+html[data-boot="out"] .hb-veil {
+  animation: hb-fade-out 300ms ease-out 90ms both;
+}
+html[data-boot="out"] .hb-wait {
+  animation: hb-fade-out 120ms ease-out both;
+}
+
+/* Mark: the icon flies to the title bar logo (handoff.ts measures the trip). */
+/* Two easings, one per axis, so the icon arcs up and over like the sun
+   instead of sliding along a diagonal. */
+html[data-boot="out"][data-boot-anim="mark"] .hb-mark {
+  animation: hb-fly-x 440ms cubic-bezier(0.6, 0, 0.15, 1) both;
+}
+html[data-boot="out"][data-boot-anim="mark"] .hb-fly {
+  animation: hb-fly-y 440ms cubic-bezier(0.3, 0, 0.1, 1) both;
+}
+html[data-boot="out"][data-boot-anim="mark"] .hb-mark::before {
+  animation: hb-fade-out 160ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="mark"] [data-boot-logo] {
+  animation: hb-hold 440ms step-end both;
+}
+html[data-boot="out"][data-boot-anim="mark"] :is(.nx-main, [data-boot-part="main"]) {
+  animation: hb-rise 420ms var(--hb-ease) 140ms both;
+}
+
+/* Sunrise: the corona floods out, the light becomes the app. */
+html[data-boot="out"][data-boot-anim="sunrise"] .hb-veil {
+  animation: hb-fade-out 380ms ease-out 60ms both;
+}
+html[data-boot="out"][data-boot-anim="sunrise"] .hb-corona {
+  animation: hb-flood 420ms cubic-bezier(0.3, 0.6, 0.3, 1) both;
+}
+html[data-boot="out"][data-boot-anim="sunrise"] .hb-disc {
+  animation:
+    hb-rise-sun 480ms var(--hb-in) 60ms both,
+    hb-disc-out 220ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="sunrise"] .hb-horizon {
+  animation:
+    hb-horizon 360ms var(--hb-ease) both,
+    hb-horizon-out 320ms ease-out both;
+}
+
+/* Trace: folds flat into the toolbar's bottom edge. */
+html[data-boot="out"][data-boot-anim="trace"] .hb-trace {
+  animation: hb-fold 420ms var(--hb-ease) both;
+}
+html[data-boot="out"][data-boot-anim="trace"] .hb-trace-grid {
+  animation: hb-fade-out 140ms ease-out both;
+}
+/* Undashed, the stroke can keep its width while the trace flattens. */
+html[data-boot="out"][data-boot-anim="trace"] .hb-trace-line {
+  animation: none;
+  stroke-dasharray: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.5px;
+}
+
+/* Cascade: bar, sidebar, content, 40 ms apart. */
+html[data-boot="out"][data-boot-anim="cascade"] .hb-veil {
+  animation: hb-fade-out 140ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="cascade"] .hb-mark {
+  animation: hb-fade-out 120ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="cascade"] :is(.nx-bar, [data-boot-part="bar"]) {
+  animation: hb-from-top 300ms var(--hb-ease) 0ms both;
+}
+html[data-boot="out"][data-boot-anim="cascade"] :is(.nx-side, [data-boot-part="row"] > :first-child) {
+  animation: hb-from-left 320ms var(--hb-ease) 40ms both;
+}
+html[data-boot="out"][data-boot-anim="cascade"] :is(.nx-main, [data-boot-part="main"]) {
+  animation: hb-from-below 340ms var(--hb-ease) 80ms both;
+}
+
+/* Settle: soft focus to sharp. */
+html[data-boot="out"][data-boot-anim="settle"] .hb-veil {
+  animation: hb-fade-out 240ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="settle"] .hb-mark {
+  animation: hb-swell 240ms ease-out both;
+}
+html[data-boot="out"][data-boot-anim="settle"] #root {
+  animation: hb-settle 360ms var(--hb-ease) both;
+}
+
+/* ---------- back from minimized / the tray (data-boot="back") ---------- */
+
+#helios-back {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482999;
+  display: none;
+  pointer-events: none;
+  overflow: hidden;
+}
+html[data-boot="back"] #helios-back {
+  display: block;
+}
+#helios-back > i {
+  position: absolute;
+  display: none;
+}
+html[data-boot="back"][data-boot-anim="mark"] [data-boot-logo] {
+  animation: hb-glint 360ms var(--hb-back-ease) both;
+}
+html[data-boot="back"][data-boot-anim="mark"] :is(.nx-main, [data-boot-part="main"]) {
+  animation: hb-rise-back 260ms var(--hb-back-ease) both;
+}
+html[data-boot="back"][data-boot-anim="sunrise"] #helios-back > .hb-glow {
+  display: block;
+  left: 50%;
+  bottom: -60vmin;
+  width: 160vmin;
+  height: 90vmin;
+  margin-left: -80vmin;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 198, 39, 0.22), rgba(140, 29, 64, 0.1) 55%, transparent);
+  animation: hb-glow-back 420ms ease-out both;
+}
+html[data-boot="back"][data-boot-anim="sunrise"] #root {
+  animation: hb-fade-back 240ms ease-out both;
+}
+html[data-boot="back"][data-boot-anim="trace"] #helios-back > .hb-scan {
+  display: block;
+  left: 0;
+  top: var(--hb-bar-bottom, 0px);
+  width: 30vw;
+  height: 2px;
+  margin-top: -1px;
+  background: linear-gradient(90deg, transparent, var(--hb-gold), transparent);
+  filter: drop-shadow(0 0 4px var(--hb-glow));
+  animation: hb-scan 420ms cubic-bezier(0.45, 0.05, 0.25, 1) both;
+}
+html[data-boot="back"][data-boot-anim="trace"] #root {
+  animation: hb-fade-back 220ms ease-out both;
+}
+html[data-boot="back"][data-boot-anim="cascade"] :is(.nx-bar, [data-boot-part="bar"]) {
+  animation: hb-from-top-back 220ms var(--hb-back-ease) 0ms both;
+}
+html[data-boot="back"][data-boot-anim="cascade"] :is(.nx-side, [data-boot-part="row"] > :first-child) {
+  animation: hb-from-left-back 220ms var(--hb-back-ease) 30ms both;
+}
+html[data-boot="back"][data-boot-anim="cascade"] :is(.nx-main, [data-boot-part="main"]) {
+  animation: hb-from-below-back 220ms var(--hb-back-ease) 60ms both;
+}
+/* #root itself only fades; the soft focus is a backdrop blur on a layer
+   above it that fades away. */
+html[data-boot="back"][data-boot-anim="settle"] #root {
+  animation: hb-fade-back 240ms var(--hb-back-ease) both;
+}
+html[data-boot="back"][data-boot-anim="settle"] #helios-back > .hb-soft {
+  display: block;
+  inset: 0;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  animation: hb-fade-out 240ms var(--hb-back-ease) both;
+}
+/* While minimized: sit on the first frame, so the restore starts there. */
+html[data-boot-away] :is(#root, #helios-back > i, .nx-bar, .nx-side, .nx-main, [data-boot-part], [data-boot-part] > *, [data-boot-logo]) {
+  animation-play-state: paused !important;
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes hb-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes hb-sweep {
+  0% { stroke-dashoffset: 0; }
+  45% { stroke-dashoffset: -1; }
+  45.01% { stroke-dashoffset: 1; }
+  100% { stroke-dashoffset: 0; }
+}
+@keyframes hb-fill {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-flood-up {
+  from { opacity: 1; clip-path: inset(100% 0 0 0 round 21%); }
+  to { opacity: 1; clip-path: inset(0 0 0 0 round 21%); }
+}
+@keyframes hb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hb-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes hb-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@keyframes hb-breathe {
+  from { opacity: 0.35; transform: scale(0.9); }
+  to { opacity: 0.8; transform: scale(1.08); }
+}
+@keyframes hb-horizon {
+  from { transform: scaleX(0); opacity: 0; }
+  to { transform: scaleX(1); opacity: 0.6; }
+}
+@keyframes hb-rise-sun {
+  from { transform: translateY(132px); }
+  to { transform: translateY(0); }
+}
+@keyframes hb-corona {
+  from { opacity: 0; transform: translateY(90px) scale(0.55); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-corona-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.07); }
+}
+@keyframes hb-flood {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(3); }
+}
+@keyframes hb-disc-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(1.7); }
+}
+@keyframes hb-horizon-out {
+  from { opacity: 0.6; transform: scaleX(1); }
+  to { opacity: 0; transform: scaleX(2.2); }
+}
+@keyframes hb-fly-x {
+  from { transform: none; opacity: 1; }
+  to { transform: translateX(var(--hb-dx, 0px)); opacity: var(--hb-end-o, 0); }
+}
+@keyframes hb-fly-y {
+  from { transform: none; }
+  to { transform: translateY(var(--hb-dy, 0px)) scale(var(--hb-s, 1.06)); }
+}
+@keyframes hb-hold {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hb-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-fold {
+  0% { transform: none; opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translateY(var(--hb-ty, -40vh)) scale(var(--hb-sx, 1.6), 0.012); opacity: 0; }
+}
+@keyframes hb-from-top {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-from-left {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-from-below {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-swell {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(1.1); }
+}
+@keyframes hb-settle {
+  from { opacity: 0; transform: scale(0.985); filter: blur(8px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes hb-glint {
+  from { transform: scale(1.4); filter: brightness(1.35) drop-shadow(0 0 6px rgba(255, 198, 39, 0.8)); }
+  to { transform: none; filter: none; }
+}
+@keyframes hb-rise-back {
+  from { opacity: 0.35; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-glow-back {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(12vmin); }
+}
+@keyframes hb-fade-back {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+@keyframes hb-scan {
+  from { transform: translateX(-30vw); }
+  to { transform: translateX(100vw); }
+}
+@keyframes hb-from-top-back {
+  from { opacity: 0.3; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-from-left-back {
+  from { opacity: 0.3; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-from-below-back {
+  from { opacity: 0.3; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- reduced motion: a fade, nothing moves ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  #helios-boot *,
+  #helios-boot *::before,
+  #helios-boot *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+  /* The waiting line still waits before it appears; it just doesn't move. */
+  #helios-boot .hb-wait {
+    animation: hb-fade-in 200ms ease-out 1100ms both !important;
+  }
+  html[data-boot="out"] #helios-boot {
+    animation: hb-fade-out 180ms ease-out both;
+  }
+  html[data-boot="out"] #helios-boot > * {
+    animation: none !important;
+  }
+  html[data-boot="out"] #helios-boot .hb-art {
+    opacity: 1;
+  }
+  html[data-boot="out"] :is(#root, .nx-bar, .nx-side, .nx-main, [data-boot-part], [data-boot-part] > *, [data-boot-logo]),
+  html[data-boot="back"] :is(#root, .nx-bar, .nx-side, .nx-main, [data-boot-part], [data-boot-part] > *, [data-boot-logo]) {
+    animation: none !important;
+  }
+  #helios-back {
+    display: none !important;
+  }
+}
+
+/* ---------- Windows High Contrast: system colours, no glow ---------- */
+
+@media (forced-colors: active) {
+  .hb-veil {
+    background: Canvas;
+  }
+  .hb-corona,
+  .hb-mark::before,
+  #helios-back {
+    display: none !important;
+  }
+  .hb-edge path,
+  .hb-trace-line {
+    stroke: CanvasText;
+    filter: none;
+  }
+  .hb-disc,
+  .hb-horizon,
+  .hb-bar::after {
+    background: CanvasText;
+    box-shadow: none;
+  }
+  .hb-wait {
+    color: CanvasText;
+  }
+}

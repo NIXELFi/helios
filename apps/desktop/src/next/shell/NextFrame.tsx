@@ -30,6 +30,7 @@ import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
 import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
 import { openCarMenu } from "../system/car/CarSwitch";
+import { bootReady } from "../../boot/handoff";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -141,6 +142,10 @@ export function NextFrame({ s }: { s: ShellServices }) {
   const [help, setHelp] = useState(false);
   const navState = useNavState();
   const { active, landed, activate } = s;
+  // Landed: hand the start-up overlay off to the app.
+  useEffect(() => {
+    if (landed) bootReady();
+  }, [landed]);
   const ready = (id: ShellPlace) => registry.places.has(id);
 
   // Today may not be in this build yet.

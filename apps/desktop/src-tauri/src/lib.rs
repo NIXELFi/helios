@@ -25,8 +25,67 @@ fn set_close_to_tray(state: tauri::State<'_, CloseBehavior>, enabled: bool) {
     state.0.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the window has had its start-up show (see `boot_show`). Every
+/// later show is the user's (tray, second launch), never ours again.
+static BOOT_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Launched by autostart: stay in the tray until the user opens the window.
+fn launched_hidden() -> bool {
+    std::env::args().any(|a| a == "--hidden")
+}
+
+/// Windows creates the main window hidden (`visible: false` in
+/// tauri.windows.conf.json). index.html calls this from its first inline
+/// script, once the start-up overlay is set for the first frame, so the first
+/// thing on screen is that frame in the right theme instead of a dark empty
+/// rectangle, and the system's open animation plays on it. Shows only once,
+/// never for `--hidden` autostart, and never a window that is already up
+/// (macOS, which is created visible). `setup` shows the window anyway after a
+/// few seconds if this is never called.
+#[tauri::command]
+fn boot_show(window: tauri::WebviewWindow, light: bool, next: bool) {
+    use std::sync::atomic::Ordering;
+    if window.label() != "main" || BOOT_SHOWN.swap(true, Ordering::SeqCst) || launched_hidden() {
+        return;
+    }
+    // The page's own background, so nothing else shows for the frame or two
+    // before WebView2 composites.
+    paint_background(&window, light, next);
+    // A failed query counts as hidden: showing twice is harmless, never
+    // showing is not.
+    if window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// The window's own background (seen at the resize edges, while the tray
+/// re-shows it, before WebView2 composites) in the page's colour. Windows
+/// only: macOS keeps its configured background.
+fn paint_background(window: &tauri::WebviewWindow, light: bool, next: bool) {
+    if !cfg!(windows) {
+        return;
+    }
+    let (r, g, b) = match (light, next) {
+        (true, _) => (0xff, 0xff, 0xff),
+        (false, true) => (0x1f, 0x1d, 0x1c),
+        (false, false) => (0x0e, 0x0e, 0x10),
+    };
+    let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+}
+
+/// The theme or the look changed: follow it (see paint_background).
+#[tauri::command]
+fn set_window_background(window: tauri::WebviewWindow, light: bool, next: bool) {
+    if window.label() == "main" {
+        paint_background(&window, light, next);
+    }
+}
+
 /// Show + focus the main window (from the tray).
 pub(crate) fn show_main(app: &tauri::AppHandle) {
+    BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -159,6 +218,7 @@ pub fn run() {
                     // window is a no-op — the relaunch would appear to do
                     // nothing.
                     let _ = window.emit("helios://open-files", &helios_paths);
+                    BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
                     let _ = window.show();
                     let _ = window.unminimize();
                     let _ = window.set_focus();
@@ -280,9 +340,29 @@ pub fn run() {
                     mark_autostart_preference_set(app.handle());
                 }
             }
-            if std::env::args().any(|a| a == "--hidden") {
+            if launched_hidden() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
+                }
+            }
+            // Windows only (the window starts hidden there): the page
+            // normally shows it itself (boot_show). If its script never ran
+            // (a broken bundle, a blocked inline script), show it anyway
+            // rather than leave Helios invisible.
+            #[cfg(windows)]
+            if !launched_hidden() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = std::thread::Builder::new()
+                        .name("helios-boot-show".into())
+                        .spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(4));
+                            if !BOOT_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst)
+                                && !w.is_visible().unwrap_or(false)
+                            {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                        });
                 }
             }
             Ok(())
@@ -318,6 +398,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
+            boot_show,
+            set_window_background,
             commands::load_csv::load_csv,
             commands::restart::helios_relaunch,
             commands::scan_folder::file_sha256,

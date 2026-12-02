@@ -79,4 +79,4 @@ export function CaptionButtons({ maximized }: { maximized: boolean }) {
 }
 
 /** The Helios mark, for the Windows sidebar head (the Mac keeps that corner for the traffic lights). */
-export const HeliosMark = () => <img src={heliosIcon} alt="" draggable={false} />;
+export const HeliosMark = () => <img src={heliosIcon} alt="" draggable={false} data-boot-logo />;
