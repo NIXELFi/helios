@@ -16,7 +16,7 @@ import type { ShellPlace, ShellServices } from "../../shell/useShellServices";
 import { arrive, setDraftOwner, setHome, watchLostFocus, DRAWS_FRAME, ErrorBlock, KEYS, LoadingRows, NxScope, closeFloat, closeTopLayer, cx, keyboardTaken, pushLayer, topLayer, useFloatOpen, useMedia, useSize, useStored } from "../kit";
 import { settleFocus } from "./bar";
 import { ShellContext, SlotsContext, useShell, type NextShell, type ShellSlotsEls } from "./context";
-import { ModuleIdContext, chordOf, dispatchModuleKey, isEditable, normalChord } from "./keys";
+import { ModuleIdContext, chordOf, dispatchModuleKey, isEditable, normalChord, pressNoteUndo } from "./keys";
 import { nav, useNavState } from "./nav";
 import { PLACES, placeInfo } from "./places";
 import { registry, type ProviderProps } from "./registry";
@@ -311,6 +311,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
     };
     const onBubble = (e: KeyboardEvent) => {
       if (dispatchModuleKey(e, sRef.current.active)) return;
+      // Only when the module did not answer Undo itself, so it never undoes twice.
+      if (pressNoteUndo(e, sRef.current.active)) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
         const t = topLayer();
         if (t && t.kind !== "sheet" && t.kind !== "dialog" && closeTopLayer()) e.preventDefault();

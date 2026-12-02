@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ShellPlace } from "../../shell/useShellServices";
-import { OS } from "../kit/os";
+import { KEYS, OS } from "../kit/os";
 import { keyboardTaken } from "../kit/layers";
 
 /** A chord: `Mod+E`, `Mod+Shift+E`, `Alt+ArrowLeft`, `F2`, `y`, `?`. Mod is Cmd on the Mac and Ctrl elsewhere. */
@@ -116,6 +116,23 @@ export function dispatchModuleKey(e: KeyboardEvent, active: ShellPlace): boolean
     return true;
   }
   return false;
+}
+
+/**
+ * Undo everywhere: when no module used the key, the Undo on the note this module
+ * shows is pressed, as a click would. Never while typing (the field undoes its
+ * own words), never under a menu or dialog. True when there was one.
+ */
+export function pressNoteUndo(e: KeyboardEvent, active: ShellPlace): boolean {
+  if (e.defaultPrevented || keyboardTaken() || e.isComposing || e.repeat || isEditable(e.target)) return false;
+  if (chordOf(e) !== normalChord(KEYS.undo)) return false;
+  const scene = document.querySelector(`[data-scene="${active}"]`);
+  const undo = [...(scene?.querySelectorAll<HTMLButtonElement>('.nx-note [data-t="undo"]') ?? [])].reverse()
+    .find((b) => b.textContent?.trim() === "Undo" && b.getAttribute("aria-disabled") !== "true");
+  if (!undo) return false;
+  e.preventDefault();
+  undo.click();
+  return true;
 }
 
 /** Tests only. */
