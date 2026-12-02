@@ -139,7 +139,7 @@
 .nx-td-more { margin-top: 4px; }
 .nx-td-money { flex: none; }
 .nx-td-right .nx-loading { padding: 0; }
-.nx-td-right .nx-errorblock { padding: 4px 0 8px; }
+.nx-td-right .nx-errorblock { padding: 4px 0 8px 12px; }
 
 @media (max-width: 1400px) {
   .nx-td { grid-template-columns: minmax(0, 1fr) 320px; }

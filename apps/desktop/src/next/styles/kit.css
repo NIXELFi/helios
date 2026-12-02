@@ -462,7 +462,10 @@ button.nx-chev:hover { background: var(--nx-well2); }
 .nx-loading p { padding: 12px 0; }
 .nx-dialogbody > p + p { margin-top: 8px; }
 .nx-errorblock.nx-errorpage { margin: 12vh auto 0; justify-items: center; text-align: center; }
-.nx-errorblock { display: grid; gap: 8px; max-width: 56ch; padding: 16px; justify-items: start; }
+.nx-errorblock { display: grid; gap: 8px; max-width: 56ch; padding: 16px; justify-items: start; border-left: 2px solid var(--nx-red); }
+.nx-errorhead { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.nx-errorpage .nx-errorhead { justify-content: center; }
+.nx-erroric { color: var(--nx-red); margin-top: calc((var(--nx-lh) - 16px) / 2); flex: none; }
 .nx-crash { display: grid; place-items: center; height: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
