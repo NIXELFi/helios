@@ -18,6 +18,7 @@ import { vaultToasts } from "../../modules/vault/data/toast";
 import type { FileId, FolderId, VaultFile } from "../../modules/vault/data/types";
 import { BrowserContext, useBrowser, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
 import { engineDead } from "./engineDead";
+import { setVaultHeld } from "./services/switch";
 import { LISTS, ROOT, fileOfPlace, placeKey as keyOf, readPlace, type VaultPlace } from "./place";
 import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
 import { hasEdits } from "./state";
@@ -162,6 +163,12 @@ function BrowserView({ v }: { v: VaultServices }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [scrub, setScrub] = useState<string | null>(null);
   const [viewer, setViewer] = useState<Browser["viewer"]>(null);
+  // A switch of car from outside waits while something here is open (services/switch.ts).
+  const holds = active && !!(line || ask || plan);
+  useEffect(() => {
+    setVaultHeld(holds);
+    return () => setVaultHeld(false);
+  }, [holds]);
   const from = useRef<DOMRect | null>(null);
   const list = useRef<DataListHandle>(null);
   const note = useNote();

@@ -4,15 +4,16 @@
  *
  *  - Projects: its season is the car. Both ways.
  *  - Vault: the car's vault, when Admin, Cars knows which one it is. Both ways,
- *    and never while something is being sent or got: the switch waits.
+ *    and never while something is being sent or got, or while something is open
+ *    in the Vault on screen: the switch waits, and the switcher says so.
  *  - Agora: the car its sheet shows and new requests are for, when one car (not
  *    every car) was chosen there.
  *  - Today follows Projects and the Vault by itself.
  */
 import { jobsStore } from "../../vault/services/jobs";
 import { syncStore, vaultStore } from "../../vault/services/store";
-import { switchVaultTo } from "../../vault/services/switch";
-import { carStore, carsInVault, chooseCar, currentCarOf, setWaiting } from "./store";
+import { heldStore, switchVaultTo, vaultBusy, vaultHeld } from "../../vault/services/switch";
+import { carStore, carsInVault, chooseCar, currentCarOf, keptVault, setKeptVault, setWaiting } from "./store";
 
 /** Calls `on(id)` when the current car is another one; not for the car already there. */
 function onCarChange(on: (id: string | null) => void): () => void {
@@ -52,7 +53,7 @@ export function bridgePm(pm: PmLike, unknown: () => void = () => {}): () => void
     // Moved inside Projects (not the first read, not a sign out): a task of the other car was opened.
     if (prev.hydrated && prev.activeProjectId && s.hydrated && s.activeProjectId && s.activeProjectId !== prev.activeProjectId && s.activeProjectId !== car.currentId) {
       if (!car.cars?.some((c) => c.id === s.activeProjectId)) unknown();
-      chooseCar(s.activeProjectId, "follow", "The task you opened is on it.");
+      chooseCar(s.activeProjectId, "follow", "Projects went to its season.");
       return;
     }
     push();
@@ -66,84 +67,150 @@ export function bridgePm(pm: PmLike, unknown: () => void = () => {}): () => void
 
 /* ---------- Vault ---------- */
 
+/**
+ * The car whose vault should be open. `start`: restored or re-pointed, not
+ * picked: a vault of no car (a past year) that is open then stays, unless it is
+ * `was`, the vault the car was in before.
+ */
+interface Want { carId: string; start: boolean; was: string | null }
+
+let controls: { keep: () => void; now: () => void } | null = null;
+/** Stop waiting for the vault: it stays where it is, also after a restart; the car stays switched. */
+export function keepVault(): void {
+  if (controls) controls.keep();
+  else setWaiting(null);
+}
+/** The person asked: switch the waiting vault now, whatever is open in the Vault. A transfer still waits. */
+export function switchVaultNow(): void {
+  controls?.now();
+}
+
 export function bridgeVault(): () => void {
-  /** The car whose vault should be open. `start`: restored, not picked; a vault of no car (a past year) then stays. */
-  let want: { carId: string; start: boolean } | null = carStore.get().currentId ? { carId: carStore.get().currentId!, start: true } : null;
+  const first = carStore.get();
+  let want: Want | null = first.currentId ? { carId: first.currentId, start: true, was: currentCarOf(first)?.vaultId ?? null } : null;
   let lastVault = vaultStore.get()?.vaultId ?? null;
+  /** The vault this bridge asked for and has not seen open yet: its arrival is not the person's choice. */
+  let requested: string | null = null;
+  let linkCar = first.currentId;
+  let link = currentCarOf(first)?.vaultId ?? null;
+  let seenPick = first.pickSeq;
 
   const drop = () => {
     want = null;
     setWaiting(null);
   };
-  const attempt = () => {
+  const attempt = (force = false) => {
     if (!want) return;
     const st = carStore.get();
     if (st.currentId !== want.carId) return drop();
     if (!st.cars) return; // the list is still coming
+    if (want.start && !st.fresh) return; // last time's links: wait for the server's
     const car = currentCarOf(st);
     if (!car?.vaultId) return drop(); // no vault is known for it: the vault stays
     const v = vaultStore.get();
     if (!v || v.vaultsState === "loading") return;
-    if (v.vaultId === car.vaultId) return drop();
+    if (requested && requested !== car.vaultId) return; // an earlier ask lands first, then this goes again
+    if (v.vaultId === car.vaultId) {
+      if (st.uid) setKeptVault(st.uid, car.id, null);
+      return drop();
+    }
     if (!v.vaults.some((x) => x.id === car.vaultId)) {
       if (v.vaultsState !== "ready") return;
       return drop(); // not open to this account
     }
-    if (want.start && v.vaultId && carsInVault(st, v.vaultId).length === 0) return drop();
-    const no = switchVaultTo(car.vaultId);
-    if (no) return setWaiting({ carId: car.id, vaultId: car.vaultId });
+    if (want.start && v.vaultId) {
+      if (st.uid && keptVault(st.uid, car.id) === v.vaultId) return drop();
+      if (v.vaultId !== want.was && carsInVault(st, v.vaultId).length === 0) return drop();
+    }
+    if (vaultBusy()) return setWaiting({ carId: car.id, vaultId: car.vaultId, why: "busy" });
+    if (!force && vaultHeld()) return setWaiting({ carId: car.id, vaultId: car.vaultId, why: "held" });
+    requested = car.vaultId;
+    const no = switchVaultTo(car.vaultId, { force });
+    if (no) {
+      requested = null;
+      return setWaiting({ carId: car.id, vaultId: car.vaultId, why: vaultBusy() ? "busy" : "held" });
+    }
     drop();
   };
 
   const offCar = onCarChange((id) => {
     const st = carStore.get();
-    want = id ? { carId: id, start: st.cause === "start" } : null;
+    want = id ? { carId: id, start: st.cause === "start", was: null } : null;
+    linkCar = id;
+    link = currentCarOf(st)?.vaultId ?? null;
     setWaiting(null);
     attempt();
   });
-  // The list came (with each car's vault), or the waiting ended.
   const offList = carStore.subscribe(() => {
-    if (want && !carStore.get().waiting) attempt();
+    const st = carStore.get();
+    const car = currentCarOf(st);
+    if (car && car.id === linkCar && car.vaultId !== link) {
+      // The server says the car is in another vault now (re-pointed in Admin, or last time's list was old).
+      want = { carId: car.id, start: true, was: link };
+      link = car.vaultId;
+    }
+    if (st.pickSeq !== seenPick) {
+      seenPick = st.pickSeq;
+      if (car) {
+        if (st.uid) setKeptVault(st.uid, car.id, null);
+        want = { carId: car.id, start: false, was: null };
+      }
+    }
+    if (want && !st.waiting) attempt();
   });
   const offVault = vaultStore.subscribe(() => {
     const id = vaultStore.get()?.vaultId ?? null;
     const prev = lastVault;
     lastVault = id;
+    if (requested && id === requested) {
+      // What this bridge asked for. The car may have moved on meanwhile: ask again for its vault.
+      requested = null;
+      const car = currentCarOf(carStore.get());
+      if (car?.vaultId && car.vaultId !== id) want = { carId: car.id, start: false, was: null };
+      attempt();
+      return;
+    }
     if (prev && id && prev !== id) {
       const st = carStore.get();
-      if (currentCarOf(st)?.vaultId !== id) {
+      const car = currentCarOf(st);
+      if (car?.vaultId !== id) {
         // The person opened another vault: in its menu, or a file from Search or a notice.
         drop();
+        requested = null;
         const cars = carsInVault(st, id);
         if (cars.length === 1) chooseCar(cars[0]!.id, "follow", "Its vault was opened.");
+        else if (st.uid && car) setKeptVault(st.uid, car.id, id);
         return;
       }
     }
     attempt();
   });
-  const offJobs = jobsStore.subscribe(() => {
+  const retry = () => {
     if (carStore.get().waiting) attempt();
-  });
-  const offSync = syncStore.subscribe(() => {
-    if (carStore.get().waiting) attempt();
-  });
-  cancelWant = drop;
+  };
+  const offJobs = jobsStore.subscribe(retry);
+  const offSync = syncStore.subscribe(retry);
+  const offHeld = heldStore.subscribe(retry);
+  const mine = {
+    keep: () => {
+      const st = carStore.get();
+      const open = vaultStore.get()?.vaultId ?? null;
+      if (st.uid && st.currentId && open) setKeptVault(st.uid, st.currentId, open);
+      drop();
+    },
+    now: () => attempt(true),
+  };
+  controls = mine;
   attempt();
   return () => {
-    if (cancelWant === drop) cancelWant = null;
+    if (controls === mine) controls = null;
     offCar();
     offList();
     offVault();
     offJobs();
     offSync();
+    offHeld();
   };
-}
-
-let cancelWant: (() => void) | null = null;
-/** Stop waiting for the vault: it stays where it is, the car stays switched. */
-export function keepVault(): void {
-  if (cancelWant) cancelWant();
-  else setWaiting(null);
 }
 
 /* ---------- Agora ---------- */

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { IconBolt, IconCar, IconChevronDown, IconEngine } from "@tabler/icons-react";
 import { Icon, KEYS, Mark, cx, openMenu, type MenuItem } from "../../kit";
-import { keepVault } from "./bridge";
+import { keepVault, switchVaultNow } from "./bridge";
 import { carStore, chooseCar, clearSaid, currentCarOf, ordered, useCarState, type Car } from "./store";
 
 const SAID_MS = 5000;
@@ -10,19 +10,30 @@ export function CarGlyph({ car, size = 14 }: { car: Pick<Car, "program">; size?:
   return <Icon as={car.program === "ev" ? IconBolt : car.program === "ic" ? IconEngine : IconCar} size={size} />;
 }
 
-/** The cars, the current one checked; finished seasons after. */
-export function carMenu(): MenuItem[] {
+/**
+ * The cars, the current one checked; finished seasons after. Projects passes its
+ * own seasons and the one it has open: a list not read yet, or a season only
+ * Projects knows, is still there, and the check is what Projects shows.
+ */
+export function carMenu(o: { seasons?: readonly { id: string; name: string }[]; activeId?: string } = {}): MenuItem[] {
   const st = carStore.get();
-  const list = ordered(st.cars ?? []);
+  const known = st.cars ?? [];
+  const extra = (o.seasons ?? []).filter((p) => !known.some((c) => c.id === p.id)).map((p): Car => ({ id: p.id, name: p.name, code: null, program: null, archived: false, vaultId: null }));
+  const list = ordered([...known, ...extra]);
+  const checkedId = o.activeId ?? st.currentId;
   const now = list.filter((c) => !c.archived);
   const past = list.filter((c) => c.archived);
-  const item = (c: Car): MenuItem => ({ label: c.name, lead: <CarGlyph car={c} />, checked: c.id === st.currentId, run: () => chooseCar(c.id, "pick") });
-  const waitingFor = st.waiting ? st.cars?.find((c) => c.id === st.waiting!.carId) : undefined;
+  const item = (c: Car): MenuItem => ({ label: c.name, lead: <CarGlyph car={c} />, checked: c.id === checkedId, run: () => chooseCar(c.id, "pick") });
+  const w = st.waiting;
   return [
     { head: "Work on" },
     ...now.map(item),
     ...(past.length ? ["-" as const, { head: "Past seasons" }, ...past.map(item)] : []),
-    ...(waitingFor ? ["-" as const, { label: "Keep the vault where it is", run: keepVault }] : []),
+    ...(w ? [
+      "-" as const,
+      { label: "Switch the vault now", why: w.why === "busy" ? "Files are still being sent or got." : null, run: switchVaultNow },
+      { label: "Keep the vault where it is", run: keepVault },
+    ] : []),
   ];
 }
 
@@ -59,7 +70,9 @@ export function CarSwitch({ where }: { where: "side" | "bar" }) {
   }, [st.said]);
   if (!car) return null;
   const vaultWaits = st.waiting?.carId === car.id;
-  const tip = vaultWaits ? `The Vault switches to ${car.name}'s vault when what is being sent or got is done.` : `The car Helios is on. Projects, Vault, Agora and Today show ${car.name}.`;
+  const tip = !vaultWaits ? `The car Helios is on. Projects, Vault, Agora and Today show ${car.name}.`
+    : st.waiting!.why === "busy" ? `The Vault switches to ${car.name}'s vault when what is being sent or got is done.`
+    : `The Vault switches to ${car.name}'s vault when what is open in it is closed. Its menu can switch it now.`;
   if (!many) {
     return (
       <span className={cx("nx-carsw nx-carone", where === "bar" && "nx-carbar")} data-help="shell.car" data-tip={tip}>

@@ -33,13 +33,20 @@ export interface CarState {
   cars: readonly Car[] | null;
   currentId: string | null;
   cause: CarCause;
-  /** The car changed, its vault did not yet: something is being sent or got. */
-  waiting: { carId: string; vaultId: string } | null;
+  /**
+   * The car changed, its vault did not yet. `busy`: files are being sent or got.
+   * `held`: something is open in the Vault (a line, a plan, a dialog).
+   */
+  waiting: { carId: string; vaultId: string; why: "busy" | "held" } | null;
   /** A short sentence beside the switcher after it moved by itself. */
   said: { text: string; at: number } | null;
+  /** The server answered this session: links to vaults are not last time's. */
+  fresh: boolean;
+  /** Bumped when the current car is chosen again: go back to its vault. */
+  pickSeq: number;
 }
 
-const EMPTY: CarState = { uid: null, cars: null, currentId: null, cause: "start", waiting: null, said: null };
+const EMPTY: CarState = { uid: null, cars: null, currentId: null, cause: "start", waiting: null, said: null, fresh: false, pickSeq: 0 };
 
 function makeStore<T>(initial: T) {
   let v = initial;
@@ -98,6 +105,24 @@ function writeList(uid: string, cars: readonly Car[]): void {
   }
 }
 
+/** A vault the person kept open for a car (Keep the vault where it is, or one opened by hand): a restart leaves it. */
+const keptKey = (uid: string, carId: string): string => `helios.next.car.keep.${uid}.${carId}`;
+export function keptVault(uid: string, carId: string): string | null {
+  try {
+    return localStorage.getItem(keptKey(uid, carId));
+  } catch {
+    return null;
+  }
+}
+export function setKeptVault(uid: string, carId: string, vaultId: string | null): void {
+  try {
+    if (vaultId) localStorage.setItem(keptKey(uid, carId), vaultId);
+    else localStorage.removeItem(keptKey(uid, carId));
+  } catch {
+    /* same */
+  }
+}
+
 /* ---------- order and the first choice ---------- */
 
 const byName = (a: Car, b: Car) => b.name.localeCompare(a.name, undefined, { numeric: true, sensitivity: "base" });
@@ -134,7 +159,7 @@ export function setCars(uid: string, cars: readonly Car[]): void {
   const currentId = resolve(cars, uid, cur.currentId);
   const moved = currentId !== cur.currentId;
   if (moved && currentId) remember(uid, currentId);
-  carStore.set({ ...cur, cars, currentId, cause: moved ? "start" : cur.cause, waiting: moved ? null : cur.waiting });
+  carStore.set({ ...cur, cars, currentId, cause: moved ? "start" : cur.cause, waiting: moved ? null : cur.waiting, fresh: true });
 }
 
 /**
@@ -143,7 +168,12 @@ export function setCars(uid: string, cars: readonly Car[]): void {
  */
 export function chooseCar(id: string, cause: Exclude<CarCause, "start"> = "pick", why?: string): void {
   const cur = carStore.get();
-  if (!cur.uid || cur.currentId === id) return;
+  if (!cur.uid) return;
+  if (cur.currentId === id) {
+    // The checked car again: back to its vault.
+    if (cause === "pick") carStore.set({ ...cur, pickSeq: cur.pickSeq + 1 });
+    return;
+  }
   remember(cur.uid, id);
   const car = cur.cars?.find((c) => c.id === id);
   const said = cause === "follow" && car ? { text: `Switched to ${car.name}.${why ? ` ${why}` : ""}`, at: Date.now() } : null;
@@ -152,7 +182,7 @@ export function chooseCar(id: string, cause: Exclude<CarCause, "start"> = "pick"
 
 export function setWaiting(w: CarState["waiting"]): void {
   const cur = carStore.get();
-  if (cur.waiting === w || (cur.waiting && w && cur.waiting.carId === w.carId && cur.waiting.vaultId === w.vaultId)) return;
+  if (cur.waiting === w || (cur.waiting && w && cur.waiting.carId === w.carId && cur.waiting.vaultId === w.vaultId && cur.waiting.why === w.why)) return;
   carStore.set({ ...cur, waiting: w });
 }
 export function clearSaid(): void {

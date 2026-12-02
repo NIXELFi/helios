@@ -9,7 +9,9 @@ import { NxScope } from "../../../kit";
 import { nav } from "../../../shell/nav";
 import { jobs } from "../../../vault/services/jobs";
 import { syncStore, vaultStore, type VaultServices } from "../../../vault/services/store";
-import { AGORA_CAR_KEY, bridgeAgora, bridgePm, bridgeVault, keepVault, type PmSnap } from "../bridge";
+import { setVaultHeld } from "../../../vault/services/switch";
+import { KEY_GROUPS, shownRows } from "../../settings/keyRows";
+import { AGORA_CAR_KEY, bridgeAgora, bridgePm, bridgeVault, keepVault, switchVaultNow, type PmSnap } from "../bridge";
 import { CarSwitch, carMenu, openCarMenu } from "../CarSwitch";
 import { readCars, type CarClient } from "../read";
 import { __resetCars, carStore, chooseCar, currentCarOf, firstCar, rememberKey, setCars, startCars, type Car } from "../store";
@@ -26,6 +28,7 @@ beforeEach(() => {
   jobs.reset();
   syncStore.set(null);
   vaultStore.set(null);
+  setVaultHeld(false);
   h.menu = null;
 });
 afterEach(() => cleanup());
@@ -156,7 +159,7 @@ describe("Projects follows the car, and the car follows Projects", () => {
     pm.setState({ hydrated: true, activeProjectId: "ic", projectData: { ic: {}, ev: {} } });
     pm.getState().setActiveProject("ev");
     expect(carStore.get().currentId).toBe("ev");
-    expect(carStore.get().said?.text).toMatch(/^Switched to Alpha 9e\./);
+    expect(carStore.get().said?.text).toBe("Switched to Alpha 9e. Projects went to its season.");
     off();
   });
 
@@ -176,10 +179,11 @@ describe("Projects follows the car, and the car follows Projects", () => {
 
 /* ---------- Vault ---------- */
 
-function fakeVault(o: { vaultId: string | null; vaults?: string[]; refuse?: string | null }) {
+function fakeVault(o: { vaultId: string | null; vaults?: string[]; refuse?: string | null; later?: boolean }) {
   const setVault = vi.fn((id: string) => {
     if (o.refuse) return o.refuse;
-    put(id);
+    // `later`: as React does, the open vault changes after the call returns.
+    if (!o.later) put(id);
     return null;
   });
   const put = (id: string | null) => vaultStore.set({ ...(vaultStore.get() ?? {}), vaultId: id, setVault } as unknown as VaultServices);
@@ -211,7 +215,7 @@ describe("the Vault follows the car", () => {
     jobs.file("f1", { verb: "checkin", phase: "running" });
     chooseCar("ev");
     expect(v.setVault).not.toHaveBeenCalled();
-    expect(carStore.get().waiting).toEqual({ carId: "ev", vaultId: "vB" });
+    expect(carStore.get().waiting).toEqual({ carId: "ev", vaultId: "vB", why: "busy" });
     expect(vaultStore.get()?.vaultId).toBe("vA");
     jobs.file("f1", null);
     expect(v.setVault).toHaveBeenCalledWith("vB");
@@ -374,5 +378,179 @@ describe("the switcher", () => {
     show();
     act(() => chooseCar("ev", "follow", "Its vault was opened."));
     expect(document.querySelector(".nx-carsaid")?.textContent).toBe("Switched to Alpha 9e. Its vault was opened.");
+  });
+});
+
+/* ---------- review fixes ---------- */
+
+const labelsOf = (items: unknown[]) => items.map((i) => (typeof i === "string" ? i : i && typeof i === "object" ? ((i as { label?: string; head?: string }).label ?? `#${(i as { head: string }).head}`) : null));
+const itemOf = (items: unknown[], label: string) => items.find((i) => !!i && typeof i === "object" && (i as { label?: string }).label === label) as { label: string; run: () => void; why?: string | null; checked?: boolean } | undefined;
+
+describe("M1: the vault never switches under the person's hands", () => {
+  it("an open line, plan or dialog in the Vault holds the switch; it says so and offers Switch the vault now", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    setVaultHeld(true);
+    chooseCar("ev");
+    expect(v.setVault).not.toHaveBeenCalled();
+    expect(carStore.get().waiting).toEqual({ carId: "ev", vaultId: "vB", why: "held" });
+    const now = itemOf(carMenu(), "Switch the vault now");
+    expect(now?.why ?? null).toBeNull();
+    act(() => switchVaultNow());
+    expect(v.setVault).toHaveBeenCalledWith("vB");
+    expect(carStore.get().waiting).toBeNull();
+    off();
+  });
+
+  it("when the line closes, the waiting switch goes through", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    setVaultHeld(true);
+    chooseCar("ev");
+    expect(v.setVault).not.toHaveBeenCalled();
+    setVaultHeld(false);
+    expect(v.setVault).toHaveBeenCalledWith("vB");
+    off();
+  });
+
+  it("Switch the vault now still never cuts a transfer", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    jobs.file("f1", { verb: "checkin", phase: "running" });
+    chooseCar("ev");
+    expect(carStore.get().waiting?.why).toBe("busy");
+    expect(itemOf(carMenu(), "Switch the vault now")?.why).toMatch(/sent or got/);
+    switchVaultNow();
+    expect(v.setVault).not.toHaveBeenCalled();
+    off();
+  });
+});
+
+describe("M3: at start the server's link wins over last time's", () => {
+  it("waits for the list from the server, then opens the car's new vault", () => {
+    // Last time the car was in vOld; an admin has since pointed it at vA.
+    startCars(UID);
+    setCars(UID, [{ ...IC, vaultId: "vOld" }, EV]);
+    chooseCar("ic");
+    __resetCars();
+    startCars(UID);
+    const v = fakeVault({ vaultId: "vOld" });
+    const off = bridgeVault();
+    expect(v.setVault).not.toHaveBeenCalled();
+    setCars(UID, [IC, EV]);
+    expect(v.setVault).toHaveBeenCalledWith("vA");
+    off();
+  });
+
+  it("the current car pointed at another vault while open: the vault follows", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    setCars(UID, [{ ...IC, vaultId: "vX" }, EV]);
+    expect(v.setVault).toHaveBeenCalledWith("vX");
+    off();
+  });
+});
+
+describe("L3: the vault the bridge asked for is not a choice of the person", () => {
+  it("A, B, A before the vault answers ends on A", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA", later: true });
+    const off = bridgeVault();
+    chooseCar("ev");
+    chooseCar("ic");
+    v.put("vB"); // the first ask lands
+    expect(carStore.get().currentId).toBe("ic");
+    expect(v.setVault).toHaveBeenLastCalledWith("vA");
+    v.put("vA");
+    expect(carStore.get().currentId).toBe("ic");
+    expect(vaultStore.get()?.vaultId).toBe("vA");
+    off();
+  });
+});
+
+describe("L1, L2: a vault kept by hand", () => {
+  it("Keep the vault where it is lasts past a restart; picking the car again goes back to its vault", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    let v = fakeVault({ vaultId: "vA" });
+    let off = bridgeVault();
+    jobs.file("f1", { verb: "get", phase: "running" });
+    chooseCar("ev");
+    keepVault();
+    jobs.file("f1", null);
+    off();
+    // Restart: still on vA, which is the other car's vault.
+    __resetCars();
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    v = fakeVault({ vaultId: "vA" });
+    off = bridgeVault();
+    expect(v.setVault).not.toHaveBeenCalled();
+    // Choosing the checked car again asks for its vault.
+    chooseCar("ev");
+    expect(v.setVault).toHaveBeenCalledWith("vB");
+    off();
+  });
+
+  it("a past year's vault opened by hand stays after a restart", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    let v = fakeVault({ vaultId: "vA" });
+    let off = bridgeVault();
+    v.put("vX");
+    off();
+    __resetCars();
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    v = fakeVault({ vaultId: "vX" });
+    off = bridgeVault();
+    expect(v.setVault).not.toHaveBeenCalled();
+    off();
+  });
+});
+
+describe("M2, L5: the Projects season menu", () => {
+  it("lists Projects' seasons when the car list is not there, checked by Projects' own season", () => {
+    startCars(UID);
+    const items = carMenu({ seasons: [{ id: "ic", name: "Alpha 9" }, { id: "ev", name: "Alpha 9e" }], activeId: "ev" });
+    expect(labelsOf(items)).toEqual(["#Work on", "Alpha 9e", "Alpha 9"]);
+    expect(itemOf(items, "Alpha 9e")?.checked).toBe(true);
+  });
+
+  it("adds a season only Projects knows", () => {
+    startCars(UID);
+    setCars(UID, [IC]);
+    chooseCar("ic");
+    const items = carMenu({ seasons: [{ id: "ic", name: "Alpha 9" }, { id: "n", name: "Alpha 10" }], activeId: "n" });
+    expect(labelsOf(items)).toEqual(["#Work on", "Alpha 10", "Alpha 9"]);
+    expect(itemOf(items, "Alpha 10")?.checked).toBe(true);
+    expect(itemOf(items, "Alpha 9")?.checked).toBe(false);
+  });
+});
+
+describe("L6: the key", () => {
+  it("Settings lists Switch car only with more than one car", () => {
+    const has = () => KEY_GROUPS.some((g) => shownRows(g).some((r) => r.act === "Switch car"));
+    startCars(UID);
+    setCars(UID, [IC]);
+    expect(has()).toBe(false);
+    setCars(UID, [IC, EV]);
+    expect(has()).toBe(true);
   });
 });
