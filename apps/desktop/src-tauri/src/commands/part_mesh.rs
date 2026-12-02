@@ -307,7 +307,11 @@ const CACHE_VERSION: &str = "v3";
 fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app.path().app_cache_dir().map_err(|e| format!("app_cache_dir: {e}"))?.join("part-meshes");
     static PRUNED: OnceLock<()> = OnceLock::new();
-    PRUNED.get_or_init(|| prune_old_versions(&base, CACHE_VERSION));
+    // Off the async worker: an old version folder can be a gigabyte.
+    PRUNED.get_or_init(|| {
+        let old = base.clone();
+        std::thread::spawn(move || prune_old_versions(&old, CACHE_VERSION));
+    });
     Ok(base.join(CACHE_VERSION))
 }
 
