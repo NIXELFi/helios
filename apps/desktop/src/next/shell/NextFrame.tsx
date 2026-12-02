@@ -28,7 +28,7 @@ import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
-import { toggleWhatsThis } from "../system/help/mode";
+import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -299,6 +299,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
       const hard = reload && (e.key === "F5" ? e.ctrlKey || e.shiftKey : e.shiftKey);
       if (reload && (typing || hard) && !import.meta.env.DEV) e.preventDefault();
       if (e.isComposing) return;
+      // While What's this? asks, only Shift F1 reaches the shell: the mode answers the rest.
+      if (whatsThisOn() && chordOf(e) !== "Shift+F1") return;
       const run = shellKeys[chordOf(e)];
       if (!run) return;
       const top = topLayer();
@@ -316,6 +318,7 @@ export function NextFrame({ s }: { s: ShellServices }) {
       e.stopImmediatePropagation();
     };
     const onBubble = (e: KeyboardEvent) => {
+      if (whatsThisOn()) return;
       if (dispatchModuleKey(e, sRef.current.active)) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
         const t = topLayer();

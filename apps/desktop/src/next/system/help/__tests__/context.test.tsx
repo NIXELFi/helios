@@ -13,7 +13,7 @@ vi.mock("../../../../shell/report/useReports", () => ({ useReports: () => ({ rep
 import { NxScope, WHATS_THIS, closeFloat, openContextMenu, openMenu, setMenuHelp, type MenuItem } from "../../../kit";
 import type { ShellServices } from "../../../shell";
 import { HelpPanel, resolvePage } from "../HelpPanel";
-import { MenuAnswer, PointAnswer } from "../WhatsThis";
+import { AFTERMATH_MS, MenuAnswer, PointAnswer, anchorOf, runMode } from "../WhatsThis";
 import { labelOf, marksIn, moduleOf, pointedAt, setWhatsThis, whatsThisOn } from "../mode";
 import { explainMenu, topicForPlace } from "../registry";
 
@@ -179,5 +179,102 @@ describe("the Help panel", () => {
     act(() => vi.runAllTimers());
     expect(whatsThisOn()).toBe(true);
     vi.useRealTimers();
+  });
+});
+
+describe("the Shift F1 mode never acts", () => {
+  const start = () => {
+    const answer = vi.fn();
+    setWhatsThis(true);
+    const stop = runMode({ active: () => "vault", answer });
+    return { answer, stop: () => { stop(); setWhatsThis(false); } };
+  };
+  const page = () => {
+    document.body.innerHTML = `<section data-scene="vault"><button id="go">Check out</button><button id="off" disabled>Delete...</button><input id="t" /></section>`;
+    const go = document.getElementById("go")!;
+    const acted = vi.fn();
+    go.addEventListener("click", acted);
+    document.addEventListener("keydown", acted);
+    go.addEventListener("dragstart", acted);
+    return { go, acted };
+  };
+
+  it("a press explains and nothing it was on acts, not even the second click", () => {
+    vi.useFakeTimers();
+    const { go, acted } = page();
+    const m = start();
+    fireEvent.pointerDown(go);
+    fireEvent.mouseDown(go);
+    fireEvent.click(go);
+    fireEvent.click(go);
+    fireEvent.dblClick(go);
+    act(() => vi.advanceTimersByTime(10));
+    expect(m.answer).toHaveBeenCalledTimes(1);
+    expect(m.answer.mock.calls[0]![0]).toMatchObject({ label: "Check out", module: "vault" });
+    expect(acted).not.toHaveBeenCalled();
+    expect(whatsThisOn()).toBe(false);
+    act(() => vi.advanceTimersByTime(AFTERMATH_MS));
+    m.stop();
+    fireEvent.click(go);
+    expect(acted).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("a disabled button is explained on the press", () => {
+    vi.useFakeTimers();
+    page();
+    const m = start();
+    fireEvent.pointerDown(document.getElementById("off")!);
+    act(() => vi.advanceTimersByTime(10));
+    expect(m.answer.mock.calls[0]![0]).toMatchObject({ label: "Delete..." });
+    m.stop();
+    vi.useRealTimers();
+  });
+
+  it("keys do not act: Enter explains what has the focus, Delete and the rest are swallowed, Tab moves", () => {
+    vi.useFakeTimers();
+    const { go, acted } = page();
+    go.focus();
+    const m = start();
+    const del = fireEvent.keyDown(go, { key: "Delete" });
+    const k = fireEvent.keyDown(go, { key: "k", ctrlKey: true });
+    const tab = fireEvent.keyDown(go, { key: "Tab" });
+    expect([del, k, tab]).toEqual([false, false, true]);
+    expect(acted).toHaveBeenCalledTimes(1); // only Tab reached the page
+    fireEvent.keyDown(go, { key: "Enter" });
+    act(() => vi.advanceTimersByTime(10));
+    expect(m.answer.mock.calls[0]![0]).toMatchObject({ label: "Check out" });
+    expect(acted).toHaveBeenCalledTimes(1);
+    m.stop();
+    vi.useRealTimers();
+  });
+
+  it("Esc ends the mode before anything on the page sees it", () => {
+    const { go, acted } = page();
+    const m = start();
+    expect(fireEvent.keyDown(go, { key: "Escape" })).toBe(false);
+    expect(acted).not.toHaveBeenCalled();
+    expect(whatsThisOn()).toBe(false);
+    m.stop();
+  });
+
+  it("a drag does not start", () => {
+    const { go, acted } = page();
+    const m = start();
+    fireEvent.dragStart(go);
+    expect(acted).not.toHaveBeenCalled();
+    m.stop();
+  });
+});
+
+describe("a menu's answer keeps its place", () => {
+  it("when the button it opened from is gone, it opens where the button was", () => {
+    document.body.innerHTML = `<button id="b">More</button>`;
+    const b = document.getElementById("b")!;
+    b.getBoundingClientRect = () => ({ left: 40, bottom: 70, top: 50, right: 90, width: 50, height: 20, x: 40, y: 50, toJSON() {} });
+    const at = anchorOf({ items: [], at: b, target: b, mark: null });
+    expect(at()).toBe(b);
+    b.remove();
+    expect(at()).toEqual({ x: 40, y: 70 });
   });
 });

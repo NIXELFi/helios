@@ -52,9 +52,9 @@ export function MenuAnswer({ e, onMore }: { e: MenuExplained; onMore: More }) {
         <>
           <h4 className="nx-wt-h nx-q nx-s12">In this menu</h4>
           <dl className="nx-wt-items">
-            {e.rows.map((r) => (
-              <div key={r.label} className={r.why ? "nx-wt-off" : undefined}>
-                <dt className="nx-b5">{r.label}{r.sub ? <span className="nx-q"> , a list</span> : null}{r.checked ? <span className="nx-q">, on</span> : null}</dt>
+            {e.rows.map((r, i) => (
+              <div key={`${i}:${r.label}`} className={r.why ? "nx-wt-off" : undefined}>
+                <dt className="nx-b5">{r.label}{r.sub ? <span className="nx-q">, a list</span> : null}{r.checked ? <span className="nx-q">, one is on</span> : null}</dt>
                 <dd>
                   {r.text && <Text text={r.text} />}
                   {r.why && <span className="nx-wt-why">Dimmed now: {r.why.replace(/\.?$/, ".")}</span>}
@@ -111,8 +111,123 @@ export function PointAnswer({ p, onMore }: { p: Pointed; onMore: More }) {
   );
 }
 
-/** The anchor of a menu's answer: where the menu was. */
-const anchorOf = (c: MenuHelpContext): FloatAt => (c.at instanceof Element ? (c.at.isConnected ? c.at : { x: innerWidth / 2, y: innerHeight / 3 }) : c.at);
+/**
+ * The anchor of a menu's answer: where the menu was. Taken when the menu opens:
+ * a menu inside a popover loses its button when the popover closes.
+ */
+export function anchorOf(c: MenuHelpContext): () => FloatAt {
+  if (!(c.at instanceof Element)) {
+    const at = c.at;
+    return () => at;
+  }
+  const el = c.at;
+  const r = el.getBoundingClientRect();
+  const point = { x: r.left, y: r.bottom };
+  return () => (el.isConnected ? el : point);
+}
+
+/** Keys that still work while the pointer asks: leaving, moving the focus. */
+const PASS = new Set(["Escape", "Tab", "Shift+Tab", "Shift+F1"]);
+/** Presses that would act. Every one is swallowed while the mode is on. */
+export const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "contextmenu", "auxclick", "dragstart", "drop", "touchstart"] as const;
+/** After an answer, the rest of a double click must not open what was asked about. */
+export const AFTERMATH_MS = 400;
+
+const mine = (t: EventTarget | null) => t instanceof Element && !!t.closest(".nx-wt-bar");
+const answerOf = (t: EventTarget | null) => t instanceof Element && !!t.closest("[data-t=whats-this-answer]");
+const candidate = (t: Element) => t.closest("[data-help], [data-mark], button, a[href], [role=menuitem], [role=tab], [role=option], [role=switch], [role=checkbox], [role=row]") ?? t.closest("[data-scene], .nx-side, .nx-tbar");
+
+/**
+ * The mode itself, with no React: every press and every key that would act is
+ * swallowed; a press or Enter explains what it was on. Returns the way out.
+ */
+export function runMode(o: { active: () => HelpModule; answer: (p: Pointed, at: FloatAt) => void }): () => void {
+  document.documentElement.dataset.whatsthis = "";
+  closeFloat(false);
+  const pop = pushLayer("popover", () => setWhatsThis(false));
+  let lit: Element | null = null;
+  const light = (el: Element | null) => {
+    if (lit === el) return;
+    lit?.removeAttribute("data-wt-lit");
+    lit = el;
+    lit?.setAttribute("data-wt-lit", "");
+  };
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  };
+  const explain = (el: Element, at: FloatAt) => {
+    const p = pointedAt(el, o.active());
+    light(null);
+    setWhatsThis(false);
+    aftermath();
+    // After this press is over: the float layer closes on presses it sees.
+    setTimeout(() => o.answer(p, p.anchor.isConnected ? p.anchor : at), 0);
+  };
+  const press = (e: Event) => {
+    if (mine(e.target)) return;
+    swallow(e);
+    // Explained on the press itself: a disabled button never gets a click.
+    if (e.type !== "pointerdown") return;
+    const m = e as PointerEvent;
+    const under = document.elementFromPoint?.(m.clientX, m.clientY) ?? (e.target instanceof Element ? e.target : null);
+    const el = under && !mine(under) ? under : e.target instanceof Element ? e.target : null;
+    if (el) explain(el, { x: m.clientX, y: m.clientY });
+  };
+  const key = (e: KeyboardEvent) => {
+    if (mine(e.target)) return;
+    const chord = `${e.shiftKey ? "Shift+" : ""}${e.key}`;
+    if (e.key === "Escape") {
+      swallow(e);
+      setWhatsThis(false);
+      return;
+    }
+    if (PASS.has(chord)) return;
+    swallow(e);
+    if (e.type === "keydown" && (e.key === "Enter" || e.key === " ")) {
+      const f = document.activeElement;
+      const row = f?.getAttribute("aria-activedescendant");
+      const el = (row && document.getElementById(row)) || f;
+      if (el && el !== document.body) {
+        const r = el.getBoundingClientRect();
+        explain(el, { x: r.left, y: r.bottom });
+      }
+    }
+  };
+  const over = (e: PointerEvent) => {
+    if (mine(e.target) || !(e.target instanceof Element)) return light(null);
+    light(candidate(e.target));
+  };
+  for (const k of BLOCKED) window.addEventListener(k, press, true);
+  window.addEventListener("keydown", key, true);
+  window.addEventListener("keyup", key, true);
+  window.addEventListener("pointerover", over, true);
+  return () => {
+    for (const k of BLOCKED) window.removeEventListener(k, press, true);
+    window.removeEventListener("keydown", key, true);
+    window.removeEventListener("keyup", key, true);
+    window.removeEventListener("pointerover", over, true);
+    light(null);
+    delete document.documentElement.dataset.whatsthis;
+    pop();
+  };
+}
+
+/** For a moment after an answer, the rest of the press (and a second click) is swallowed. Not inside the answer. */
+function aftermath(): void {
+  const kinds = ["pointerup", "mouseup", "click", "dblclick", "pointerdown", "mousedown", "auxclick", "contextmenu"] as const;
+  const eat = (e: Event) => {
+    if (answerOf(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  };
+  for (const k of kinds) window.addEventListener(k, eat, true);
+  setTimeout(() => {
+    for (const k of kinds) window.removeEventListener(k, eat, true);
+  }, AFTERMATH_MS);
+}
 
 /**
  * Gives every menu its "What's this?", and runs the mode Shift F1 starts.
@@ -134,52 +249,17 @@ export default function WhatsThisEngine({ active }: { active: string }) {
     const module = moduleOf(c.target ?? (c.at instanceof Element ? c.at : null), activeRef.current as HelpModule);
     const e = explainMenu(module, c.items, { helpId: from?.closest?.("[data-help]")?.getAttribute("data-help") ?? null, marks: marksIn(c.mark) });
     if (!hasSomething(e)) return null;
-    return () => openPopover(anchorOf(c), () => <MenuAnswer e={e} onMore={(t) => more.current(t)} />, { label: "What's this?", width: 380, align: "start" });
+    const at = anchorOf(c);
+    return () => openPopover(at(), () => <MenuAnswer e={e} onMore={(t) => more.current(t)} />, { label: "What's this?", width: 380, align: "start" });
   }), []);
 
   const on = useWhatsThis();
   useEffect(() => {
     if (!on) return;
-    document.documentElement.dataset.whatsthis = "";
-    closeFloat(false);
-    const pop = pushLayer("popover", () => setWhatsThis(false));
-    let lit: Element | null = null;
-    const light = (el: Element | null) => {
-      if (lit === el) return;
-      lit?.removeAttribute("data-wt-lit");
-      lit = el;
-      lit?.setAttribute("data-wt-lit", "");
-    };
-    const mine = (t: EventTarget | null) => t instanceof Element && !!t.closest(".nx-wt-bar");
-    const candidate = (t: Element) => t.closest("[data-help], [data-mark], button, a[href], [role=menuitem], [role=tab], [role=option], [role=switch], [role=checkbox]") ?? t.closest("[data-scene], .nx-side, .nx-tbar");
-    const over = (e: PointerEvent) => {
-      if (mine(e.target) || !(e.target instanceof Element)) return light(null);
-      light(candidate(e.target));
-    };
-    const press = (e: Event) => {
-      if (mine(e.target) || !(e.target instanceof Element)) return;
-      // Nothing pressed in this mode acts.
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      if (e.type !== "click") return;
-      const m = e as MouseEvent;
-      const p = pointedAt(e.target, activeRef.current as HelpModule);
-      light(null);
-      setWhatsThis(false);
-      // After this press is over: the float layer closes on presses it sees.
-      setTimeout(() => openPopover(p.anchor.isConnected ? p.anchor : { x: m.clientX, y: m.clientY }, () => <PointAnswer p={p} onMore={(t) => more.current(t)} />, { label: "What's this?", width: 360, align: "start" }), 0);
-    };
-    const kinds = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "contextmenu", "auxclick"] as const;
-    for (const k of kinds) window.addEventListener(k, press, true);
-    window.addEventListener("pointerover", over, true);
-    return () => {
-      for (const k of kinds) window.removeEventListener(k, press, true);
-      window.removeEventListener("pointerover", over, true);
-      light(null);
-      delete document.documentElement.dataset.whatsthis;
-      pop();
-    };
+    return runMode({
+      active: () => activeRef.current as HelpModule,
+      answer: (p, at) => openPopover(at, () => <PointAnswer p={p} onMore={(t) => more.current(t)} />, { label: "What's this?", width: 360, align: "start" }),
+    });
   }, [on]);
 
   if (!on) return null;
