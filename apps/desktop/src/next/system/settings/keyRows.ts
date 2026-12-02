@@ -1,4 +1,5 @@
 import { KEYS, keyText } from "../../kit";
+import { VIEW_IDS, VIEW_WORD } from "../../projects/place";
 
 /** Every key of the new look, in one place: Settings and Help draw this. Keys of a module work while it is on screen. */
 export interface KeyRow {
@@ -49,7 +50,7 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Move to the vault's Deleted place", KEYS.trash),
     ],
   },
-  { title: "Projects", rows: [k("New task", "Mod+N"), k("Done", "Mod+Enter"), k("Timeline, List, Board, Calendar", "Mod+1", "Mod+4")] },
+  { title: "Projects", rows: [k("New task", "Mod+N"), k("Done", "Mod+Enter"), k(VIEW_IDS.map((v) => VIEW_WORD[v]).join(", "), "Mod+1", `Mod+${VIEW_IDS.length}`)] },
   {
     title: "Logs",
     rows: [
