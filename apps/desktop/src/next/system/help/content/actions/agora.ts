@@ -8,6 +8,7 @@ export const AGORA_ACTIONS: readonly ActionHelp[] = [
   { id: "agora.edit", label: "Edit", in: A, text: "Changes the request. A new price or vendor starts the votes over.", topic: "agora-request" },
   { id: "agora.copy-new", label: "Copy to a new request", in: A, text: "Opens a new request filled in like this one. Nothing is saved until you press Save.", topic: "agora-request" },
   { id: "agora.product", label: "Open product page", in: A, text: "Opens the part's link in your browser." },
+  { id: "agora.save-draft", label: "Save draft", in: A, text: "Keeps the request without telling anyone. Ctrl+Enter does the same. Send it for approval when it is ready.", topic: "agora-request" },
   { id: "agora.send", label: "Send for approval...", in: A, text: "Asks the people who may approve. A line says how many must, and that they are told, before it goes. Saved alone, a request reaches nobody.", topic: "agora-request" },
   { id: "agora.takeback", label: "Take it back...", in: A, text: "Takes a sent request back before it is decided. It is yours to change again, and votes start over.", topic: "agora-request" },
   { id: "agora.received", label: ["I have it", "All received"], in: A, text: "Says the part is in your hands. Delivered only means it reached the door; this is how the team knows it made it to the shop.", topic: "agora-request" },
