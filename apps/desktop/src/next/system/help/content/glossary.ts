@@ -1,0 +1,50 @@
+import type { GlossaryEntry } from "../model";
+
+/** Words Helios uses, each in a sentence or two. Alphabetical in the list. */
+export const GLOSSARY: readonly GlossaryEntry[] = [
+  // Vault
+  { id: "checkout", term: "Check out", text: "Takes a file for you. Others can still read it, but nobody else can check it in until you check it in or give it back.", also: "lock take edit", topic: "vault-checkout", mark: "gold" },
+  { id: "checkin", term: "Check in", text: "Sends your saved copy to the vault as the next version, with a note on what changed. Your check out ends.", also: "upload commit save submit", topic: "vault-checkin" },
+  { id: "get", term: "Get", text: "Brings the newest version of a file, or a whole folder, to this computer. It never sends anything and never writes over your edits without asking.", also: "download update sync pull", topic: "vault-get" },
+  { id: "giveback", term: "Give back", text: "Ends your check out without a new version. Only when nothing was changed, or after you say the changes can go.", also: "undo check out unlock release cancel", topic: "vault-giveback" },
+  { id: "version", term: "Version", text: "Each check in makes the next version: v1, v2, v3. Older ones stay in the history and can be got, saved as a copy or put back.", also: "history revision", topic: "vault-versions" },
+  { id: "revision", term: "Revision", text: "A number you give one version for good, such as the one that was made. It cannot be removed.", also: "rev release", topic: "vault-versions" },
+  { id: "reference", term: "Reference", text: "A part or sub-assembly an assembly uses. The file's details list them under Contains.", also: "contains parts assembly children bom", topic: "vault-refs" },
+  { id: "whereused", term: "Where used", text: "The assemblies that use a part. The file's details list them under Used in.", also: "used in parents", topic: "vault-refs" },
+  { id: "leftout", term: "Left out", text: "A folder or a format that Helios does not download by itself: for everyone, or only on this computer. It is still in the vault, and Get brings it when you ask.", also: "leave out not synced skip exclude", topic: "vault-left-out", mark: "leftout" },
+  { id: "leaveout", term: "Leave out", text: "Right-click a folder and choose Leave out on this computer to stop Helios getting it by itself here. Vault settings has the full list, and the ones for everyone.", also: "exclude skip", topic: "vault-left-out" },
+  { id: "notsynced", term: "Not synced", text: "The mark of a file or folder that is left out. It is in the vault, not kept on this computer by itself.", topic: "vault-left-out", mark: "leftout" },
+  { id: "synced", term: "Up to date", text: "This computer has the newest version. No mark, or a check, means nothing needs doing.", also: "synced current latest", topic: "vault-get", mark: "check" },
+  { id: "autosync", term: "Auto sync", text: "While a vault is open, Helios gets every file that is not left out, and replaces older copies you did not edit. Off, you choose what to get.", also: "automatic download", topic: "vault-auto-sync" },
+  { id: "lockedby", term: "Checked out by", text: "Someone else has the file. You can read it and get it, not check it in. Their name and since when are beside it.", also: "locked by held by who has it", topic: "vault-locked" },
+  { id: "release", term: "Release the lock", text: "Ends someone else's check out. Only an admin of the vault can, with a reason that goes in the record. What they changed stays on their computer.", topic: "vault-locked" },
+  { id: "deleted", term: "Deleted", text: "Where deleted files and folders go, with their history. Whoever deleted it, or an admin of the vault, can put it back.", also: "trash recycle restore", topic: "vault-deleted" },
+  { id: "onlyhere", term: "Only here", text: "A file you added on this computer that was never checked in. Nobody else has it yet.", also: "draft new", topic: "vault-add", mark: "draft" },
+  { id: "twoversions", term: "Two versions", text: "You and someone else both changed a file. Helios keeps both until you choose.", also: "conflict fork", topic: "vault-two", mark: "fork" },
+  { id: "heliosfolder", term: "Helios folder", text: "The folder on this computer where Helios keeps the vault's files. SolidWorks opens them from there.", also: "local folder vault path", topic: "vault" },
+  { id: "watch", term: "Watch", text: "Tells you when someone checks a file out or in. Kept on this computer.", also: "follow notify", topic: "vault" },
+  // Projects
+  { id: "task", term: "Task", text: "One piece of work with an owner, dates, a status and a subteam. Subtasks sit under it.", also: "todo job", topic: "pm-new-task" },
+  { id: "owner", term: "Owner", text: "The person a task is on. A task with no owner is drawn outlined, and Today lists it for its subteam.", also: "assignee", topic: "pm-done" },
+  { id: "waitingon", term: "Waiting on", text: "A task that cannot start until another one is done. The line between them shows the order.", also: "dependency blocked by depends predecessor", topic: "pm-waiting" },
+  { id: "chain", term: "Longest chain", text: "The run of tasks, one waiting on the next, that decides when the work can be done. A late task on it makes everything after it late.", also: "critical path", topic: "pm-waiting" },
+  { id: "milestone", term: "Milestone", text: "A day the season works toward, such as a competition. Admins set them. Tasks can be grouped by them.", also: "deadline", topic: "pm-milestones" },
+  { id: "event", term: "Event", text: "Something on a day for the calendar, such as a meeting. It is not work with an owner.", also: "meeting", topic: "pm-milestones" },
+  { id: "season", term: "Season", text: "One year of work. Tasks and milestones belong to a season. Choose it from the title menu of Projects.", also: "project year", topic: "pm" },
+  { id: "subteam", term: "Subteam", text: "A group of the team with its own tasks, parts and budget. Your subteams come from your roles.", also: "team group", topic: "roles" },
+  { id: "subsystem", term: "Subsystem", text: "A part of a subteam's work, used to group its tasks.", topic: "pm" },
+  // Agora
+  { id: "request", term: "Request", text: "A part you ask the team to buy. It is yours until you send it for approval; saved, it reaches nobody.", also: "purchase ask buy", topic: "agora-request" },
+  { id: "requestvsorder", term: "Request and order", text: "A request asks for a part. An order is the team buying it, with an order number. Only an approved request is ordered.", also: "difference", topic: "agora-order" },
+  { id: "send", term: "Send for approval", text: "Asks the people who may approve. Until it is approved you can take it back and change it.", also: "submit", topic: "agora-request" },
+  { id: "approve", term: "Approve", text: "A vote for a request. The number of votes needed is set for the team; one decline stops it.", also: "vote yes", topic: "agora-vote" },
+  { id: "budgetline", term: "Budget line", text: "Money set for one subteam, or one purpose, in a season. What is spent and on order counts against it.", also: "budget", topic: "agora-budgets" },
+  { id: "budgetleft", term: "Budget left", text: "The budget, less what was spent and what is on order.", topic: "agora-budgets" },
+  { id: "ihaveit", term: "I have it", text: "Says the part is in your hands. Delivered only means it reached the door.", also: "received", topic: "agora-request" },
+  { id: "reimburse", term: "Paid back", text: "Money for something you bought yourself, with the receipt. The people who keep the books decide and pay.", also: "reimbursement receipt", topic: "agora-paid-back" },
+  { id: "ledger", term: "Ledger", text: "Every line of the bank and card statements, each with a category and a subteam.", also: "books transactions", topic: "agora-books" },
+  // Everywhere
+  { id: "threedots", term: "Three dots", text: "A button or item that ends in three dots asks something first, or says who it reaches, before anything happens.", also: "ellipsis ...", topic: "start" },
+  { id: "role", term: "Role", text: "What you may do, in a subteam or everywhere. Admins give roles and choose what each one can do.", also: "permission access rights", topic: "roles" },
+  { id: "details", term: "Details", text: "The pane at the right about what is selected. [[inspector]] shows and hides it.", also: "inspector pane", topic: "start" },
+];
