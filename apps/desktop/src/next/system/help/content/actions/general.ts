@@ -14,7 +14,7 @@ export const TODAY_ACTIONS: readonly ActionHelp[] = [
   { id: "today.request", label: "Request...", in: ["today"], text: "Opens a new request in Agora. Nothing is saved until you press Save.", topic: "agora-request" },
   { id: "today.all", label: /^All \d+$/, in: ["today"], text: "Opens the whole list where it lives." },
   { id: "today.open-in", label: ["Open in Logs", "Open in Agora"], in: ["today"], text: "Opens it in its own place." },
-  { id: "today.countdown-set", label: ["Set countdown...", "Change countdown..."], in: ["today"], text: "Sets the countdown under the date, such as 42 days to Michigan, for everyone on this car. A line says who sees it before it is saved. Roles that may plan the season set it.", topic: "today" },
+  { id: "today.countdown-set", label: ["Set countdown...", "Change countdown..."], in: ["today"], text: "Sets the countdown under the date, such as 42 days to Competition, for everyone on this car. A line says who sees it before it is saved. Roles that may plan the season set it.", topic: "today" },
   { id: "today.countdown-remove", label: "Remove countdown...", in: ["today"], text: "Takes the countdown away from Today for everyone on this car. A line asks first, and Undo puts it back.", topic: "today" },
   { id: "today.reload", label: ["Reload", "Reloading"], in: ["today"], text: "Reads it again from the server." },
 ];
