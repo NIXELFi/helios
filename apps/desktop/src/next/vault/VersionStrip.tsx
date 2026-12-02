@@ -155,7 +155,7 @@ export function VersionStrip({ file, st, versions, error, onRetry, mode }: { fil
             <Command onClick={() => b.setNotes(false)}>Pictures</Command>
           </span>
         </div>
-        <DataList<Version>
+        <DataList<Version> help="vault.version"
           label={`Versions of ${file.name}`}
           head={false}
           groups={[{ id: "v", items: rows }]}

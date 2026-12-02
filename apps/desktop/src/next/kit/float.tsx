@@ -101,9 +101,46 @@ function open(f: Omit<FloatState, "id" | "back" | "pointer">) {
 let swallowed: Element | null = null;
 let swallowedAt = 0;
 
-/** Open a menu under an element, or at a point (a context menu). */
-export function openMenu(at: FloatAt, items: MenuItem[], opts: { align?: "start" | "end"; label?: string; onClose?: () => void; mark?: Element | null } = {}): void {
-  open({ at, items, align: opts.align ?? "start", label: opts.label, onClose: opts.onClose, mark: opts.mark });
+/** What a menu is about, for the "What's this?" at its foot. */
+export interface MenuHelpContext {
+  items: readonly MenuItem[];
+  at: FloatAt;
+  /** What was pressed: the element under the pointer, or the button that opened it. */
+  target: Element | null;
+  /** The row or tile the menu belongs to. */
+  mark: Element | null;
+}
+/** Answers a menu with what "What's this?" does, or null when it has nothing to say. */
+export type MenuHelp = (c: MenuHelpContext) => (() => void) | null;
+export const WHATS_THIS = "What's this?";
+let menuHelp: MenuHelp | null = null;
+/** Help puts its answer here. The kit knows nothing of what is said. */
+export function setMenuHelp(fn: MenuHelp | null): () => void {
+  menuHelp = fn;
+  return () => {
+    if (menuHelp === fn) menuHelp = null;
+  };
+}
+const actionable = (items: readonly MenuItem[]): number => items.filter((i) => i && i !== "-" && !("head" in i) && i.checked === undefined).length;
+/** Last, after a line. A menu of choices only, or one help knows nothing of, stays as it is. */
+function withHelp(c: MenuHelpContext, asked: boolean | undefined): MenuItem[] {
+  const items = c.items as MenuItem[];
+  if (!menuHelp || asked === false) return items;
+  if (!asked && !(c.at instanceof Element ? actionable(items) >= 2 : actionable(items) >= 1)) return items;
+  if (items.some((i) => i && i !== "-" && "label" in i && i.label === WHATS_THIS)) return items;
+  let run: (() => void) | null = null;
+  try {
+    run = menuHelp(c);
+  } catch (e) {
+    console.error("[float] help", e);
+  }
+  return run ? [...items, "-", { label: WHATS_THIS, run, testId: "whats-this" }] : items;
+}
+
+/** Open a menu under an element, or at a point (a context menu). `help: false` leaves out "What's this?". */
+export function openMenu(at: FloatAt, items: MenuItem[], opts: { align?: "start" | "end"; label?: string; onClose?: () => void; mark?: Element | null; help?: boolean; target?: Element | null } = {}): void {
+  const all = withHelp({ items, at, target: opts.target ?? (at instanceof Element ? at : null), mark: opts.mark ?? null }, opts.help);
+  open({ at, items: all, align: opts.align ?? "start", label: opts.label, onClose: opts.onClose, mark: opts.mark });
 }
 
 /** For `onContextMenu`: opens at the pointer, or under the element for the keyboard (Menu key, Shift F10). */
@@ -114,10 +151,11 @@ export function openContextMenu(e: React.MouseEvent | MouseEvent, items: MenuIte
   const target = e.target as Element;
   const keyboard = e.clientX === 0 && e.clientY === 0;
   const mark = (keyboard ? (document.activeElement ?? target) : target).closest?.("[data-id], [data-key], [data-game], .nx-srow, .nx-pl") ?? null;
+  const from = keyboard ? (document.activeElement ?? target) : target;
   if (keyboard) {
     const r = (document.activeElement ?? target).getBoundingClientRect();
-    openMenu({ x: r.left + 24, y: r.bottom - 4 }, items, { mark });
-  } else openMenu({ x: e.clientX, y: e.clientY }, items, { mark });
+    openMenu({ x: r.left + 24, y: r.bottom - 4 }, items, { mark, target: from, help: true });
+  } else openMenu({ x: e.clientX, y: e.clientY }, items, { mark, target: from, help: true });
 }
 
 /** One popover at a time, 8 px from its anchor. */

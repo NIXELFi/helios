@@ -145,7 +145,7 @@ export function BudgetsPage({ a, place, go, cold, stale, shown, setShown }: Page
         shown={shown} stripId="chart" stripHeight={164}
         list={
           <div className="nx-ag-listwrap">
-            <DataList ref={listRef} onOpen={() => setShown(true)} label="Budgets" groups={groups} getId={lineKey} getLabel={(x) => x.name} describe={(x) => `${moneyText(remaining(x))} left of ${moneyText(x.budget_cents)}`} columns={columns} rowHeight={44} multi={false} selection={sel} onSelect={(s) => { setSelRaw(s); go({ at: "budgets", sel: only(s) ?? undefined }, { replace: true }); }} menu={menu} pad={6}
+            <DataList ref={listRef} help="agora.budget" onOpen={() => setShown(true)} label="Budgets" groups={groups} getId={lineKey} getLabel={(x) => x.name} describe={(x) => `${moneyText(remaining(x))} left of ${moneyText(x.budget_cents)}`} columns={columns} rowHeight={44} multi={false} selection={sel} onSelect={(s) => { setSelRaw(s); go({ at: "budgets", sel: only(s) ?? undefined }, { replace: true }); }} menu={menu} pad={6}
               empty={q ? <Empty action={<Button onClick={() => setQ("")}>Show all</Button>}>Nothing here matches that.</Empty> : <Empty action={a.can.approve ? <Button onClick={() => go({ at: "budgets", view: "setup" })}>Set budgets...</Button> : undefined}>No budget lines you can see. Execs set them per car and season.</Empty>} />
           </div>
         }

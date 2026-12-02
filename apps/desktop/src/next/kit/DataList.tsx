@@ -111,6 +111,8 @@ export interface DataListProps<T> {
   className?: string;
   testId?: string;
   rowTestId?: string;
+  /** What a row is, for "What's this?": an id of Help's things, like `vault.file`. */
+  help?: string;
   /** Space above the first row. */
   pad?: number;
 }
@@ -212,7 +214,7 @@ const Row = memo(RowImpl) as typeof RowImpl;
 function DataListInner<T>(props: DataListProps<T>, handle: Ref<DataListHandle>) {
   const {
     label, groups, getId, getLabel, describe, columns, rowHeight = 28, selection, onSelect, onPrune, multi = true, onOpen, onPeek, menu, backgroundMenu,
-    onToggleGroup, tree, sort, onSort, head = true, persist, empty, rowProps, onDropAt, canDropAt, onKey, className, testId, rowTestId, pad = 4,
+    onToggleGroup, tree, sort, onSort, head = true, persist, empty, rowProps, onDropAt, canDropAt, onKey, className, testId, rowTestId, pad = 4, help,
   } = props;
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -434,6 +436,7 @@ function DataListInner<T>(props: DataListProps<T>, handle: Ref<DataListHandle>) 
         // A message and its button are not rows: an empty list is not a grid.
         role={isEmpty ? "group" : tree ? "treegrid" : "grid"}
         aria-label={label}
+        data-help={help}
         aria-rowcount={isEmpty ? undefined : total}
         aria-colcount={isEmpty ? undefined : cols.length}
         aria-multiselectable={(!isEmpty && multi) || undefined}
