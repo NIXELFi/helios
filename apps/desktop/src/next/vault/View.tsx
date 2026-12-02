@@ -48,7 +48,7 @@ import { Compare, PartViewer } from "./Viewer";
 import { FirstRun, welcomed } from "./FirstRun";
 import { Places } from "./Places";
 import { leftFolder, leftFolderWhy } from "./leftOut";
-import { addLocals, backText, fileCommands, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
+import { addLocals, backText, checkOutAll, fileCommands, quickCheckOutOf, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
 import { filesText, getResult, named } from "./words";
 import { jobsStore, useOwn } from "./services/jobs";
 import { useVaultServices, vaultStore, type VaultServices } from "./services/store";
@@ -669,6 +669,9 @@ function BrowserView({ v }: { v: VaultServices }) {
       if (sel.ids.size > 1 && sel.hand && isList) {
         const why = writeWhy(v);
         if (why) return refuse(`${why}.`);
+        // All of them simply go: at once. Anything to decide, or many: the plan says it first.
+        const quick = [...sel.ids].some((id) => id.startsWith("folder:")) ? null : quickCheckOutOf(b, filesOf(sel.ids));
+        if (quick) return checkOutAll(b, quick);
         return askPlan("checkout");
       }
       if (!file || !st || !sel.hand || !isList) return false;
