@@ -1,6 +1,6 @@
 /**
  * What changed, from CHANGELOG.md: the same words the release notes and the
- * team's channel get. Read only when "What's new" is opened.
+ * team's channel get. Pure: the build reads the file with it.
  */
 export interface Release {
   version: string;
@@ -54,7 +54,7 @@ export function parseChangelog(md: string, most = 4): Release[] {
   return out.filter((r) => r.groups.some((g) => g.items.length));
 }
 
+/** Parsed when the app is built (vite-plugins/whatsNew.ts): only the last few versions ship. */
 export async function loadReleases(): Promise<Release[]> {
-  const md = (await import("../../../../../../CHANGELOG.md?raw")).default;
-  return parseChangelog(md);
+  return (await import("virtual:whats-new")).default;
 }

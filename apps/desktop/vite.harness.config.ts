@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { whatsNew } from "./vite-plugins/whatsNew";
 import path from "node:path";
 
 // Screenshot harness only — never part of a shipped build. Aliases the IO edges
@@ -9,7 +10,7 @@ const stub = (f: string) => path.resolve(__dirname, "uiharness/stubs", f);
 
 export default defineConfig({
   root: path.resolve(__dirname, "uiharness"),
-  plugins: [react()],
+  plugins: [react(), whatsNew()],
   server: { port: 1421, strictPort: true, fs: { allow: ["..", "../../.."] } },
   resolve: {
     alias: [

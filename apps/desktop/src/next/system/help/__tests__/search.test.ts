@@ -68,3 +68,13 @@ describe("what's new", () => {
     expect(parseChangelog(md, 1)).toHaveLength(1);
   });
 });
+
+describe("what ships of the changelog", () => {
+  it("only the last released versions, parsed at build time", async () => {
+    const list = (await import("virtual:whats-new")).default;
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.length).toBeLessThanOrEqual(4);
+    expect(list.some((r) => /unreleased/i.test(r.version))).toBe(false);
+    expect(JSON.stringify(list)).not.toMatch(/<!--|single source/);
+  });
+});

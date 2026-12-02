@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { whatsNew } from "./vite-plugins/whatsNew";
 import path from "node:path";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), whatsNew()],
   clearScreen: false,
   server: {
     port: 1420,
@@ -11,7 +12,7 @@ export default defineConfig({
     // Allow serving the monorepo-root pnpm store so @fontsource .woff2 files
     // (resolved under ../../node_modules/.pnpm/…) load in dev. Production
     // bundles fonts at build time, so this is dev-only.
-    fs: { allow: [".", "../../docs/wiki", "../../node_modules", "../../CHANGELOG.md"] },
+    fs: { allow: [".", "../../docs/wiki", "../../node_modules"] },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: { target: "esnext", minify: "esbuild" },
