@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { IconAlertCircle } from "@tabler/icons-react";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { errorText } from "./errors";
 import { dateText } from "./format";
 import { requestSignIn } from "../../lib/open-auth";
@@ -62,7 +64,8 @@ export function ErrorBlock({ children, detail, onRetry, retryLabel = "Try again"
   const why = errorText(detail);
   return (
     <div className={page ? "nx-errorblock nx-errorpage" : "nx-errorblock"} role="alert">
-      <p>{children}</p>
+      {/* A red rule and a mark, so it never reads as an empty place. No red ground. */}
+      <div className="nx-errorhead"><Icon as={IconAlertCircle} className="nx-erroric" /><p>{children}</p></div>
       {why && why !== children && <p className="nx-q nx-s12 nx-seltext">{why}</p>}
       <div className="nx-actions">
         {expired && <Button onClick={requestSignIn}>Sign in again...</Button>}

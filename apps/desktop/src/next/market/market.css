@@ -76,7 +76,7 @@
 .nx-store-strip { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; background: var(--nx-insp); border-bottom: var(--nx-hair) solid var(--nx-line); flex: none; min-width: 0; }
 .nx-store-strip > .nx-b6 { flex: 0 1 auto; min-width: 60px; }
 .nx-store-from { flex: 1 10 0; min-width: 0; }
-.nx-store-tagp { white-space: nowrap; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--nx-edge); font-size: 12px; line-height: 16px; }
+.nx-store-tagp { white-space: nowrap; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--nx-edge); font-size: var(--nx-small); line-height: var(--nx-small-lh); }
 .nx-store-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: auto; flex: 0 1 auto; }
 .nx-store-tools > .nx-cmd { margin: 0 6px; }
 .nx-store-permbtn { min-width: 0; flex: 0 1 auto; color: var(--nx-ink2); }
@@ -86,7 +86,7 @@
 .nx-store-off > .nx-loading { width: 100%; align-self: start; padding: 16px 24px; }
 .nx-store-shield { position: absolute; inset: 0; }
 .nx-store-emptyart { width: 148px; height: 112px; border-radius: 8px; overflow: hidden; display: block; }
-.nx-store-log { height: 148px; flex: none; border-top: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); padding: 8px 12px; font-size: 12px; line-height: 18px; }
+.nx-store-log { height: 148px; flex: none; border-top: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); padding: 8px 12px; font-size: var(--nx-small); line-height: 18px; }
 .nx-store-log > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
 
 /* Review */
@@ -119,7 +119,7 @@
 .nx-store-subbody { flex: 1; min-height: 0; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 20px; }
 .nx-store-steps { display: flex; gap: 20px; color: var(--nx-ink2); flex: none; }
 .nx-store-steps li { display: flex; align-items: center; gap: 8px; }
-.nx-store-steps li i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--nx-edge); font-style: normal; font-size: 11px; }
+.nx-store-steps li i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--nx-edge); font-style: normal; font-size: var(--nx-tiny); }
 .nx-store-steps li[aria-current] { color: var(--nx-ink); font-weight: 600; }
 .nx-store-steps li[aria-current] i { box-shadow: inset 0 0 0 2px var(--nx-ink); }
 .nx-store-col { display: grid; gap: 14px; max-width: 640px; align-content: start; }
@@ -145,4 +145,14 @@
 .nx-store-topicb pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px / 17px ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 8px 10px; background: var(--nx-well); border-radius: 6px; }
 .nx-store-why summary { cursor: default; }
 .nx-store-find .nx-cmd { font-weight: 400; }
-.nx-store-q .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: #fff !important; }
+.nx-store-q .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: var(--nx-on-accent) !important; }
+
+/* Forced colours: the stage gradient and the drawn tiles keep their lines in system colours. */
+@media (forced-colors: active) {
+  .nx-store-stage, .nx-store-art { background: Canvas; }
+  .nx-store-art { forced-color-adjust: none; --c: Highlight; }
+  .nx-store-subj .l, .nx-store-subj .d { stroke: CanvasText; }
+  .nx-store-subj .l2 { stroke: GrayText; }
+  .nx-store-subj .f, .nx-store-subj .d { fill: Canvas; }
+  .nx-store-frame, .nx-store-rowpic { border: 1px solid CanvasText; }
+}

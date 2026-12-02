@@ -14,10 +14,11 @@ import { useUi } from "../state";
 import { Bar, KeyButton, KeyGroup, KeyRow, LiveTicks, Pick, PickMany, manyWord } from "../parts/Bar";
 import { PropKey, fillWord, outlineWord } from "../parts/Key";
 import { TeamGlyph } from "../parts/TeamGlyph";
+import { STATUS_TONE } from "../parts/tint";
 
 const PROPS: TaskColorProperty[] = ["status", "priority", "subteam", "owner"];
-/** The small map cannot read a token: these are the light theme's status tones, mid enough for both grounds. */
-const MINI: Record<string, string> = { not_started: "#A39B94", in_progress: "#3F86DC", needs_review: "#C08A2B", blocked: "#D3513F", done: "#3F9A5C" };
+/** The small map fills its nodes through `style`, so it reads the same status tokens as the list's pills. */
+const MINI: Record<string, string> = STATUS_TONE;
 /** Classic's layouts and orders, in plain words. */
 const LAYOUT_WORD: Partial<Record<GraphLayout, string>> = { lanes: "Subteam lanes", clusters: "Clusters", legacy: "By dependency" };
 const SORT_WORD: Record<GraphSort, string> = { criticality: "Most critical first", upcoming: "Soonest due first", subteam_asc: "Subteams A to Z", subteam_desc: "Subteams Z to A" };

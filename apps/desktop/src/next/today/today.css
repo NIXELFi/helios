@@ -33,7 +33,7 @@
 .nx-td-fact > .nx-mk { align-self: center; }
 .nx-td-fact.nx-danger { color: var(--nx-red); }
 .nx-td-acts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.nx-td-why { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); }
+.nx-td-why { margin-top: 8px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
 
 /* its time below */
 .nx-td-film { --nx-td-filmh: 154px; flex: none; height: var(--nx-td-filmh); border-top: 0; border-bottom: var(--nx-hair) solid var(--nx-line); }
@@ -51,7 +51,7 @@
 .nx-td-fi:hover .nx-pic { background: var(--nx-well2); }
 .nx-td-fn, .nx-td-fs { display: block; }
 .nx-td-fn { white-space: nowrap; overflow: hidden; }
-.nx-td-fs { font-size: 12px; line-height: 16px; color: var(--nx-ink2); }
+.nx-td-fs { font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
 .nx-td-fp .nx-ov > .nx-td-gold { width: 18px; height: 18px; }
 .nx-td-fp .nx-ov.nx-ovr:has(.nx-td-gold) { background: none; box-shadow: none; }
 
@@ -84,8 +84,7 @@
 .nx-td-bar { position: absolute; top: 3px; height: 22px; display: flex; align-items: center; gap: 6px; border-radius: 5px; padding: 0 8px 0 2px; min-width: 0; font-weight: 500; color: var(--nx-ink); }
 .nx-td-bar.nx-solid { background: color-mix(in srgb, var(--c) 92%, #000); }
 [data-theme="dark"] .nx-td-bar.nx-solid { background: var(--c); }
-.nx-td-bar.nx-solid .nx-td-bl { color: #fff; }
-[data-theme="dark"] .nx-td-bar.nx-solid .nx-td-bl { color: #15110F; }
+.nx-td-bar.nx-solid .nx-td-bl { color: var(--nx-on-fill); }
 .nx-td-bar.nx-soft { background: var(--s); box-shadow: inset 0 0 0 1px var(--c); }
 .nx-td-bar.nx-hatch { background: repeating-linear-gradient(135deg, var(--s) 0 4px, transparent 4px 8px), var(--nx-content); box-shadow: inset 0 0 0 1px var(--c); }
 .nx-td-bar.nx-hatch .nx-td-bl { background: var(--nx-content); border-radius: 3px; padding: 0 4px; margin-left: -3px; }
@@ -112,7 +111,7 @@
 .nx-td-card > .nx-td-cp { display: block; height: 76px; border-radius: var(--nx-r-pic); margin-bottom: 6px; }
 .nx-td-card:hover .nx-pic { background: var(--nx-well2); }
 .nx-td-ct { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(var(--nx-lh) * 2); overflow-wrap: anywhere; }
-.nx-td-cw { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); min-width: 0; }
+.nx-td-cw { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); min-width: 0; }
 
 /* the right column */
 .nx-td-right h2 { padding: 18px 0 6px; }
@@ -124,7 +123,7 @@
 .nx-td-rt { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1; min-height: 40px; border-radius: 4px; --nx-mkcut: var(--nx-insp); }
 .nx-td-rt .nx-mk { width: 12px; height: 12px; }
 .nx-td-tt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; }
-.nx-td-rf { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); min-width: 0; }
+.nx-td-rf { display: flex; align-items: center; gap: 5px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); min-width: 0; }
 .nx-td-rf > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .nx-td-rf.nx-err > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .nx-td-rf.nx-wrap > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
@@ -140,7 +139,7 @@
 .nx-td-more { margin-top: 4px; }
 .nx-td-money { flex: none; }
 .nx-td-right .nx-loading { padding: 0; }
-.nx-td-right .nx-errorblock { padding: 4px 0 8px; }
+.nx-td-right .nx-errorblock { padding: 4px 0 8px 12px; }
 
 @media (max-width: 1400px) {
   .nx-td { grid-template-columns: minmax(0, 1fr) 320px; }

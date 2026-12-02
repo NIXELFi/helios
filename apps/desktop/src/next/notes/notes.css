@@ -139,7 +139,7 @@
 .nx-nt-prose th { font: 500 var(--nx-head) / var(--nx-head-lh) var(--nx-font); color: var(--nx-ink2); text-align: left; padding: 0 24px 6px 0; border-bottom: var(--nx-hair) solid var(--nx-line2); white-space: nowrap; }
 .nx-nt-prose td { padding: 7px 24px 7px 0; border-bottom: var(--nx-hair) solid var(--nx-line); vertical-align: top; font-size: var(--nx-body); line-height: var(--nx-lh); }
 .nx-nt-prose img.kb-embed { max-width: 100%; max-height: 460px; border-radius: 4px; cursor: zoom-in; margin-top: 4px; }
-.nx-nt-prose .kb-embed-missing { color: var(--nx-ink2); font-size: 12px; border: 1px dashed var(--nx-edge); border-radius: 4px; padding: 2px 8px; }
+.nx-nt-prose .kb-embed-missing { color: var(--nx-ink2); font-size: var(--nx-small); border: 1px dashed var(--nx-edge); border-radius: 4px; padding: 2px 8px; }
 .nx-nt-prose mark { background: var(--nx-off); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--nx-off); }
 .nx-nt-prose mark.kb-search-current { background: var(--nx-gold); color: var(--nx-gold-ink); box-shadow: 0 0 0 2px var(--nx-gold); }
 .nx-nt-find { position: absolute; right: 16px; top: 10px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 8px; max-width: calc(100% - 32px); border-radius: var(--nx-r-float); background: var(--nx-float); box-shadow: 0 0 0 var(--nx-hair) var(--nx-float-ring), var(--nx-float-shadow); }

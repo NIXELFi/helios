@@ -29,6 +29,12 @@ follow [semver](https://semver.org/).
 
 ### Fixed
 - Updates: "What is new" shows the release's notes again, not only its number, in both looks.
+- New look: a selected row in a list you are not typing in was hard to see; it now has a bar at its start as well as its fill.
+- New look: an error now looks like an error, with a red rule and an alert mark, and no longer like an empty page.
+- New look: faster and slower (green-blue and orange) read better on the light theme everywhere: CFD, Sim, Logs and Games.
+- New look: small print grows with the rest of the text on Windows.
+- New look: with Windows contrast themes on, Admin, Store, Sim and Search keep their selections, bars and ticks, and selected rows in Agora and Projects keep their marks. More contrast now also reaches the Agora request slip.
+- New look: the Projects graph's small map shows status in the same colours as the list.
 
 ## [6.9.0] - 2026-12-01
 

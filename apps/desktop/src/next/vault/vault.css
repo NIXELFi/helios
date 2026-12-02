@@ -102,7 +102,7 @@
 .nx-vault-usedlist, .nx-vault-plan, .nx-vault-people { display: grid; gap: 2px; }
 .nx-vault-pickrow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 6px; margin: 0 -6px; border-radius: var(--nx-r-row); min-width: 0; }
 button.nx-vault-pickrow:hover { background: var(--nx-well); }
-.nx-vault-pickrow[aria-selected="true"] { background: var(--nx-row) !important; color: #fff; }
+.nx-vault-pickrow[aria-selected="true"] { background: var(--nx-row) !important; color: var(--nx-on-accent); }
 .nx-vault-pick { display: grid; gap: 6px; }
 .nx-vault-pick > .nx-scroll { max-height: 190px; padding: 0 6px; }
 .nx-vault-plan > li { min-width: 0; }
