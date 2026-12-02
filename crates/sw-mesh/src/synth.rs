@@ -272,6 +272,8 @@ pub struct SynthComponent {
     pub faces: Option<Vec<SynthFace>>,
     /// Colour the assembly gives the whole component.
     pub over: Option<Rgba>,
+    /// Written the newer way: by class tag alone, right after the header.
+    pub tagged: bool,
 }
 
 pub struct SynthAssembly {
@@ -315,8 +317,14 @@ impl SynthAssembly {
         for c in &self.components {
             wstr(&mut dl, &c.path);
             dl.extend([0x55; 16]);
-            if let Some(o) = c.over {
-                vis_ref(&mut dl, o);
+            match (c.over, c.tagged) {
+                (Some(o), true) => {
+                    dl.extend(0.25f64.to_le_bytes());
+                    dl.extend([0x0c, 0x80]);
+                    vis_body(&mut dl, o);
+                }
+                (Some(o), false) => vis_ref(&mut dl, o),
+                (None, _) => {}
             }
             for f in c.faces.iter().flatten() {
                 if std::mem::take(&mut first) {
@@ -363,7 +371,7 @@ pub fn assembly() -> SynthAssembly {
  <t:swModel id="m1" swFileRef="f1"/><t:swModel id="m3" swFileRef="f3"/><t:swModel id="m4" swFileRef="f3"/>
  <t:swModel id="m2" swFileRef="f2"><t:swReference swName="Pin" swReferenceNumber="2" swModelRef="m3" swTransform="-1 0 0 0 0 1 0 0 0 0 1 0 0.2 0 0 1"/></t:swModel>
 </t:swTree>"#;
-    let c = |path: &str, hash: u8, faces, over| SynthComponent { path: path.into(), hash: [hash; 8], faces, over };
+    let c = |path: &str, hash: u8, faces, over| SynthComponent { path: path.into(), hash: [hash; 8], faces, over, tagged: false };
     SynthAssembly {
         components: vec![
             c("Plate-1@a", 0xb1, Some(cuboid([0.0; 3], [0.3, 0.2, 0.01]).into_iter().enumerate().map(|(i, f)| if i == 0 { f.tinted([200, 0, 0, 255]) } else { f }).collect()), None),

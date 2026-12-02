@@ -21,6 +21,9 @@ pub const DIRECTORY: &str = "FaceTessellations/Directory";
 pub const TREE: &str = "swXmlContents/COMPINSTANCETREE";
 const MAX_DEPTH: usize = 24;
 const MAX_NAMES: usize = 200;
+/// Bytes after a component's name where the appearance the assembly gives it
+/// can start (seen: 114 and 186).
+const COMPONENT_HEADER: usize = 400;
 type Hash = [u8; 8];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +138,12 @@ fn component_colours(d: &[u8], from: usize, to: usize, tag: [u8; 2]) -> Colours 
         })
         .collect();
     let header_end = faces.first().copied().unwrap_or(to);
-    let over = colour::vis_in(d, from, header_end).map(|v| v.rgba(d));
+    // The appearance the assembly gives the component sits right after its
+    // header, by class tag; older files mark it the way faces are marked.
+    let name_end = wstr(d, from).map_or(from, |(_, e)| e);
+    let over = colour::tagged_in(d, name_end, header_end.min(name_end.saturating_add(COMPONENT_HEADER)))
+        .or_else(|| colour::vis_in(d, from, header_end))
+        .map(|v| v.rgba(d));
     if let Some(c) = over {
         // An override at assembly level wins.
         return vec![Some(c); faces.len().max(1)];

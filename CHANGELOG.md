@@ -47,6 +47,9 @@ follow [semver](https://semver.org/).
 - New look: Ctrl+Z presses the Undo on the message in every module, not only in some.
 - New look: opening a notification marks it read, for Projects and watched files. Agora notifications are still read all at once.
 - New look, Logs: a classic layout keeps channels that were laid over each other on one pane, each with its own scale, and its tiles in their order (TPS and APS are still never side by side). The message names the kinds of tiles that did not come over.
+- 3D view of a SolidWorks file (the car on Today, parts and assemblies in the Vault): an assembly drawn with Z up, like the car, now stands upright the way SolidWorks' own picture shows it, instead of lying on its side.
+- 3D view: carbon fibre is near black instead of white. SolidWorks keeps carbon as a white tint over a picture of the weave; Helios now uses the weave's colour.
+- 3D view: a colour or appearance given to a part in the assembly (black engine covers, see-through body panels) now shows. Before, many such parts were drawn in SolidWorks' pale default blue-grey.
 
 ## [6.9.0] - 2026-12-01
 
