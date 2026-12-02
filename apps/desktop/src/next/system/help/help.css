@@ -1,0 +1,79 @@
+/* Help and "What's this?". Only new classes, only the existing tokens. */
+
+/* ---------- Help panel ---------- */
+.nx-hp-stage { min-height: 150px; }
+.nx-hp-where { margin: 0 0 2px; }
+.nx-hp-summary { margin-top: 6px; max-width: 56ch; color: var(--nx-ink2); }
+.nx-hp-note { margin-top: 12px; padding-left: 10px; border-left: 2px solid var(--nx-line2); }
+.nx-hp-pad { padding-top: 24px; }
+
+.nx-hp-keys { columns: 2; column-gap: 40px; margin-top: 14px; }
+.nx-hp-keys section { break-inside: avoid; padding-bottom: 14px; }
+.nx .nx-sys-prose .nx-hp-keys h3 { margin-top: 0; }
+.nx .nx-sys-prose .nx-hp-keys ul { list-style: none; padding-left: 0; margin-top: 4px; }
+.nx-hp-keys li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; margin-top: 0; }
+.nx-hp-keys li > span:first-child { min-width: 0; }
+
+.nx .nx-sys-prose.nx-hp-related ul { list-style: none; padding-left: 0; }
+.nx-hp-related { padding-top: 6px; }
+
+.nx-hp-words > div { display: grid; grid-template-columns: 11em 1fr; gap: 16px; padding: 8px 8px; margin: 0 -8px; border-radius: var(--nx-r-row); }
+.nx-hp-words > div + div { border-top: var(--nx-hair) solid var(--nx-line); }
+.nx-hp-words .nx-hp-lit { background: var(--nx-hover); box-shadow: inset 2px 0 0 var(--nx-accent); }
+
+.nx-hp-new section + section { margin-top: 26px; }
+.nx .nx-sys-prose.nx-hp-new h2 { margin-top: 0; }
+
+.nx-hp-hits { display: grid; gap: 2px; padding: 14px 18px 0; max-width: calc(68ch + 40px); }
+.nx-hp-hit { display: grid; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--nx-r-row); color: var(--nx-ink); }
+.nx-hp-hit:hover:not(.nx-hp-still) { background: var(--nx-hover); }
+.nx-hp-hit:focus-visible { outline: 2px solid var(--nx-focus); outline-offset: -2px; }
+.nx-hp-still { cursor: default; }
+.nx-hp-hitline { color: var(--nx-ink2); font-size: var(--nx-body); line-height: var(--nx-lh); }
+
+@media (max-width: 760px) {
+  .nx-hp-keys { columns: 1; }
+  .nx-hp-words > div { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* ---------- What's this? ---------- */
+.nx-wt { display: grid; gap: 8px; padding: 12px 14px; max-height: min(70vh, 560px); overflow: auto; font-size: var(--nx-body); line-height: var(--nx-lh); color: var(--nx-ink); }
+.nx-wt-kicker { display: flex; align-items: center; gap: 4px; margin: 0; }
+.nx-wt-title { margin: 0; }
+.nx-wt-text { margin: 0; }
+.nx-wt-h { margin: 4px 0 0; }
+.nx-wt-items { display: grid; gap: 6px; margin: 0; }
+.nx-wt-items > div { display: grid; gap: 1px; }
+.nx-wt-items dd { margin: 0; color: var(--nx-ink2); }
+.nx-wt-off dt { color: var(--nx-ink2); }
+.nx-wt-why { display: block; color: var(--nx-ink); font-style: italic; }
+.nx-wt-choices { margin: 0; }
+.nx-wt-marks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.nx-wt-marks li { display: flex; align-items: center; gap: 10px; }
+.nx-wt-markbox { width: 28px; height: 28px; flex: none; }
+.nx-wt-markbox .nx-mk { transform: none; }
+.nx-wt-foot { padding-top: 6px; border-top: var(--nx-hair) solid var(--nx-line); }
+
+.nx-wt-bar {
+  position: fixed; z-index: 2147483000; left: 50%; bottom: 20px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 14px;
+  background: var(--nx-float); color: var(--nx-ink); border-radius: var(--nx-r-float);
+  box-shadow: var(--nx-float-shadow), 0 0 0 1px var(--nx-float-ring);
+  font-size: var(--nx-body); line-height: var(--nx-lh);
+}
+:root[data-whatsthis] body, :root[data-whatsthis] body * { cursor: help !important; }
+:root[data-whatsthis] .nx-wt-bar, :root[data-whatsthis] .nx-wt-bar * { cursor: default !important; }
+[data-wt-lit] { outline: 2px solid var(--nx-focus) !important; outline-offset: 1px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .nx-wt-bar { animation: nx-wt-in 140ms var(--nx-ease); }
+  @keyframes nx-wt-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+}
+
+@media (forced-colors: active) {
+  .nx-wt-bar { border: 1px solid CanvasText; }
+  [data-wt-lit] { outline-color: Highlight !important; }
+  .nx-hp-words .nx-hp-lit { outline: 2px solid Highlight; box-shadow: none; }
+  .nx-hp-hit:focus-visible { outline-color: Highlight; }
+  .nx-wt-foot, .nx-hp-words > div + div { border-color: CanvasText; }
+}

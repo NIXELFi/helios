@@ -28,6 +28,7 @@ import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
+import { toggleWhatsThis } from "../system/help/mode";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -278,6 +279,11 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
       F1: () => setHelp((h) => !h),
+      // What is this, for anything on screen: the next press explains, Esc stops.
+      "Shift+F1": () => {
+        setHelp(false);
+        toggleWhatsThis();
+      },
       F6: () => movePane(1),
       "Shift+F6": () => movePane(-1),
     };

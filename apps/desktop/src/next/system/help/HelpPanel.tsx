@@ -1,89 +1,161 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type ReactNode } from "react";
-import { IconArrowLeft, IconBook, IconBug, IconMessage2, IconSearch } from "@tabler/icons-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type MouseEvent as RMouseEvent } from "react";
+import {
+  IconAbc, IconArrowLeft, IconBook, IconBug, IconBulb, IconChecklist, IconHelp, IconKeyboard, IconMessage2, IconQuestionMark, IconSearch, IconSparkles, type TablerIcon,
+} from "@tabler/icons-react";
 import { renderMarkdown } from "../../../help/markdown";
-import { HOME_SLUG, WIKI_INDEX, getLoadedPage, loadAllPages, loadPage, type WikiPage } from "../../../help/pages";
+import { HOME_SLUG, WIKI_INDEX, getLoadedPage, loadPage, type WikiPage } from "../../../help/pages";
 import { useReports } from "../../../shell/report/useReports";
 import { openExternal } from "../../../lib/external-links";
-import { Button, Command, Empty, ErrorBlock, Icon, LoadingRows, TextField, useIsDark } from "../../kit";
-import { useShell, type SlotProps } from "../../shell";
+import { Button, Command, Empty, ErrorBlock, Icon, LoadingRows, TextField, cx } from "../../kit";
+import { nav, placeInfo, useShell, type ShellPlace, type SlotProps } from "../../shell";
 import { Panel, PanelClose, SideList, type SideEntry } from "../Panel";
 import { ReportDetail } from "../report/ReportDetail";
 import { ReportRowButton } from "../report/ReportsPanel";
-import { MiniWindow } from "../settings/MiniWindow";
-import { plainDashes, plainManual } from "../words";
-import { PAGES, type HelpPage } from "./pages";
+import { plainManual } from "../words";
+import { Blocks, Text } from "./Blocks";
+import { MODULE_WORD, type HelpModule, type HelpTopic } from "./model";
+import { setWhatsThis } from "./mode";
+import { GLOSSARY, relatedOf, topicForPlace, topicOf, topicsOf } from "./registry";
+import { searchHelp, type HelpHit } from "./search";
 import { takeWanted, useWantTick } from "./want";
+import { loadReleases, type Release } from "./whatsNew";
 import "../system.css";
+import "./help.css";
 
 const MINE = "my-reports";
+const WORDS_PAGE = "words";
+const NEW_PAGE = "whats-new";
 const isWiki = (id: string) => WIKI_INDEX.some((w) => w.slug === id);
+/** Pages of the first Help, so links to them still land. */
+const OLD: Record<string, string> = { marks: "vault-marks", checkout: "vault-checkout", two: "vault-two", plan: "pm-timeline", run: "logs", buy: "agora-request", away: "offline" };
+const MODULES: readonly ShellPlace[] = ["today", "pm", "agora", "logs", "vault", "cfd", "sim", "amethyst", "games", "marketplace", "org"];
 
-/** Help: short pages about this look, the manual, and what you reported. */
+const KIND_ICON: Record<HelpTopic["kind"], TablerIcon> = { start: IconBulb, task: IconChecklist, idea: IconQuestionMark, place: IconHelp };
+const iconOf = (t: HelpTopic): TablerIcon => (t.kind === "place" && t.module !== "general" && t.module !== "search" && t.module !== "shell" ? placeInfo(t.module).icon : KIND_ICON[t.kind]);
+
+/** A page id Help can show: a topic, a word list, a manual page, your reports. */
+export function resolvePage(w: string | null): string | null {
+  if (!w) return null;
+  const id = OLD[w] ?? w;
+  if (id === MINE || id === WORDS_PAGE || id === NEW_PAGE || isWiki(id) || topicOf(id)) return id;
+  const word = GLOSSARY.find((g) => g.id === id);
+  return word ? WORDS_PAGE : null;
+}
+
+/** Help: what this place is, how to do things, the words, the keys, what changed. Opens on where you are. */
 export function HelpPanel({ s, onClose }: SlotProps) {
-  const { open } = useShell();
+  const { open, openSearch } = useShell();
   const tick = useWantTick();
-  const [id, setId] = useState<string>("start");
+  const here: HelpModule | null = (s.active as HelpModule | undefined) ?? null;
+  const [id, setId] = useState<string>(() => {
+    const cur = nav.current();
+    return topicForPlace(here, cur && cur.module === here ? cur.place : undefined).id;
+  });
   const [q, setQ] = useState("");
-  const [all, setAll] = useState<WikiPage[] | null>(null);
+  const [word, setWord] = useState<string | null>(null);
   useEffect(() => {
-    const w = takeWanted();
-    if (w && (w === MINE || isWiki(w) || PAGES.some((p) => p.id === w))) setId(w);
+    const raw = takeWanted();
+    const w = resolvePage(raw);
+    if (w) {
+      setId(w);
+      setQ("");
+      if (w === WORDS_PAGE && raw && raw !== WORDS_PAGE) setWord(raw);
+    }
   }, [tick]);
-  useEffect(() => {
-    let live = true;
-    void loadAllPages().then((p) => live && setAll(p));
-    return () => {
-      live = false;
-    };
-  }, []);
   const mine = useReports({ mine: true });
 
-  const titles = useMemo(() => new Map((all ?? []).map((p) => [p.slug, p.title])), [all]);
-  const want = q.trim().toLowerCase();
-  const hit = (...t: (string | undefined)[]) => !want || t.some((x) => x?.toLowerCase().includes(want));
-  const pages = PAGES.filter((p) => hit(p.title, p.text));
-  const wiki = WIKI_INDEX.filter((m) => hit(titles.get(m.slug) ?? m.title, all?.find((p) => p.slug === m.slug)?.content));
+  const go = (to: string) => {
+    setId(to);
+    setQ("");
+  };
   const inManual = isWiki(id);
-  const items: SideEntry<string>[] = [
-    ...(inManual && !want ? [{ id: "start", label: "Back to the guide", icon: IconArrowLeft }] : pages.map((p) => ({ id: p.id, label: p.title, icon: p.icon }))),
-    ...(s.user && !want && !inManual ? [{ head: "You sent" }, { id: MINE, label: "My reports", icon: IconMessage2, count: mine.loadedAt ? mine.reports.length : null }] : []),
-    // The classic manual is one row with its own list, so twelve old pages do not stand beside this look's own.
-    ...(wiki.length && !want && !inManual ? [{ head: "Written for the classic look" }, { id: HOME_SLUG, label: "The manual", icon: IconBook, count: WIKI_INDEX.length }] : []),
-    ...(wiki.length && (want || inManual) ? [{ head: "The manual" }] : []),
-    ...(want || inManual ? wiki : []).map((m) => ({ id: m.slug, label: plainDashes(m.slug === HOME_SLUG ? "What Helios is" : (titles.get(m.slug) ?? m.title)), icon: IconBook })),
-  ];
-  const page = PAGES.find((p) => p.id === id);
-  const at = PAGES.findIndex((p) => p.id === id);
-  const next = at >= 0 ? PAGES[at + 1] : undefined;
+  const near = here && here !== "search" && here !== "shell" ? topicsOf(here) : [];
+  const items: SideEntry<string>[] = inManual
+    ? [{ id: "start", label: "Back to Help", icon: IconArrowLeft }, { head: "The manual" }, ...WIKI_INDEX.map((m) => ({ id: m.slug, label: m.slug === HOME_SLUG ? "What Helios is" : m.title, icon: IconBook }))]
+    : [
+        ...(near.length ? [{ head: `Here, in ${MODULE_WORD[here!]}` }, ...near.map((t) => ({ id: t.id, label: t.title, icon: iconOf(t) }))] : []),
+        { head: "Everywhere" },
+        ...topicsOf("general").map((t) => ({ id: t.id, label: t.title, icon: iconOf(t) })),
+        { id: WORDS_PAGE, label: "Words", icon: IconAbc, count: GLOSSARY.length },
+        { id: NEW_PAGE, label: "What's new", icon: IconSparkles },
+        { head: "Every place" },
+        ...MODULES.filter((m) => m !== here).map((m) => topicOf(topicForPlace(m).id)!).filter((t) => t.module !== "general").map((t) => ({ id: t.id, label: MODULE_WORD[t.module as HelpModule], icon: iconOf(t) })),
+        ...(s.user ? [{ head: "You sent" }, { id: MINE, label: "My reports", icon: IconMessage2, count: mine.loadedAt ? mine.reports.length : null }] : []),
+        { head: "Written for the classic look" },
+        { id: HOME_SLUG, label: "The manual", icon: IconBook, count: WIKI_INDEX.length },
+      ];
+  const topic = topicOf(id);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     box.current?.scrollTo?.({ top: 0 });
-  }, [id]);
+  }, [id, q]);
   const report = () => {
     onClose();
     s.setReportKind("bug");
   };
+  const hits = useMemo(() => searchHelp(q), [q]);
+  const pick = (h: HelpHit) => {
+    if (h.kind === "word") {
+      setWord(h.id);
+      go(WORDS_PAGE);
+    } else if (h.topic) go(h.topic);
+  };
+  const onSearchKey = (e: RKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && q) {
+      e.preventDefault();
+      e.stopPropagation();
+      setQ("");
+    } else if (e.key === "Enter" && hits[0]) {
+      e.preventDefault();
+      pick(hits[0]);
+    } else if (e.key === "ArrowDown" && hits.length) {
+      e.preventDefault();
+      box.current?.querySelector<HTMLElement>("[data-hit]")?.focus();
+    }
+  };
+  const trying = (t: HelpTopic) => {
+    const tr = t.try;
+    if (!tr) return undefined;
+    return () => {
+      onClose();
+      if (tr.kind === "search") openSearch(tr.query);
+      else if (tr.kind === "whatsthis") setTimeout(() => setWhatsThis(true), 0);
+      else if (tr.kind === "settings") s.setSettingsTab("shortcuts");
+      else s.setReportKind("bug");
+    };
+  };
+
   return (
     <Panel label="Help" onClose={onClose}>
-      <SideList label="Help" items={items} value={id} onChange={setId}>
+      <SideList label="Help" items={items} value={q ? "" : id} onChange={go}>
         <div className="nx-sys-sidefield">
-          <TextField soft icon={IconSearch} value={q} onChange={setQ} placeholder="Search help" onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); e.stopPropagation(); setQ(""); } }} />
+          <TextField soft icon={IconSearch} value={q} onChange={setQ} placeholder="Search help" aria-label="Search help" onKeyDown={onSearchKey} data-autofocus="" />
         </div>
-        {want && pages.length + wiki.length === 0 && <p className="nx-q nx-sys-nohit">Nothing about that.</p>}
       </SideList>
       <div className="nx-sys-main">
         <PanelClose onClose={onClose} />
-        <div ref={box} className="nx-sys-page nx-scroll" role="region" aria-label="Page" tabIndex={-1}>
-          {id === MINE ? (
+        <div ref={box} className="nx-sys-page nx-scroll" role="region" aria-label={q ? "Found" : "Page"} tabIndex={-1}>
+          {q ? (
+            <Hits q={q} hits={hits} onPick={pick} />
+          ) : id === MINE ? (
             <Mine q={mine} onReport={report} />
-          ) : page ? (
-            <Short page={page} onOpen={page.place ? () => { onClose(); open(page.place!.id); } : undefined} />
+          ) : id === WORDS_PAGE ? (
+            <Words lit={word} onGo={go} />
+          ) : id === NEW_PAGE ? (
+            <WhatsNew />
+          ) : topic ? (
+            <TopicPage
+              t={topic}
+              onGo={go}
+              onShow={topic.show ? () => { onClose(); open(topic.show!.module, topic.show!.place); } : undefined}
+              onTry={trying(topic)}
+            />
           ) : (
-            <Manual slug={id} onGo={setId} />
+            <Manual slug={id} onGo={go} />
           )}
-          {id !== MINE && (
+          {!q && id !== MINE && (
             <footer className="nx-sys-helpfoot">
-              {next ? <Command onClick={() => setId(next.id)}>Next: {next.title}</Command> : <span />}
+              <span className="nx-q nx-s12">Right-click anything, then What's this? Or press <Text text="[[Shift+F1]]" />.</span>
               <Command onClick={report}>This did not help...</Command>
             </footer>
           )}
@@ -93,18 +165,141 @@ export function HelpPanel({ s, onClose }: SlotProps) {
   );
 }
 
-function Short({ page, onOpen }: { page: HelpPage; onOpen?: () => void }) {
-  const dark = useIsDark();
+const KIND_WORD: Record<HelpHit["kind"], string> = { topic: "Page", word: "Word", action: "In a menu", key: "Key", mark: "Mark" };
+
+function Hits({ q, hits, onPick }: { q: string; hits: readonly HelpHit[]; onPick: (h: HelpHit) => void }) {
+  if (!hits.length) {
+    return (
+      <div className="nx-sys-prose nx-hp-pad">
+        <p>Nothing in Help about "{q.trim()}".</p>
+        <p className="nx-q">Try fewer words, or the name of a place like Vault or Agora.</p>
+      </div>
+    );
+  }
+  const move = (e: RKeyboardEvent<HTMLButtonElement>) => {
+    const d = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const all = [...(e.currentTarget.closest(".nx-hp-hits")?.querySelectorAll<HTMLElement>("[data-hit]") ?? [])];
+    all[all.indexOf(e.currentTarget) + d]?.focus();
+  };
+  return (
+    <ul className="nx-hp-hits" aria-label={`${hits.length} found`}>
+      {hits.map((h) => {
+        const where = h.module && h.module !== "general" ? MODULE_WORD[h.module] : null;
+        const goes = h.kind === "word" || !!h.topic;
+        return (
+          <li key={`${h.kind}:${h.id}`}>
+            <button type="button" data-hit="" className={cx("nx-hp-hit", !goes && "nx-hp-still")} onClick={() => goes && onPick(h)} onKeyDown={move} aria-disabled={!goes || undefined}>
+              <span className="nx-hp-hitkind nx-q nx-s12">{KIND_WORD[h.kind]}{where ? `, ${where}` : ""}</span>
+              <b className="nx-b6">{h.title}</b>
+              <span className="nx-hp-hitline"><Text text={h.line} /></span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TopicPage({ t, onGo, onShow, onTry }: { t: HelpTopic; onGo: (id: string) => void; onShow?: () => void; onTry?: () => void }) {
+  const related = relatedOf(t);
+  const where = t.module === "general" ? "Everywhere" : MODULE_WORD[t.module];
+  return (
+    <article aria-labelledby="nx-hp-title">
+      <div className="nx-stage nx-onstage nx-sys-helpstage nx-hp-stage">
+        <div>
+          <p className="nx-q nx-s12 nx-hp-where">{where}</p>
+          <h2 className="nx-h-obj" id="nx-hp-title">{t.title}</h2>
+          <p className="nx-hp-summary"><Text text={t.summary} /></p>
+          {(onShow || onTry) && (
+            <div className="nx-actions">
+              {onShow && <Button onClick={onShow}>{t.show!.label}</Button>}
+              {onTry && <Button onClick={onTry}>{t.try!.label}</Button>}
+            </div>
+          )}
+        </div>
+        <span className="nx-sys-helpicon"><Icon as={iconOf(t)} size={56} stroke={1.25} /></span>
+      </div>
+      <div className="nx-sys-prose"><Blocks blocks={t.body} /></div>
+      {related.length > 0 && (
+        <nav className="nx-sys-prose nx-hp-related" aria-label="Also">
+          <h3>Also</h3>
+          <ul>
+            {related.map((r) => (
+              <li key={r.id}><Command onClick={() => onGo(r.id)}>{r.title}</Command></li>
+            ))}
+          </ul>
+        </nav>
+      )}
+    </article>
+  );
+}
+
+function Words({ lit, onGo }: { lit: string | null; onGo: (id: string) => void }) {
+  const sorted = useMemo(() => [...GLOSSARY].sort((a, b) => a.term.localeCompare(b.term)), []);
+  const ref = useRef<HTMLDListElement>(null);
+  useEffect(() => {
+    if (lit) ref.current?.querySelector(`[data-word="${CSS.escape(lit)}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [lit]);
   return (
     <>
-      <div className="nx-stage nx-onstage nx-sys-helpstage">
+      <div className="nx-stage nx-onstage nx-sys-helpstage nx-hp-stage">
         <div>
-          <h2 className="nx-h-obj">{page.title}</h2>
-          {onOpen && <div className="nx-actions"><Button onClick={onOpen}>{page.place!.label}</Button></div>}
+          <h2 className="nx-h-obj">Words</h2>
+          <p className="nx-hp-summary">What the words on the buttons and marks mean.</p>
         </div>
-        {page.picture ? <span className="nx-sys-helppic"><MiniWindow kind={page.picture} theme={dark ? "dark" : "light"} /></span> : <span className="nx-sys-helpicon"><Icon as={page.icon} size={56} stroke={1.25} /></span>}
+        <span className="nx-sys-helpicon"><Icon as={IconAbc} size={56} stroke={1.25} /></span>
       </div>
-      <div className="nx-sys-prose">{page.body() as ReactNode}</div>
+      <dl ref={ref} className="nx-sys-prose nx-hp-words">
+        {sorted.map((g) => (
+          <div key={g.id} data-word={g.id} className={cx(lit === g.id && "nx-hp-lit")}>
+            <dt className="nx-b6">{g.term}</dt>
+            <dd>
+              <Text text={g.text} />
+              {g.topic && topicOf(g.topic) && <> <Command onClick={() => onGo(g.topic!)}>More</Command></>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+function WhatsNew() {
+  const [list, setList] = useState<Release[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    loadReleases().then((r) => live && setList(r), () => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (failed) return <ErrorBlock>What changed did not load.</ErrorBlock>;
+  if (!list) return <LoadingRows rows={8} />;
+  return (
+    <>
+      <div className="nx-stage nx-onstage nx-sys-helpstage nx-hp-stage">
+        <div>
+          <h2 className="nx-h-obj">What's new</h2>
+          <p className="nx-hp-summary">What changed in the last few versions.</p>
+        </div>
+        <span className="nx-sys-helpicon"><Icon as={IconSparkles} size={56} stroke={1.25} /></span>
+      </div>
+      <div className="nx-sys-prose nx-hp-new">
+        {list.map((r) => (
+          <section key={r.version} aria-label={`Version ${r.version}`}>
+            <h2>{r.version}{r.date ? <span className="nx-q nx-s12"> {r.date}</span> : null}</h2>
+            {r.groups.filter((g) => g.items.length).map((g) => (
+              <div key={g.title}>
+                <h3>{g.title}</h3>
+                <ul>{g.items.map((i, n) => <li key={n}>{i}</li>)}</ul>
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
     </>
   );
 }

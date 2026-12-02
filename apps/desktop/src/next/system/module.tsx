@@ -5,6 +5,7 @@
 import { Suspense, lazy, type ComponentType } from "react";
 import type { NextModule, SlotProps } from "../shell";
 import "./help/want";
+import { HelpHost } from "./help/host";
 
 /** Each is loaded when it is first needed. Nothing is drawn while it loads: it is local and quick. */
 function later<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
@@ -19,6 +20,8 @@ function later<P extends object>(load: () => Promise<{ default: ComponentType<P>
 }
 
 export const module: NextModule = {
+  /** "What's this?" on every menu, and Shift F1. */
+  Provider: HelpHost,
   slots: {
     settings: later<SlotProps>(() => import("./settings/SettingsPanel").then((m) => ({ default: m.SettingsPanel }))),
     auth: later<SlotProps>(() => import("./auth/AuthScreen").then((m) => ({ default: m.AuthScreen }))),
