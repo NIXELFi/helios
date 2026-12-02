@@ -1,6 +1,6 @@
 -- One countdown per car (pm.projects), shown to everyone under the date on Today.
 --
--- "42 days to Michigan". It lives beside the car's milestones in pm, keyed by
+-- "42 days to Competition". It lives beside the car's milestones in pm, keyed by
 -- project like pm.project_cars: every season/car has its own, and the one
 -- shown is the one of the car Today is on.
 --
@@ -45,13 +45,23 @@ create table if not exists pm.project_countdowns (
 comment on table pm.project_countdowns is
   'The countdown on Today, one per car: "N days to <label>". Admins of the car set it; whoever reads its milestones sees it.';
 
--- Who and when come from the server, never from the client.
+-- Who and when come from the server, never from the client, and only when the
+-- countdown itself is set or changed. Any other update (the set_by FK's
+-- on delete set null, a client writing the same values) keeps who and when:
+-- set_by may only go to null, never to someone else.
 create or replace function pm.touch_project_countdown()
 returns trigger language plpgsql set search_path to '' as $function$
 begin
-  new.set_by := auth.uid();
-  new.updated_at := now();
   new.label := btrim(new.label);
+  if tg_op = 'INSERT'
+     or new.label is distinct from btrim(old.label)
+     or new.target_date is distinct from old.target_date then
+    new.set_by := auth.uid();
+    new.updated_at := now();
+  else
+    if new.set_by is not null then new.set_by := old.set_by; end if;
+    new.updated_at := old.updated_at;
+  end if;
   return new;
 end; $function$;
 
@@ -86,9 +96,10 @@ grant select, insert, update, delete on pm.project_countdowns to authenticated;
 grant all on pm.project_countdowns to service_role;
 revoke all on function pm.touch_project_countdown() from public, anon, authenticated;
 
--- Realtime: a change reaches every open Today at once. Delete (Remove countdown)
--- needs the old row, hence FULL. Idempotent add (mirrors 20260624000000).
-alter table pm.project_countdowns replica identity full;
+-- Realtime: a change reaches every open Today at once. The client only takes an
+-- event as a cue to read the table again (through RLS), never trusts its
+-- payload; a DELETE event carries just the key, which is all it needs. So the
+-- default replica identity is enough. Idempotent add (mirrors 20260624000000).
 do $$
 begin
   alter publication supabase_realtime add table pm.project_countdowns;
