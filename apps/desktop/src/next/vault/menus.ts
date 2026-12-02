@@ -19,7 +19,7 @@ import { runText } from "./services/verbs";
 import { quickCheckOut } from "./plan";
 import { bytesWhy } from "./guards";
 import { IS_WINDOWS } from "../../lib/platform";
-import { named } from "./words";
+import { named, refusal } from "./words";
 
 const copy = (b: Browser, text: string, what: string) => void navigator.clipboard?.writeText(text).then(() => b.say(`${what} copied.`), () => b.say({ text: "It could not be copied.", tone: "error" }));
 
@@ -120,9 +120,13 @@ export function quickCheckOutOf(b: Pick<Browser, "v">, files: readonly VaultFile
   const busy = jobsStore.get().runs.some((r) => r.phase !== "done" && r.ids.some((id) => ids.includes(id)));
   return busy ? null : ids;
 }
+/** A run over several files that threw: it may have gone part way, so the list is the answer. */
+export const batchFailed = (verb: string, e: unknown): string =>
+  `The ${verb} stopped. ${refusal(e instanceof Error ? e.message : String(e))} Some files may have gone: the list shows which.`;
+
 /** Checks out these at once, and the note says what went, with a Give back. */
-export function checkOutAll(b: Browser, ids: readonly string[]): void {
-  void b.v.verbs.checkOutMany(ids).then((r) => {
+export function checkOutAll(b: Browser, ids: readonly string[]): Promise<void> {
+  return b.v.verbs.checkOutMany(ids).then((r) => {
     if (!r) return;
     const took = r.done ?? [];
     const bad = r.outcomes.some((o) => o.kind === "failed") || r.stopped;
@@ -131,7 +135,7 @@ export function checkOutAll(b: Browser, ids: readonly string[]): void {
       ...(bad ? { tone: "error" as const } : {}),
       ...(took.length ? { action: { label: "Give back", run: () => giveBackAll(b, took) }, still: () => took.some((id) => vaultStore.get()?.states.get(id)?.who === "me") } : {}),
     });
-  });
+  }, (e: unknown) => b.say({ text: batchFailed("check out", e), tone: "error" }));
 }
 
 function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {

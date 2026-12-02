@@ -498,7 +498,8 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   };
 
   useModuleKeys({
-    "Mod+Z": () => { if (!grid.canUndo) return false; grid.undoLast(); },
+    // The sheet's own undo owns the key, even when there is nothing left to take back.
+    "Mod+Z": () => { if (grid.canUndo) grid.undoLast(); },
     "Mod+N": () => { newTitle.current?.focus(); },
   });
 

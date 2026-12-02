@@ -49,7 +49,7 @@ export function workspaceFromLayout(l: Layout): Workspace {
       if (p.kind === "delta") return { id: p.id, widgetType: "lap_delta" as const, config: {} as never, ...at };
       if (p.kind === "widget") return { id: p.id, widgetType: p.type, config: p.config, ...(p.title ? { title: p.title } : {}), ...at };
       const r = p.kind === "trace" && p.range ? { yMin: p.range[0], yMax: p.range[1] } : {};
-      return { id: p.id, widgetType: "strip_chart" as const, config: { channels: p.channels.map((id) => ({ id, color: logs.current()?.store.get(id)?.color ?? "#4FC3F7" })), xMode: "distance", ...r } as never, ...at };
+      return { id: p.id, widgetType: "strip_chart" as const, config: { channels: p.channels.map((id) => { const own = p.kind === "trace" ? p.ranges?.[id] : undefined; return { id, color: logs.current()?.store.get(id)?.color ?? "#4FC3F7", ...(own ? { yMin: own[0], yMax: own[1] } : {}) }; }), xMode: "distance", ...r } as never, ...at };
     }),
   };
 }

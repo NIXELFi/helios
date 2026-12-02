@@ -6,7 +6,7 @@ import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Plan, type PlanOp } from "./ctx";
 import { getWhy, writeWhy, bytesWhy } from "./guards";
 import { DeleteLine, MoveLine } from "./Lines";
-import { giveBackAll } from "./menus";
+import { batchFailed, giveBackAll } from "./menus";
 import { MiniOf } from "./FileInspector";
 import { Roving } from "./Roving";
 import { HUGE, nextNum, planCheckIn, planCheckOut, planGet, type PlanRow } from "./plan";
@@ -120,7 +120,14 @@ export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; 
     setPicked(op);
     const k = key;
     const drafts = new Set(rows.filter((x) => x.st.draft).map((x) => x.file.id));
-    const r = await work();
+    let r: BatchResult | null;
+    try {
+      r = await work();
+    } catch (e) {
+      setTicks(new Set());
+      b.say({ text: batchFailed(op === "checkin" ? "check in" : op === "checkout" ? "check out" : "get", e), tone: "error" });
+      return;
+    }
     setTicks(new Set());
     if (r) {
       const bad = new Set(r.outcomes.map((o) => o.id));

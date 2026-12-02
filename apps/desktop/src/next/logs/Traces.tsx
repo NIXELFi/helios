@@ -99,10 +99,10 @@ export function Traces({ pair, laid, layout, compact }: { pair: Pair; laid: Laid
       } else if (pane.kind === "trace") {
         const live = list.filter((s) => s.main || s.ref);
         if (live.length) {
-          if (pane.range || sharedUnit(list) || list.length === 1) {
+          if (pane.range || ((sharedUnit(list) || list.length === 1) && !pane.ranges)) {
             const g = rangeOf(live, laid, pane.range);
             if (g) r.scales = list.map(() => scaleIn(g, r.y, h));
-          } else r.scales = list.map((s) => { const g = rangeOf([s], laid); return g ? scaleIn(g, r.y, h) : scaleIn({ lo: 0, hi: 1, clipLo: false, clipHi: false }, r.y, h); });
+          } else r.scales = list.map((s, k) => { const g = rangeOf([s], laid, pane.ranges?.[pane.channels[k]!]); return g ? scaleIn(g, r.y, h) : scaleIn({ lo: 0, hi: 1, clipLo: false, clipHi: false }, r.y, h); });
         }
       }
       return r;
@@ -895,7 +895,7 @@ export function paneMenu(p: Pane, layout: Layout, pair: Pair): MenuItem[] {
     { label: "Add a channel below...", keys: "a", run: () => { setUi({ pane: p.id }); openChannelSearch(at()); } },
     p.kind === "trace" && p.channels.length < 4 && { label: "Lay a channel over it...", run: () => openChannelSearch(at(), { overlay: p.id }) },
     p.kind === "trace" && p.channels.length > 1 && { label: "One pane each", run: () => splitPane(p, layout) },
-    p.kind === "trace" && p.range && { label: "Automatic scale", run: () => patchPane(p.id, (x) => { const { range: _r, ...rest } = x as Extract<Pane, { kind: "trace" }>; return rest; }, "Automatic scale.") },
+    p.kind === "trace" && (p.range || p.ranges) && { label: "Automatic scale", run: () => patchPane(p.id, (x) => { const { range: _r, ranges: _rs, ...rest } = x as Extract<Pane, { kind: "trace" }>; return rest; }, "Automatic scale.") },
     "-",
     { label: "Move up", keys: "Alt+ArrowUp", why: i > 0 ? null : "It is the first", run: () => movePane(p.id, i - 1) },
     { label: "Move down", keys: "Alt+ArrowDown", why: i < layout.panes.length - 1 ? null : "It is the last", run: () => movePane(p.id, i + 1) },
@@ -908,7 +908,7 @@ export function paneMenu(p: Pane, layout: Layout, pair: Pair): MenuItem[] {
 
 function splitPane(p: Extract<Pane, { kind: "trace" }>, layout: Layout): void {
   const i = layout.panes.findIndex((x) => x.id === p.id);
-  const parts: Pane[] = p.channels.map((c, k) => ({ id: k ? `${p.id}-${k}-${Date.now().toString(36)}` : p.id, kind: "trace", channels: [c], h: Math.max(64, Math.round(p.h / p.channels.length)) }));
+  const parts: Pane[] = p.channels.map((c, k) => ({ id: k ? `${p.id}-${k}-${Date.now().toString(36)}` : p.id, kind: "trace", channels: [c], h: Math.max(64, Math.round(p.h / p.channels.length)), ...(p.ranges?.[c] ? { range: p.ranges[c] } : {}) }));
   setPanes([...layout.panes.slice(0, i), ...parts, ...layout.panes.slice(i + 1)], "One pane each.");
 }
 

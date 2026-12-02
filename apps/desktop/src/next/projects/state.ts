@@ -211,7 +211,7 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     // A plain sentence goes on top of an Undo or an error, which stay. `null` clears both.
     set({ note: n ? stackNote(get().note, { ...n, id }) : null });
     // Nothing to undo and nothing wrong: it leaves by itself, as everywhere.
-    if (n && !n.action && n.tone !== "error") setTimeout(() => get().note?.id === id && set({ note: dropNote(get().note) }), 9000);
+    if (n && !n.action && n.tone !== "error") setTimeout(() => get().note?.id === id && set({ note: dropNote(get().note, "top") }), 9000);
   },
   showThing: (thing) => {
     set({ thing, ...(thing ? { selection: NO_SELECTION } : {}) });
