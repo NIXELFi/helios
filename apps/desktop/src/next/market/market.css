@@ -146,3 +146,13 @@
 .nx-store-why summary { cursor: default; }
 .nx-store-find .nx-cmd { font-weight: 400; }
 .nx-store-q .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: var(--nx-on-accent) !important; }
+
+/* Forced colours: the stage gradient and the drawn tiles keep their lines in system colours. */
+@media (forced-colors: active) {
+  .nx-store-stage, .nx-store-art { background: Canvas; }
+  .nx-store-art { forced-color-adjust: none; --c: Highlight; }
+  .nx-store-subj .l, .nx-store-subj .d { stroke: CanvasText; }
+  .nx-store-subj .l2 { stroke: GrayText; }
+  .nx-store-subj .f, .nx-store-subj .d { fill: Canvas; }
+  .nx-store-frame, .nx-store-rowpic { border: 1px solid CanvasText; }
+}

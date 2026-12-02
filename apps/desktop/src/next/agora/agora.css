@@ -521,3 +521,14 @@ button.nx-ag-rec:hover { background: var(--nx-well); }
 .nx-ag.nx-short .nx-ag-btop > .nx-q, .nx-ag.nx-short .nx-ag-blab, .nx-ag.nx-short .nx-ag-ax { display: none; }
 .nx-ag.nx-short .nx-ag-bar { order: 2; flex: 1 1 60px; height: 16px; }
 .nx-ag.nx-short .nx-ag-bafter { order: 3; white-space: nowrap; }
+/* Forced colours, a selected row is Highlight: what was white on garnet follows HighlightText, the tile keeps its own ground. */
+@media (forced-colors: active) {
+  .nx-row.nx-sel .nx-ag-tile { background: Canvas !important; }
+  .nx-row.nx-sel .nx-ag-tile, .nx-row.nx-sel .nx-ag-tile * { color: CanvasText !important; }
+  .nx-row.nx-sel .nx-ag-dots .nx-on { stroke: HighlightText !important; fill: HighlightText !important; }
+  .nx-row.nx-sel .nx-ag-dots .nx-off, .nx-row.nx-sel .nx-ag-dots path { stroke: HighlightText !important; }
+  .nx-row.nx-sel .nx-ag-mk, .nx-row.nx-sel .nx-ag-ring { border-color: HighlightText; box-shadow: none !important; }
+  .nx-row.nx-sel .nx-ag-mk.nx-yes { background: HighlightText !important; color: Highlight !important; }
+  .nx-ag-dot { forced-color-adjust: none; background: CanvasText; }
+  .nx-row.nx-sel .nx-ag-dot { background: HighlightText !important; }
+}

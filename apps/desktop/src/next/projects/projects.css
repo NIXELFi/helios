@@ -727,3 +727,12 @@ button.nx-pj-tile:hover { background: var(--nx-hover); }
 :root[data-nxkeys] .nx .nx-pj-ringbox > [data-pane]:focus-visible { outline: none; }
 :root[data-nxkeys] .nx-pj-ringbox:has(> [data-pane]:focus-visible)::after { content: ""; position: absolute; inset: 0; outline: 2px solid var(--nx-focus); outline-offset: -2px; pointer-events: none; z-index: 40; }
 .nx[data-os="win"] .nx-pj-ringbox:has(> [data-pane]:focus-visible)::after { outline-color: var(--nx-ink); }
+/* Forced colours: the status pills keep a dot in a system colour; in a selected row (Highlight) it follows HighlightText. */
+@media (forced-colors: active) {
+  .nx-pj-pill { border: 1px solid CanvasText; }
+  .nx-pj-pill i { forced-color-adjust: none; background: CanvasText; }
+  .nx-pj-pill[data-st="not_started"] i { background: transparent; box-shadow: inset 0 0 0 1.5px CanvasText; }
+  .nx-row.nx-sel .nx-pj-pill { background: none !important; border-color: HighlightText; box-shadow: none !important; }
+  .nx-row.nx-sel .nx-pj-pill i { background: HighlightText !important; }
+  .nx-row.nx-sel .nx-pj-pill[data-st="not_started"] i { background: transparent !important; box-shadow: inset 0 0 0 1.5px HighlightText !important; }
+}

@@ -249,3 +249,15 @@ button.nx-ad-al:hover { background: var(--nx-well); }
 .nx .nx-ad-rl .nx-row { padding: 0 20px 0 16px; }
 .nx .nx-ad-rl .nx-ghead { padding: 0 20px 0 16px; }
 .nx .nx-ad-rlh { padding-left: 16px; padding-right: 16px; }
+
+/* Forced colours: fills that say "picked" or "how many" would turn into Canvas. */
+@media (forced-colors: active) {
+  .nx-ad-wr.nx-sel, .nx-ad-f.nx-sel:not(.nx-cold), .nx-ad-mx tr.nx-on th button { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+  .nx-ad-wr.nx-sel *, .nx-ad-f.nx-sel:not(.nx-cold) *, .nx-ad-mx tr.nx-on th button * { color: HighlightText !important; }
+  .nx-ad-f.nx-sel.nx-cold { outline: 2px solid Highlight; outline-offset: -2px; }
+  .nx-ad-mx td.nx-on, .nx-ad-mx tr.nx-on td { outline: 1px solid Highlight; outline-offset: -1px; }
+  .nx-ad-bar, .nx-ad-meter > i, .nx-ad-tb { border: 1px solid CanvasText; }
+  .nx-ad-b1, .nx-ad-b2, .nx-ad-meter b, .nx-ad-tb i { forced-color-adjust: none; background: CanvasText !important; opacity: 1; }
+  .nx-ad-b2 { background: GrayText !important; }
+  .nx-ad-b3 { forced-color-adjust: none; background: Canvas; }
+}

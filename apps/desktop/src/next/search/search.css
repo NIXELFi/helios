@@ -43,3 +43,12 @@
 @media (max-height: 560px) { .nx-searchpanel.nx-sp { margin-top: 24px; max-height: calc(100vh - 48px); } }
 
 .nx-sp-reading { padding: 6px 12px 2px; }
+
+/* Forced colours: the stage gradient and the version ticks keep their shape. */
+@media (forced-colors: active) {
+  .nx-sp-stage, .nx-sp-stage > .nx-pic.nx-lightpatch { background: Canvas; }
+  .nx-sp-ticks > i { forced-color-adjust: none; background: CanvasText; }
+  .nx-sp-ticks > i.nx-open { background: none; box-shadow: inset 0 0 0 1.5px CanvasText; }
+  .nx-sp-ticks > i.nx-on { background: Highlight; }
+  .nx-sp mark { forced-color-adjust: none; color: CanvasText; text-decoration: underline; }
+}
