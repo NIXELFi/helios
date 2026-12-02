@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Command, DateField, Popup, ReachLine, TextField, cx, dateText, longDate, openContextMenu, type MenuItem, type NoteSpec } from "../kit";
 import { usePmStore } from "../../modules/pm/lib/pmStore";
 import { useCountdown } from "./data/countdown";
@@ -8,7 +8,7 @@ import { LABEL_MAX, countdownProblem, countdownWords, whyNotCountdown, type Coun
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /**
- * The date, and under it the car's countdown: `42 days to Michigan`, quiet day below.
+ * The date, and under it the car's countdown: `42 days to Competition`, quiet day below.
  * One per car, the same for everyone. Admins of the car set it from the right-click
  * menu, or from Add a countdown... that shows only under the pointer.
  */
@@ -17,12 +17,19 @@ export function TodayHead({ now, active = true, say }: { now: Date; active?: boo
   const { supported, countdown, book } = useCountdown(car.id, active);
   const [editing, setEditing] = useState<"set" | "remove" | null>(null);
   const words = countdownWords(countdown, now);
+  // A countdown whose day has passed is none: not shown, not changed, set anew.
+  const live = words ? countdown : null;
+  const has = live !== null;
+  // Another admin removed it (or its day passed) while this line was open: the line goes.
+  useEffect(() => {
+    if (!has) setEditing(null);
+  }, [has]);
   const why = whyNotCountdown(car.role, car.ready);
   const usable = supported === true && !!car.id;
 
   const menu = (): MenuItem[] => {
     if (!usable) return [];
-    return words || countdown
+    return live
       ? [
           { label: "Change countdown...", why, run: () => setEditing("set") },
           { label: "Remove countdown...", why, run: () => setEditing("remove") },
@@ -34,9 +41,9 @@ export function TodayHead({ now, active = true, say }: { now: Date; active?: boo
     <div className={cx("nx-td-head", editing && "nx-td-editing")} onContextMenu={usable ? (e) => openContextMenu(e, menu()) : undefined} data-t="today-head">
       <h1 className="nx-h-big nx-td-date">{longDate(now)}</h1>
       {editing === "set" && car.id ? (
-        <CountdownForm projectId={car.id} carName={car.name} now={now} current={countdown} put={(l, d) => book.put(car.id!, l, d)} onClose={() => setEditing(null)} />
-      ) : editing === "remove" && car.id && countdown ? (
-        <RemoveLine countdown={countdown} carName={car.name} book={book} say={say} onClose={() => setEditing(null)} />
+        <CountdownForm projectId={car.id} carName={car.name} now={now} current={live} put={(l, d) => book.put(car.id!, l, d)} onClose={() => setEditing(null)} />
+      ) : editing === "remove" && car.id && live ? (
+        <RemoveLine countdown={live} carName={car.name} book={book} say={say} onClose={() => setEditing(null)} />
       ) : words ? (
         <p className="nx-td-count" data-t="today-countdown" aria-label={`${words.line}, ${words.day}`}>
           <span className="nx-td-countline nx-seltext">{words.line}</span>
@@ -90,7 +97,7 @@ function CountdownForm({ projectId, carName, now, current, put, onClose }: {
       testId="today-countdown-save"
       extra={
         <div className="nx-td-countform">
-          <TextField data-autofocus="" label="Counts to" placeholder="Counts to, such as Michigan" value={label} maxLength={LABEL_MAX} onChange={setLabel} small />
+          <TextField data-autofocus="" label="Counts to" placeholder="Counts to, such as Competition" value={label} maxLength={LABEL_MAX} onChange={setLabel} small />
           <DateField label="Day" value={date} min={today} allowEmpty={false} onCommit={setDate} small />
           {milestones.length > 0 && (
             <Popup

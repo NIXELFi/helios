@@ -12,7 +12,7 @@ export interface Countdown {
 }
 
 export interface CountdownWords {
-  /** `42 days to Michigan`, `1 day to Michigan`, `Today: Michigan`. */
+  /** `42 days to Competition`, `1 day to Competition`, `Today: Competition`. */
   line: string;
   /** `Thursday, May 14`, with the year when it is not this one. */
   day: string;

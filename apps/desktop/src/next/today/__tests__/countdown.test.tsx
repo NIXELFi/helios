@@ -8,7 +8,7 @@ vi.mock("../../kit", async (real) => ({ ...(await real<object>()), openContextMe
 import { NxScope } from "../../kit";
 import { usePmStore } from "../../../modules/pm/lib/pmStore";
 import { TodayHead } from "../Countdown";
-import { CountdownBook, isMissingTable } from "../data/countdown";
+import { CountdownBook, FRESH_MS, REPROBE_MS, countdownBook, isMissingTable } from "../data/countdown";
 import { countdownProblem, countdownWords, whyNotCountdown } from "../model/countdown";
 
 const NOW = new Date(2026, 11, 2, 9, 30);
@@ -70,6 +70,53 @@ describe("the book", () => {
     expect(warn).not.toHaveBeenCalled();
     expect(isMissingTable({ code: "42P01" })).toBe(true);
     expect(isMissingTable({ code: "42501", message: "permission denied" })).toBe(false);
+    // A schema cache being rebuilt is a passing 503, and the others are not about this table.
+    for (const code of ["PGRST002", "PGRST202", "42883"]) expect(isMissingTable({ code, message: "Could not query the database for the schema cache. Retrying." })).toBe(false);
+  });
+  it("asks a server without the table again about hourly, and shows it once it is there", async () => {
+    let t = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => t);
+    let there = false;
+    const s = server(() => (there ? { data: [ROW], error: null } : { data: null, error: MISSING }));
+    const book = new CountdownBook(s.client);
+    await book.refresh();
+    expect(book.get().supported).toBe(false);
+    there = true;
+    t += REPROBE_MS - 1;
+    await book.refresh();
+    expect(s.calls.reads).toBe(1);
+    t += 1;
+    await book.refresh();
+    expect(s.calls.reads).toBe(2);
+    expect(book.get().supported).toBe(true);
+    expect(book.get().byProject.get("car")?.label).toBe("Michigan");
+    clock.mockRestore();
+  });
+  it("a passing failure does not hide it for the hour", async () => {
+    let code = "PGRST002";
+    const s = server(() => (code ? { data: null, error: { code, message: "schema cache" } } : { data: [ROW], error: null }));
+    const book = new CountdownBook(s.client);
+    await book.refresh();
+    expect(book.get().supported).toBeNull();
+    code = "";
+    await book.refresh();
+    expect(book.get().supported).toBe(true);
+  });
+  it("focus right after a good read reads nothing", async () => {
+    let t = 5_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => t);
+    const s = server(() => ({ data: [ROW], error: null }));
+    const book = new CountdownBook(s.client);
+    const stop = book.use();
+    await waitFor(() => expect(book.get().supported).toBe(true));
+    window.dispatchEvent(new Event("focus"));
+    await Promise.resolve();
+    expect(s.calls.reads).toBe(1);
+    t += FRESH_MS;
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(s.calls.reads).toBe(2));
+    stop();
+    clock.mockRestore();
   });
   it("a passing failure keeps what was shown", async () => {
     let fail = false;
@@ -114,6 +161,33 @@ beforeEach(() => { h.menu = []; });
 afterEach(cleanup);
 
 describe("under the date", () => {
+  it("a countdown whose day passed is none: Add, and Set, with nothing filled in", async () => {
+    pm("admin");
+    show(server(() => ({ data: [{ ...ROW, target_date: "2026-11-30" }], error: null })));
+    fireEvent.click(await screen.findByText("Add a countdown..."));
+    expect(byT("today-countdown-save").textContent).toBe("Set countdown");
+    expect((screen.getByLabelText("Counts to") as HTMLInputElement).value).toBe("");
+    cleanup();
+    show(server(() => ({ data: [{ ...ROW, target_date: "2026-11-30" }], error: null })));
+    await screen.findByText("Add a countdown...");
+    fireEvent.contextMenu(byT("today-head"));
+    expect(item("Set countdown...")).toBeTruthy();
+    expect(item("Remove countdown...")).toBeUndefined();
+  });
+  it("another admin removes it while the line is open: the line goes", async () => {
+    pm("admin");
+    let rows: unknown[] = [ROW];
+    const s = server(() => ({ data: rows, error: null }));
+    show(s);
+    await screen.findByText("42 days to Michigan");
+    fireEvent.contextMenu(byT("today-head"));
+    act(() => item("Remove countdown...")!.run());
+    expect(byT("today-countdown-remove")).toBeTruthy();
+    rows = [];
+    await act(() => countdownBook(s.client).refresh());
+    expect(byT("today-countdown-remove")).toBeNull();
+    expect(await screen.findByText("Add a countdown...")).toBeTruthy();
+  });
   it("shows the car's countdown to everyone, and a non-admin's menu says why", async () => {
     pm("lead");
     show(server(() => ({ data: [ROW], error: null })));

@@ -8,7 +8,8 @@ import type { Countdown } from "../model/countdown";
  * few minutes as a backstop.
  *
  * A server without the table is not an error: `supported` turns false, nothing
- * is shown, nothing is said, and nobody asks again until Helios starts over.
+ * is shown, nothing is said, and it is asked again only about once an hour, so
+ * the countdown appears by itself after the server is updated.
  */
 
 // Whatever useSupabaseClient() returns.
@@ -24,12 +25,19 @@ export interface CountdownState {
 
 interface Row { project_id: string; label: string; target_date: string; set_by: string | null; updated_at: string | null }
 
-/** The server is from before this table. */
-export const isMissingTable = (e: Failed): boolean =>
-  !!e && (/^(PGRST20[25]|PGRST106|42P01|42883)$/.test(e.code ?? "") || /schema cache|does not exist|schema must be one of/i.test(e.message ?? ""));
+/**
+ * The server is from before this table: PostgREST does not know it (PGRST205),
+ * does not expose the schema (PGRST106), or Postgres has no such relation (42P01).
+ * Nothing else: a schema cache being rebuilt (PGRST002, a passing 503) is not a missing table.
+ */
+export const isMissingTable = (e: Failed): boolean => !!e && /^(PGRST205|PGRST106|42P01)$/.test(e.code ?? "");
 
 const ANSWER_MS = 10_000;
 const BACKSTOP_MS = 5 * 60_000;
+/** A server without the table is asked again this often. */
+export const REPROBE_MS = 60 * 60_000;
+/** Focus within this long of a good read reads nothing. */
+export const FRESH_MS = 30_000;
 const RETRY_MS = [5_000, 15_000, 30_000];
 const SELECT = "project_id,label,target_date,set_by,updated_at";
 
@@ -51,6 +59,9 @@ export class CountdownBook {
   private again = false;
   private users = 0;
   private stop: (() => void) | null = null;
+  /** When the last read answered well, and when the server was last found without the table. */
+  private okAt = 0;
+  private missingAt = 0;
 
   constructor(private client: Client) {}
 
@@ -66,7 +77,7 @@ export class CountdownBook {
 
   /** Reads the table. Coalesces: one read at a time, one more after it when asked meanwhile. */
   refresh = (): Promise<void> => {
-    if (this.state.supported === false) return Promise.resolve();
+    if (this.state.supported === false && Date.now() - this.missingAt < REPROBE_MS) return Promise.resolve();
     if (this.reading) {
       this.again = true;
       return this.reading;
@@ -76,13 +87,13 @@ export class CountdownBook {
         const { data, error } = await within<{ data: Row[] | null; error: Failed }>(this.client.schema("pm").from("project_countdowns").select(SELECT), ANSWER_MS);
         if (error) {
           if (isMissingTable(error)) {
+            this.missingAt = Date.now();
             this.set({ supported: false, byProject: new Map() });
-            this.stop?.();
-            this.stop = null;
           }
           // Anything else: keep what was shown. The next focus or push asks again.
           return;
         }
+        this.okAt = Date.now();
         this.set({ supported: true, byProject: new Map((data ?? []).map((r) => [r.project_id, toCountdown(r)])) });
       } catch {
         // Offline or slow: keep what was shown.
@@ -112,8 +123,9 @@ export class CountdownBook {
 
   private watch(): () => void {
     let live = true;
-    const read = () => void this.refresh();
-    const onFocus = () => read();
+    // A read, then the channel once the table is known to be there (also after a re-probe found it).
+    const read = () => void this.refresh().then(() => { if (live && this.state.supported === true && !ch) join(); });
+    const onFocus = () => { if (Date.now() - this.okAt >= FRESH_MS) read(); };
     window.addEventListener("focus", onFocus);
     const backstop = setInterval(read, BACKSTOP_MS);
     let ch: unknown = null;
@@ -125,11 +137,11 @@ export class CountdownBook {
       if (ch && typeof c.removeChannel === "function") c.removeChannel(ch);
       channelSeq += 1;
       ch = c.channel(`pm:countdowns:${channelSeq}`)
-        .on("postgres_changes", { event: "*", schema: "pm", table: "project_countdowns" }, read)
+        .on("postgres_changes", { event: "*", schema: "pm", table: "project_countdowns" }, () => void this.refresh())
         .subscribe((status: string) => {
           if (!live) return;
           if (status === "SUBSCRIBED") {
-            if (attempt > 0) read();
+            if (attempt > 0) void this.refresh();
             attempt = 0;
           } else if ((status === "CHANNEL_ERROR" || status === "TIMED_OUT") && !retry && attempt < RETRY_MS.length) {
             // A server without the table refuses the channel too: a few quiet tries, then focus and the backstop carry it.
@@ -138,8 +150,7 @@ export class CountdownBook {
           }
         });
     };
-    // The channel only after the table is known to be there.
-    void this.refresh().then(() => join());
+    read();
     return () => {
       live = false;
       window.removeEventListener("focus", onFocus);
