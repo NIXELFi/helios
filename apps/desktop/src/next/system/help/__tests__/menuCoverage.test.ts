@@ -71,7 +71,6 @@ const VALUE_LABELS = new Set<string>([
   // notes: folder names
   "notes/View.tsx|d.split(\"/\").pop()!",
   // projects: people, subteams, milestones, colour words
-  "projects/View.tsx|p.name",
   "projects/View.tsx|x.name",
   "projects/parts/FilterBar.tsx|label",
   "projects/views/Activity.tsx|u.name",
@@ -83,6 +82,8 @@ const VALUE_LABELS = new Set<string>([
   "projects/views/Gantt.tsx|outlineWord(p)",
   "projects/views/Graph.tsx|fillWord(p)",
   "projects/views/Graph.tsx|outlineWord(p)",
+  // system: the team's cars
+  "system/car/CarSwitch.tsx|c.name",
   // sim: drivers, devices, models, courses, lap times
   "sim/Board.tsx|deviceName(d)",
   "sim/Board.tsx|modelName(m)",

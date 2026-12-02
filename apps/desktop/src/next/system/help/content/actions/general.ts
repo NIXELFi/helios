@@ -31,6 +31,7 @@ export const SHELL_ACTIONS: readonly ActionHelp[] = [
   { id: "shell.forget", label: "Forget this server...", in: ["shell"], text: "Signs out and forgets which server this Helios talks to. It asks first." },
   { id: "shell.open-place", label: /^Open [A-Z0-9][^]*$/, in: ["shell"], text: "Opens this place. The key at the right goes there from anywhere." },
   { id: "shell.window", label: ["Restore", "Maximize", "Minimize", "Close"], in: ["shell"], text: "The window's own buttons." },
+  { id: "shell.car-keep", label: "Keep the vault where it is", text: "The car stays switched, the vault does not: it stops waiting for what is being sent and stays on the vault that is open.", topic: "cars" },
 ];
 
 /** Search. */

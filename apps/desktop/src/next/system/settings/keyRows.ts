@@ -23,6 +23,7 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Filter this list", KEYS.filter),
       k("Next pane", "F6"),
       k("Sidebar", KEYS.sidebar),
+      k("Switch car", KEYS.car),
       k("Details", KEYS.inspector),
       k("Undo", KEYS.undo),
       k("Redo", KEYS.redo),
