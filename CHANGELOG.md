@@ -33,8 +33,8 @@ follow [semver](https://semver.org/).
 - New look: every right-click menu ends in What's this?. It says what the thing is, what each item does, and why a dimmed item is dimmed.
 - New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
 - New look: Search also finds Help's own pages.
-- Start-up: Helios opens on an animated start-up screen in your theme, with no dark flash on the light theme, and hands off smoothly to the app. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
-- Coming back from minimized or the tray, the window settles in with a short animation instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
+- Start-up: Helios opens in your theme with no dark flash. The Helios icon fades up, then the app settles in from soft focus to sharp. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
+- Coming back from minimized or the tray, the window fades in through a brief soft focus instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
 
 ### Changed
 - New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.

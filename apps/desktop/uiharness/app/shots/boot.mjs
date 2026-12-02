@@ -1,9 +1,9 @@
-// Frame strips of the start-up / restore animations (src/boot), for looking at.
-//   node uiharness/app/shots/boot.mjs <outDir> [origin] [variants] [looks]
+// Frame strips of the start-up / restore animation (src/boot), for looking at.
+//   node uiharness/app/shots/boot.mjs <outDir> [origin] [looks]
 // Node 22+ (global WebSocket), headless Edge or Chrome over raw CDP, no installs.
 // Seeks every running animation with the Web Animations API, so frames are exact
 // and repeatable instead of whatever a timer happened to catch.
-//   variants: comma list (default all)   looks: e.g. next-dark,classic-light (default next-dark)
+//   looks: e.g. next-dark,classic-light (default next-dark)
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,8 +11,7 @@ import os from "node:os";
 
 const OUT = path.resolve(process.argv[2] ?? "boot-shots");
 const ORIGIN = process.argv[3] ?? "http://localhost:1488";
-const VARIANTS = (process.argv[4] ?? "mark,sunrise,trace,cascade,settle").split(",");
-const LOOKS = (process.argv[5] ?? "next-dark").split(",");
+const LOOKS = (process.argv[4] ?? "next-dark").split(",");
 const W = Number(process.env.W ?? 1280), H = Number(process.env.H ?? 800);
 const BROWSERS = [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -55,11 +54,11 @@ const INTRO = [0, 100, 200, 300, 420, 560];
 const EXIT = [0, 80, 160, 240, 320, 440];
 const BACK = [0, 60, 120, 200, 300];
 
-async function run(tab, variant, look) {
+async function run(tab, look) {
   const [ui, theme] = look.split("-");
   const motion = process.env.MOTION === "reduce" ? "&motion=reduce" : "";
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: motion ? "reduce" : "no-preference" }] });
-  await tab.send("Page.navigate", { url: `${ORIGIN}/uiharness/app.html?ui=${ui}&module=${ui === "next" ? "today" : "pm"}&theme=${theme}&os=win&bootAnim=${variant}${motion}` });
+  await tab.send("Page.navigate", { url: `${ORIGIN}/uiharness/app.html?ui=${ui}&module=${ui === "next" ? "today" : "pm"}&theme=${theme}&os=win${motion}` });
   // Let the real boot finish: landed, hand-off played, overlay gone.
   for (let i = 0; i < 120; i++) {
     await sleep(250);
@@ -67,7 +66,7 @@ async function run(tab, variant, look) {
     if (s && s.root > 0 && !s.boot) break;
   }
   await sleep(1500);
-  const dir = path.join(OUT, `${variant}-${look}`);
+  const dir = path.join(OUT, look);
   fs.mkdirSync(dir, { recursive: true });
   const frames = [];
   const f = async (name) => { const file = path.join(dir, `${String(frames.length).padStart(2, "0")}-${name}.png`); await tab.shot(file); frames.push(file); };
@@ -104,9 +103,9 @@ try {
   await tab.send("Page.enable");
   await tab.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   const index = {};
-  for (const look of LOOKS) for (const v of VARIANTS) {
-    index[`${v}-${look}`] = (await run(tab, v, look)).map((p) => path.relative(OUT, p));
-    console.log("done", v, look);
+  for (const look of LOOKS) {
+    index[look] = (await run(tab, look)).map((p) => path.relative(OUT, p));
+    console.log("done", look);
   }
   fs.writeFileSync(path.join(OUT, "frames.json"), JSON.stringify(index, null, 1));
   await tab.close();
