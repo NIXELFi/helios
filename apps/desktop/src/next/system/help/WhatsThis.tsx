@@ -183,7 +183,8 @@ export function runMode(o: { active: () => HelpModule; answer: (p: Pointed, at: 
       setWhatsThis(false);
       return;
     }
-    if (PASS.has(chord)) return;
+    // Window keys (Alt+F4, Alt+Tab, the Windows key) belong to the system.
+    if (PASS.has(chord) || e.altKey || e.metaKey) return;
     swallow(e);
     if (e.type === "keydown" && (e.key === "Enter" || e.key === " ")) {
       const f = document.activeElement;
