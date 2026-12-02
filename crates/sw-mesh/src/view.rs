@@ -370,17 +370,67 @@ pub fn choose(m: &Model, picture: Option<&Mask<'_>>) -> Choice {
     }
     // A picture that fits no view (cropped, zoomed, a bare sketch) says nothing.
     let overlap = best.overlap.unwrap_or(0.0);
-    if overlap < 0.7 && !(assembly && ahead(overlap, top, plain_score, &scores)) {
+    // Only a right way up view: a saved camera upside down is more often some
+    // other rotation than a camera.
+    let agrees = best.from != "default" && m.view.as_ref().and_then(up_axis).is_some_and(|u| u.1 && up_axis(&best.view) == Some(u));
+    if overlap < 0.7 && !(assembly && ahead(overlap, top, plain_score, &scores, agrees)) {
         return Choice { overlap: best.overlap, ..plain };
     }
     best
 }
 
+/// The model axis pointing up the screen, with its sign, when one clearly does.
+fn up_axis(v: &View) -> Option<(usize, bool)> {
+    let up = [v[1], v[4], v[7]];
+    let k = (0..3).max_by(|&a, &b| up[a].abs().total_cmp(&up[b].abs()))?;
+    (up[k].abs() >= 0.8).then_some((k, up[k] > 0.0))
+}
+
 /// An assembly's picture often shows what is hidden or not loaded here (a car with
 /// its bounding boxes), so the right view fits it only half. It is still the right
-/// one when it stands alone: a third better than every other, and far better than
-/// the isometric it would be turned to instead, which lays a car on its side.
-fn ahead(overlap: f64, top: f64, plain: f64, scores: &[f64]) -> bool {
+/// one when it stands alone: a quarter better than every other, and far better
+/// than the isometric it would be turned to instead, which lays a car on its side.
+/// A view the saved camera agrees with (the same axis up) need not stand alone:
+/// a car modelled Z up has a Y up view that fits its picture nearly as well,
+/// lying on its side.
+fn ahead(overlap: f64, top: f64, plain: f64, scores: &[f64], agrees: bool) -> bool {
     let next = scores.iter().copied().filter(|s| *s < top).fold(0.0, f64::max);
-    overlap >= 0.45 && top > next * 1.25 && top > plain * 1.5
+    overlap >= 0.45 && (top > next * 1.25 || agrees) && top > plain * 1.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn up_is_the_axis_the_camera_clearly_has_up() {
+        assert_eq!(up_axis(&ISO), Some((1, true)));
+        // A car seen three quarters from the front, Z up.
+        let car = [-0.667, -0.218, 0.712, 0.744, -0.166, 0.647, -0.022, 0.962, 0.273];
+        assert_eq!(up_axis(&car), Some((2, true)));
+        let tilted = [1.0, 0.0, 0.0, 0.0, 0.7, -0.714, 0.0, 0.714, 0.7];
+        assert_eq!(up_axis(&tilted), None);
+    }
+
+    #[test]
+    fn a_view_the_camera_agrees_with_need_not_stand_alone() {
+        // The scores a Z up car gave: its view first, a Y up one lying on its
+        // side close behind.
+        let scores = [0.125, 0.25, 0.194, 0.279, 0.312];
+        assert!(!ahead(0.649, 0.312, 0.125, &scores, false));
+        assert!(ahead(0.649, 0.312, 0.125, &scores, true));
+        // Agreeing is not enough when the picture hardly fits, or the
+        // isometric fits about as well.
+        assert!(!ahead(0.40, 0.312, 0.125, &scores, true));
+        assert!(!ahead(0.649, 0.312, 0.25, &scores, true));
+    }
+
+    #[test]
+    fn isometrics_are_rotations_with_the_axis_up() {
+        for (v, upside_down) in isometrics() {
+            let det = v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6]) + v[2] * (v[3] * v[7] - v[4] * v[6]);
+            assert!((det - 1.0).abs() < 1e-9);
+            assert_eq!(up_axis(&v).map(|u| !u.1), Some(upside_down));
+        }
+    }
 }
