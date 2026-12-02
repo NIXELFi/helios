@@ -185,6 +185,11 @@ export function setWaiting(w: CarState["waiting"]): void {
   if (cur.waiting === w || (cur.waiting && w && cur.waiting.carId === w.carId && cur.waiting.vaultId === w.vaultId && cur.waiting.why === w.why)) return;
   carStore.set({ ...cur, waiting: w });
 }
+/** A sentence beside the switcher, for a moment. */
+export function sayCar(text: string): void {
+  const cur = carStore.get();
+  if (cur.uid) carStore.set({ ...cur, said: { text, at: Date.now() } });
+}
 export function clearSaid(): void {
   const cur = carStore.get();
   if (cur.said) carStore.set({ ...cur, said: null });

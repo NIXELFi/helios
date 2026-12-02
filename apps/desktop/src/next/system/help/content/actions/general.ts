@@ -32,7 +32,7 @@ export const SHELL_ACTIONS: readonly ActionHelp[] = [
   { id: "shell.open-place", label: /^Open [A-Z0-9][^]*$/, in: ["shell"], text: "Opens this place. The key at the right goes there from anywhere." },
   { id: "shell.window", label: ["Restore", "Maximize", "Minimize", "Close"], in: ["shell"], text: "The window's own buttons." },
   { id: "shell.car-keep", label: "Keep the vault where it is", text: "The car stays switched, the vault does not: it stops waiting and stays on the vault that is open, also after a restart. Choosing the car again goes back to its vault.", topic: "cars" },
-  { id: "shell.car-now", label: "Switch the vault now", text: "Opens the car's vault now, although something is open in the Vault: a check in line, a plan or a question. What you typed in a note is kept. It still waits for files being sent or got.", topic: "cars" },
+  { id: "shell.car-now", label: "Switch the vault now, closing what is open", text: "Opens the car's vault now and closes what is open in the Vault: a check in line, a plan or a question. A check in note you typed comes back when you open that line again. It still waits for files being sent or got.", topic: "cars" },
 ];
 
 /** Search. */

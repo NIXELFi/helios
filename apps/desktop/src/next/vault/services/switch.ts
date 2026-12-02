@@ -19,6 +19,11 @@ export const vaultBusy = (): boolean => anyBusy() || syncStore.get()?.status.bus
 export const heldStore = makeStore(false);
 export const setVaultHeld = (on: boolean): void => heldStore.set(on);
 export const vaultHeld = (): boolean => heldStore.get();
+/**
+ * What holds: a line, plan or question open in the Vault. On screen or not: a
+ * hidden Vault stays mounted, and a switch would draw it again with the line gone.
+ */
+export const holdsFor = (o: { line: unknown; ask: unknown; plan: unknown }): boolean => !!(o.line || o.ask || o.plan);
 
 /**
  * Opens another vault, from outside the Vault, where it was left on this

@@ -31,7 +31,7 @@ export function carMenu(o: { seasons?: readonly { id: string; name: string }[]; 
     ...(past.length ? ["-" as const, { head: "Past seasons" }, ...past.map(item)] : []),
     ...(w ? [
       "-" as const,
-      { label: "Switch the vault now", why: w.why === "busy" ? "Files are still being sent or got." : null, run: switchVaultNow },
+      { label: "Switch the vault now, closing what is open", why: w.why === "busy" ? "Files are still being sent or got." : null, run: switchVaultNow },
       { label: "Keep the vault where it is", run: keepVault },
     ] : []),
   ];

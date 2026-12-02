@@ -13,7 +13,7 @@
 import { jobsStore } from "../../vault/services/jobs";
 import { syncStore, vaultStore } from "../../vault/services/store";
 import { heldStore, switchVaultTo, vaultBusy, vaultHeld } from "../../vault/services/switch";
-import { carStore, carsInVault, chooseCar, currentCarOf, keptVault, setKeptVault, setWaiting } from "./store";
+import { carStore, carsInVault, chooseCar, currentCarOf, keptVault, sayCar, setKeptVault, setWaiting } from "./store";
 
 /** Calls `on(id)` when the current car is another one; not for the car already there. */
 function onCarChange(on: (id: string | null) => void): () => void {
@@ -72,7 +72,7 @@ export function bridgePm(pm: PmLike, unknown: () => void = () => {}): () => void
  * picked: a vault of no car (a past year) that is open then stays, unless it is
  * `was`, the vault the car was in before.
  */
-interface Want { carId: string; start: boolean; was: string | null }
+interface Want { carId: string; start: boolean; was: string | null; /** Said once its vault is open. */ note?: string }
 
 let controls: { keep: () => void; now: () => void } | null = null;
 /** Stop waiting for the vault: it stays where it is, also after a restart; the car stays switched. */
@@ -109,6 +109,8 @@ export function bridgeVault(): () => void {
     if (!car?.vaultId) return drop(); // no vault is known for it: the vault stays
     const v = vaultStore.get();
     if (!v || v.vaultsState === "loading") return;
+    // An ask that can no longer land (its vault left the list) holds nothing up.
+    if (requested && !v.vaults.some((x) => x.id === requested)) requested = null;
     if (requested && requested !== car.vaultId) return; // an earlier ask lands first, then this goes again
     if (v.vaultId === car.vaultId) {
       if (st.uid) setKeptVault(st.uid, car.id, null);
@@ -124,6 +126,8 @@ export function bridgeVault(): () => void {
     }
     if (vaultBusy()) return setWaiting({ carId: car.id, vaultId: car.vaultId, why: "busy" });
     if (!force && vaultHeld()) return setWaiting({ carId: car.id, vaultId: car.vaultId, why: "held" });
+    // Taken first: the vault can answer within the call, and that drops `want`.
+    const note = want.note;
     requested = car.vaultId;
     const no = switchVaultTo(car.vaultId, { force });
     if (no) {
@@ -131,11 +135,13 @@ export function bridgeVault(): () => void {
       return setWaiting({ carId: car.id, vaultId: car.vaultId, why: vaultBusy() ? "busy" : "held" });
     }
     drop();
+    if (note) sayCar(note);
   };
 
   const offCar = onCarChange((id) => {
     const st = carStore.get();
     want = id ? { carId: id, start: st.cause === "start", was: null } : null;
+    if (!id) requested = null; // signed out
     linkCar = id;
     link = currentCarOf(st)?.vaultId ?? null;
     setWaiting(null);
@@ -146,7 +152,7 @@ export function bridgeVault(): () => void {
     const car = currentCarOf(st);
     if (car && car.id === linkCar && car.vaultId !== link) {
       // The server says the car is in another vault now (re-pointed in Admin, or last time's list was old).
-      want = { carId: car.id, start: true, was: link };
+      want = { carId: car.id, start: true, was: link, note: `${car.name}'s vault was changed in Admin. Its new vault is open.` };
       link = car.vaultId;
     }
     if (st.pickSeq !== seenPick) {
@@ -160,6 +166,7 @@ export function bridgeVault(): () => void {
   });
   const offVault = vaultStore.subscribe(() => {
     const id = vaultStore.get()?.vaultId ?? null;
+    if (!vaultStore.get()) requested = null; // signed out, or the vault went away
     const prev = lastVault;
     lastVault = id;
     if (requested && id === requested) {

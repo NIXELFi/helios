@@ -9,7 +9,7 @@ import { NxScope } from "../../../kit";
 import { nav } from "../../../shell/nav";
 import { jobs } from "../../../vault/services/jobs";
 import { syncStore, vaultStore, type VaultServices } from "../../../vault/services/store";
-import { setVaultHeld } from "../../../vault/services/switch";
+import { holdsFor, setVaultHeld } from "../../../vault/services/switch";
 import { KEY_GROUPS, shownRows } from "../../settings/keyRows";
 import { AGORA_CAR_KEY, bridgeAgora, bridgePm, bridgeVault, keepVault, switchVaultNow, type PmSnap } from "../bridge";
 import { CarSwitch, carMenu, openCarMenu } from "../CarSwitch";
@@ -397,7 +397,7 @@ describe("M1: the vault never switches under the person's hands", () => {
     chooseCar("ev");
     expect(v.setVault).not.toHaveBeenCalled();
     expect(carStore.get().waiting).toEqual({ carId: "ev", vaultId: "vB", why: "held" });
-    const now = itemOf(carMenu(), "Switch the vault now");
+    const now = itemOf(carMenu(), "Switch the vault now, closing what is open");
     expect(now?.why ?? null).toBeNull();
     act(() => switchVaultNow());
     expect(v.setVault).toHaveBeenCalledWith("vB");
@@ -428,7 +428,7 @@ describe("M1: the vault never switches under the person's hands", () => {
     jobs.file("f1", { verb: "checkin", phase: "running" });
     chooseCar("ev");
     expect(carStore.get().waiting?.why).toBe("busy");
-    expect(itemOf(carMenu(), "Switch the vault now")?.why).toMatch(/sent or got/);
+    expect(itemOf(carMenu(), "Switch the vault now, closing what is open")?.why).toMatch(/sent or got/);
     switchVaultNow();
     expect(v.setVault).not.toHaveBeenCalled();
     off();
@@ -552,5 +552,75 @@ describe("L6: the key", () => {
     expect(has()).toBe(false);
     setCars(UID, [IC, EV]);
     expect(has()).toBe(true);
+  });
+});
+
+/* ---------- re-review ---------- */
+
+describe("N1: a hidden Vault with something open still holds", () => {
+  it("an open line, plan or question holds, whether the Vault is on screen or not", () => {
+    expect(holdsFor({ line: { kind: "checkin" }, ask: null, plan: null })).toBe(true);
+    expect(holdsFor({ line: null, ask: { kind: "discard" }, plan: null })).toBe(true);
+    expect(holdsFor({ line: null, ask: null, plan: { op: "get" } })).toBe(true);
+    expect(holdsFor({ line: null, ask: null, plan: null })).toBe(false);
+  });
+});
+
+describe("N2: Switch the vault now says what it closes", () => {
+  it("names closing what is open", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    setVaultHeld(true);
+    chooseCar("ev");
+    expect(labelsOf(carMenu())).toContain("Switch the vault now, closing what is open");
+    off();
+  });
+});
+
+describe("N3: an ask that cannot land does not block the next", () => {
+  const three = () => {
+    startCars(UID);
+    setCars(UID, [IC, EV, car("x", "Gamma", { vaultId: "vX" })]);
+    chooseCar("ic");
+  };
+  it("the asked vault left the list", () => {
+    three();
+    const v = fakeVault({ vaultId: "vA", later: true });
+    const off = bridgeVault();
+    chooseCar("ev");
+    vaultStore.set({ ...vaultStore.get()!, vaults: [{ id: "vA" }, { id: "vX" }] } as unknown as VaultServices);
+    chooseCar("x");
+    expect(v.setVault).toHaveBeenLastCalledWith("vX");
+    off();
+  });
+  it("signed out and in again", () => {
+    three();
+    const v = fakeVault({ vaultId: "vA", later: true });
+    const off = bridgeVault();
+    chooseCar("ev");
+    startCars(null);
+    // Back in on Gamma (picked elsewhere meanwhile): the ask for vB from before must not hold it up.
+    localStorage.setItem(rememberKey(UID), "x");
+    startCars(UID);
+    setCars(UID, [IC, EV, car("x", "Gamma", { vaultId: "vX" })]);
+    expect(v.setVault).toHaveBeenLastCalledWith("vX");
+    off();
+  });
+});
+
+describe("N4: a vault re-pointed in Admin says so", () => {
+  it("shows the bubble when the vault moves because the link changed", () => {
+    startCars(UID);
+    setCars(UID, [IC, EV]);
+    chooseCar("ic");
+    const v = fakeVault({ vaultId: "vA" });
+    const off = bridgeVault();
+    setCars(UID, [{ ...IC, vaultId: "vX" }, EV]);
+    expect(v.setVault).toHaveBeenCalledWith("vX");
+    expect(carStore.get().said?.text).toBe("Alpha 9's vault was changed in Admin. Its new vault is open.");
+    off();
   });
 });
