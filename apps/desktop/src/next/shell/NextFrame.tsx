@@ -279,8 +279,10 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.back)]: (e) => (isEditable(e.target) ? false : back()),
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
-      // Only with more than one car: otherwise the key is left to whoever wants it.
-      [normalChord(KEYS.car)]: () => openCarMenu(),
+      // Always taken, also with one car: WebView2 would print the page.
+      [normalChord(KEYS.car)]: () => {
+        openCarMenu();
+      },
       F1: () => setHelp((h) => !h),
       // What is this, for anything on screen: the next press explains, Esc stops.
       "Shift+F1": () => {
@@ -322,6 +324,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
     };
     const onBubble = (e: KeyboardEvent) => {
       if (whatsThisOn()) return;
+      // Under a dialog too: never the print dialog of the web view.
+      if (chordOf(e) === normalChord(KEYS.car)) e.preventDefault();
       if (dispatchModuleKey(e, sRef.current.active)) return;
       // Only when the module did not answer Undo itself, so it never undoes twice.
       if (pressNoteUndo(e, sRef.current.active)) return;

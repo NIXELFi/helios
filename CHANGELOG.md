@@ -34,7 +34,7 @@ follow [semver](https://semver.org/).
 - New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
 - New look: Search also finds Help's own pages.
 - New look: one car for the whole window. Its name is at the top of the sidebar (or of the bar when the sidebar is hidden); press it, or Ctrl+Shift+P (Cmd+Shift+P on a Mac), to switch. Projects, the Vault, Agora and Today all follow, and it is remembered on this computer. With one car it only shows the name.
-- New look: switching cars opens that car's vault, where you left it, when Admin, Cars knows the car's master assembly. While files are being sent or got the vault waits and switches when they are done; the menu can keep it where it is.
+- New look: switching cars opens that car's vault, where you left it, when Admin, Cars knows the car's master assembly. While files are being sent or got, or while a check in line, plan or question is open in the Vault, the vault waits and switches when they are done or closed; the menu can switch it now (never during a transfer) or keep it where it is, also after a restart.
 - New look: opening a task or a file of the other car (from Search, a notification or the Vault's menu) switches the car with it, and says so beside the switcher.
 
 ### Changed

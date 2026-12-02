@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { Mark, keyText } from "../../kit";
 import { Keys } from "../Panel";
-import { KEY_GROUPS, chordsText, isRange, type KeyGroup } from "../settings/keyRows";
+import { KEY_GROUPS, chordsText, isRange, shownRows, type KeyGroup } from "../settings/keyRows";
 import type { Block } from "./model";
 import { markHelp, pieces } from "./registry";
 
@@ -21,7 +21,7 @@ export function KeyTable({ groups }: { groups: readonly KeyGroup[] }) {
         <section key={g.title} aria-label={g.title}>
           <h3 className="nx-h-pane">{g.title}</h3>
           <ul>
-            {g.rows.map((r) => {
+            {shownRows(g).map((r) => {
               const t = chordsText(r);
               return (
                 <li key={r.act}>

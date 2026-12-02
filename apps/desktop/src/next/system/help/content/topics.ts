@@ -114,7 +114,7 @@ export const TOPICS: readonly HelpTopic[] = [
         "Today shows that car's plan and vault.",
       ] },
       { p: "Opening something of the other car, a task from Search or a file from a notice, switches to that car. The switcher says so for a moment." },
-      { note: "While files are being sent or got, the vault waits: it switches when they are done. The switcher shows a turning mark until then, and its menu can keep the vault where it is." },
+      { note: "While files are being sent or got, or while a line, plan or question is open in the Vault, the vault waits: it switches when they are done or closed. The switcher shows a turning mark until then. Its menu can switch the vault now (never during a transfer) or keep it where it is." },
       { p: "Helios remembers the car on this computer, for your account." },
     ],
     related: ["vault", "pm", "agora"],

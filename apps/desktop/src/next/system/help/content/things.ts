@@ -47,7 +47,7 @@ export const THINGS: readonly ThingHelp[] = [
   { id: "notes.note", in: "amethyst", title: "A note", text: "A file of the notes folder.", topic: "amethyst", menuHas: ["Show in the graph", "Copy link to it"] },
   { id: "games.game", in: "games", title: "A game", text: "Play it, or see who is ahead.", topic: "games", menuHas: ["Show standings"] },
   { id: "search.result", in: "search", title: "A search result", text: "Something Search found. Enter opens it.", topic: "search", menuHas: ["Open"] },
-  { id: "shell.car", in: "shell", title: "The car Helios is on", text: "Projects, Vault, Agora and Today show this car. Choose another to switch all of them; a vault that is sending files switches when it is done.", topic: "cars", menuHas: ["Keep the vault where it is"] },
+  { id: "shell.car", in: "shell", title: "The car Helios is on", text: "Projects, Vault, Agora and Today show this car. Choose another to switch all of them; a vault that is sending files switches when it is done.", topic: "cars", menuHas: ["Keep the vault where it is", "Switch the vault now"] },
   { id: "shell.account", in: "shell", title: "You and Helios", text: "Settings, how it looks, help, and your account.", topic: "help", menuHas: ["Settings...", "Sign out"] },
   { id: "shell.place", in: "shell", title: "A place in the sidebar", text: "One part of Helios. The key beside it goes there from anywhere.", topic: "start", menuHas: [/^Open [A-Z0-9][^]*$/] },
 ];
