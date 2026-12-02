@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconX } from "@tabler/icons-react";
-import { Button, Command, DateField, Inspector, OS, Popup, ReachLine, Stage, TextArea, TextField, ToolButton, buttonOrder, moneyText, readStored, writeStored } from "../../kit";
+import { Button, Command, DateField, Inspector, OS, Popup, Stage, TextArea, TextField, ToolButton, buttonOrder, moneyText, readStored, writeStored } from "../../kit";
 import { useBusy } from "../../shell";
 import { addItems, can, subteamsOfCar, updateItem, type Item, type Priority } from "../../../modules/purchasing/lib/api";
 import { centsToInput, typedCents } from "../../../modules/purchasing/lib/money";
@@ -109,7 +109,7 @@ function Fields({ a, d, set, problem, fixedTeam, first }: { a: AgoraServices; d:
   );
 }
 
-/** Mod Enter saves, never sends. */
+/** Mod Enter does the form's filled button. */
 const modEnter = (e: React.KeyboardEvent): boolean => {
   if (e.key !== "Enter" || !(OS === "mac" ? e.metaKey : e.ctrlKey)) return false;
   e.preventDefault();
@@ -121,7 +121,11 @@ const modEnter = (e: React.KeyboardEvent): boolean => {
 export const addedAs = (i: Item, w: { title: string; car: string; team: string }, uid: string | null): boolean =>
   i.title.trim() === w.title && i.requester_id === uid && i.item_allocations.some((x) => x.project_id === w.car && x.subteam_id === w.team);
 
-/** A new request. Save keeps it (yours, nobody is told); Send opens a line that says who is. */
+/** Who a sent request goes to, said before it is sent. */
+export const approversText = (required: number): string =>
+  `${required === 1 ? "One exec" : required === 2 ? "Two execs" : `${required} execs`} must approve. Every exec is told.`;
+
+/** A new request. Send for approval is the filled button and says beside it who is told; Save draft keeps it (yours, nobody is told). */
 export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: AgoraServices; seed: Ui["seed"]; home: { car: string | null; team: string | null }; onDraft: (d: Draft | null) => void; onDone: (id: string | null) => void; onClose: () => void }) {
   const [d, setD] = useState<Draft>(() => {
     const base = emptyDraft(home.car, home.team);
@@ -133,7 +137,6 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const [keeps] = useState(() => !seed || !readStored<Partial<Draft> | null>(keyOf(a.uid), null));
   const keep = (x: Draft | null) => { if (keeps) writeStored(keyOf(a.uid), x); };
   const [problem, setProblem] = useState<ReturnType<typeof draftProblem>>(null);
-  const [line, setLine] = useState(false);
   const [busy, setBusy] = useState<"save" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
@@ -158,45 +161,42 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
   const go = async (ready: boolean) => {
     if (again.lost || busy) return;
     const bad = draftProblem(d);
-    if (bad) { setProblem(bad); setLine(false); return; }
+    if (bad) { setProblem(bad); return; }
     again.clear();
     setBusy(ready ? "send" : "save");
     setError(null);
     let id: string | null = null;
     const had = ids(a.pur.items);
     const r = await act("agora:new", async () => { id = (await addItems(a.client, d.car!, d.team!, [rowOfDraft(d, a.pur.vendors)], ready))[0] ?? null; }, { quiet: true });
-    if (again.took(r, had, { title: d.title.trim(), car: d.car!, team: d.team!, ready })) { setBusy(null); setLine(false); return; }
+    if (again.took(r, had, { title: d.title.trim(), car: d.car!, team: d.team!, ready })) { setBusy(null); return; }
     if (r !== true) { setBusy(null); setError(r); return; }
     keep(null);
     say(ready ? `${d.title.trim()} is waiting for votes.` : `Saved ${d.title.trim()}. It is not sent.`);
     if (alive.current) { setBusy(null); onDone(id); }
   };
-  const bad = draftProblem(d);
+  const over = line_ && total !== null && remaining(line_) - total < 0 ? total - remaining(line_) : null;
   return (
     <Inspector label="New request" className="nx-ag-form" foot={
       <div className="nx-ag-ffoot">
-        {line ? (
-          <ReachLine commit="Send" testId="send-request" busy={busy === "send"} error={error} why={a.off} onClose={() => { setLine(false); setError(null); }} onCommit={() => void go(true)}>
-            <b className="nx-b6">{d.quantity && d.quantity !== "1" ? `${d.quantity} ` : ""}{d.title.trim()}</b>{total !== null ? `, ${moneyText(total)}` : ", no price yet"}. {a.rule.required === 1 ? "One exec" : a.rule.required === 2 ? "Two execs" : `${a.rule.required} execs`} must approve. Every exec is told.
-            {line_ && total !== null && remaining(line_) - total < 0 && <span className="nx-danger nx-block">{moneyText(total - remaining(line_))} over the budget.</span>}
-          </ReachLine>
-        ) : (
-          <>
-            {(error ?? again.text) && <p className="nx-danger" role="alert">{error ?? again.text}</p>}
-            {same && !again.lost && <p className="nx-q nx-s12">Already on the list: {same.code}, {nowText(same, a.pur.approvals, a.rule).toLowerCase()}.</p>}
-            <div className="nx-actions">
-              {again.lost ? again.button : buttonOrder(
-                <Button key="s" kind="filled" testId="request-save" keys="Mod+Enter" busy={busy === "save"} why={a.off} onClick={() => void go(false)}>Save</Button>,
-                <Button key="a" why={a.off} onClick={() => { if (bad) setProblem(bad); else { setError(null); setLine(true); } }}>Send for approval...</Button>,
-              )}
-            </div>
-          </>
+        {(error ?? again.text) && <p className="nx-danger" role="alert">{error ?? again.text}</p>}
+        {same && !again.lost && <p className="nx-q nx-s12">Already on the list: {same.code}, {nowText(same, a.pur.approvals, a.rule).toLowerCase()}.</p>}
+        {!again.lost && (
+          <p className="nx-q nx-s12" data-t="send-facts">
+            {total !== null ? `${moneyText(total)}. ` : "No price yet. "}{approversText(a.rule.required)}
+            {over !== null && <span className="nx-danger nx-block">{moneyText(over)} over the budget.</span>}
+          </p>
         )}
+        <div className="nx-actions">
+          {again.lost ? again.button : buttonOrder(
+            <Button key="a" kind="filled" testId="send-request" keys="Mod+Enter" busy={busy === "send"} why={a.off} onClick={() => void go(true)}>Send for approval</Button>,
+            <Button key="s" testId="request-save" busy={busy === "save"} why={a.off} onClick={() => void go(false)}>Save draft</Button>,
+          )}
+        </div>
       </div>
     }>
       <Stage className="nx-ag-stage" label="Request"><Slip d={slipOfDraft(d)} /></Stage>
       <div className="nx-ag-head nx-ag-formhead"><h2 className="nx-h-obj">New request</h2><ToolButton icon={IconX} label="Close" tip={typed(d) ? (keeps ? "Close, keeps what you typed" : "Close without keeping this copy") : "Close"} onClick={onClose} /></div>
-      <div className="nx-ag-body nx-ag-fields" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (modEnter(e)) { if (!line && !a.off) void go(false); } }}>
+      <div className="nx-ag-body nx-ag-fields" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (modEnter(e)) { if (!a.off) void go(true); } }}>
         <Fields a={a} d={d} set={set} problem={problem} first={first} />
         {typed(d) && <Command onClick={() => { setD(emptyDraft(d.car, d.team)); again.clear(); setProblem(null); first.current?.focus(); }}>Clear</Command>}
       </div>

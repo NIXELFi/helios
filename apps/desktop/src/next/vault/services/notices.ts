@@ -87,7 +87,7 @@ export function useVaultNotices(v: VaultServices, vaultId: VaultId | null): void
     addNotice({ id: "autoadd", text: `${count(fails.length, "A new file was", `${fails.length} new files were`)} not added to the vault.`, names: fails.map((f) => f.name), detail: clean(fails[0]!.error), attention: true });
   }, [fails]);
 
-  const { items, markAllRead } = useNotifications(vaultId ?? undefined, v.watched.watched, v.files ?? []);
+  const { items, markAllRead, markRead } = useNotifications(vaultId ?? undefined, v.watched.watched, v.files ?? []);
   const { open } = useShell();
   const openRef = useRef(open);
   openRef.current = open;
@@ -108,9 +108,10 @@ export function useVaultNotices(v: VaultServices, vaultId: VaultId | null): void
           at: new Date(n.at),
           person: n.actorId ? who : null,
           unread: !n.read,
+          read: () => markRead(n.id),
           open: () => openRef.current("vault", n.kind === "deleted" ? { kind: "deleted" } : { kind: "file", fileId: n.fileId }),
         };
       }),
-  }), [items, markAllRead, me, nameOf]);
+  }), [items, markAllRead, markRead, me, nameOf]);
   usePublishNotices(source);
 }

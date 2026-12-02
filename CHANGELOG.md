@@ -27,6 +27,11 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- New look, Agora: a new purchase request has Send for approval as its main button (Ctrl+Enter), with the total and who must approve shown beside it. Save draft keeps it without telling anyone.
+- New look, Vault: Ctrl+E on several files checks them all out at once when each one simply can. Files that are edited here, open, held by somebody, a folder, or more than 20 still show the plan first.
+- New look: opening a person from Search lists their open tasks across every subteam in Projects.
+
 ### Fixed
 - Updates: "What is new" shows the release's notes again, not only its number, in both looks.
 - New look: a selected row in a list you are not typing in was hard to see; it now has a bar at its start as well as its fill.
@@ -35,6 +40,13 @@ follow [semver](https://semver.org/).
 - New look: small print grows with the rest of the text on Windows.
 - New look: with Windows contrast themes on, Admin, Store, Sim and Search keep their selections, bars and ticks, and selected rows in Agora and Projects keep their marks. More contrast now also reaches the Agora request slip.
 - New look: the Projects graph's small map shows status in the same colours as the list.
+- New look, Settings: the Projects view keys name the views in the order Ctrl+1 to 9 opens them.
+- New look: the "let me in" note says where to look: Admin, People, in the sidebar.
+- New look, Agora: every one of your subteams is in the sidebar; past the first three they fold under More.
+- New look: a plain message no longer pushes an Undo or an error off the screen. It shows above them, and they stay after it goes.
+- New look: Ctrl+Z presses the Undo on the message in every module, not only in some.
+- New look: opening a notification marks it read, for Projects and watched files. Agora notifications are still read all at once.
+- New look, Logs: a classic layout keeps channels that were laid over each other on one pane, and its tiles in their order. The message names the kinds of tiles that did not come over.
 
 ## [6.9.0] - 2026-12-01
 

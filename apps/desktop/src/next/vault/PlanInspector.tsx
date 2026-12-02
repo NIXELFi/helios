@@ -9,7 +9,7 @@ import { DeleteLine, MoveLine } from "./Lines";
 import { giveBackAll } from "./menus";
 import { MiniOf } from "./FileInspector";
 import { Roving } from "./Roving";
-import { nextNum, planCheckIn, planCheckOut, planGet, type PlanRow } from "./plan";
+import { HUGE, nextNum, planCheckIn, planCheckOut, planGet, type PlanRow } from "./plan";
 import { bytesOf } from "./rows";
 import { useRuns } from "./services/jobs";
 import { vaultStore } from "./services/store";
@@ -40,8 +40,7 @@ const bare = (name: string): string => splitName(name)[0];
 export const nameList = (names: readonly string[]): string => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 const NONE: ReadonlyMap<string, string> = new Map();
-/** More than this is not decided in passing. */
-export const HUGE = 20;
+export { HUGE } from "./plan";
 
 /** Several files: what each will do, one note, one button. The list that is shown is the list that runs. */
 export function PlanInspector({ plan, files, foot, pick }: { plan: Plan | null; files: VaultFile[]; foot?: ReactNode; /** A key asked for the plan of these files: an act, or just the keyboard. */ pick?: { op: PlanOp | null; key: string; n: number } | null }) {

@@ -8,7 +8,7 @@ import "./system.css";
 
 /** What a person sends to whoever can let them in. Only what this account knows. */
 export function noteToSend(name: string, email: string | null, team: string | null): string {
-  return `I signed up for Helios as ${name}${email ? ` (${email})` : ""}${team ? ` for ${team}` : ""}. Can you let me in? It is in Helios under Tools, Admin, People.`;
+  return `I signed up for Helios as ${name}${email ? ` (${email})` : ""}${team ? ` for ${team}` : ""}. Can you let me in? It is in Helios under Admin, People, in the sidebar.`;
 }
 
 /** Signed in, and not let in yet. Says where it stands; names nobody, because a waiting account cannot know who leads. */

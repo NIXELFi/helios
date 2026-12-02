@@ -19,6 +19,7 @@ import { usePrefs, DEFAULT_PREFS } from "../../../lib/prefs";
 import type { ShellServices } from "../../shell";
 import { clock, quietParts, toHhmm, toMinutes } from "../settings/QuietDay";
 import { KEY_GROUPS, isRange } from "../settings/keyRows";
+import { VIEW_IDS, VIEW_WORD } from "../../projects/place";
 import { capsOf } from "../settings/Shortcuts";
 import { paneOf } from "../settings/SettingsPanel";
 import { authWords, dayText, noteLines, plainManual, releaseDay, updateLine } from "../words";
@@ -93,6 +94,12 @@ describe("settings", () => {
     expect(isRange(layouts)).toBe(true);
     expect([...capsOf(layouts)].filter((c) => /\d/.test(c))).toHaveLength(9);
   });
+  it("Projects view keys name the views in the order the keys open them", () => {
+    const views = KEY_GROUPS.find((g) => g.title === "Projects")!.rows.find((r) => r.chords[0] === "Mod+1")!;
+    expect(views.act.split(", ")).toEqual(VIEW_IDS.map((v) => VIEW_WORD[v]));
+    expect(views.act.startsWith("Dashboard, Table, Board, Calendar")).toBe(true);
+    expect(views.chords).toEqual(["Mod+1", `Mod+${VIEW_IDS.length}`]);
+  });
 });
 
 describe("teams", () => {
@@ -102,6 +109,8 @@ describe("teams", () => {
     learnTeams([{ name: "Robotics", code: "ROB" }]);
     expect(teamCode("Robotics")).toBe("ROB");
     expect(noteToSend("Theo", "t@x.edu", "Suspension")).toContain("as Theo (t@x.edu) for Suspension");
+    expect(noteToSend("Theo", null, null)).toContain("under Admin, People");
+    expect(noteToSend("Theo", null, null)).not.toContain("Tools");
   });
 });
 

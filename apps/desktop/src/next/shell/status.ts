@@ -62,6 +62,8 @@ export interface Notice {
   picture?: ReactNode;
   unread: boolean;
   open?: () => void;
+  /** Marks this one read, when its source can do one alone. Opening it does. */
+  read?: () => void;
   action?: { label: string; run: () => void };
 }
 export interface NoticeSource {

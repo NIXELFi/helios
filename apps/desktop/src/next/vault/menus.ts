@@ -14,6 +14,10 @@ import { checkInWhy, checkOutWhy, deleteWhy, getFileWhy, getVersionWhy, getWhy, 
 import { bytesOf, type LocalWhy, type Row } from "./rows";
 import { hasEdits, isCad, type FileState } from "./state";
 import { vaultStore } from "./services/store";
+import { jobsStore } from "./services/jobs";
+import { runText } from "./services/verbs";
+import { quickCheckOut } from "./plan";
+import { bytesWhy } from "./guards";
 import { IS_WINDOWS } from "../../lib/platform";
 import { named } from "./words";
 
@@ -102,15 +106,45 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   ];
 }
 
+/**
+ * Several files, each of which a check out simply takes: no plan, it runs. Anything
+ * edited here, open, held by somebody, still being asked, or more than a handful
+ * gets the plan, where it is said first. Null then.
+ */
+export function quickCheckOutOf(b: Pick<Browser, "v">, files: readonly VaultFile[]): string[] | null {
+  const { v } = b;
+  if (writeWhy(v) ?? (v.vaultPath ? bytesWhy(v) : null)) return null;
+  const rows = files.flatMap((file) => { const st = v.states.get(file.id); return st && !checkOutWhy(v, file, st, true) ? [{ file, st }] : []; });
+  const ids = quickCheckOut(rows, files.length, v.nameOf, v.asked);
+  if (!ids) return null;
+  const busy = jobsStore.get().runs.some((r) => r.phase !== "done" && r.ids.some((id) => ids.includes(id)));
+  return busy ? null : ids;
+}
+/** Checks out these at once, and the note says what went, with a Give back. */
+export function checkOutAll(b: Browser, ids: readonly string[]): void {
+  void b.v.verbs.checkOutMany(ids).then((r) => {
+    if (!r) return;
+    const took = r.done ?? [];
+    const bad = r.outcomes.some((o) => o.kind === "failed") || r.stopped;
+    b.say({
+      text: runText({ id: 0, op: "checkout", ids: [...ids], phase: "done", progress: null, stopping: false, result: r, at: 0 }),
+      ...(bad ? { tone: "error" as const } : {}),
+      ...(took.length ? { action: { label: "Give back", run: () => giveBackAll(b, took) }, still: () => took.some((id) => vaultStore.get()?.states.get(id)?.who === "me") } : {}),
+    });
+  });
+}
+
 function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   const { v } = b;
   const files = ids.map((id) => v.fileById.get(id)).filter((f): f is NonNullable<typeof f> => !!f);
   const states = files.map((f) => v.states.get(f.id)!).filter(Boolean);
   const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
+  const quick = quickCheckOutOf(b, files);
   return [
     { head: plural(files.length, "file") },
     get.length ? { label: `Get ${get.length}, ${sizeText(bytesOf(get))}`, why: getWhy(v), run: () => b.get(get.map((f) => f.id), editedOf(b, files)) } : null,
-    { label: "Check out...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: null, ids: files.map((f) => f.id) }) },
+    quick ? { label: `Check out ${quick.length}`, keys: "Mod+E", run: () => checkOutAll(b, quick) }
+      : { label: "Check out...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: null, ids: files.map((f) => f.id) }) },
     { label: "Check in...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: null, ids: files.map((f) => f.id) }) },
     giveBackItem(b, files.map((f) => f.id)),
     "-",

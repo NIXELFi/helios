@@ -6,6 +6,7 @@ import {
   Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
   dateText, plural, prune, readStored, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
   type DataListHandle, type ListGroup, type MenuItem, type NoteSpec, type Selection,
+  pressUndo,
 } from "../kit";
 import { ModuleBar, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
 import { ancestorsOf, filesUnder } from "../../modules/vault/data/folder-scope";
@@ -47,7 +48,7 @@ import { Compare, PartViewer } from "./Viewer";
 import { FirstRun, welcomed } from "./FirstRun";
 import { Places } from "./Places";
 import { leftFolder, leftFolderWhy } from "./leftOut";
-import { addLocals, backText, fileCommands, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
+import { addLocals, backText, checkOutAll, fileCommands, quickCheckOutOf, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
 import { filesText, getResult, named } from "./words";
 import { jobsStore, useOwn } from "./services/jobs";
 import { useVaultServices, vaultStore, type VaultServices } from "./services/store";
@@ -668,6 +669,9 @@ function BrowserView({ v }: { v: VaultServices }) {
       if (sel.ids.size > 1 && sel.hand && isList) {
         const why = writeWhy(v);
         if (why) return refuse(`${why}.`);
+        // All of them simply go: at once. Anything to decide, or many: the plan says it first.
+        const quick = [...sel.ids].some((id) => id.startsWith("folder:")) ? null : quickCheckOutOf(b, filesOf(sel.ids));
+        if (quick) return checkOutAll(b, quick);
         return askPlan("checkout");
       }
       if (!file || !st || !sel.hand || !isList) return false;
@@ -701,10 +705,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       setViewer({ kind: "compare", a: all[i]!.id, b: all[i - 1]!.id });
     },
     [KEYS.undo]: () => {
-      const n = note.note;
-      if (!n?.action || !/^(Undo|Give back)$/.test(n.action.label)) return false;
-      note.clear();
-      n.action.run();
+      if (!pressUndo(note.note, note.clear, /^(Undo|Give back)$/)) return false;
     },
   });
   const onListKey = (e: React.KeyboardEvent, lead: Row | null): boolean | void => {
@@ -1012,7 +1013,7 @@ const DAYS_MIN = 4;
  * A note leaves when what it says is over: another verb began, the server that
  * failed answers again, or its action is not possible anymore.
  */
-function useNoteLife(n: NoteSpec | null, clear: () => void, v: VaultServices) {
+function useNoteLife(n: NoteSpec | null, clear: (which?: "under") => void, v: VaultServices) {
   const cur = useRef(n);
   cur.current = n;
   const off = serverWhy(v) !== null;
@@ -1021,6 +1022,7 @@ function useNoteLife(n: NoteSpec | null, clear: () => void, v: VaultServices) {
   }, [off, clear]);
   useEffect(() => {
     if (n?.still && !n.still()) clear();
+    if (n?.under?.still && !n.under.still()) clear("under");
   }, [n, v.states, clear]);
   useEffect(() => {
     const count = () => jobsStore.get().runs.filter((r) => r.phase !== "done").length + [...jobsStore.get().files.values()].filter((f) => f.phase !== "failed").length;

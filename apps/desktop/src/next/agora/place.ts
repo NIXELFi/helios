@@ -69,3 +69,9 @@ export function readPlace(raw: unknown, a: AgoraServices): Place {
   if (p.at === "team" && !a.pur.subteams.some((s) => s.id === p.team)) return a.can.mine[0] ? { at: "team", team: a.can.mine[0].id } : { at: "all" };
   return p;
 }
+
+/** The sidebar shows a person's first subteams; the rest fold under one row, so none is lost. */
+export const TEAMS_SHOWN = 3;
+export function splitTeams<T>(teams: readonly T[]): { shown: T[]; more: T[] } {
+  return { shown: teams.slice(0, TEAMS_SHOWN), more: teams.slice(TEAMS_SHOWN) };
+}

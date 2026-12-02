@@ -69,47 +69,54 @@ export function paneFromTile(t: TileSpec): Pane[] | null {
   if (t.widgetType === "tire_grid" && /"tires\./.test(JSON.stringify(c))) return null;
   if (t.widgetType === "lap_delta") return [{ id: paneId(), kind: "delta", h: 84 }];
   if (t.widgetType === "strip_chart") {
-    const list = Array.isArray(c.channels) ? c.channels : [];
+    const list = (Array.isArray(c.channels) ? c.channels : []) as Record<string, unknown>[];
+    const chs = list.filter((ch) => ch && str(ch.id)).map((ch) => ({ id: ch.id as string, own: num(ch.yMin) && num(ch.yMax) && ch.yMax > ch.yMin ? ([ch.yMin, ch.yMax] as [number, number]) : undefined }));
+    const shared = num(c.yMin) && num(c.yMax) && c.yMax > c.yMin ? ([c.yMin, c.yMax] as [number, number]) : undefined;
+    // Laid over each other as they were, at most OVERLAY to a pane, the most a pane takes.
     const out: Pane[] = [];
-    for (const ch of list as Record<string, unknown>[]) {
-      if (!ch || !str(ch.id)) continue;
-      const own = num(ch.yMin) && num(ch.yMax) && ch.yMax > ch.yMin ? ([ch.yMin, ch.yMax] as [number, number]) : undefined;
-      // A range shared by channels of different kinds flattened all but one; each gets its own.
-      const shared = list.length === 1 && num(c.yMin) && num(c.yMax) && c.yMax > c.yMin ? ([c.yMin, c.yMax] as [number, number]) : undefined;
-      out.push({ id: paneId(), kind: "trace", channels: [ch.id], h: 100, ...(own ?? shared ? { range: (own ?? shared)! } : {}) });
+    for (let i = 0; i < chs.length; i += OVERLAY) {
+      const part = chs.slice(i, i + OVERLAY);
+      // One scale only when it was one channel, or every channel had that same one. A range shared by
+      // channels of different kinds flattened all but one: without it each keeps its own scale.
+      const range = part.length === 1 ? (part[0]!.own ?? (chs.length === 1 ? shared : undefined))
+        : part.every((x) => x.own && x.own[0] === part[0]!.own?.[0] && x.own[1] === part[0]!.own?.[1]) ? part[0]!.own : undefined;
+      out.push({ id: paneId(), kind: "trace", channels: part.map((x) => x.id), h: part.length > 1 ? 140 : 100, ...(range ? { range } : {}) });
     }
     return out.length ? out : null;
   }
   return [{ id: paneId(), kind: "widget", type: t.widgetType, config: t.config, h: widgetHeight(t.widgetType), ...(str(t.title) ? { title: t.title } : {}) }];
 }
 
-const rankOf = (p: Pane) => (p.kind !== "widget" ? 0 : p.type === "engine_bar" ? 1 : GAUGES.has(p.type) ? 2 : 3);
+/** The most channels one trace pane lays over each other. */
+export const OVERLAY = 4;
+
+/** What a tile was, in words: its own title and its kind. */
+export function tileWords(t: TileSpec | null | undefined): string {
+  const kind = t && widgetRegistry.has(t.widgetType) ? widgetRegistry.get(t.widgetType).label.toLowerCase() : "a kind Helios does not know";
+  return t?.title && t.title.toLowerCase() !== kind ? `${t.title} (${kind})` : kind;
+}
+/** `2 tiles not carried over: alarm panel, tire grid.` */
+export function skippedText(names: readonly string[]): string {
+  return `${names.length === 1 ? "1 tile" : `${names.length} tiles`} not carried over: ${[...new Set(names)].join(", ")}.`;
+}
 
 export function layoutFromWorkspace(w: Workspace): Layout {
   const panes: Pane[] = [];
   const skipped: string[] = [];
-  const label = (t: TileSpec) => t?.title || (t && widgetRegistry.has(t.widgetType) ? widgetRegistry.get(t.widgetType).label : String(t?.widgetType ?? "A tile"));
+  // In the order they were in: top to bottom, then left to right.
   const order = [...w.tiles].filter((t) => t && typeof t === "object").sort((a, b) => (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0));
   for (const t of order) {
     // The stage above the plot draws the course already, whole.
     if (t.widgetType === "gps_track" || t.widgetType === "lap_panel") continue;
     const p = paneFromTile(t);
     if (p) panes.push(...p);
-    else skipped.push(label(t));
+    else skipped.push(tileWords(t));
   }
   // One value is drawn once: a trace or an RPM bar says what a number beside it would say again.
   const said = new Set(panes.flatMap((p) => (p.kind === "trace" ? p.channels : p.kind === "widget" && p.type === "engine_bar" ? [String((p.config as { rpmChannelId?: string }).rpmChannelId)] : [])));
   for (let i = panes.length - 1; i >= 0; i--) {
     const p = panes[i]!;
     if (p.kind === "widget" && (p.type === "numeric_readout" || p.type === "round_gauge") && said.has(String((p.config as { channelId?: string }).channelId))) panes.splice(i, 1);
-  }
-  // Traces first, so the plot is on screen without scrolling past gauges.
-  panes.sort((a, b) => rankOf(a) - rankOf(b));
-  const tps = panes.findIndex((p) => p.kind === "trace" && p.channels[0] === "engine.tps");
-  const aps = panes.findIndex((p) => p.kind === "trace" && p.channels[0] === "engine.aps");
-  if (tps >= 0 && aps >= 0 && Math.abs(tps - aps) === 1 && panes.length > 2) {
-    const [x] = panes.splice(Math.max(tps, aps), 1);
-    panes.push(x!);
   }
   const packed: Pane[] = [];
   for (const p of panes) {
