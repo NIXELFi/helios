@@ -1,0 +1,18 @@
+[package]
+name = "pdm-sw-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pdm-core = { path = "../pdm-core" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+cfb = { workspace = true }
+flate2 = "1"
+memchr = "2"
+png = "0.18"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+cfb = { workspace = true }

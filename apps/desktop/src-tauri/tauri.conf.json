@@ -1,0 +1,81 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Helios",
+  "version": "6.9.0",
+  "identifier": "edu.asu.sdm.helios",
+  "build": {
+    "beforeDevCommand": "pnpm vite:dev",
+    "beforeBuildCommand": "pnpm vite:build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Helios",
+        "width": 1600,
+        "height": 1000,
+        "backgroundColor": "#0E0E10",
+        "resizable": true,
+        "dragDropEnabled": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 14
+        }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost plugin: http://plugin.localhost https://*.supabase.co wss://*.supabase.co https:; worker-src 'self' blob:; frame-src 'self' plugin: http://plugin.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": [
+      "app",
+      "dmg",
+      "appimage",
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
+    "resources": {
+      "../../../docs/channels.yaml": "channels.yaml",
+      "resources/cfd/configs/sdm25.json": "cfd/configs/sdm25.json",
+      "resources/cfd/configs/sdm26.json": "cfd/configs/sdm26.json",
+      "resources/cfd/configs/sdm25-physics-v2.json": "cfd/configs/sdm25-physics-v2.json",
+      "resources/cfd/configs/sdm26-physics-v2.json": "cfd/configs/sdm26-physics-v2.json",
+      "resources/cfd/configs/sdm26_asbuilt.json": "cfd/configs/sdm26_asbuilt.json",
+      "resources/cfd/configs/sdm26_asbuilt_exhaust.json": "cfd/configs/sdm26_asbuilt_exhaust.json",
+      "resources/cfd/configs/sdm26_asbuilt_realtune.json": "cfd/configs/sdm26_asbuilt_realtune.json",
+      "resources/cfd/configs/sdm26_asbuilt_cal.json": "cfd/configs/sdm26_asbuilt_cal.json",
+      "resources/addin/HeliosVault.dll": "addin/HeliosVault.dll",
+      "resources/shell/HeliosShell.dll": "shell/HeliosShell.dll",
+      "resources/shell/SharpShell.dll": "shell/SharpShell.dll",
+      "resources/swhelper/HeliosSwReadonly.exe": "swhelper/HeliosSwReadonly.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "helios"
+        ],
+        "name": "Helios workspace bundle",
+        "description": "Helios workspace bundle (shareable JSON of one or more workspaces)",
+        "role": "Editor",
+        "mimeType": "application/x-helios-bundle"
+      }
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "endpoints": [
+        "https://github.com/NIXELFi/helios/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI3QTdDN0I4MzU1Qzg1OEYKUldTUGhWdzF1TWVudDEzcjJ0V0gzUUtrWkRmUzhVSElmYW1VMWZVK040cno4MUljMy84WlRKamsK"
+    }
+  }
+}

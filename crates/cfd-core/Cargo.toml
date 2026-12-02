@@ -1,0 +1,17 @@
+[package]
+name = "cfd-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CFD tab core: DTOs, state, runner. No Tauri runtime so tests stay portable."
+
+[dependencies]
+engine-sim = { path = "../engine-sim" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ulid = "1"
+tempfile = "3"
+rayon = { workspace = true }
+num_cpus = { workspace = true }
+thiserror = { workspace = true }
+rand = "0.8"

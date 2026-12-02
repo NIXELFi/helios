@@ -1,0 +1,54 @@
+.nx-searchpanel.nx-sp { width: 720px; height: 448px; }
+.nx-sp .nx-searchfield { height: 48px; }
+.nx-sp .nx-searchbody { grid-template-columns: 400px minmax(0, 1fr); }
+.nx-sp .nx-searchlist { padding: 6px; min-width: 0; }
+.nx-sp .nx-searchlist .nx-pg { padding: 8px 10px 4px; font: 600 var(--nx-small) / var(--nx-small-lh) var(--nx-font); color: var(--nx-ink2); display: flex; gap: 6px; }
+.nx-sp .nx-hit { padding: 0 10px; gap: 10px; height: auto; min-height: 28px; }
+.nx[data-os="win"] .nx-sp .nx-hit { min-height: 30px; }
+.nx-sp .nx-hit > .nx-sp-title { flex: 1 1 0; min-width: 0; display: flex; white-space: pre; overflow: hidden; }
+.nx-sp .nx-hitfact { flex: none; max-width: 42%; font-size: var(--nx-small); line-height: var(--nx-small-lh); text-align: right; }
+.nx-sp .nx-hit[aria-selected="true"] :is(.nx-danger, .nx-mk, .nx-glyph) { color: var(--nx-row-ink2) !important; }
+.nx-sp .nx-hit[aria-selected="true"] .nx-ring { color: var(--nx-on-accent) !important; --nx-content: var(--nx-row); }
+.nx-sp .nx-hitpic > .nx-face { margin: 0 auto; }
+.nx-sp-none { padding: 14px 10px; display: grid; gap: 6px; }
+.nx-sp-side { border-left: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.nx-sp-stage { height: 200px; flex: none; background: var(--nx-stage); display: grid; place-items: center; padding: 10px; }
+.nx-sp-stage > .nx-pic { background: none; border-radius: 0; }
+.nx-sp-stage > .nx-pic::after { display: none; }
+.nx-sp-stage > .nx-pic > img { width: 100%; height: 100%; }
+.nx-sp-stage > .nx-pic.nx-lightpatch { background: #8C857E; border-radius: 8px; }
+.nx-sp-text { padding: 14px 16px; display: grid; gap: 4px; align-content: start; min-height: 0; overflow: auto; }
+.nx-sp-text > h3 { overflow-wrap: anywhere; font-weight: 600; }
+.nx-sp-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+.nx-sp-ticks { display: flex; align-items: center; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+.nx-sp-ticks > i { width: 7px; height: 7px; border-radius: 50%; background: var(--nx-glyph); flex: none; }
+.nx-sp-ticks > i.nx-open { background: none; box-shadow: inset 0 0 0 1.5px var(--nx-glyph); }
+.nx-sp-ticks > i.nx-square { border-radius: 1.5px; }
+.nx-sp-ticks > i.nx-on { background: var(--nx-ink); height: 11px; border-radius: 3px; }
+.nx-sp-ticks > span { margin-left: 4px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
+.nx-sp-head { display: flex; align-items: center; gap: 10px; padding: 20px 16px 4px; }
+.nx-sp-head > div { min-width: 0; display: grid; }
+.nx-sp-list { display: grid; gap: 1px; margin-top: 8px; }
+.nx-sp-list > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 6px; margin: 0 -6px; border-radius: var(--nx-r-row); min-width: 0; }
+.nx-sp-list > button:hover { background: var(--nx-well2); }
+.nx-sp-list > button > .nx-q { margin-left: auto; flex: none; font-size: var(--nx-small); }
+.nx-sp-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 8px; }
+.nx-sp-facts > dt { color: var(--nx-ink2); }
+.nx-sp-hint { padding: 20px 16px; color: var(--nx-ink2); display: grid; gap: 6px; }
+.nx-sp mark { background: none; color: inherit; font-weight: 600; }
+@media (max-width: 760px) {
+  .nx-sp .nx-searchbody { grid-template-columns: minmax(0, 1fr); }
+  .nx-sp-side { display: none; }
+}
+@media (max-height: 560px) { .nx-searchpanel.nx-sp { margin-top: 24px; max-height: calc(100vh - 48px); } }
+
+.nx-sp-reading { padding: 6px 12px 2px; }
+
+/* Forced colours: the stage gradient and the version ticks keep their shape. */
+@media (forced-colors: active) {
+  .nx-sp-stage, .nx-sp-stage > .nx-pic.nx-lightpatch { background: Canvas; }
+  .nx-sp-ticks > i { forced-color-adjust: none; background: CanvasText; }
+  .nx-sp-ticks > i.nx-open { background: none; box-shadow: inset 0 0 0 1.5px CanvasText; }
+  .nx-sp-ticks > i.nx-on { background: Highlight; }
+  .nx-sp mark { forced-color-adjust: none; color: CanvasText; text-decoration: underline; }
+}

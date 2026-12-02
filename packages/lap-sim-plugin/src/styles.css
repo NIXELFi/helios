@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+   Real Tailwind build (mirrors apps/desktop). The LapSimScreen and charts were
+   copied verbatim from the desktop CFD module, so the class names here resolve
+   against the SAME tailwind.config.ts (the helios- and asu- color tokens plus
+   the sans/mono/display font stacks) and the SAME @fontsource faces bundled in
+   main.tsx, producing pixel-identical output. The rules below port only the
+   slice of the desktop global CSS (apps/desktop/src/styles.css) that the Lap
+   Sim screen actually exercises: the body type/background, the focus-ring and
+   interactive transitions (@layer base), and the global scrollbars. The
+   desktop's named component/animation classes (font-helios, helios-elevate,
+   the btn family, wave-scrubber, helios-wiki-prose, the helios- keyframes) are
+   intentionally omitted; none are referenced by LapSimScreen or the charts.
+*/
+
+html, body, #root { height: 100%; margin: 0; }
+/* Kill horizontal rubber-band / overscroll on macOS WKWebView so two-finger
+   swipes on the trackpad don't translate the whole page sideways. */
+html, body { overscroll-behavior-x: none; overflow-x: hidden; }
+body {
+  background: #0E0E10;
+  color: #D8DCE2;
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@layer base {
+  /* One consistent, accessible focus ring. Controls that define their own focus
+     style use `outline-none` (always on), which overrides this — so this only
+     fills the gaps where a control previously had no focus affordance. */
+  :focus-visible {
+    outline: 2px solid #FFC627;
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  /* Discrete color/shadow transitions on interactive chrome. Only paint
+     properties (no layout), so nothing reflows; hover/press feel intentional. */
+  button, [role="button"], a, select, summary {
+    transition: background-color 150ms ease, border-color 150ms ease,
+      color 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+  }
+}
+
+/* Global scrollbars — thin, a dim grey thumb that brightens to gold on hover,
+   on a transparent track. Replaces the OS default chrome. */
+* { scrollbar-width: thin; scrollbar-color: #2A2C32 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #2A2C32;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover { background: #FFC627; background-clip: content-box; }
+
+/* The ported LapSimScreen owns a full-height flex column; this shell fills the
+   plugin iframe so it can stretch into the whole viewport and scroll inside. */
+.app-root { height: 100vh; width: 100%; overflow: hidden; }
+.app-root > * { height: 100%; }

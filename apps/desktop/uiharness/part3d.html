@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>part3d</title>
+    <script>
+      var q = new URLSearchParams(location.search), t = q.get("theme") || "light";
+      document.documentElement.dataset.theme = t;
+      document.documentElement.style.colorScheme = t;
+    </script>
+    <style>html, body { margin: 0; height: 100%; }</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/uiharness/app/part3d.tsx"></script>
+  </body>
+</html>
