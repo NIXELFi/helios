@@ -1,5 +1,6 @@
 import type { TeamRole } from "@helios/pm-ui";
 import { usePmStore } from "../../../modules/pm/lib/pmStore";
+import { useCurrentCar } from "../../system/car/store";
 
 export interface CountdownProject {
   /** pm.projects id, the key of pm.project_countdowns. Null until one is chosen. */
@@ -12,14 +13,15 @@ export interface CountdownProject {
 }
 
 /**
- * The car whose countdown Today shows. The ONE place that decides it: today it
- * is the Projects store's active car (what Today's plan already follows). When
- * the top bar's car switcher lands, swap the id here and nothing else changes.
+ * The car whose countdown Today shows: the car the window is on (the switcher
+ * at the top). Before the car list has come, the Projects store's active car.
  */
 export function useCountdownProject(): CountdownProject {
-  const id = usePmStore((s) => s.activeProjectId || null);
-  const name = usePmStore((s) => (s.activeProjectId ? (s.projects.find((p) => p.id === s.activeProjectId)?.name ?? null) : null));
-  const role = usePmStore((s) => (s.activeProjectId ? (s.projectRoles[s.activeProjectId] ?? null) : null));
+  const { car } = useCurrentCar();
+  const pmId = usePmStore((s) => s.activeProjectId || null);
+  const id = car?.id ?? pmId;
+  const pmName = usePmStore((s) => (id ? (s.projects.find((p) => p.id === id)?.name ?? null) : null));
+  const role = usePmStore((s) => (id ? (s.projectRoles[id] ?? null) : null));
   const ready = usePmStore((s) => s.hydrated);
-  return { id, name, role, ready };
+  return { id, name: car?.name ?? pmName, role, ready };
 }
