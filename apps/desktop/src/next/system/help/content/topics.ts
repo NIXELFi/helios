@@ -110,6 +110,7 @@ export const TOPICS: readonly HelpTopic[] = [
       { p: "The top opens on the thing you left open: a file, a log, a task. Under it are the next days of your plan." },
       { p: "At the right, Waiting on you comes first: files that could lose work, your tasks, parts that moved and newer files. Then what you are waiting on, and tasks with nobody on them." },
       { p: "Right-click a row for what you can do. Check out and Check in open the file in Vault first; nothing is sent from Today without the line in Vault." },
+      { p: "Under the date, the car's countdown says how many days are left to the day it counts to, such as competition. It is the same for everyone on the car. Roles that may plan the season right-click the date to set, change or remove it, and may fill it from a milestone." },
     ],
     related: ["today-waiting", "pm-done"],
   },

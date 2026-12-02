@@ -33,6 +33,7 @@ follow [semver](https://semver.org/).
 - New look: every right-click menu ends in What's this?. It says what the thing is, what each item does, and why a dimmed item is dimmed.
 - New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
 - New look: Search also finds Help's own pages.
+- New look, Today: a countdown under the date, such as "42 days to Michigan", one per car and the same for everyone. Admins of the car right-click the date to set, change or remove it, and can fill it from a milestone. It shows "Today: Michigan" on the day and goes away after. Needs the server update `20261202100000_pm_project_countdowns`; until then Today shows the date alone.
 
 ### Changed
 - New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.

@@ -62,6 +62,7 @@ export const AGORA_BUTTONS: readonly ActionHelp[] = [
 ];
 
 export const TODAY_BUTTONS: readonly ActionHelp[] = [
+  { id: "today.b.countdown", label: "Add a countdown...", in: T, text: "Shown under the pointer to roles that may plan the season, when no countdown is set. Opens a line to set one for everyone.", topic: "today" },
   { id: "today.b.folder", label: "Choose the folder...", in: T, text: "Opens Settings to choose the Helios folder on this computer.", topic: "vault" },
 ];
 

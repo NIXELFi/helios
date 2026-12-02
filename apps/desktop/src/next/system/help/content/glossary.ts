@@ -30,6 +30,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
   { id: "chain", term: "Longest chain", text: "The run of tasks, one waiting on the next, that decides when the work can be done. A late task on it makes everything after it late.", also: "critical path", topic: "pm-waiting" },
   { id: "milestone", term: "Milestone", text: "A day the season works toward, such as a competition. Roles that may plan the season set them. Tasks can be grouped by them.", also: "deadline", topic: "pm-milestones" },
   { id: "event", term: "Event", text: "Something on a day for the calendar, such as a meeting. It is not work with an owner.", also: "meeting", topic: "pm-milestones" },
+  { id: "countdown", term: "Countdown", text: "The days to one day the car works toward, such as competition, under the date on Today. One per car, the same for everyone. Roles that may plan the season set it; it goes away once the day has passed.", also: "days until competition timer", topic: "today" },
   { id: "season", term: "Season", text: "One year of work. Tasks and milestones belong to a season. Choose it from the title menu of Projects.", also: "project year", topic: "pm" },
   { id: "subteam", term: "Subteam", text: "A group of the team with its own tasks, parts and budget. Your subteams come from your roles.", also: "team group", topic: "roles" },
   { id: "subsystem", term: "Subsystem", text: "A part of a subteam's work, used to group its tasks.", topic: "pm" },
