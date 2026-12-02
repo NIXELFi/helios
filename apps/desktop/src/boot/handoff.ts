@@ -6,6 +6,9 @@
  * depend on layout (the mark into the title bar logo, the trace into the
  * toolbar's bottom edge).
  */
+import { invoke } from "@tauri-apps/api/core";
+import { currentTheme, subscribeTheme } from "@helios/ui";
+import { readPrefs, usePrefs } from "../lib/prefs";
 import { tauriWindow } from "../shell/windowDrag";
 import { BOOT_ANIM_KEY, bootVariant, type BootVariant } from "./variants";
 
@@ -188,7 +191,7 @@ function ensureBackLayer(): void {
   const el = document.createElement("div");
   el.id = "helios-back";
   el.setAttribute("aria-hidden", "true");
-  el.innerHTML = '<i class="hb-glow"></i><i class="hb-scan"></i>';
+  el.innerHTML = '<i class="hb-glow"></i><i class="hb-scan"></i><i class="hb-soft"></i>';
   document.body.appendChild(el);
 }
 
@@ -206,6 +209,25 @@ async function reallyAway(): Promise<boolean> {
 }
 
 let installed = false;
+
+/** Keep the native window background (resize edges, the frame before
+ *  WebView2 paints when the tray re-shows it) the page's colour when the
+ *  theme or look changes. index.html set it once at start (boot_show). */
+function followTheme(): void {
+  if (!tauriWindow()) return;
+  let last = "";
+  const sync = () => {
+    const light = currentTheme() === "light";
+    const next = readPrefs().ui === "next";
+    html().setAttribute("data-boot-ui", next ? "next" : "classic");
+    const key = `${light}/${next}`;
+    if (key === last) return;
+    last = key;
+    void invoke("set_window_background", { light, next }).catch(() => {});
+  };
+  subscribeTheme(sync);
+  usePrefs.subscribe(sync);
+}
 
 /** Wire the restore entrance. Call once at start-up. */
 export function installBootMotion(): void {
@@ -233,6 +255,7 @@ export function installBootMotion(): void {
       comeBack();
     }
   });
+  followTheme();
   // Never leave the app dimmed in the held pose: any input means it is back.
   window.addEventListener("pointerdown", comeBack, true);
   window.addEventListener("keydown", comeBack, true);
@@ -241,11 +264,15 @@ export function installBootMotion(): void {
   const w = tauriWindow();
   if (w) {
     void w
-      .onResized(() => {
-        void w.isMinimized().then((min) => {
-          if (min) goAway();
-          else comeBack();
-        }).catch(() => {});
+      .onResized(({ payload: size }) => {
+        // No IPC on an ordinary resize: Windows reports a minimize as a 0 x 0
+        // size, so only that is worth asking about, and any real size while
+        // away means the window is back.
+        if (size.width === 0 || size.height === 0) {
+          if (!away) void w.isMinimized().then((min) => min && goAway()).catch(() => {});
+        } else if (away) {
+          comeBack();
+        }
       })
       .catch(() => {});
     void w

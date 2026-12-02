@@ -1,6 +1,6 @@
 /**
- * Preview picker for the start-up animations: Ctrl+Alt+Shift+B (Cmd on a Mac)
- * toggles a small panel to choose a variant and replay it. Plain DOM, outside
+ * Preview picker for the start-up animations, dev builds only: Ctrl+Alt+Shift+B
+ * (Cmd on a Mac) toggles a small panel to choose a variant and replay it. Plain DOM, outside
  * React and outside either look, so it works the same in both and can be
  * deleted in one go once a variant is chosen.
  */
@@ -69,7 +69,9 @@ function render(panel: HTMLElement): void {
   btn("Replay start", () => replayBoot());
   btn("Slow start", () => replayBoot(2600));
   btn("Replay restore", () => replayRestore());
-  btn("Restart Helios", () => location.reload());
+  btn("Reload window", () => {
+    if (window.confirm("Reload the window to see a real start? Anything unsaved in it is lost.")) location.reload();
+  });
   panel.append(acts);
 
   const note = document.createElement("p");

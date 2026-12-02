@@ -35,7 +35,6 @@ follow [semver](https://semver.org/).
 - New look: Search also finds Help's own pages.
 - Start-up: Helios opens on an animated start-up screen in your theme, with no dark flash on the light theme, and hands off smoothly to the app. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
 - Coming back from minimized or the tray, the window settles in with a short animation instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
-- Animation preview: Ctrl+Alt+Shift+B opens a panel to try the start-up and restore animations and replay them. Temporary, while one is chosen.
 
 ### Changed
 - New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.

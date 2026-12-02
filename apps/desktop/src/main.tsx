@@ -23,10 +23,11 @@ installGlobalCapture();
 // External <a target="_blank"> links do nothing in the macOS webview; open them
 // in the system browser instead.
 installExternalLinkHandler();
-// Start-up hand-off and the restore-from-minimized entrance (src/boot), plus
-// the preview picker for choosing between them (Ctrl+Alt+Shift+B).
+// Start-up hand-off and the restore-from-minimized entrance (src/boot), plus,
+// in dev builds only, the preview picker for choosing between them
+// (Ctrl+Alt+Shift+B).
 installBootMotion();
-installBootPicker();
+if (import.meta.env.DEV) installBootPicker();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

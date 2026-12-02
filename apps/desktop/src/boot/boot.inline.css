@@ -65,11 +65,9 @@ html[data-boot="in"] #helios-boot,
 html[data-boot="out"] #helios-boot {
   display: block;
 }
-/* Until the app is ready nothing under the overlay is usable; say so. */
-html[data-boot="in"] #helios-boot {
-  pointer-events: auto;
-  cursor: progress;
-}
+/* The overlay never takes input: the custom title bar under it must keep
+   dragging, minimizing and closing however long sign-in takes (the Splash
+   under it already covers the panes). */
 .hb-veil {
   position: absolute;
   inset: 0;
@@ -466,8 +464,17 @@ html[data-boot="back"][data-boot-anim="cascade"] :is(.nx-side, [data-boot-part="
 html[data-boot="back"][data-boot-anim="cascade"] :is(.nx-main, [data-boot-part="main"]) {
   animation: hb-from-below-back 220ms var(--hb-back-ease) 60ms both;
 }
+/* #root itself only fades; the soft focus is a backdrop blur on a layer
+   above it that fades away. */
 html[data-boot="back"][data-boot-anim="settle"] #root {
-  animation: hb-settle-back 240ms var(--hb-back-ease) both;
+  animation: hb-fade-back 240ms var(--hb-back-ease) both;
+}
+html[data-boot="back"][data-boot-anim="settle"] #helios-back > .hb-soft {
+  display: block;
+  inset: 0;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  animation: hb-fade-out 240ms var(--hb-back-ease) both;
 }
 /* While minimized: sit on the first frame, so the restore starts there. */
 html[data-boot-away] :is(#root, #helios-back > i, .nx-bar, .nx-side, .nx-main, [data-boot-part], [data-boot-part] > *, [data-boot-logo]) {
@@ -610,10 +617,6 @@ html[data-boot-away] :is(#root, #helios-back > i, .nx-bar, .nx-side, .nx-main, [
 @keyframes hb-from-below-back {
   from { opacity: 0.3; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
-}
-@keyframes hb-settle-back {
-  from { opacity: 0.7; transform: scale(0.988); filter: blur(5px); }
-  to { opacity: 1; transform: none; filter: none; }
 }
 
 /* ---------- reduced motion: a fade, nothing moves ---------- */

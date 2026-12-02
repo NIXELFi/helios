@@ -20,12 +20,14 @@ export function bootSplash(): Plugin {
       order: "pre",
       handler(html) {
         if (!html.includes("<!-- helios:boot-head -->")) return html;
+        // Function replacers, so nothing in the inlined text is ever read as a
+        // `$&`-style replacement pattern.
         const js = read("boot.inline.js")
-          .replace("__BOOT_IDS__", JSON.stringify(BOOT_VARIANTS.map((v) => v.id)))
-          .replace("__BOOT_DEFAULT__", JSON.stringify(DEFAULT_BOOT_VARIANT));
-        return html
-          .replace("<!-- helios:boot-head -->", `<style>\n${read("boot.inline.css")}</style>\n<script>\n${js}</script>`)
-          .replace("<!-- helios:boot-body -->", read("boot.inline.html"));
+          .replace("__BOOT_IDS__", () => JSON.stringify(BOOT_VARIANTS.map((v) => v.id)))
+          .replace("__BOOT_DEFAULT__", () => JSON.stringify(DEFAULT_BOOT_VARIANT));
+        const head = `<style>\n${read("boot.inline.css")}</style>\n<script>\n${js}</script>`;
+        const body = read("boot.inline.html");
+        return html.replace("<!-- helios:boot-head -->", () => head).replace("<!-- helios:boot-body -->", () => body);
       },
     },
   };

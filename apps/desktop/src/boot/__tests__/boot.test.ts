@@ -38,6 +38,24 @@ describe("bootSplash plugin", () => {
     expect(out.indexOf("helios-boot")).toBeLessThan(out.indexOf('id="root"'));
   });
 
+  it("gets out of the way when boot throws before the app is ready", () => {
+    const out = transform("<head><!-- helios:boot-head --></head>");
+    const js = out.slice(out.indexOf("<script>") + 8, out.indexOf("</script>"));
+    new Function(js)();
+    expect(html.getAttribute("data-boot")).toBe("in");
+    window.dispatchEvent(new Event("error"));
+    expect(html.hasAttribute("data-boot")).toBe(false);
+  });
+
+  it("never lets the overlay take input over the title bar", () => {
+    const out = transform("<head><!-- helios:boot-head --></head>");
+    const css = out.slice(out.indexOf("<style>"), out.indexOf("</style>"));
+    expect(css).not.toMatch(/pointer-events:\s*auto/);
+    // The restore never transforms or blurs #root itself.
+    const back = css.slice(css.indexOf("back from minimized"), css.indexOf("---------- keyframes"));
+    for (const rule of back.match(/#root\s*\{[^}]*\}/g) ?? []) expect(rule).toMatch(/hb-fade-back/);
+  });
+
   it("leaves pages without the markers alone", () => {
     expect(transform("<head></head><body></body>")).toBe("<head></head><body></body>");
   });

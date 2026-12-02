@@ -16,11 +16,23 @@
   d.setAttribute("data-boot-ui", ui === "next" ? "next" : "classic");
   d.setAttribute("data-boot-anim", a);
   d.setAttribute("data-boot", "in");
-  // Last resort: the app never reported ready (a crash before the frame
-  // mounted). Get out of the way so whatever did render can be seen.
-  setTimeout(function () {
+  // The app never reported ready (a crash before the frame mounted, a
+  // script that failed to load): get out of the way so whatever did render,
+  // an error included, can be seen.
+  function bail() {
     if (d.getAttribute("data-boot") === "in") d.removeAttribute("data-boot");
-  }, 20000);
+  }
+  setTimeout(bail, 9000);
+  window.addEventListener("error", bail);
+  window.addEventListener("unhandledrejection", bail);
+  // Once the hand-off has happened, later errors are none of the boot's business.
+  new MutationObserver(function (_, mo) {
+    if (d.getAttribute("data-boot") !== "in") {
+      window.removeEventListener("error", bail);
+      window.removeEventListener("unhandledrejection", bail);
+      mo.disconnect();
+    }
+  }).observe(d, { attributes: true, attributeFilter: ["data-boot"] });
   // Windows starts the window hidden (tauri.windows.conf.json) so its first
   // visible frame is this one, in the right theme, and the open animation
   // plays on it. Rust ignores this for --hidden autostart and after the first
