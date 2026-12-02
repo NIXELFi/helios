@@ -3,6 +3,7 @@ import { Icon, KEYS, OS, ToolButton, keyText } from "../kit";
 import { useShell } from "./context";
 import { AccountButton, BellButton, PeopleButton, SyncButton } from "./popovers";
 import { CaptionButtons, dragProps, useWindowState, windowMenu } from "./Window";
+import { CarSwitch } from "../system/car/CarSwitch";
 
 export interface ToolbarSlots {
   where: (el: HTMLElement | null) => void;
@@ -20,6 +21,8 @@ export function Toolbar({ slots, title }: { slots: ToolbarSlots; title: string |
       <div className="nx-grp nx-where">
         {!sidebarShown && OS === "mac" && <span className="nx-lights" aria-hidden />}
         {!sidebarShown && <ToolButton icon={IconLayoutSidebar} label="Show sidebar" keys={KEYS.sidebar} onClick={toggleSidebar} />}
+        {/* The sidebar holds it while it is shown. */}
+        {!sidebarShown && <CarSwitch where="bar" />}
         <ToolButton icon={IconChevronLeft} size={18} label="Back" keys={KEYS.back} why={canBack ? null : "Nowhere to go back to"} onClick={back} />
         <ToolButton icon={IconChevronRight} size={18} label="Forward" keys={KEYS.forward} why={canForward ? null : "Nowhere to go forward to"} onClick={forward} />
         {title && <div className="nx-title"><span className="nx-h-pane nx-cut">{title}</span></div>}

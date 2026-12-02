@@ -22,6 +22,17 @@ html[data-ui="next"][data-theme="light"], html[data-ui="next"][data-theme="light
 .nx-full .nx-lights { width: 0; }
 .nx-bar .nx-lights { width: 72px; }
 .nx-full .nx-bar .nx-lights { width: 0; }
+/* The car the window is on: top of the sidebar, or of the bar while the sidebar is away. */
+.nx-carwrap { position: relative; display: flex; min-width: 0; }
+.nx-carsw { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 28px; padding: 0 8px; border-radius: var(--nx-r-ctl); font-weight: 600; color: var(--nx-ink); }
+.nx-carsw > .nx-ic:first-child { color: var(--nx-glyph); flex: none; }
+.nx-carsw > .nx-carchev, .nx-carsw > .nx-mk { color: var(--nx-ink2); flex: none; }
+button.nx-carsw:hover, button.nx-carsw[aria-expanded="true"] { background: var(--nx-well); }
+.nx-sidehead .nx-carwrap, .nx-sidehead .nx-carone { margin-left: 2px; flex: 0 1 auto; }
+.nx-sidehead .nx-brand + .nx-carwrap, .nx-sidehead .nx-brand + .nx-carone { margin-left: 4px; }
+.nx-bar .nx-carbar { flex: 0 1 auto; max-width: 180px; margin: 0 4px; }
+.nx-carone { cursor: default; }
+.nx-carsaid { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: max-content; max-width: 260px; padding: 6px 10px; border-radius: var(--nx-r-float); background: var(--nx-float); color: var(--nx-ink); box-shadow: 0 0 0 1px var(--nx-float-ring), var(--nx-float-shadow); font-size: 12px; font-weight: 400; line-height: 1.35; pointer-events: none; }
 .nx-sidebody { flex: 1; min-height: 0; padding: 4px 8px 12px; }
 .nx[data-bars="classic"] .nx-sidebody { padding-right: 0; scrollbar-gutter: stable; }
 .nx-srow { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border-radius: var(--nx-r-row); }

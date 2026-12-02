@@ -29,6 +29,7 @@ import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
 import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
+import { openCarMenu } from "../system/car/CarSwitch";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -278,6 +279,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.back)]: (e) => (isEditable(e.target) ? false : back()),
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
+      // Only with more than one car: otherwise the key is left to whoever wants it.
+      [normalChord(KEYS.car)]: () => openCarMenu(),
       F1: () => setHelp((h) => !h),
       // What is this, for anything on screen: the next press explains, Esc stops.
       "Shift+F1": () => {
