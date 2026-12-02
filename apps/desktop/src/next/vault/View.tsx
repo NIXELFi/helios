@@ -671,7 +671,7 @@ function BrowserView({ v }: { v: VaultServices }) {
         if (why) return refuse(`${why}.`);
         // All of them simply go: at once. Anything to decide, or many: the plan says it first.
         const quick = [...sel.ids].some((id) => id.startsWith("folder:")) ? null : quickCheckOutOf(b, filesOf(sel.ids));
-        if (quick) return checkOutAll(b, quick);
+        if (quick) return void checkOutAll(b, quick);
         return askPlan("checkout");
       }
       if (!file || !st || !sel.hand || !isList) return false;

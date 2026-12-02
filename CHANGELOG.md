@@ -28,7 +28,7 @@ follow [semver](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
-- New look, Agora: a new purchase request has Send for approval as its main button (Ctrl+Enter), with the total and who must approve shown beside it. Save draft keeps it without telling anyone.
+- New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.
 - New look, Vault: Ctrl+E on several files checks them all out at once when each one simply can. Files that are edited here, open, held by somebody, a folder, or more than 20 still show the plan first.
 - New look: opening a person from Search lists their open tasks across every subteam in Projects.
 
@@ -39,7 +39,7 @@ follow [semver](https://semver.org/).
 - New look: a plain message no longer pushes an Undo or an error off the screen. It shows above them, and they stay after it goes.
 - New look: Ctrl+Z presses the Undo on the message in every module, not only in some.
 - New look: opening a notification marks it read, for Projects and watched files. Agora notifications are still read all at once.
-- New look, Logs: a classic layout keeps channels that were laid over each other on one pane, and its tiles in their order. The message names the kinds of tiles that did not come over.
+- New look, Logs: a classic layout keeps channels that were laid over each other on one pane, each with its own scale, and its tiles in their order (TPS and APS are still never side by side). The message names the kinds of tiles that did not come over.
 
 ## [6.9.0] - 2026-12-01
 

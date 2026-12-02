@@ -25,6 +25,7 @@ vi.mock("../../../modules/vault/data/useVaultDropImport", () => ({ useVaultDropI
 vi.mock("../../../modules/vault/data/useVaultRole", () => ({ useCanCreateVault: () => false }));
 
 import { View, clearButUndo, useNoteLife } from "../View";
+import { checkOutAll } from "../menus";
 import { vaultStore, type VaultServices } from "../services/store";
 import type { FileState } from "../state";
 import type { VaultFile } from "../../../modules/vault/data/types";
@@ -111,4 +112,13 @@ it("a server note leaves when the server answers, held under a sentence or not; 
   clearButUndo({ text: "Copied.", under: { text: "Bad.", tone: "error" } }, clear);
   clearButUndo({ text: "Moved.", action: { label: "Undo", run: () => {} } }, clear);
   expect(clear.mock.calls).toEqual([["top"], []]);
+});
+
+it("a check out of several that throws says so, it is never silent", async () => {
+  const say = vi.fn();
+  const b = { say, v: { verbs: { checkOutMany: () => Promise.reject(new Error("fetch failed")) } } } as never;
+  await checkOutAll(b, ["a", "b"]);
+  expect(say).toHaveBeenCalledTimes(1);
+  expect(say.mock.calls[0]![0]).toMatchObject({ tone: "error" });
+  expect(say.mock.calls[0]![0].text).toMatch(/^The check out stopped\./);
 });

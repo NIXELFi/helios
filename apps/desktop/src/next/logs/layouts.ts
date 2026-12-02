@@ -5,7 +5,7 @@ import type { TileSpec, Workspace, WidgetType } from "../../workspaces/types";
 
 export type Pane =
   | { id: string; kind: "delta"; h: number }
-  | { id: string; kind: "trace"; channels: string[]; h: number; range?: [number, number] }
+  | { id: string; kind: "trace"; channels: string[]; h: number; range?: [number, number]; /** Laid over each other, each on its own scale: a channel's own, from a classic layout. `range` wins. */ ranges?: Record<string, [number, number]> }
   /** Corners of the car as lanes on one scale. */
   | { id: string; kind: "lanes"; channels: string[]; h: number; name: string }
   | WidgetPane
@@ -76,11 +76,11 @@ export function paneFromTile(t: TileSpec): Pane[] | null {
     const out: Pane[] = [];
     for (let i = 0; i < chs.length; i += OVERLAY) {
       const part = chs.slice(i, i + OVERLAY);
-      // One scale only when it was one channel, or every channel had that same one. A range shared by
-      // channels of different kinds flattened all but one: without it each keeps its own scale.
-      const range = part.length === 1 ? (part[0]!.own ?? (chs.length === 1 ? shared : undefined))
-        : part.every((x) => x.own && x.own[0] === part[0]!.own?.[0] && x.own[1] === part[0]!.own?.[1]) ? part[0]!.own : undefined;
-      out.push({ id: paneId(), kind: "trace", channels: part.map((x) => x.id), h: part.length > 1 ? 140 : 100, ...(range ? { range } : {}) });
+      // One channel keeps its own range, or the chart's. Several keep each their own: a range shared by
+      // channels of different kinds flattened all but one, so a shared one is dropped.
+      const range = part.length === 1 ? (part[0]!.own ?? (chs.length === 1 ? shared : undefined)) : undefined;
+      const owns = part.length > 1 ? part.filter((x) => x.own) : [];
+      out.push({ id: paneId(), kind: "trace", channels: part.map((x) => x.id), h: part.length > 1 ? 140 : 100, ...(range ? { range } : {}), ...(owns.length ? { ranges: Object.fromEntries(owns.map((x) => [x.id, x.own!])) } : {}) });
     }
     return out.length ? out : null;
   }
@@ -118,6 +118,17 @@ export function layoutFromWorkspace(w: Workspace): Layout {
     const p = panes[i]!;
     if (p.kind === "widget" && (p.type === "numeric_readout" || p.type === "round_gauge") && said.has(String((p.config as { channelId?: string }).channelId))) panes.splice(i, 1);
   }
+  // TPS and APS are never neighbours: the later one moves down past the next pane, as an added one would.
+  for (let j = 1; j < panes.length; j++) {
+    const a = panes[j - 1]!;
+    const b = panes[j]!;
+    const one = (p: Pane, id: string) => p.kind === "trace" && p.channels.length === 1 && p.channels[0] === id;
+    if (!((one(a, "engine.tps") && one(b, "engine.aps")) || (one(a, "engine.aps") && one(b, "engine.tps")))) continue;
+    const rest = panes.filter((_, k) => k !== j);
+    if (rest.length < 2) break;
+    panes.splice(0, panes.length, ...insertPane(rest, b, a.id));
+    break;
+  }
   const packed: Pane[] = [];
   for (const p of panes) {
     const last = packed[packed.length - 1];
@@ -130,11 +141,15 @@ export function layoutFromWorkspace(w: Workspace): Layout {
   return { id: `from:${w.id}`, label: `From ${w.label}`, panes, from: w.id, ...(skipped.length ? { skipped } : {}) };
 }
 
+const validRanges = (r: unknown): boolean =>
+  !!r && typeof r === "object" && !Array.isArray(r) && Object.values(r).every((x) => Array.isArray(x) && x.length === 2 && num(x[0]) && num(x[1]) && x[1] > x[0]);
+
 function validPane(v: unknown): v is Pane {
   if (!v || typeof v !== "object") return false;
   const p = v as Record<string, unknown>;
   if (!str(p.id) || !num(p.h)) return false;
   if (p.kind === "delta") return true;
+  if (p.kind === "trace" && p.ranges !== undefined && !validRanges(p.ranges)) return false;
   if (p.kind === "trace" || p.kind === "lanes") return Array.isArray(p.channels) && p.channels.length > 0 && p.channels.length <= 12 && p.channels.every(str);
   if (p.kind === "row") return Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 8 && p.items.every((x) => validPane(x) && x.kind === "widget");
   return p.kind === "widget" && str(p.type) && (BUILTIN_WIDGET_TYPES as readonly string[]).includes(p.type) && p.type !== "alarm_panel" && !!p.config && typeof p.config === "object";

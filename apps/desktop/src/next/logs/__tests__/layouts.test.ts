@@ -35,6 +35,20 @@ describe("layouts", () => {
     expect(both!.range).toBeUndefined();
     expect(rpm!.range).toEqual([0, 15000]);
   });
+  it("keep each laid-over channel's own scale, and still keep TPS and APS apart", () => {
+    const chart = (y: number, chs: object[]) => ({ id: `c${y}`, widgetType: "strip_chart", config: { channels: chs }, x: 0, y, w: 1, h: 1 });
+    const w = { id: "x", label: "X", color: "#fff", tiles: [
+      chart(0, [{ id: "engine.rpm", yMin: 0, yMax: 14000 }, { id: "engine.lambda", yMin: 0.7, yMax: 1.3 }, { id: "engine.map" }]),
+      chart(1, [{ id: "engine.tps" }]), chart(2, [{ id: "engine.aps" }]), chart(3, [{ id: "imu.lat_g" }]),
+    ] } as unknown as Workspace;
+    const l = layoutFromWorkspace(w);
+    const first = l.panes[0] as Extract<Pane, { kind: "trace" }>;
+    expect(first.range).toBeUndefined();
+    expect(first.ranges).toEqual({ "engine.rpm": [0, 14000], "engine.lambda": [0.7, 1.3] });
+    const ids = l.panes.map((p) => (p.kind === "trace" ? p.channels[0] : ""));
+    expect(Math.abs(ids.indexOf("engine.tps") - ids.indexOf("engine.aps"))).toBeGreaterThan(1);
+    expect(validLayouts({ version: 1, layouts: [{ id: "a", label: "A", panes: [first, { ...first, id: "bad", ranges: { x: [5, 1] } }] }] })![0]!.panes.map((p) => p.id)).toEqual([first.id]);
+  });
   it("skip a tile nobody knows instead of crashing at every launch", () => {
     const w = { id: "x", label: "X", color: "#fff", tiles: [{ id: "a", widgetType: "from_the_future", config: {}, x: 0, y: 0, w: 1, h: 1 }, { id: "b", widgetType: "histogram", config: { channelId: "engine.rpm", bins: 3 }, x: 0, y: 0, w: 1, h: 1 }] } as unknown as Workspace;
     const l = layoutFromWorkspace(w);
