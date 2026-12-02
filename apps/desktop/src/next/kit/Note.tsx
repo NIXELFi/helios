@@ -84,9 +84,18 @@ export function NoteBar({ note, onClear }: { note: NoteSpec | null; onClear: (wh
   return <><OneNote note={note.under} onClear={() => onClear("under")} /><OneNote note={{ ...note, under: undefined }} onClear={() => onClear("top")} /></>;
 }
 
+/** When each action was first shown, in order: Ctrl+Z presses the newest Undo on screen. */
+const shownAt = new WeakMap<object, number>();
+let shownSeq = 0;
+const seqOf = (a: object | undefined): number | undefined => {
+  if (!a) return undefined;
+  if (!shownAt.has(a)) shownAt.set(a, ++shownSeq);
+  return shownAt.get(a);
+};
+
 function OneNote({ note, onClear }: { note: NoteSpec; onClear: () => void }) {
   return (
-    <div className="nx-note" role={note.tone === "error" ? "alert" : "status"}>
+    <div className="nx-note" role={note.tone === "error" ? "alert" : "status"} data-seq={seqOf(note.action)}>
       <span className={note.tone === "error" ? "nx-danger nx-notetext" : "nx-notetext"}>{note.text}</span>
       {note.action && (
         <Command

@@ -182,7 +182,8 @@ export function View() {
     d: none ? null : () => addMarker(logs.cursor.get()),
     "?": () => openKeys(),
     "Mod+O": () => void openLog(),
-    "Mod+Z": () => undoLast(),
+    // Logs' own undo owns the key, even with nothing left to take back.
+    "Mod+Z": () => { undoLast(); },
     Escape: u.picking ? () => setUi({ picking: false }) : null,
     ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Mod+${i + 1}`, u.layouts[i] ? () => openLayout(u.layouts[i]!.id) : null])),
   });

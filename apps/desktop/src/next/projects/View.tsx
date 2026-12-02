@@ -355,7 +355,8 @@ function Projects() {
     "Mod+Enter": () => (armed ? toggleDone(mineOf) : false),
     // The Undo on screen is the one the keys press.
     [KEYS.undo]: () => {
-      if (!pressUndo(useUi.getState().note, (w) => useUi.setState({ note: dropNote(useUi.getState().note, w) }))) return undoPm("undo");
+      // Projects' own undo owns the key, even with nothing left to take back.
+      if (!pressUndo(useUi.getState().note, (w) => useUi.setState({ note: dropNote(useUi.getState().note, w) }))) undoPm("undo");
     },
     "Mod+Shift+Z": () => undoPm("redo"),
     ...(OS === "win" ? { "Mod+Y": () => undoPm("redo") } : {}),

@@ -37,6 +37,8 @@ export const closeTopLayer = (): boolean => {
   return true;
 };
 const MODAL: ReadonlySet<LayerKind> = new Set(["menu", "panel", "sheet", "dialog"]);
+/** Anything at all is open: a menu, popover, line, panel, sheet or dialog. */
+export const anyLayer = (): boolean => stack.length > 0;
 /** Something owns the keyboard (menus included). Reach lines and popovers do not. */
 export const keyboardTaken = (): boolean => stack.some((l) => MODAL.has(l.kind));
 
