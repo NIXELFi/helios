@@ -33,6 +33,8 @@ describe("places", () => {
   test("old places migrate and keep what they said", () => {
     expect(migratePlace({ view: "timeline", scope: "subteam", subteamId: "s1", task: "t1" })).toEqual({ view: "timeline", scope: "subteam", subteamId: "s1", task: "t1" });
     expect(migratePlace({ view: "list" })).toEqual({ view: "table" });
+    expect(migratePlace({ scope: "car", view: "table", who: "u1" })).toEqual({ scope: "car", view: "table", who: "u1" });
+    expect(migratePlace({ who: 3 })).toEqual({});
     expect(migratePlace({ scope: "car" })).toEqual({ scope: "car" });
     expect(migratePlace({ create: { title: "x" } })).toEqual({ create: { title: "x" } });
   });

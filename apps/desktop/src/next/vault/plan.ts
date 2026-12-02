@@ -85,6 +85,19 @@ export function planCheckOut(rows: readonly { file: VaultFile; st: FileState }[]
   return out;
 }
 
+/** More than this is not decided in passing. */
+export const HUGE = 20;
+
+/**
+ * Several files that all simply go: their ids, checked out at once with no plan.
+ * Null when any stays, somebody has one, a file is not known, or there are more than `most`. Pure.
+ */
+export function quickCheckOut(rows: readonly { file: VaultFile; st: FileState }[], count: number, nameOf: (id: string) => string, asked: ReadonlySet<string> = NO_IDS, most = HUGE): string[] | null {
+  if (count < 1 || count > most || rows.length !== count) return null;
+  const p = planCheckOut(rows, nameOf, asked);
+  return p.stays.length || p.others.length || p.will.length !== count ? null : p.will.map((x) => x.file.id);
+}
+
 export function planGet(rows: readonly { file: VaultFile; st: FileState }[]): { will: PlanRow[]; stays: PlanRow[] } {
   const out: { will: PlanRow[]; stays: PlanRow[] } = { will: [], stays: [] };
   for (const { file, st } of rows) {

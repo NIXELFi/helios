@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { setBootStage } from "../boot/handoff";
 import { tca } from "@helios/ui";
 
 /** The HELIOS wordmark + subtitle, with the soft gold halo. Shared by every
@@ -31,36 +32,36 @@ interface SplashProps {
   stage: string;
   /** Shown in the bottom strip; omit for module-level loaders. */
   version?: string;
-  /** Replay the wordmark entrance. Off for the hand-offs between boot stages
-   *  so the wordmark stays put while only the stage line changes. */
+  /** Fade the mark in. Off for the hand-offs between boot stages so the mark
+   *  stays put while only the stage line changes. */
   animate?: boolean;
   /** Extra content under the bar (an error, a retry button). */
   children?: ReactNode;
 }
 
-/** Full-pane branded loading screen with an indeterminate bar. `absolute`
- *  (not `fixed`) so it fills the module pane and the rail stays usable. */
+/** Full-pane branded loading screen. It sits under the start-up overlay
+ *  (src/boot) while the app boots, so it looks like that overlay's
+ *  still-loading state: the app icon, a hairline sweep, one quiet line. It
+ *  also feeds its stage line to the overlay. `absolute` (not `fixed`) so it
+ *  fills the module pane and the rail stays usable. */
 export function Splash({ stage, version, animate = true, children }: SplashProps) {
+  useEffect(() => setBootStage(stage), [stage]);
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center bg-helios-base text-helios-text">
-      <Wordmark animate={animate} />
-      <div className="mt-12 flex w-[520px] max-w-[80%] flex-col gap-2">
-        <div className="text-center text-[10px] uppercase tracking-wider text-helios-dim">{stage}</div>
-        <div
-          role="progressbar"
-          aria-label={stage}
-          className="relative h-1.5 overflow-hidden rounded-full border border-helios-line bg-helios-panel"
-        >
-          <div
-            className="helios-bar-slide absolute inset-y-0 left-0 w-1/3 rounded-full bg-asu-gold/70"
-            aria-hidden
-          />
-        </div>
+      <img
+        src="/boot-mark.png"
+        alt=""
+        draggable={false}
+        className={(animate ? "helios-splash-in " : "") + "size-16 select-none rounded-[21%]"}
+      />
+      <div className="mt-7 flex w-[320px] max-w-[80%] flex-col items-center gap-3">
+        <i role="progressbar" aria-label={stage} className="hb-bar hb-now" />
+        <div className="text-center text-xs text-helios-dim">{stage}</div>
         {children}
       </div>
       {version && (
-        <div className="absolute bottom-4 left-0 right-0 text-center text-[10px] uppercase tracking-wider text-helios-dim/70">
-          v{version} · ground-station
+        <div className="absolute bottom-4 left-0 right-0 text-center text-[11px] text-helios-dim/70">
+          Helios {version}
         </div>
       )}
     </div>

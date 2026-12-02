@@ -300,12 +300,32 @@ fn gate() -> &'static tokio::sync::Semaphore {
     GATE.get_or_init(|| tokio::sync::Semaphore::new(MAX_PARALLEL))
 }
 
+/// Bump when the decoder, the decimation, the colours, the first view or the
+/// buffer change: cached buffers have all of them baked in.
+const CACHE_VERSION: &str = "v3";
+
 fn cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    // v1: bump when the decoder, the decimation or the buffer changes.
-    app.path()
-        .app_cache_dir()
-        .map(|d| d.join("part-meshes").join("v2"))
-        .map_err(|e| format!("app_cache_dir: {e}"))
+    let base = app.path().app_cache_dir().map_err(|e| format!("app_cache_dir: {e}"))?.join("part-meshes");
+    static PRUNED: OnceLock<()> = OnceLock::new();
+    // Off the async worker: an old version folder can be a gigabyte.
+    PRUNED.get_or_init(|| {
+        let old = base.clone();
+        std::thread::spawn(move || prune_old_versions(&old, CACHE_VERSION));
+    });
+    Ok(base.join(CACHE_VERSION))
+}
+
+/// Best effort: remove the folders of older cache versions (`v` and digits)
+/// inside `base`, and nothing else.
+fn prune_old_versions(base: &Path, keep: &str) {
+    let Ok(entries) = fs::read_dir(base) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = name != keep && name.len() > 1 && name.starts_with('v') && name[1..].bytes().all(|b| b.is_ascii_digit());
+        if old && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Mesh of a file in the vault working copy. `root` is the vault folder the
@@ -355,6 +375,21 @@ pub async fn cached_part_mesh(
 mod tests {
     use super::*;
     use sw_mesh::synth::{self, cuboid, SynthPart};
+
+    #[test]
+    fn older_cache_versions_are_removed_and_nothing_else() {
+        let base = std::env::temp_dir().join(format!("helios_mesh_prune_{}", uuid::Uuid::new_v4()));
+        for d in ["v1/x", "v2", "v3", "vault", "v2b", "keep"] {
+            fs::create_dir_all(base.join(d)).unwrap();
+        }
+        fs::write(base.join("v9"), b"a file, not a cache").unwrap();
+        prune_old_versions(&base, "v3");
+        let mut left: Vec<String> = fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["keep", "v2b", "v3", "v9", "vault"]);
+        prune_old_versions(&base.join("missing"), "v3");
+        let _ = fs::remove_dir_all(&base);
+    }
 
     /// A private folder pair: the vault working copy and the cache.
     struct Dirs {

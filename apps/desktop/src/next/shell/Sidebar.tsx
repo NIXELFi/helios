@@ -6,6 +6,7 @@ import { useShell } from "./context";
 import { PLACES, TOOL_PLACES, type PlaceInfo } from "./places";
 import { useToolRows, type ToolRow } from "./status";
 import { HeliosMark, dragProps } from "./Window";
+import { CarSwitch, useHasCar } from "../system/car/CarSwitch";
 
 /** Why a place cannot be used now, or null. Pressing it still works: it signs in, or shows the waiting page. */
 export function placeWhy(s: ShellServices, id: ShellPlace): string | null {
@@ -18,6 +19,7 @@ export function placeWhy(s: ShellServices, id: ShellPlace): string | null {
 
 export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => void }) {
   const { s, open, toggleSidebar } = useShell();
+  const car = useHasCar();
   // Closed until somebody opens it: what is behind it is used now and then, and the open module's own places need the room.
   const [toolsOpen, setToolsOpen] = useStored<boolean>("helios.next.sidebar.tools", false);
   const rows = useToolRows();
@@ -84,7 +86,9 @@ export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => 
   return (
     <nav className="nx-side" aria-label="Helios" data-pane tabIndex={-1}>
       <div className="nx-sidehead" {...dragProps}>
-        {OS === "mac" ? <span className="nx-lights" aria-hidden /> : <span className="nx-brand"><HeliosMark /> Helios</span>}
+        {OS === "mac" ? <span className="nx-lights" aria-hidden /> : <span className="nx-brand" data-tip={car ? "Helios" : undefined}><HeliosMark />{car ? null : " Helios"}</span>}
+        {/* The car the whole window is on: its name, and the others to switch to. */}
+        <CarSwitch where="side" />
         <ToolButton icon={IconLayoutSidebar} label="Hide sidebar" keys={KEYS.sidebar} onClick={toggleSidebar} />
       </div>
       <div ref={body} className="nx-sidebody nx-scroll" onKeyDown={onKeyDown}>

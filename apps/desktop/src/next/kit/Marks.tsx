@@ -8,7 +8,8 @@ import { cx } from "./cx";
 export type MarkName =
   | "cloud" | "newer" | "loose" | "gold" | "pencil" | "unsaved" | "fork" | "draft" | "nostore" | "ask" | "check" | "blocked" | "late" | "leftout";
 
-const TITLE: Record<MarkName, string> = {
+/** What each mark is called where it has no words of its own. */
+export const MARK_TITLE: Readonly<Record<MarkName, string>> = {
   cloud: "Not on this computer",
   newer: "Newer in the vault",
   loose: "Edited, not checked out",
@@ -99,9 +100,9 @@ const BODY: Record<MarkName, ReactNode> = {
 const TONE: Partial<Record<MarkName, string>> = { loose: "nx-danger", fork: "nx-danger", cloud: "nx-dim", draft: "nx-dim", nostore: "nx-dim", check: "nx-okc", leftout: "nx-dim" };
 
 export function Mark({ name, title, className }: { name: MarkName; title?: string; className?: string }) {
-  const t = title ?? TITLE[name];
+  const t = title ?? MARK_TITLE[name];
   return (
-    <svg className={cx("nx-mk", TONE[name], name === "ask" && "nx-arc", className)} width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={t}>
+    <svg className={cx("nx-mk", TONE[name], name === "ask" && "nx-arc", className)} width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={t} data-mark={name}>
       <title>{t}</title>
       {BODY[name]}
     </svg>

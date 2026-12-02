@@ -23,7 +23,7 @@ import { copyPicture } from "./picture";
 import { notes, useLogsNote } from "./note";
 import { rememberRun } from "./summary";
 import { putMoment, removeMoment } from "./moments";
-import { layoutForWorkspace, builtins } from "./layouts";
+import { layoutForWorkspace, builtins, skippedText } from "./layouts";
 import { newMath, openMath } from "./MathPanel";
 import { EmptyLogs } from "./EmptyLogs";
 import { cleanTrack } from "./compute/geo";
@@ -182,7 +182,8 @@ export function View() {
     d: none ? null : () => addMarker(logs.cursor.get()),
     "?": () => openKeys(),
     "Mod+O": () => void openLog(),
-    "Mod+Z": () => undoLast(),
+    // Logs' own undo owns the key, even with nothing left to take back.
+    "Mod+Z": () => { undoLast(); },
     Escape: u.picking ? () => setUi({ picking: false }) : null,
     ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Mod+${i + 1}`, u.layouts[i] ? () => openLayout(u.layouts[i]!.id) : null])),
   });
@@ -588,7 +589,7 @@ export function WholeLine({ pair }: { pair: Pair }) {
 function Skipped({ n, id }: { n: readonly string[]; id: string }) {
   const [gone, setGone] = useState(false);
   if (gone) return null;
-  return <div className="nx-logs-line2 nx-q nx-s12"><span className="nx-cut">{n.length === 1 ? "1 tile" : `${n.length} tiles`} not carried over: {[...new Set(n)].join(", ")}.</span><Command onClick={() => { setGone(true); ui.setState({ layouts: ui.getState().layouts.map((l) => (l.id === id ? { ...l, skipped: undefined } : l)) }); }}>Dismiss</Command></div>;
+  return <div className="nx-logs-line2 nx-q nx-s12"><span className="nx-cut">{skippedText(n)}</span><Command onClick={() => { setGone(true); ui.setState({ layouts: ui.getState().layouts.map((l) => (l.id === id ? { ...l, skipped: undefined } : l)) }); }}>Dismiss</Command></div>;
 }
 
 /** Name a moment: kept here, its marker drawn in both views. Reaches nobody. */

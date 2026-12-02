@@ -35,6 +35,25 @@ fn a_part_gives_its_faces_colours_and_camera() {
 }
 
 #[test]
+fn a_body_record_of_the_second_layout_still_gives_the_body_colour() {
+    let p = SynthPart {
+        bodies: vec![SynthBody { faces: cuboid(BOX.0, BOX.1), colour: Some([9, 8, 7, 255]), declared: None }],
+        colour: Some([40, 50, 60, 255]),
+        ..Default::default()
+    };
+    // Flag 0, 6, then 1 0 0, where the usual one has 1, 6, then the rest.
+    let mut first = vec![1, 0, 0, 0, 6, 0, 0, 0];
+    first.extend([0x33; 12]);
+    let mut second = vec![0, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 0];
+    second.extend([0; 8]);
+    let mut dl = p.display_lists();
+    let at = dl.windows(first.len()).position(|w| w == first.as_slice()).unwrap();
+    dl[at..at + first.len()].copy_from_slice(&second);
+    let m = sw_mesh::part::decode_stream(&dl, 18000, &Limits::default());
+    assert_eq!(m.meshes[0].colours, vec![Some([9, 8, 7, 255]); 6]);
+}
+
+#[test]
 fn windings_agree_with_the_stored_normals() {
     let mut faces = cuboid(BOX.0, BOX.1);
     faces.extend(cylinder([0.1, 0.0, 0.0], 0.01, 0.02, 17));
@@ -125,6 +144,20 @@ fn an_assembly_places_its_parts() {
     assert_eq!(colour(12, 0), Some([200, 0, 0, 255]), "the face's own");
     assert_eq!(colour(12, 1), Some([10, 20, 30, 255]), "the body's");
     assert_eq!(colour(48 + 44, 0), Some([0, 90, 0, 128]), "the assembly's override");
+}
+
+#[test]
+fn the_assembly_override_newer_files_keep_by_tag_alone_wins() {
+    let mut a = assembly();
+    a.components[1].over = Some([30, 30, 30, 255]);
+    a.components[1].tagged = true;
+    let m = open(&a.file());
+    let colour = |tris: usize, face: usize| m.meshes.iter().find(|g| g.geo.tris.len() == tris).unwrap().colours[face];
+    assert_eq!(colour(48 + 44, 0), Some([30, 30, 30, 255]));
+    assert!(m.meshes.iter().find(|g| g.geo.tris.len() == 48 + 44).unwrap().colours.iter().all(|c| *c == Some([30, 30, 30, 255])));
+    // The plate's own colours still come through.
+    assert_eq!(colour(12, 0), Some([200, 0, 0, 255]));
+    assert_eq!(colour(12, 1), Some([10, 20, 30, 255]));
 }
 
 #[test]

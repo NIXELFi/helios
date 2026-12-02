@@ -109,7 +109,7 @@ function Fields({ a, d, set, problem, fixedTeam, first }: { a: AgoraServices; d:
   );
 }
 
-/** Mod Enter saves, never sends. */
+/** Mod Enter saves, never sends: sending tells every exec, so it is always a ReachLine. */
 const modEnter = (e: React.KeyboardEvent): boolean => {
   if (e.key !== "Enter" || !(OS === "mac" ? e.metaKey : e.ctrlKey)) return false;
   e.preventDefault();
@@ -121,7 +121,15 @@ const modEnter = (e: React.KeyboardEvent): boolean => {
 export const addedAs = (i: Item, w: { title: string; car: string; team: string }, uid: string | null): boolean =>
   i.title.trim() === w.title && i.requester_id === uid && i.item_allocations.some((x) => x.project_id === w.car && x.subteam_id === w.team);
 
-/** A new request. Save keeps it (yours, nobody is told); Send opens a line that says who is. */
+/** Who a sent request goes to, said before it is sent. */
+export const approversText = (required: number): string =>
+  `${required === 1 ? "One exec" : required === 2 ? "Two execs" : `${required} execs`} must approve. Every exec is told.`;
+
+/**
+ * A new request. Send for approval... is the filled button and opens a line that says who is told
+ * (the one filled button allowed to reach people, because it only opens the line). The same facts
+ * stand above the buttons, so the line is a quick yes. Save draft, and Mod Enter, keep it: yours, nobody is told.
+ */
 export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: AgoraServices; seed: Ui["seed"]; home: { car: string | null; team: string | null }; onDraft: (d: Draft | null) => void; onDone: (id: string | null) => void; onClose: () => void }) {
   const [d, setD] = useState<Draft>(() => {
     const base = emptyDraft(home.car, home.team);
@@ -171,23 +179,29 @@ export function NewRequest({ a, seed, home, onDraft, onDone, onClose }: { a: Ago
     say(ready ? `${d.title.trim()} is waiting for votes.` : `Saved ${d.title.trim()}. It is not sent.`);
     if (alive.current) { setBusy(null); onDone(id); }
   };
-  const bad = draftProblem(d);
+  const over = line_ && total !== null && remaining(line_) - total < 0 ? total - remaining(line_) : null;
   return (
     <Inspector label="New request" className="nx-ag-form" foot={
       <div className="nx-ag-ffoot">
         {line ? (
           <ReachLine commit="Send" testId="send-request" busy={busy === "send"} error={error} why={a.off} onClose={() => { setLine(false); setError(null); }} onCommit={() => void go(true)}>
-            <b className="nx-b6">{d.quantity && d.quantity !== "1" ? `${d.quantity} ` : ""}{d.title.trim()}</b>{total !== null ? `, ${moneyText(total)}` : ", no price yet"}. {a.rule.required === 1 ? "One exec" : a.rule.required === 2 ? "Two execs" : `${a.rule.required} execs`} must approve. Every exec is told.
-            {line_ && total !== null && remaining(line_) - total < 0 && <span className="nx-danger nx-block">{moneyText(total - remaining(line_))} over the budget.</span>}
+            <b className="nx-b6">{d.quantity && d.quantity !== "1" ? `${d.quantity} ` : ""}{d.title.trim()}</b>{total !== null ? `, ${moneyText(total)}` : ", no price yet"}. {approversText(a.rule.required)}
+            {over !== null && <span className="nx-danger nx-block">{moneyText(over)} over the budget.</span>}
           </ReachLine>
         ) : (
           <>
             {(error ?? again.text) && <p className="nx-danger" role="alert">{error ?? again.text}</p>}
             {same && !again.lost && <p className="nx-q nx-s12">Already on the list: {same.code}, {nowText(same, a.pur.approvals, a.rule).toLowerCase()}.</p>}
+            {!again.lost && (
+              <p className="nx-q nx-s12" data-t="send-facts">
+                {total !== null ? `${moneyText(total)}. ` : "No price yet. "}{approversText(a.rule.required)}
+                {over !== null && <span className="nx-danger nx-block">{moneyText(over)} over the budget.</span>}
+              </p>
+            )}
             <div className="nx-actions">
               {again.lost ? again.button : buttonOrder(
-                <Button key="s" kind="filled" testId="request-save" keys="Mod+Enter" busy={busy === "save"} why={a.off} onClick={() => void go(false)}>Save</Button>,
-                <Button key="a" why={a.off} onClick={() => { if (bad) setProblem(bad); else { setError(null); setLine(true); } }}>Send for approval...</Button>,
+                <Button key="a" kind="filled" testId="send-open" why={a.off} onClick={() => { const bad = draftProblem(d); if (bad) setProblem(bad); else { setError(null); setLine(true); } }}>Send for approval...</Button>,
+                <Button key="s" testId="request-save" keys="Mod+Enter" busy={busy === "save"} why={a.off} onClick={() => void go(false)}>Save draft</Button>,
               )}
             </div>
           </>

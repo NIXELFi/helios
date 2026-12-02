@@ -7,7 +7,7 @@ import { loadWorkspaces, saveWorkspaces } from "../../lib/workspace-storage";
 import { mergeImported } from "../../lib/workspace-bundle";
 import { processBundlePaths } from "../../lib/use-file-opener";
 import type { TileSpec, Workspace } from "../../workspaces/types";
-import { layoutFromWorkspace, type Layout } from "./layouts";
+import { layoutFromWorkspace, skippedText, type Layout } from "./layouts";
 import { addLayouts, ui } from "./model";
 import { notes } from "./note";
 
@@ -49,7 +49,7 @@ export function workspaceFromLayout(l: Layout): Workspace {
       if (p.kind === "delta") return { id: p.id, widgetType: "lap_delta" as const, config: {} as never, ...at };
       if (p.kind === "widget") return { id: p.id, widgetType: p.type, config: p.config, ...(p.title ? { title: p.title } : {}), ...at };
       const r = p.kind === "trace" && p.range ? { yMin: p.range[0], yMax: p.range[1] } : {};
-      return { id: p.id, widgetType: "strip_chart" as const, config: { channels: p.channels.map((id) => ({ id, color: logs.current()?.store.get(id)?.color ?? "#4FC3F7" })), xMode: "distance", ...r } as never, ...at };
+      return { id: p.id, widgetType: "strip_chart" as const, config: { channels: p.channels.map((id) => { const own = p.kind === "trace" ? p.ranges?.[id] : undefined; return { id, color: logs.current()?.store.get(id)?.color ?? "#4FC3F7", ...(own ? { yMin: own[0], yMax: own[1] } : {}) }; }), xMode: "distance", ...r } as never, ...at };
     }),
   };
 }
@@ -73,8 +73,8 @@ export function takeIn(list: Workspace[]): void {
   const got = list.map(layoutFromWorkspace);
   const before = ui.getState().layouts;
   addLayouts(got.map((l) => ({ ...l, label: l.label.replace(/^From /, "") })));
-  const skipped = got.flatMap((l) => l.skipped ?? []).length;
-  notes.undo(`Opened ${got.length === 1 ? got[0]!.label.replace(/^From /, "") : `${got.length} layouts`}.${skipped ? ` ${skipped} ${skipped === 1 ? "tile" : "tiles"} not carried over.` : ""}`, () => {
+  const skipped = got.flatMap((l) => l.skipped ?? []);
+  notes.undo(`Opened ${got.length === 1 ? got[0]!.label.replace(/^From /, "") : `${got.length} layouts`}.${skipped.length ? ` ${skippedText(skipped)}` : ""}`, () => {
     const keep = new Set(before.map((l) => l.id));
     ui.setState({ layouts: before, layoutId: keep.has(ui.getState().layoutId) ? ui.getState().layoutId : before[0]!.id });
   });

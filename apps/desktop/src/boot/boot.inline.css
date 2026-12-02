@@ -1,0 +1,273 @@
+/* Start-up and restore animation ("settle"). Inlined into <head> by
+   vite-plugins/bootSplash.ts so it is parsed before the first paint; the app
+   bundle never has to load for the first frame to be right.
+
+   State lives on <html>:
+     data-boot-ui    classic | next       which look is coming (its background)
+     data-theme      dark | light         (set by the theme script before this)
+     data-boot       in    the overlay: the icon fades up (and, if slow, waits)
+                     out   the hand-off: overlay leaves, the app settles in
+                     back  the app returning from minimized / the tray
+     data-boot-away  the window is minimized or hidden: hold the "back" pose
+   Only transform, opacity and filter move. */
+
+:root {
+  --hb-bg: #0e0e10;
+  --hb-ink2: #8b8d96;
+  --hb-line: rgba(255, 255, 255, 0.09);
+  --hb-gold: #ffc627;
+  --hb-glow: rgba(255, 198, 39, 0.34);
+  --hb-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --hb-back-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+html[data-theme="light"] {
+  --hb-bg: #ffffff;
+  --hb-ink2: #6b6e76;
+  --hb-line: rgba(0, 0, 0, 0.08);
+  --hb-glow: rgba(244, 185, 40, 0.3);
+}
+html[data-boot-ui="next"] {
+  --hb-bg: #1f1d1c;
+  --hb-ink2: #b3aba4;
+  --hb-line: rgba(255, 240, 225, 0.09);
+}
+html[data-boot-ui="next"][data-theme="light"] {
+  --hb-bg: #ffffff;
+  --hb-ink2: #655e58;
+  --hb-line: #e7e2dc;
+}
+html,
+body {
+  margin: 0;
+  background: var(--hb-bg);
+}
+
+/* ---------- the overlay ---------- */
+
+/* It never takes input: the custom title bar under it must keep dragging,
+   minimizing and closing however long sign-in takes (the Splash under it
+   already covers the panes). */
+#helios-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  font: 12px/16px "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+}
+html[data-boot="in"] #helios-boot,
+html[data-boot="out"] #helios-boot {
+  display: block;
+}
+.hb-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--hb-bg);
+}
+
+/* The app icon, 84 px, a little above centre. */
+.hb-mark {
+  position: absolute;
+  inset: 0 0 6vh 0;
+  margin: auto;
+  width: 84px;
+  height: 84px;
+}
+.hb-mark::before {
+  content: "";
+  position: absolute;
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--hb-glow), transparent);
+  opacity: 0;
+}
+.hb-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 21%;
+  opacity: 0;
+  user-select: none;
+}
+
+/* Still loading: a hairline and one quiet line of text, after 1.1 s. */
+.hb-wait {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(47vh + 62px);
+  text-align: center;
+  color: var(--hb-ink2);
+  opacity: 0;
+}
+.hb-bar {
+  display: block;
+  position: relative;
+  width: 112px;
+  height: 1px;
+  margin: 0 auto 12px;
+  overflow: hidden;
+  background: var(--hb-line);
+}
+.hb-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--hb-gold), transparent);
+  transform: translateX(-100%);
+}
+
+/* ---------- intro (runs whenever the overlay is shown) ---------- */
+
+.hb-art {
+  animation: hb-fill 360ms var(--hb-ease) 40ms both;
+}
+.hb-wait {
+  animation: hb-fade-in 400ms ease-out 1100ms both;
+}
+.hb-bar::after {
+  animation: hb-bar 1500ms cubic-bezier(0.45, 0.05, 0.25, 1) 1100ms infinite;
+}
+/* The same bar in the in-app Splash (src/components/Splash.tsx) sweeps at once. */
+.hb-bar.hb-now {
+  margin: 0;
+}
+.hb-bar.hb-now::after {
+  animation-delay: 0ms;
+}
+.hb-mark::before {
+  animation: hb-breathe 2400ms ease-in-out 1100ms infinite alternate;
+}
+
+/* ---------- hand-off (data-boot="out"): soft focus to sharp ---------- */
+
+html[data-boot="out"] .hb-veil {
+  animation: hb-fade-out 240ms ease-out both;
+}
+html[data-boot="out"] .hb-wait {
+  animation: hb-fade-out 120ms ease-out both;
+}
+html[data-boot="out"] .hb-mark {
+  animation: hb-swell 240ms ease-out both;
+}
+html[data-boot="out"] #root {
+  animation: hb-settle 360ms var(--hb-ease) both;
+}
+
+/* ---------- back from minimized / the tray (data-boot="back") ---------- */
+
+/* #root itself only fades; the soft focus is a backdrop blur on a layer
+   above it that fades away. */
+#helios-back {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482999;
+  display: none;
+  pointer-events: none;
+  overflow: hidden;
+}
+html[data-boot="back"] #helios-back {
+  display: block;
+}
+#helios-back > .hb-soft {
+  position: absolute;
+  inset: 0;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  animation: hb-fade-out 240ms var(--hb-back-ease) both;
+}
+html[data-boot="back"] #root {
+  animation: hb-fade-back 240ms var(--hb-back-ease) both;
+}
+/* While minimized: sit on the first frame, so the restore starts there. */
+html[data-boot-away] :is(#root, #helios-back > .hb-soft) {
+  animation-play-state: paused !important;
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes hb-fill {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hb-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes hb-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@keyframes hb-breathe {
+  from { opacity: 0.35; transform: scale(0.9); }
+  to { opacity: 0.8; transform: scale(1.08); }
+}
+@keyframes hb-swell {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(1.1); }
+}
+@keyframes hb-settle {
+  from { opacity: 0; transform: scale(0.985); filter: blur(8px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes hb-fade-back {
+  from { opacity: 0.7; }
+  to { opacity: 1; }
+}
+
+/* ---------- reduced motion: a fade, nothing moves ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  #helios-boot *,
+  #helios-boot *::before,
+  #helios-boot *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+  /* The waiting line still waits before it appears; it just doesn't move. */
+  #helios-boot .hb-wait {
+    animation: hb-fade-in 200ms ease-out 1100ms both !important;
+  }
+  html[data-boot="out"] #helios-boot {
+    animation: hb-fade-out 180ms ease-out both;
+  }
+  html[data-boot="out"] #helios-boot > * {
+    animation: none !important;
+  }
+  html[data-boot="out"] #helios-boot .hb-art {
+    opacity: 1;
+  }
+  html[data-boot] #root {
+    animation: none !important;
+  }
+  #helios-back {
+    display: none !important;
+  }
+}
+
+/* ---------- Windows High Contrast: system colours, no glow ---------- */
+
+@media (forced-colors: active) {
+  .hb-veil {
+    background: Canvas;
+  }
+  .hb-mark::before,
+  #helios-back {
+    display: none !important;
+  }
+  .hb-bar::after {
+    background: CanvasText;
+  }
+  .hb-wait {
+    color: CanvasText;
+  }
+}

@@ -240,7 +240,8 @@ function ChannelPanel({ pair }: { pair: Pair }) {
 function PaneScale({ pane }: { pane: Extract<Pane, { kind: "trace" }> }) {
   const r = pane.range;
   const set = (range: [number, number] | null) => patchPane(pane.id, (p) => {
-    const { range: _r, ...rest } = p as Extract<Pane, { kind: "trace" }>;
+    // Either choice replaces the ranges a classic layout brought, channel by channel.
+    const { range: _r, ranges: _rs, ...rest } = p as Extract<Pane, { kind: "trace" }>;
     return range ? { ...rest, range } : rest;
   }, range ? "Scale set." : "Automatic scale.");
   return (

@@ -10,7 +10,7 @@ export { goHome, setHome, watchLostFocus } from "./home";
 export * from "./selection";
 export { onRowPress } from "./press";
 export { NxScope, Portal, announce } from "./scope";
-export { openMenu, openContextMenu, openPopover, closeFloat, useFloatOpen, type MenuItem, type MenuAction, type FloatAt } from "./float";
+export { openMenu, openContextMenu, openPopover, closeFloat, useFloatOpen, setMenuHelp, WHATS_THIS, type MenuItem, type MenuAction, type FloatAt, type MenuHelp, type MenuHelpContext } from "./float";
 export * from "./Icon";
 export * from "./Face";
 export * from "./Marks";

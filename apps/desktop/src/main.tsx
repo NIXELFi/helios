@@ -12,6 +12,7 @@ import App from "./Shell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installGlobalCapture } from "./lib/breadcrumbs";
 import { installExternalLinkHandler } from "./lib/external-links";
+import { installBootMotion } from "./boot/handoff";
 import "./styles.css";
 
 // Start capturing diagnostic breadcrumbs (window errors, unhandled rejections,
@@ -21,6 +22,8 @@ installGlobalCapture();
 // External <a target="_blank"> links do nothing in the macOS webview; open them
 // in the system browser instead.
 installExternalLinkHandler();
+// Start-up hand-off and the restore-from-minimized entrance (src/boot).
+installBootMotion();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

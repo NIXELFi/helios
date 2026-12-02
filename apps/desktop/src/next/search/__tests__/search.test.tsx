@@ -4,6 +4,7 @@ import { arrange, pickSources } from "../SearchPanel";
 import { lineWith } from "../Sources";
 import { unreadCount } from "../../shell/notices";
 import { taskNotices } from "../../today/model/notices";
+import { withRead } from "../../today/Runtime";
 import type { SearchSource } from "../../shell";
 
 describe("ranking", () => {
@@ -50,6 +51,13 @@ describe("notifications", () => {
     expect(unreadCount([], 3, 3)).toBe(0);
     expect(unreadCount([src("agora", 2)], 3, null)).toBe(2);
     expect(unreadCount([src("pm", 1)], 3, null)).toBe(4);
+  });
+  it("a Projects notice opened is read, one at a time, and the list stays short", () => {
+    expect(withRead([], "a")).toEqual(["a"]);
+    expect(withRead(["a"], "a")).toEqual(["a"]);
+    const many = Array.from({ length: 200 }, (_, i) => String(i));
+    expect(withRead(many, "new")).toHaveLength(200);
+    expect(withRead(many, "new").at(-1)).toBe("new");
   });
   it("news of my tasks, never my own acts, newest status only", () => {
     const t = { id: "t", title: "Upright", owner_id: "me", owners: [] } as never;

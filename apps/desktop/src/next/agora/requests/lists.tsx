@@ -121,7 +121,7 @@ export function PartList({ a, kind, groups, selection, onSelect, menu, onOpen, e
       const id = el?.closest("[data-id]")?.getAttribute("data-id");
       if (id) { e.stopPropagation(); onCycle(id); }
     } : undefined}>
-      <DataList
+      <DataList help="agora.part"
         ref={listRef} label={label} groups={groups} getId={(i) => i.id} getLabel={(i) => i.title} describe={describe} columns={columns} rowHeight={44}
         selection={selection} onSelect={onSelect} onOpen={onOpen ? (i) => onOpen(i) : undefined} menu={menu} empty={empty} onKey={onKey} sort={sort} onSort={onSort}
         onToggleGroup={onToggle} rowTestId="request-row" pad={6} className={win ? "nx-ag-win" : undefined}

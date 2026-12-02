@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ShellPlace } from "../../shell/useShellServices";
-import { OS } from "../kit/os";
-import { keyboardTaken } from "../kit/layers";
+import { KEYS, OS } from "../kit/os";
+import { anyLayer, keyboardTaken } from "../kit/layers";
 
 /** A chord: `Mod+E`, `Mod+Shift+E`, `Alt+ArrowLeft`, `F2`, `y`, `?`. Mod is Cmd on the Mac and Ctrl elsewhere. */
 export function chordOf(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, os: "mac" | "win" = OS): string {
@@ -116,6 +116,26 @@ export function dispatchModuleKey(e: KeyboardEvent, active: ShellPlace): boolean
     return true;
   }
   return false;
+}
+
+/**
+ * Undo everywhere: when no module used the key, the Undo on the note this module
+ * shows is pressed, as a click would. Never while typing (the field undoes its
+ * own words), never under a menu or dialog. True when there was one.
+ */
+export function pressNoteUndo(e: KeyboardEvent, active: ShellPlace): boolean {
+  // Under anything open, even a popover or a line, the key is not about the note behind it.
+  if (e.defaultPrevented || anyLayer() || e.isComposing || e.repeat || isEditable(e.target)) return false;
+  if (chordOf(e) !== normalChord(KEYS.undo)) return false;
+  const scene = document.querySelector(`[data-scene="${active}"]`);
+  const seq = (b: Element) => Number(b.closest(".nx-note")?.getAttribute("data-seq") ?? 0);
+  const undo = [...(scene?.querySelectorAll<HTMLButtonElement>('.nx-note [data-t="undo"]') ?? [])]
+    .filter((b) => b.textContent?.trim() === "Undo" && b.getAttribute("aria-disabled") !== "true")
+    .sort((a, b) => seq(b) - seq(a))[0];
+  if (!undo) return false;
+  e.preventDefault();
+  undo.click();
+  return true;
 }
 
 /** Tests only. */

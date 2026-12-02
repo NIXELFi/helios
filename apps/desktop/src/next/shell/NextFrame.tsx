@@ -16,7 +16,7 @@ import type { ShellPlace, ShellServices } from "../../shell/useShellServices";
 import { arrive, setDraftOwner, setHome, watchLostFocus, DRAWS_FRAME, ErrorBlock, KEYS, LoadingRows, NxScope, closeFloat, closeTopLayer, cx, keyboardTaken, pushLayer, topLayer, useFloatOpen, useMedia, useSize, useStored } from "../kit";
 import { settleFocus } from "./bar";
 import { ShellContext, SlotsContext, useShell, type NextShell, type ShellSlotsEls } from "./context";
-import { ModuleIdContext, chordOf, dispatchModuleKey, isEditable, normalChord } from "./keys";
+import { ModuleIdContext, chordOf, dispatchModuleKey, isEditable, normalChord, pressNoteUndo } from "./keys";
 import { nav, useNavState } from "./nav";
 import { PLACES, placeInfo } from "./places";
 import { registry, type ProviderProps } from "./registry";
@@ -28,6 +28,9 @@ import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
+import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
+import { openCarMenu } from "../system/car/CarSwitch";
+import { bootReady } from "../../boot/handoff";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -139,6 +142,10 @@ export function NextFrame({ s }: { s: ShellServices }) {
   const [help, setHelp] = useState(false);
   const navState = useNavState();
   const { active, landed, activate } = s;
+  // Landed: hand the start-up overlay off to the app.
+  useEffect(() => {
+    if (landed) bootReady();
+  }, [landed]);
   const ready = (id: ShellPlace) => registry.places.has(id);
 
   // Today may not be in this build yet.
@@ -277,7 +284,16 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.back)]: (e) => (isEditable(e.target) ? false : back()),
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
+      // Always taken, also with one car: WebView2 would print the page.
+      [normalChord(KEYS.car)]: () => {
+        openCarMenu();
+      },
       F1: () => setHelp((h) => !h),
+      // What is this, for anything on screen: the next press explains, Esc stops.
+      "Shift+F1": () => {
+        setHelp(false);
+        toggleWhatsThis();
+      },
       F6: () => movePane(1),
       "Shift+F6": () => movePane(-1),
     };
@@ -293,6 +309,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
       const hard = reload && (e.key === "F5" ? e.ctrlKey || e.shiftKey : e.shiftKey);
       if (reload && (typing || hard) && !import.meta.env.DEV) e.preventDefault();
       if (e.isComposing) return;
+      // While What's this? asks, only Shift F1 reaches the shell: the mode answers the rest.
+      if (whatsThisOn() && chordOf(e) !== "Shift+F1") return;
       const run = shellKeys[chordOf(e)];
       if (!run) return;
       const top = topLayer();
@@ -310,7 +328,12 @@ export function NextFrame({ s }: { s: ShellServices }) {
       e.stopImmediatePropagation();
     };
     const onBubble = (e: KeyboardEvent) => {
+      if (whatsThisOn()) return;
+      // Under a dialog too: never the print dialog of the web view.
+      if (chordOf(e) === normalChord(KEYS.car)) e.preventDefault();
       if (dispatchModuleKey(e, sRef.current.active)) return;
+      // Only when the module did not answer Undo itself, so it never undoes twice.
+      if (pressNoteUndo(e, sRef.current.active)) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
         const t = topLayer();
         if (t && t.kind !== "sheet" && t.kind !== "dialog" && closeTopLayer()) e.preventDefault();

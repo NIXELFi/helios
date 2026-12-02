@@ -7,11 +7,17 @@ import { ClassicModulePanes, MODULE_LABEL } from "./moduleElements";
 import { ShellOverlays } from "./ShellOverlays";
 import type { ModuleId } from "./ModulePicker";
 import type { ShellServices } from "./useShellServices";
+import { useEffect } from "react";
+import { bootReady } from "../boot/handoff";
 
 /** The shipped window: rail, title bar, module panes. */
 export function ClassicFrame({ s }: { s: ShellServices }) {
   // Today belongs to the new look; useShellServices moves off it when classic.
   const active: ModuleId = s.active === "today" ? "pm" : s.active;
+  // Landed: hand the start-up overlay off to the app.
+  useEffect(() => {
+    if (s.landed) bootReady();
+  }, [s.landed]);
   return (
     // `overflow-hidden` is not decoration. The app is exactly one screen tall
     // and every scrollable region inside it is supposed to be its own; without

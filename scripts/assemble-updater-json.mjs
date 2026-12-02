@@ -11,11 +11,15 @@
 //                  fragment lands at <FRAG_DIR>/<artifact-name>/fragment.json.
 //   ASSETS_JSON  - (optional, for tests) JSON `{ "assets": [...] }`. When unset,
 //                  the release's assets are read via `gh release view`.
+//   CHANGELOG    - (optional, for tests) path to the changelog; defaults to the
+//                  repo's CHANGELOG.md.
 // Output: latest.json in the CWD.
 
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sectionBody } from "./changelog-section.mjs";
 
 const tag = process.env.RELEASE_TAG;
 if (!tag) {
@@ -96,9 +100,25 @@ for (const f of fragments) {
   platforms[f.target] = { signature: f.signature, url: assetUrlForTarget(f.target) };
 }
 
+// The app shows `notes` under "What is new" before anyone updates. It used to
+// be the bare `Helios vX.Y.Z`, so every update showed no notes at all: the
+// changelog only ever reached the GitHub release page. Same section, same
+// parser as the release body (scripts/extract-changelog.mjs). latest.json is
+// not signed (only the bundles are), so the notes can be anything.
+function releaseNotes() {
+  const path = process.env.CHANGELOG || resolve(dirname(fileURLToPath(import.meta.url)), "..", "CHANGELOG.md");
+  try {
+    const body = sectionBody(readFileSync(path, "utf8").replace(/\r\n/g, "\n"), tag.replace(/^v/, ""));
+    if (body) return body;
+  } catch {
+    // No changelog to read: fall through to the plain line.
+  }
+  return `Helios ${tag}`;
+}
+
 const manifest = {
   version: tag.replace(/^v/, ""),
-  notes: `Helios ${tag}`,
+  notes: releaseNotes(),
   pub_date: new Date().toISOString(),
   platforms,
 };

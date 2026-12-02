@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DataList, NO_SELECTION, NoteBar, NxScope, ReachLine, assignFaces, faceFill, readDraft, useNote, writeDraft } from "../kit";
+import { DataList, NO_SELECTION, NoteBar, NxScope, ReachLine, assignFaces, dropNote, faceFill, pressUndo, readDraft, stackNote, undoOf, useNote, writeDraft, type NoteSpec } from "../kit";
 import { errorText, isUnreached, plainError } from "../kit/errors";
 import { columnsFor, packGroups } from "../kit/PictureGrid";
 import { setDraftOwner } from "../kit/store";
 import { movePane, stops } from "../shell/panes";
+import { pressNoteUndo } from "../shell/keys";
+import { pushLayer } from "../kit/layers";
 import { CamLink } from "../part3d/link";
 
 beforeEach(() => localStorage.clear());
@@ -57,6 +59,76 @@ describe("notes", () => {
     fireEvent.click(screen.getByText("go"));
     act(() => void vi.advanceTimersByTime(10_000));
     expect(document.querySelector(".nx-note") !== null).toBe(stays);
+  });
+  it("a plain sentence goes on top of an Undo, which stays after it leaves and runs once", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const { result } = renderHook(() => useNote());
+    act(() => result.current.show({ text: "Moved.", action: { label: "Undo", run } }));
+    act(() => result.current.show({ text: "Copied." }));
+    expect(result.current.note?.text).toBe("Copied.");
+    expect(result.current.note?.under?.text).toBe("Moved.");
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(result.current.note?.text).toBe("Moved.");
+    act(() => result.current.show({ text: "Copied." }));
+    act(() => void pressUndo(result.current.note, result.current.clear));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(undoOf(result.current.note)).toBe(null);
+    expect(result.current.note?.text).toBe("Copied.");
+  });
+  it("Ctrl Z presses the Undo on this module's note when the module did not, once", () => {
+    const run = vi.fn();
+    const keyOf = (target: EventTarget = document.body) => {
+      const e = new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true });
+      Object.defineProperty(e, "target", { value: target });
+      return e;
+    };
+    render(<NxScope><section data-scene="vault"><NoteBar note={{ text: "Moved.", action: { label: "Undo", run } }} onClear={() => {}} /></section><input aria-label="field" /></NxScope>);
+    expect(pressNoteUndo(keyOf(), "pm")).toBe(false);
+    expect(pressNoteUndo(keyOf(screen.getByLabelText("field")), "vault")).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(pressNoteUndo(keyOf(), "vault")).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+  it("Ctrl Z is not for the note under an open popover, skips a disabled Undo, and takes the newest", () => {
+    const key = () => new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true });
+    const old = vi.fn();
+    const off = vi.fn();
+    const newest = vi.fn();
+    const older = { text: "Moved.", action: { label: "Undo", run: old } };
+    const r = render(<NxScope><section data-scene="vault" /></NxScope>);
+    // Shown first, drawn last: the order on screen is not the order shown.
+    r.rerender(<NxScope><section data-scene="vault"><NoteBar note={older} onClear={() => {}} /></section></NxScope>);
+    r.rerender(<NxScope><section data-scene="vault">
+      <NoteBar note={{ text: "Renamed.", action: { label: "Undo", run: newest } }} onClear={() => {}} />
+      <NoteBar note={{ text: "Busy.", action: { label: "Undo", run: off, why: "Still working" } }} onClear={() => {}} />
+      <NoteBar note={older} onClear={() => {}} />
+    </section></NxScope>);
+    const pop = pushLayer("popover", () => {});
+    expect(pressNoteUndo(key(), "vault")).toBe(false);
+    pop();
+    expect(pressNoteUndo(key(), "vault")).toBe(true);
+    expect(newest).toHaveBeenCalledTimes(1);
+    expect(old).not.toHaveBeenCalled();
+    expect(off).not.toHaveBeenCalled();
+  });
+  it("dismissing the top brings back the one under it", () => {
+    expect(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Copied." }).under?.text).toBe("Bad.");
+    expect(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Moved.", action: { label: "Undo", run: () => {} } }).under).toBeUndefined();
+    expect(dropNote(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Copied." }), "top")?.text).toBe("Bad.");
+  });
+  it("clear() wipes a held note too; the bar's Dismiss takes only its own", () => {
+    const { result } = renderHook(() => useNote());
+    act(() => result.current.show({ text: "Moved.", action: { label: "Undo", run: () => {} } }));
+    act(() => result.current.show({ text: "Copied." }));
+    act(() => result.current.clear());
+    expect(result.current.note).toBe(null);
+    act(() => result.current.show({ text: "Bad.", tone: "error" }));
+    act(() => result.current.show({ text: "Copied." }));
+    render(<NxScope><NoteBar note={result.current.note} onClear={result.current.clear} /></NxScope>);
+    expect(document.querySelectorAll(".nx-note")).toHaveLength(2);
+    act(() => fireEvent.click(screen.getAllByLabelText("Dismiss")[1]!));
+    expect(result.current.note?.text).toBe("Bad.");
   });
 });
 

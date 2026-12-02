@@ -9,7 +9,8 @@
         "resizable": true,
         "dragDropEnabled": false,
         "backgroundColor": "#0E0E10",
-        "decorations": false
+        "decorations": false,
+        "visible": false
       }
     ]
   }

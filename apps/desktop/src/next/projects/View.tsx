@@ -7,7 +7,7 @@ import { recallVisibility, rememberVisibility, visibleSubteams, type SubteamVisi
 import { useWriteError } from "@pm/lib/useWriteError";
 import { useGcalEvents, type GcalEvent } from "@pm/lib/useGcalEvents";
 import { useOnline } from "../today/data/useNow";
-import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
+import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, dropNote, pressUndo, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
 import { ModuleBar, ModulePlaces, Place, PlaceHead, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace } from "../shell";
 import { landOnWork } from "./parts/keys";
 import { askDelete, offlineNow, ready, toggleDone, undoPm } from "./actions";
@@ -31,6 +31,7 @@ import { Pick } from "./parts/Bar";
 import { Board } from "./views/Board";
 import { Calendar } from "./views/Calendar";
 import { Table, TABLE_COLUMN_WORD } from "./views/Table";
+import { carMenu } from "../system/car/CarSwitch";
 import "./projects.css";
 import { TeamGlyph, openIconPicker } from "./parts/TeamGlyph";
 
@@ -239,6 +240,17 @@ function Projects() {
     go(rest, { replace: true });
   }, [place, go]);
 
+  // Asked for from outside: one person's open work.
+  useEffect(() => {
+    if (!place.who) return;
+    const u = useUi.getState();
+    useUi.setState({ selection: NO_SELECTION, thing: null });
+    u.clearFilter();
+    u.setFilter({ who: place.who, done: false });
+    const { who: _w, ...rest } = place;
+    go(rest, { replace: true });
+  }, [place, go]);
+
   // A season switch empties what belonged to the last one.
   const season = useRef(activeId);
   useEffect(() => {
@@ -344,9 +356,8 @@ function Projects() {
     "Mod+Enter": () => (armed ? toggleDone(mineOf) : false),
     // The Undo on screen is the one the keys press.
     [KEYS.undo]: () => {
-      const n = useUi.getState().note;
-      if (n?.action && /^Undo/.test(n.action.label)) n.action.run();
-      else return undoPm("undo");
+      // Projects' own undo owns the key, even with nothing left to take back.
+      if (!pressUndo(useUi.getState().note, (w) => useUi.setState({ note: dropNote(useUi.getState().note, w) }))) undoPm("undo");
     },
     "Mod+Shift+Z": () => undoPm("redo"),
     ...(OS === "win" ? { "Mod+Y": () => undoPm("redo") } : {}),
@@ -368,8 +379,8 @@ function Projects() {
 
   /* ---------- menus ---------- */
   const seasonItems = (): MenuItem[] => [
-    { head: "Season" },
-    ...[...projects].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })).map((p): MenuItem => ({ label: p.name, checked: p.id === activeId, run: () => usePmStore.getState().setActiveProject(p.id) })),
+    // The cars of the switcher at the top of the window: choosing one here moves the Vault and Agora too.
+    ...carMenu({ seasons: projects, activeId }),
     "-",
     { label: "Rename this season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "renameSeason" }) },
     { label: "New season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "season" }) },
@@ -525,7 +536,7 @@ function Projects() {
         </div>
       )}
       {lateError && <NoteBar note={{ text: `Not saved. ${lateError}`, tone: "error" }} onClear={clearWrite} />}
-      <NoteBar note={ui.note} onClear={() => ui.say(null)} />
+      <NoteBar note={ui.note} onClear={(w) => useUi.setState({ note: dropNote(useUi.getState().note, w) })} />
     </>
   );
 

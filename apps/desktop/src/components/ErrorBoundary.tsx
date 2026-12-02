@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { readPrefs, usePrefs } from "../lib/prefs";
+import { bootReady } from "../boot/handoff";
 import { recordBreadcrumb, recordLastError } from "../lib/breadcrumbs";
 
 interface Props {
@@ -34,6 +35,9 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo) {
+    // A crash before the shell landed must not stay hidden behind the
+    // start-up overlay.
+    bootReady();
     // Log for diagnosis — this is the only place these errors surface now that
     // we stop them from crashing the app.
     console.error(

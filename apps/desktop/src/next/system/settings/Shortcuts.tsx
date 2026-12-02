@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { OS, cx } from "../../kit";
 import { Keys } from "../Panel";
-import { KEY_GROUPS, chordsText, isRange, type KeyRow } from "./keyRows";
+import { KEY_GROUPS, chordsText, isRange, shownRows, type KeyRow } from "./keyRows";
 
 /** A plain keyboard, so a key can be found by where it is. Widths are in key units. */
 const MAC_LAST: [string, number][] = [["Fn", 1], ["Control", 1], ["Option", 1], ["Cmd", 1.25], ["Space", 5.25], ["Cmd", 1.25], ["Option", 1], ["Left", 1], ["Up", 1], ["Down", 1], ["Right", 1]];
@@ -64,7 +64,7 @@ export function Shortcuts() {
           <section key={g.title} aria-label={g.title}>
             <h3 className="nx-h-pane">{g.title}</h3>
             <ul>
-              {g.rows.map((r) => {
+              {shownRows(g).map((r) => {
                 const t = chordsText(r);
                 return (
                   <li key={r.act} onPointerEnter={() => setLit(r)} onPointerLeave={() => setLit(null)}>

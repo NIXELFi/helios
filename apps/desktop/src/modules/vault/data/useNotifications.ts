@@ -54,6 +54,8 @@ export interface UseNotifications {
   items: Notification[];
   unread: number;
   markAllRead: () => void;
+  /** One notification, read. */
+  markRead: (id: string) => void;
   clear: () => void;
 }
 
@@ -126,10 +128,19 @@ export function useNotifications(
     });
   }, []);
 
+  const markRead = useCallback((id: string) => {
+    setItems((prev) => {
+      if (!prev.some((n) => n.id === id && !n.read)) return prev;
+      const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+      if (vaultIdRef.current) saveNotifs(vaultIdRef.current, next);
+      return next;
+    });
+  }, []);
+
   const clear = useCallback(() => {
     setItems([]);
     if (vaultIdRef.current) saveNotifs(vaultIdRef.current, []);
   }, []);
 
-  return { items, unread: unreadCount(items), markAllRead, clear };
+  return { items, unread: unreadCount(items), markAllRead, markRead, clear };
 }

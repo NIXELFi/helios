@@ -190,7 +190,7 @@ export const ListPane = forwardRef(function ListPane(p: Props, ref: Ref<DataList
   const mayMove = canMove(v);
   return (
     <div ref={box} className="nx-vault-pane">
-      <DataList<Row>
+      <DataList<Row> help="vault.file"
         ref={ref}
         label={v.vault?.name ?? "Vault"}
         groups={p.groups}

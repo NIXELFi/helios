@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planCheckIn, planCheckOut, planGet } from "../plan";
+import { HUGE, planCheckIn, planCheckOut, planGet, quickCheckOut } from "../plan";
 import { readPlace, ROOT } from "../place";
 import { nameLines } from "../../kit";
 import { insideVault } from "../services/verbs";
@@ -35,6 +35,18 @@ describe("check out and get plans", () => {
     expect(ids(p.will)).toEqual(["ok", "behind", "away"]);
     expect(ids(p.others)).toEqual(["theirs"]);
     expect(ids(p.stays)).toEqual(["loose", "mine", "asking", "reading"]);
+  });
+  it("checks out at once only when every file simply goes and there are not many", () => {
+    const ok = rows({ a: {}, b: { here: "behind" }, c: { here: "notHere" } });
+    expect(quickCheckOut(ok, 3, nameOf)).toEqual(["a", "b", "c"]);
+    expect(quickCheckOut(ok, 4, nameOf)).toBeNull();
+    expect(quickCheckOut(rows({ a: {}, b: { here: "edited" } }), 2, nameOf)).toBeNull();
+    expect(quickCheckOut(rows({ a: {}, b: { who: "other", lock: lock("d") } }), 2, nameOf)).toBeNull();
+    expect(quickCheckOut(rows({ a: {}, b: { here: "behind", saved: "unknown" } }), 2, nameOf)).toBeNull();
+    expect(quickCheckOut(rows({ a: {}, b: {} }), 2, nameOf, new Set(["b"]))).toBeNull();
+    const many = rows(Object.fromEntries(Array.from({ length: HUGE + 1 }, (_, i) => [`f${i}`, {}])));
+    expect(quickCheckOut(many, many.length, nameOf)).toBeNull();
+    expect(quickCheckOut(many.slice(0, HUGE), HUGE, nameOf)).toHaveLength(HUGE);
   });
   it("gets what is older or not here, and keeps edits", () => {
     const p = planGet(rows({ behind: { here: "behind", localNum: 4 }, away: { here: "notHere" }, loose: { here: "edited" } }));

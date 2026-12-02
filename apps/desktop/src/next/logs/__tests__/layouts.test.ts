@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { WORKSPACES } from "../../../workspaces";
-import { builtins, insertPane, layoutFromWorkspace, loadLayouts, saveLayouts, validLayouts, LAYOUTS_KEY, type Pane } from "../layouts";
+import { builtins, insertPane, layoutFromWorkspace, skippedText, loadLayouts, saveLayouts, validLayouts, LAYOUTS_KEY, type Pane } from "../layouts";
 import { assignHues } from "../hues";
 import { channelName, cutMiddle, fmtValue, lapTime, shortRunName } from "../names";
 import { lapExpressionError } from "../Panel";
@@ -18,14 +18,43 @@ describe("layouts", () => {
   });
   it("give throttle its own scale, not the 0 to 15000 of its old chart", () => {
     const o = layoutFromWorkspace(WORKSPACES.find((w) => w.id === "overview")!);
-    const tps = o.panes.find((p) => p.kind === "trace" && p.channels[0] === "engine.tps") as Extract<Pane, { kind: "trace" }>;
+    const tps = o.panes.find((p) => p.kind === "trace" && p.channels.includes("engine.tps")) as Extract<Pane, { kind: "trace" }>;
     expect(tps.range).toBeUndefined();
+  });
+  it("keep channels laid over each other as they were, and the tiles in their order", () => {
+    const chart = (y: number, ids: string[], o: object = {}) => ({ id: `c${y}`, widgetType: "strip_chart", config: { channels: ids.map((id) => ({ id, color: "#fff" })), ...o }, x: 0, y, w: 1, h: 1 });
+    const w = { id: "x", label: "X", color: "#fff", tiles: [
+      { id: "h", widgetType: "histogram", config: { channelId: "engine.rpm", bins: 3 }, x: 0, y: 0, w: 1, h: 1 },
+      chart(1, ["engine.tps", "engine.aps"], { yMin: 0, yMax: 15000 }),
+      chart(2, ["a", "b", "c", "d", "e"]),
+      chart(3, ["engine.rpm"], { yMin: 0, yMax: 15000 }),
+    ] } as unknown as Workspace;
+    const l = layoutFromWorkspace(w);
+    expect(l.panes.map((p) => (p.kind === "trace" ? p.channels.join("+") : p.kind))).toEqual(["widget", "engine.tps+engine.aps", "a+b+c+d", "e", "engine.rpm"]);
+    const [, both, , , rpm] = l.panes as Extract<Pane, { kind: "trace" }>[];
+    expect(both!.range).toBeUndefined();
+    expect(rpm!.range).toEqual([0, 15000]);
+  });
+  it("keep each laid-over channel's own scale, and still keep TPS and APS apart", () => {
+    const chart = (y: number, chs: object[]) => ({ id: `c${y}`, widgetType: "strip_chart", config: { channels: chs }, x: 0, y, w: 1, h: 1 });
+    const w = { id: "x", label: "X", color: "#fff", tiles: [
+      chart(0, [{ id: "engine.rpm", yMin: 0, yMax: 14000 }, { id: "engine.lambda", yMin: 0.7, yMax: 1.3 }, { id: "engine.map" }]),
+      chart(1, [{ id: "engine.tps" }]), chart(2, [{ id: "engine.aps" }]), chart(3, [{ id: "imu.lat_g" }]),
+    ] } as unknown as Workspace;
+    const l = layoutFromWorkspace(w);
+    const first = l.panes[0] as Extract<Pane, { kind: "trace" }>;
+    expect(first.range).toBeUndefined();
+    expect(first.ranges).toEqual({ "engine.rpm": [0, 14000], "engine.lambda": [0.7, 1.3] });
+    const ids = l.panes.map((p) => (p.kind === "trace" ? p.channels[0] : ""));
+    expect(Math.abs(ids.indexOf("engine.tps") - ids.indexOf("engine.aps"))).toBeGreaterThan(1);
+    expect(validLayouts({ version: 1, layouts: [{ id: "a", label: "A", panes: [first, { ...first, id: "bad", ranges: { x: [5, 1] } }] }] })![0]!.panes.map((p) => p.id)).toEqual([first.id]);
   });
   it("skip a tile nobody knows instead of crashing at every launch", () => {
     const w = { id: "x", label: "X", color: "#fff", tiles: [{ id: "a", widgetType: "from_the_future", config: {}, x: 0, y: 0, w: 1, h: 1 }, { id: "b", widgetType: "histogram", config: { channelId: "engine.rpm", bins: 3 }, x: 0, y: 0, w: 1, h: 1 }] } as unknown as Workspace;
     const l = layoutFromWorkspace(w);
     expect(l.panes).toHaveLength(1);
-    expect(l.skipped).toEqual(["from_the_future"]);
+    expect(l.skipped).toEqual(["a kind Helios does not know"]);
+    expect(skippedText(["alarm panel", "Tires (tire grid)", "alarm panel"])).toBe("3 tiles not carried over: alarm panel, Tires (tire grid).");
   });
   it("never write into the shipped workspaces", () => {
     loadLayouts();

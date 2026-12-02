@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { create } from "zustand";
-import { NO_SELECTION, readStored, writeStored, type NoteSpec, type Selection } from "../kit";
+import { NO_SELECTION, dropNote, readStored, stackNote, writeStored, type NoteSpec, type Selection } from "../kit";
 import { NO_FILTER, type GroupBy, type SortId, type TaskFilter } from "./model/tasks";
 import { EIGHT_WEEKS } from "./model/timeline";
 import type { View } from "./place";
@@ -208,9 +208,10 @@ export const useUi = create<ProjectsUi>((set, get) => ({
   setTrial: (trial) => set({ trial }),
   say: (n) => {
     const id = noteSeq++;
-    set({ note: n ? { ...n, id } : null });
+    // A plain sentence goes on top of an Undo or an error, which stay. `null` clears both.
+    set({ note: n ? stackNote(get().note, { ...n, id }) : null });
     // Nothing to undo and nothing wrong: it leaves by itself, as everywhere.
-    if (n && !n.action && n.tone !== "error") setTimeout(() => get().note?.id === id && set({ note: null }), 9000);
+    if (n && !n.action && n.tone !== "error") setTimeout(() => get().note?.id === id && set({ note: dropNote(get().note, "top") }), 9000);
   },
   showThing: (thing) => {
     set({ thing, ...(thing ? { selection: NO_SELECTION } : {}) });

@@ -27,6 +27,47 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.9.1] - 2026-12-02
+
+### Added
+- New look: Help opens on the page for where you are (F1). Search it as you type, with typos forgiven: "how do I check out a part", "why is this file grey", "request a purchase". Pages for every place and the common jobs, a Words list, every key, and What's new.
+- New look: Show me buttons in Help take you to the place a page talks about. They only go there; nothing is changed for you.
+- New look: every right-click menu ends in What's this?. It says what the thing is, what each item does, and why a dimmed item is dimmed.
+- New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
+- New look: Search also finds Help's own pages.
+- New look, Today: a countdown under the date, such as "42 days to Competition", one per car and the same for everyone. Admins of the car right-click the date to set, change or remove it, and can fill it from a milestone. It shows "Today: Competition" on the day and goes away after. Needs the server update `20261202100000_pm_project_countdowns`; until then Today shows the date alone.
+- New look: one car for the whole window. Its name is at the top of the sidebar (or of the bar when the sidebar is hidden); press it, or Ctrl+Shift+P (Cmd+Shift+P on a Mac), to switch. Projects, the Vault, Agora and Today all follow, and it is remembered on this computer. With one car it only shows the name.
+- New look: switching cars opens that car's vault, where you left it, when Admin, Cars knows the car's master assembly. While files are being sent or got, or while a check in line, plan or question is open in the Vault, the vault waits and switches when they are done or closed; the menu can switch it now (never during a transfer) or keep it where it is, also after a restart.
+- New look: opening a task or a file of the other car (from Search, a notification or the Vault's menu) switches the car with it, and says so beside the switcher.
+- Start-up: Helios opens in your theme with no dark flash. The Helios icon fades up, then the app settles in from soft focus to sharp. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
+- Coming back from minimized or the tray, the window fades in through a brief soft focus instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
+
+### Changed
+- New look, Projects: the season list in the title menu and the Season place is the car switcher's list; choosing there switches the whole window. Rename and New season stay.
+- New look, Agora: new requests are for the car the window is on, and a sheet showing one car follows a switch. Both cars stays both cars.
+- New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.
+- New look, Vault: Ctrl+E on several files checks them all out at once when each one simply can. Files that are edited here, open, held by somebody, a folder, or more than 20 still show the plan first.
+- New look: opening a person from Search lists their open tasks across every subteam in Projects.
+
+### Fixed
+- Updates: "What is new" shows the release's notes again, not only its number, in both looks.
+- New look: a selected row in a list you are not typing in was hard to see; it now has a bar at its start as well as its fill.
+- New look: an error now looks like an error, with a red rule and an alert mark, and no longer like an empty page.
+- New look: faster and slower (green-blue and orange) read better on the light theme everywhere: CFD, Sim, Logs and Games.
+- New look: small print grows with the rest of the text on Windows.
+- New look: with Windows contrast themes on, Admin, Store, Sim and Search keep their selections, bars and ticks, and selected rows in Agora and Projects keep their marks. More contrast now also reaches the Agora request slip.
+- New look: the Projects graph's small map shows status in the same colours as the list.
+- New look, Settings: the Projects view keys name the views in the order Ctrl+1 to 9 opens them.
+- New look: the "let me in" note says where to look: Admin, People, in the sidebar.
+- New look, Agora: every one of your subteams is in the sidebar; past the first three they fold under More.
+- New look: a plain message no longer pushes an Undo or an error off the screen. It shows above them, and they stay after it goes.
+- New look: Ctrl+Z presses the Undo on the message in every module, not only in some.
+- New look: opening a notification marks it read, for Projects and watched files. Agora notifications are still read all at once.
+- New look, Logs: a classic layout keeps channels that were laid over each other on one pane, each with its own scale, and its tiles in their order (TPS and APS are still never side by side). The message names the kinds of tiles that did not come over.
+- 3D view of a SolidWorks file (the car on Today, parts and assemblies in the Vault): an assembly drawn with Z up, like the car, now stands upright the way SolidWorks' own picture shows it, instead of lying on its side.
+- 3D view: carbon fibre is near black instead of white. SolidWorks keeps carbon as a white tint over a picture of the weave; Helios now uses the weave's colour.
+- 3D view: a colour or appearance given to a part in the assembly (black engine covers, see-through body panels) now shows. Before, many such parts were drawn in SolidWorks' pale default blue-grey.
+
 ## [6.9.0] - 2026-12-01
 
 ### Added

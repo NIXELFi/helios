@@ -3,6 +3,24 @@ import type { UpdaterAvailable, UpdaterState } from "../lib/use-updater";
 import { AUTO_INSTALL_ATTEMPT_LIMIT, MANUAL_DOWNLOAD_URL } from "../lib/update-attempts";
 import { openExternal } from "../lib/external-links";
 
+/** Release notes are the CHANGELOG section (markdown); show them as plain text:
+ *  headings and bullets kept as lines, the markup itself dropped. */
+export function plainNotes(md: string | null | undefined): string {
+  return (md ?? "")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*(-{3,}|\*{3,})\s*$/.test(l))
+    .map((l) =>
+      l
+        .replace(/^#{1,6}\s+(.*)$/, (_, h: string) => h.toUpperCase())
+        .replace(/^(\s*)[-*+]\s+/, "$1• ")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1"),
+    )
+    .join("\n")
+    .trim();
+}
+
 /** Tauri's updater `date` is an RFC3339-ish string like
  *  "2026-05-01 12:00:00.000 +00:00:00", which `new Date()` won't reliably
  *  parse. Format the leading date portion if we can; otherwise show it raw. */
@@ -281,7 +299,7 @@ export function UpdateModal({ state, playbackBlocked, installAttempted = false, 
             <div className="text-xs text-helios-muted mt-0.5">Released {formatReleaseDate(update.date)}</div>
           )}
           <pre className="mt-4 whitespace-pre-wrap font-sans text-xs text-helios-text bg-helios-panel border border-helios-line p-2 rounded-sm overflow-auto max-h-64">
-{update.notes || "(no release notes)"}
+{plainNotes(update.notes) || "(no release notes)"}
           </pre>
           {downloading && (
             <DownloadProgressBar

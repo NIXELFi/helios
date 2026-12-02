@@ -172,7 +172,8 @@ function Tasks() {
             tasks={pm.tasks.filter((t) => t.status !== "done" && isMine(t, u.id)).sort((a, b) => (a.due_date ?? "9").localeCompare(b.due_date ?? "9"))}
             held={v.files.filter((f) => f.holder?.id === u.id && f.state !== "draft")} onTask={(id) => open("pm", { task: id })} onFile={(f) => open("vault", { kind: "file", fileId: f.id })} />
         ),
-        open: () => open("pm", teams[0] ? { scope: "subteam", subteamId: teams[0].id } : { scope: "car" }),
+        // Their open tasks, on every subteam.
+        open: () => open("pm", { scope: "car", view: "table", who: u.id }),
       };
     }),
   });
@@ -219,6 +220,14 @@ function Help() {
         if (all) setPages(all);
       }
       const out: SearchHit[] = [];
+      // This look's own pages and words first: the manual was written for the classic look.
+      if (q.trim().length > 1) {
+        const { searchHelp } = await import("../system/help/search");
+        if (signal.aborted) return [];
+        for (const h of searchHelp(q, 6).filter((x) => x.kind === "topic" || (x.kind === "word" && x.topic))) {
+          out.push({ id: `nh:${h.kind}:${h.id}`, kind: "help", title: h.title, fact: "Help", score: 40 + Math.round(h.score * 20), picture: <Icon as={IconBook} />, preview: () => <PlainPreview icon={IconBook} title={h.title} lines={["Help", h.line]} />, open: () => openHelp(h.id) });
+        }
+      }
       for (const m of WIKI_INDEX) {
         const page = all?.find((p) => p.slug === m.slug);
         const title = page?.title ?? m.title;

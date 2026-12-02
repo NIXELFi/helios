@@ -167,7 +167,7 @@ export const Table = memo(forwardRef<DataListHandle, { work: Work; groups: reado
   }, [onOpenTask, onGoTo, wide]);
 
   return (
-    <DataList
+    <DataList help="pm.task"
       ref={ref}
       label="Tasks"
       groups={list}

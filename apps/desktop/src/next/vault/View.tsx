@@ -5,7 +5,8 @@ import { IconArrowLeft, IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList
 import {
   Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
   dateText, plural, prune, readStored, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
-  type DataListHandle, type ListGroup, type MenuItem, type NoteSpec, type Selection,
+  type DataListHandle, type ListGroup, type MenuItem, type NotePart, type NoteSpec, type Selection,
+  pressUndo,
 } from "../kit";
 import { ModuleBar, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
 import { ancestorsOf, filesUnder } from "../../modules/vault/data/folder-scope";
@@ -17,7 +18,8 @@ import { vaultToasts } from "../../modules/vault/data/toast";
 import type { FileId, FolderId, VaultFile } from "../../modules/vault/data/types";
 import { BrowserContext, useBrowser, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
 import { engineDead } from "./engineDead";
-import { LISTS, ROOT, fileOfPlace, readPlace, type VaultPlace } from "./place";
+import { holdsFor, setVaultHeld } from "./services/switch";
+import { LISTS, ROOT, fileOfPlace, placeKey as keyOf, readPlace, type VaultPlace } from "./place";
 import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
 import { hasEdits } from "./state";
 import { checkInWhy, checkOutWhy, deleteWhy, serverWhy, writeWhy } from "./guards";
@@ -47,7 +49,7 @@ import { Compare, PartViewer } from "./Viewer";
 import { FirstRun, welcomed } from "./FirstRun";
 import { Places } from "./Places";
 import { leftFolder, leftFolderWhy } from "./leftOut";
-import { addLocals, backText, fileCommands, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
+import { addLocals, backText, checkOutAll, fileCommands, quickCheckOutOf, fileMenu, getsOf, giveBackOne, hereMenu, rowMenu } from "./menus";
 import { filesText, getResult, named } from "./words";
 import { jobsStore, useOwn } from "./services/jobs";
 import { useVaultServices, vaultStore, type VaultServices } from "./services/store";
@@ -106,8 +108,6 @@ const VIEWS = [
 
 const TITLES: Partial<Record<VaultPlace["kind"], string>> = { yours: "Checked out by you", newer: "Updates available", differs: "Needs attention", recent: "Changed lately", deleted: "Deleted", everyone: "All check-outs", settings: "Vault settings" };
 
-const keyOf = (vaultId: string) => `helios.next.vault.${vaultId}`;
-
 function BrowserView({ v }: { v: VaultServices }) {
   const { open: openModule, openSearch } = useShell();
   const active = useModuleActive();
@@ -163,6 +163,12 @@ function BrowserView({ v }: { v: VaultServices }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [scrub, setScrub] = useState<string | null>(null);
   const [viewer, setViewer] = useState<Browser["viewer"]>(null);
+  // A switch of car from outside waits while something here is open, on screen or hidden (services/switch.ts).
+  const holds = holdsFor({ line, ask, plan });
+  useEffect(() => {
+    setVaultHeld(holds);
+    return () => setVaultHeld(false);
+  }, [holds]);
   const from = useRef<DOMRect | null>(null);
   const list = useRef<DataListHandle>(null);
   const note = useNote();
@@ -293,7 +299,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     setOtherSel(NO_SELECTION);
     setFilter(place.kind === "everyone" && place.who ? v.nameOf(place.who) : "");
     // What is still undoable stays; the rest was about where you were.
-    if (!noteNow.current?.action) clearNote();
+    clearButUndo(noteNow.current, clearNote);
     setViewer(null);
     setScrub(null);
     setPlan(null);
@@ -668,6 +674,9 @@ function BrowserView({ v }: { v: VaultServices }) {
       if (sel.ids.size > 1 && sel.hand && isList) {
         const why = writeWhy(v);
         if (why) return refuse(`${why}.`);
+        // All of them simply go: at once. Anything to decide, or many: the plan says it first.
+        const quick = [...sel.ids].some((id) => id.startsWith("folder:")) ? null : quickCheckOutOf(b, filesOf(sel.ids));
+        if (quick) return void checkOutAll(b, quick);
         return askPlan("checkout");
       }
       if (!file || !st || !sel.hand || !isList) return false;
@@ -701,10 +710,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       setViewer({ kind: "compare", a: all[i]!.id, b: all[i - 1]!.id });
     },
     [KEYS.undo]: () => {
-      const n = note.note;
-      if (!n?.action || !/^(Undo|Give back)$/.test(n.action.label)) return false;
-      note.clear();
-      n.action.run();
+      if (!pressUndo(note.note, note.clear, /^(Undo|Give back)$/)) return false;
     },
   });
   const onListKey = (e: React.KeyboardEvent, lead: Row | null): boolean | void => {
@@ -1012,22 +1018,33 @@ const DAYS_MIN = 4;
  * A note leaves when what it says is over: another verb began, the server that
  * failed answers again, or its action is not possible anymore.
  */
-function useNoteLife(n: NoteSpec | null, clear: () => void, v: VaultServices) {
+/** What was about something that is over goes, held notes too. An Undo stays, on top or held under a sentence. */
+export function clearButUndo(n: NoteSpec | null, clear: (which?: NotePart) => void): void {
+  if (!n || n.action) return;
+  if (n.under?.action) clear("top");
+  else clear();
+}
+
+export function useNoteLife(n: NoteSpec | null, clear: (which?: NotePart) => void, v: VaultServices) {
   const cur = useRef(n);
   cur.current = n;
   const off = serverWhy(v) !== null;
   useEffect(() => {
-    if (!off && cur.current?.server) clear();
+    if (off) return;
+    // Held under a plain sentence or on top: either way it is not so anymore.
+    if (cur.current?.under?.server) clear("under");
+    if (cur.current?.server) clear("top");
   }, [off, clear]);
   useEffect(() => {
-    if (n?.still && !n.still()) clear();
+    if (n?.still && !n.still()) clear("top");
+    if (n?.under?.still && !n.under.still()) clear("under");
   }, [n, v.states, clear]);
   useEffect(() => {
     const count = () => jobsStore.get().runs.filter((r) => r.phase !== "done").length + [...jobsStore.get().files.values()].filter((f) => f.phase !== "failed").length;
     let was = count();
     return jobsStore.subscribe(() => {
       const now = count();
-      if (now > was && cur.current && !cur.current.action) clear();
+      if (now > was) clearButUndo(cur.current, clear);
       was = now;
     });
   }, [clear]);

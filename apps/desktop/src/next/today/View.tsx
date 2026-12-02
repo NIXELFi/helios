@@ -6,12 +6,14 @@ import { errorText,
   Button, Command, ErrorBlock, Face, Icon, KEYS, KindTile, LoadingRows, Mark, NoteBar, PartPicture, Picture, ReachLine, SubteamGlyph, WORDS, isExpired,
   ageText, cx, dateText, firstName, moneyText, openContextMenu, openMenu, plural, sizeText, staleText, timeText, useGrow, useLate, useMedia, useNote, writeDraft,
   type MenuItem,
+  pressUndo,
 } from "../kit";
 import { ModuleBar, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
 import { revealInExplorer } from "../../modules/vault/data/reveal";
 import { selectCanEditTask, usePmStore } from "../../modules/pm/lib/pmStore";
 import { useMyCapabilities } from "../../modules/org/data/useOrgData";
 import { CarPicture, FileStage, Hero } from "./Hero";
+import { TodayHead } from "./Countdown";
 import { Film, type FilmItem } from "./Film";
 import { Plan } from "./Plan";
 import { Since, type SinceCard } from "./Since";
@@ -457,7 +459,7 @@ export function View() {
 
   /* ---------- the stage ---------- */
   const stage = (() => {
-    const base = { now, ref: grow.target };
+    const base = { now, ref: grow.target, head: <TodayHead now={now} active={active} say={note.show} /> };
     if (!cur) {
       if (vault.status === "noRole") return <Hero {...base} car picture={<CarPicture />} title="" fact="The vault is not open to this account. A lead or an admin can open it." />;
       if (vault.status === "error") return <Hero {...base} car picture={<CarPicture />} title="" fact="Could not read the vault." why={sayWhy(vault.error)} actions={<Button onClick={vault.retry}>Try again</Button>} />;
@@ -552,11 +554,7 @@ export function View() {
     // Only what this screen just did and still names. The rest is undone in
     // Projects, where a change to other people's work asks first.
     [KEYS.undo]: () => {
-      const n = note.note;
-      if (!n?.action || n.action.label !== "Undo") return false;
-      note.clear();
-      n.action.run();
-      return true;
+      return pressUndo(note.note, note.clear, /^Undo$/);
     },
     [KEYS.refresh]: () => {
       pm.ws.refresh();

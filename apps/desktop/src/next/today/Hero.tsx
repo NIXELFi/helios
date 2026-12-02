@@ -40,13 +40,15 @@ export interface HeroProps {
   actions?: ReactNode;
   why?: string | null;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** In place of the bare date: the date with what is under it. */
+  head?: ReactNode;
 }
 
-export const Hero = forwardRef<HTMLDivElement, HeroProps>(function Hero({ now, picture, car, title, gold, fact, mark, danger, actions, why, onContextMenu }, pic) {
+export const Hero = forwardRef<HTMLDivElement, HeroProps>(function Hero({ now, picture, car, title, gold, fact, mark, danger, actions, why, onContextMenu, head }, pic) {
   return (
     <section className="nx-stage nx-onstage nx-td-stage" aria-label="What you left open" data-pane tabIndex={-1} onContextMenu={onContextMenu}>
       <div ref={pic} className={cx("nx-td-img", car && "nx-td-car")}>{picture}</div>
-      <h1 className="nx-h-big nx-td-date">{longDate(now)}</h1>
+      {head ?? <h1 className="nx-h-big nx-td-date">{longDate(now)}</h1>}
       <div className="nx-td-lines">
         <div className="nx-td-name">
           {title && <h2 className="nx-h-obj nx-seltext">{title}{gold && <span className="nx-td-mark"> <Mark name="gold" /></span>}</h2>}

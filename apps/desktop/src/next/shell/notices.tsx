@@ -106,7 +106,7 @@ function NoticePanel({ close }: { close: () => void }) {
             </div>
             {src.notices.slice(0, 50).map((n) => (
               <div key={n.id} className="nx-nitem">
-                <button type="button" className={cx("nx-nrow", n.unread && "nx-unread")} aria-label={`${n.unread ? "New. " : ""}${n.text}${n.detail ? `. ${n.detail}` : ""}`} onClick={() => { n.open?.(); if (n.open) close(); }} aria-disabled={n.open ? undefined : true}>
+                <button type="button" className={cx("nx-nrow", n.unread && "nx-unread")} aria-label={`${n.unread ? "New. " : ""}${n.text}${n.detail ? `. ${n.detail}` : ""}`} onClick={() => { if (!n.open) return; if (n.unread) n.read?.(); n.open(); close(); }} aria-disabled={n.open ? undefined : true}>
                   {n.person ? <Face name={n.person} size={24} /> : n.picture ? <span className="nx-npic nx-nicon">{n.picture}</span> : null}
                   <span className="nx-nbody">
                     {n.text}

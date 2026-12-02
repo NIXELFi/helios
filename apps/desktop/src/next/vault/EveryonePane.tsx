@@ -145,7 +145,7 @@ export function EveryonePane({ arranged, filter, onAll, onCount, sel, onSelect, 
   return (
     <div className="nx-vault-pane">
       {filter && shown.length > 0 && <div className="nx-vault-held"><span>{view.count}, filtered by {filter}.</span><Command onClick={onAll}>Show all</Command></div>}
-      <DataList<EveryoneRow>
+      <DataList<EveryoneRow> help="vault.lock"
         label="Checked out, everyone"
         groups={view.groups}
         columns={columns}

@@ -24,6 +24,7 @@ import { usePartGrid, type Change } from "./usePartGrid";
 import { ids, useLost } from "../lost";
 import { restartsOf } from "../undo";
 import { ViewSheet, type ViewDraft } from "./ViewSheet";
+import { useCurrentCar } from "../../system/car/store";
 
 const ROW_H = 28;
 const PREFS = "helios:agora:abacus";
@@ -57,6 +58,14 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const [addCarPick, setAddCar] = useState<string | null>(prefs.addCar ?? null);
   const [addTeamPick, setAddTeam] = useState<string | null>(prefs.addTeam ?? null);
   useEffect(() => writeStored(PREFS, { view: viewId, tab: team, addCar: addCarPick, addTeam: addTeamPick } satisfies Prefs), [viewId, team, addCarPick, addTeamPick]);
+  // The window switched cars: a sheet showing one car shows the new one. "Both cars" stays.
+  const onCar = useCurrentCar().car?.id ?? null;
+  const seenCar = useRef(onCar);
+  useEffect(() => {
+    if (seenCar.current === onCar) return;
+    seenCar.current = onCar;
+    if (onCar && car && car !== onCar && pur.projects.some((x) => x.id === onCar)) setCarRaw(onCar);
+  }, [onCar]); // eslint-disable-line react-hooks/exhaustive-deps
   const teams = subteamsOfCar(pur.subteams, pur.carSubteams, pur.items, car);
   const teamOn = team && teams.some((t) => t.id === team) ? team : null;
   const teamOf = useMemo(() => new Map(pur.subteams.map((s) => [s.id, s])), [pur.subteams]);
@@ -498,7 +507,8 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   };
 
   useModuleKeys({
-    "Mod+Z": () => { if (!grid.canUndo) return false; grid.undoLast(); },
+    // The sheet's own undo owns the key, even when there is nothing left to take back.
+    "Mod+Z": () => { if (grid.canUndo) grid.undoLast(); },
     "Mod+N": () => { newTitle.current?.focus(); },
   });
 
