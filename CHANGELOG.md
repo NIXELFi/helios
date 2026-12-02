@@ -27,6 +27,13 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- New look: Help opens on the page for where you are (F1). Search it as you type, with typos forgiven: "how do I check out a part", "why is this file grey", "request a purchase". Pages for every place and the common jobs, a Words list, every key, and What's new.
+- New look: Show me buttons in Help take you to the place a page talks about. They only go there; nothing is changed for you.
+- New look: every right-click menu ends in What's this?. It says what the thing is, what each item does, and why a dimmed item is dimmed.
+- New look: Shift+F1, then press anything on screen to learn what it is. Nothing you press in this mode acts. Esc stops.
+- New look: Search also finds Help's own pages.
+
 ### Changed
 - New look, Agora: on a new purchase request, Send for approval... is the main button. The total and who must approve show above the buttons, and Send asks once more before every exec is told. Save draft (Ctrl+Enter) keeps it without telling anyone.
 - New look, Vault: Ctrl+E on several files checks them all out at once when each one simply can. Files that are edited here, open, held by somebody, a folder, or more than 20 still show the plan first.

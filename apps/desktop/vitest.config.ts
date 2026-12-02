@@ -1,9 +1,10 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { whatsNew } from "./vite-plugins/whatsNew";
 import path from "node:path";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), whatsNew()],
   test: {
     environment: "jsdom",
     include: [

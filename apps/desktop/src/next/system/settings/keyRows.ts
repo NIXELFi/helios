@@ -28,6 +28,7 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Redo", KEYS.redo),
       k("Settings", KEYS.settings),
       k("Help", "F1"),
+      k("What's this?", "Shift+F1"),
       k("Close a line, panel or menu", "Escape"),
     ],
   },

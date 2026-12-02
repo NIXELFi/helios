@@ -28,6 +28,7 @@ import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
+import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
 
 /** Same rule for a new module as for the shipped one it replaces. */
 function allowed(s: ShellServices, id: ShellPlace): boolean {
@@ -278,6 +279,11 @@ export function NextFrame({ s }: { s: ShellServices }) {
       [normalChord(KEYS.forward)]: (e) => (isEditable(e.target) ? false : forward()),
       [normalChord(KEYS.sidebar)]: () => toggleSidebar(),
       F1: () => setHelp((h) => !h),
+      // What is this, for anything on screen: the next press explains, Esc stops.
+      "Shift+F1": () => {
+        setHelp(false);
+        toggleWhatsThis();
+      },
       F6: () => movePane(1),
       "Shift+F6": () => movePane(-1),
     };
@@ -293,6 +299,8 @@ export function NextFrame({ s }: { s: ShellServices }) {
       const hard = reload && (e.key === "F5" ? e.ctrlKey || e.shiftKey : e.shiftKey);
       if (reload && (typing || hard) && !import.meta.env.DEV) e.preventDefault();
       if (e.isComposing) return;
+      // While What's this? asks, only Shift F1 reaches the shell: the mode answers the rest.
+      if (whatsThisOn() && chordOf(e) !== "Shift+F1") return;
       const run = shellKeys[chordOf(e)];
       if (!run) return;
       const top = topLayer();
@@ -310,6 +318,7 @@ export function NextFrame({ s }: { s: ShellServices }) {
       e.stopImmediatePropagation();
     };
     const onBubble = (e: KeyboardEvent) => {
+      if (whatsThisOn()) return;
       if (dispatchModuleKey(e, sRef.current.active)) return;
       // Only when the module did not answer Undo itself, so it never undoes twice.
       if (pressNoteUndo(e, sRef.current.active)) return;

@@ -220,6 +220,14 @@ function Help() {
         if (all) setPages(all);
       }
       const out: SearchHit[] = [];
+      // This look's own pages and words first: the manual was written for the classic look.
+      if (q.trim().length > 1) {
+        const { searchHelp } = await import("../system/help/search");
+        if (signal.aborted) return [];
+        for (const h of searchHelp(q, 6).filter((x) => x.kind === "topic" || (x.kind === "word" && x.topic))) {
+          out.push({ id: `nh:${h.kind}:${h.id}`, kind: "help", title: h.title, fact: "Help", score: 40 + Math.round(h.score * 20), picture: <Icon as={IconBook} />, preview: () => <PlainPreview icon={IconBook} title={h.title} lines={["Help", h.line]} />, open: () => openHelp(h.id) });
+        }
+      }
       for (const m of WIKI_INDEX) {
         const page = all?.find((p) => p.slug === m.slug);
         const title = page?.title ?? m.title;

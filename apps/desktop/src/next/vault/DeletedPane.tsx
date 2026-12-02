@@ -145,7 +145,7 @@ export function DeletedPane({ sel, onSelect, onFirst }: { sel: Selection; onSele
   if (!acts.length) return <Empty>Nothing deleted.</Empty>;
   return (
     <div className="nx-vault-pane">
-      <DataList<Item>
+      <DataList<Item> help="vault.deleted"
         label="Deleted"
         groups={[{ id: "d", items }]}
         columns={columns}
