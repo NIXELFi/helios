@@ -52,6 +52,7 @@ export const AGORA_BUTTONS: readonly ActionHelp[] = [
   { id: "agora.b.ledger-lines", label: ["New line...", "Add to the ledger", "Add a line", "In the ledger", "Its lines"], in: A, text: "Lines of money in the books: add one, or see the ones that belong here.", topic: "agora-books" },
   { id: "agora.b.split", label: "Save the split", in: A, text: "Saves how the line is split between subteams.", topic: "agora-books" },
   { id: "agora.b.flags", label: ["Take the flag off", "It is a team purchase", "Mark as fine", "All of it is fine"], in: A, text: "Says a line that was flagged for a look is fine. Undo puts the flag back.", topic: "agora-books" },
+  { id: "agora.b.reopen", label: "Open it again...", in: A, text: "Takes back Marked as fine, so the loose end is open again. It asks first.", topic: "agora-books" },
   { id: "agora.b.accounts", label: ["Add an account...", "Delete the account...", "Record it"], in: A, text: "The bank and card accounts and their balances.", topic: "agora-books" },
   { id: "agora.b.season", label: ["Start the season", "Make current"], in: A, text: "Starts a new season of budgets, or makes this one the season everyone sees.", topic: "agora-budgets" },
   { id: "agora.b.files", label: ["Bring in files...", "Bring in a CSV", "Choose a folder...", "Save the snapshot...", "Restore everything...", "Put it back"], in: A, text: "Brings in statements, or saves and restores a snapshot of the books. Restore only works on an empty Agora, and asks first.", topic: "agora-books" },
@@ -74,4 +75,68 @@ export const FORM_BUTTONS: readonly ActionHelp[] = [
   { id: "any.more", label: "More", text: "Opens a menu of what else you can do here." },
   { id: "any.put-back", label: "Put back", text: "Drops what you changed in the form and shows it as saved." },
   { id: "any.csv", label: "Save as CSV", text: "Saves what is shown as a spreadsheet file on this computer." },
+];
+
+/**
+ * Choices: statuses, priorities, sorts, groups, columns. Finite sets, read from
+ * the same words the menus use, so a new choice shows up in the coverage test.
+ */
+const LOOKS = "Only how it looks here; nothing changes for anyone else.";
+export const CHOICES: readonly ActionHelp[] = [
+  // Agora
+  {
+    id: "agora.c.status", in: A, topic: "agora-order",
+    label: ["Not ready to order", "Ready to order", "Approved", "Ordered", "Backordered", "Shipped", "Delivered", "Received", "Reconciled", "Denied", "Cancelled", "Already have"],
+    text: "Moves the part to this step. Everyone who follows the part sees it. A step that ends in ... asks first.",
+  },
+  { id: "agora.c.priority", in: A, label: /^(high|medium|low)$/i, text: "Sets how soon the part is needed. Others see it." },
+  {
+    id: "agora.c.view", in: A,
+    label: [
+      "Car", "Subteam", "Priority", "Asked by", "Vendor", "Waiting", "Your vote", "Sort", "Any priority", "Anyone", "Any vendor", "Any time", "Either", "Yours to do, then priority",
+      "All categories", "All subteams", "Newest first", "Oldest first", "Biggest first",
+      "No grouping", "Status", "Needed by", "Funding", "Sheet order", "Needed by (soonest)", "Priority (high first)", "Total (biggest)", "Vendor (A-Z)", "Item (A-Z)",
+      "Each", "Tax, ship", "Part number", "Qty", "Item", "Unit $", "Tax/ship $", "Total", "Part #", "Link", "Notes", "Why",
+    ],
+    text: `Which rows and columns show, how they are grouped, and in what order. ${LOOKS}`,
+  },
+  { id: "agora.c.own-view", in: A, label: /^.+, only you$/, text: "A saved view only you see." },
+  // Projects
+  { id: "pm.c.status", in: P, label: ["Not started", "In progress", "Blocked", "Needs review"], text: "Sets the task's status. It saves at once, and everyone sees it.", topic: "pm-done" },
+  { id: "pm.c.priority", in: P, label: ["Critical", "High", "Medium", "Low"], text: "Sets the task's priority. It saves at once.", topic: "pm-done" },
+  { id: "pm.c.type", in: P, label: ["Analysis", "Assembly", "Drawing", "General", "Laser cutting", "Machining", "Part", "Simulation", "Test", "Welding"], text: "Sets what kind of work the task is.", topic: "pm-done" },
+  {
+    id: "pm.c.view", in: P,
+    label: [
+      "Dashboard", "Table", "Board", "Calendar", "Gantt", "Timeline", "Graph", "Activity", "Productivity",
+      "Days", "Estimate", "Start", "Subteam", "Late", "Next 7 days", "No date",
+      "Most critical first", "Soonest due first", "Subteams A to Z", "Subteams Z to A", "Clusters", "Subteam lanes", "Subteam Lanes", "Legacy Dependency",
+      "This week", "4 weeks", "12 weeks", /^Season, from .+$/,
+    ],
+    text: `Which view, columns, tasks, order or period Projects shows. ${LOOKS}`,
+  },
+  // Vault
+  {
+    id: "vault.c.view", in: V,
+    label: ["Changed", "Folder", "How long", "Kind", "Name", "Person", "Size", "Status", "Type", "Who checked it in", "Who has it"],
+    text: `How the list is grouped and sorted. ${LOOKS}`,
+  },
+  { id: "vault.c.root", in: V, label: "Vault", text: "Goes to the top of the vault." },
+  // Today
+  { id: "today.c.give", in: T, label: /^.+, (\d+ open|no tasks)$/, text: "Gives the task to this person. The number is how many open tasks they have. A line asks first.", topic: "today-waiting" },
+  // CFD
+  { id: "cfd.c.basis", in: ["cfd"], label: ["At the crank", "At the wheels", "In the cylinder"], text: "Where the power and torque are measured. Only how the curves read." },
+  { id: "cfd.c.run", in: ["cfd"], label: /^Run \S+, .+$/, text: "A run to show on the curves." },
+  // Logs
+  { id: "logs.c.function", in: ["logs"], label: /^\w+\((\w+(, \w+)*)?\)$/, text: "Puts this function into the formula." },
+  // Sim
+  { id: "sim.c.sort", in: ["sim"], label: ["Newest", "Quickest", "Driver", "Course"], text: `How the runs are listed. ${LOOKS}` },
+  { id: "sim.c.sector", in: ["sim"], label: /^S\d+, [\d.]+ by .+$/, text: "The best time of this sector: watch it, or put it beside yours." },
+  { id: "sim.c.your", in: ["sim"], label: /^Your [\d:.]+(, .+)?$/, text: "Your best lap here, to compare with or drive against." },
+  // Admin
+  { id: "org.c.report", in: ["org"], label: ["New", "Looking", "Fixed"], text: "Sets where the report stands. The person who sent it sees it." },
+  // Account
+  { id: "shell.c.theme", in: ["shell"], label: ["As the system", "Light", "Dark"], text: "How Helios looks on this computer." },
+  // Every menu's last item
+  { id: "any.whats-this", label: "What's this?", text: "Explains this menu: what it is about, what each item does, and why one is dimmed." },
 ];

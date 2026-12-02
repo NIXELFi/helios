@@ -27,7 +27,7 @@ export const ADMIN_ACTIONS: readonly ActionHelp[] = [
   { id: "org.email", label: "Copy email", in: O, text: "Copies the person's email." },
   { id: "org.delete-account", label: "Delete account...", in: O, text: "Deletes the person's account. It asks first and says what goes with it." },
   { id: "org.add-role", label: "Add a role...", in: O, text: "Gives the person another role, in a subteam or everywhere.", topic: "roles" },
-  { id: "org.show", label: /^Show .+/, in: O, text: "Opens this in Admin." },
+  { id: "org.show", label: /^Show [A-Z0-9][^]*$/, in: O, text: "Opens this in Admin." },
   { id: "org.rank", label: "Change rank...", in: O, text: "Changes the person's role in this subteam.", topic: "roles" },
   { id: "org.move", label: "Move to another subteam...", in: O, text: "Moves the person to another subteam." },
   { id: "org.cars", label: ["Both cars", "Combustion car", "Electric car"], in: O, text: "Which car this lead role covers." },
@@ -43,7 +43,7 @@ export const ADMIN_ACTIONS: readonly ActionHelp[] = [
 
 /** Market. */
 export const MARKET_ACTIONS: readonly ActionHelp[] = [
-  { id: "market.open", label: [/^Open .+/, "Open again"], in: M, text: "Opens the plugin.", topic: "marketplace" },
+  { id: "market.open", label: [/^Open [A-Z0-9][^]*$/, "Open again"], in: M, text: "Opens the plugin.", topic: "marketplace" },
   { id: "market.install", label: [/^Install .+\.\.\.$/, "Install again..."], in: M, text: "Installs the plugin on this computer. It asks first and says what the plugin may do.", topic: "marketplace" },
   { id: "market.update", label: /^Update to .+\.\.\.$/, in: M, text: "Installs the newer version. It asks first if it may do more than before.", topic: "marketplace" },
   { id: "market.remove", label: ["Remove...", "Remove the preview..."], in: M, text: "Removes the plugin from this computer. It asks first." },
@@ -68,7 +68,7 @@ export const NOTES_ACTIONS: readonly ActionHelp[] = [
 
 /** Games. */
 export const GAMES_ACTIONS: readonly ActionHelp[] = [
-  { id: "games.play", label: /^Play .+/, in: G, text: "Starts the game." },
+  { id: "games.play", label: /^Play [A-Z0-9][^]*$/, in: G, text: "Starts the game." },
   { id: "games.standings", label: ["Show standings", "Standings"], in: G, text: "Who is ahead in this game." },
   { id: "games.kinds", label: ["Arcade", "Casino"], in: G, text: "The two kinds of games." },
 ];

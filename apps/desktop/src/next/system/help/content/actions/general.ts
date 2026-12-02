@@ -29,7 +29,7 @@ export const SHELL_ACTIONS: readonly ActionHelp[] = [
   { id: "shell.password", label: "Change password...", in: ["shell"], text: "Changes the password of your account." },
   { id: "shell.signout", label: "Sign out", in: ["shell"], text: "Signs out of this computer. If something is still being sent, it asks first." },
   { id: "shell.forget", label: "Forget this server...", in: ["shell"], text: "Signs out and forgets which server this Helios talks to. It asks first." },
-  { id: "shell.open-place", label: /^Open .+/, in: ["shell"], text: "Opens this place. The key at the right goes there from anywhere." },
+  { id: "shell.open-place", label: /^Open [A-Z0-9][^]*$/, in: ["shell"], text: "Opens this place. The key at the right goes there from anywhere." },
   { id: "shell.window", label: ["Restore", "Maximize", "Minimize", "Close"], in: ["shell"], text: "The window's own buttons." },
 ];
 

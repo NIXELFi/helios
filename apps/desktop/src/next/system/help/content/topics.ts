@@ -53,17 +53,17 @@ export const TOPICS: readonly HelpTopic[] = [
     also: "permissions access rights admin lead exec cannot greyed disabled why",
     show: { label: "Open Admin", module: "org" },
     body: [
-      { p: "What you may do comes from your roles, in a subteam or everywhere. Admins give roles, and choose in Admin what each role can do. Nothing in Help is fixed to a name: it is what your team set." },
+      { p: "What you may do comes from your roles, in a subteam or everywhere. Roles are given in Admin, and Admin also says what each role can do. Your team sets both, so Help speaks of what a role allows, not of its name." },
       { p: "When you may not do something, the item is still there, dimmed. Hover it, or open What's this?, and it says why and who can." },
       { h: "In Vault" },
       { list: [
         "Your role in a vault lets you look, or look and change. Changing is check out, check in, add and delete your own.",
-        "An admin of the vault can also move files, delete files others have, delete folders that hold files, and release someone's lock.",
+        "A role that manages the vault can also move files, delete files others have, delete folders that hold files, and release someone's lock.",
       ] },
       { h: "In Projects" },
       { list: [
-        "Engineers, leads and admins of the season change tasks. A viewer reads.",
-        "Leads of a task's subteam and admins delete it. Admins set milestones and name seasons.",
+        "Roles that may change tasks change them. A role that may only look reads.",
+        "Deleting a task, setting milestones and naming seasons each need a role that allows it. A dimmed item says so.",
       ] },
       { h: "In Agora" },
       { list: [
@@ -203,11 +203,11 @@ export const TOPICS: readonly HelpTopic[] = [
   },
   {
     id: "vault-giveback", title: "Give back, or throw away", module: "vault", kind: "task",
-    summary: "Give back ends a check out with no new version. Throw away my changes puts the vault's copy back.",
+    summary: "Give back ends a check out with no new version. Throw away my changes puts the vault's copy back and ends the check out.",
     also: "undo check out cancel discard revert unlock",
     body: [
       { p: "Changed your mind, or changed nothing: right-click, Give back. Nothing new is made, and the file is free again." },
-      { p: "Give back is dimmed while the file has edits here: check them in, or Throw away my changes..., which puts the vault's version back over yours. Nothing brings the edits back after that." },
+      { p: "Give back is dimmed while the file has edits here: check them in, or Throw away my changes..., which puts the vault's newest version over yours and ends your check out. Nothing brings the edits back after that." },
       { p: "A file you added that was never checked in has Throw away... instead. It leaves the vault; the copy on this computer stays." },
     ],
   },
@@ -254,14 +254,14 @@ export const TOPICS: readonly HelpTopic[] = [
   },
   {
     id: "vault-locked", title: "Someone else has the file", module: "vault", kind: "task",
-    summary: "You can read and get it. Ask them, or an admin of the vault can release the lock.",
+    summary: "You can read and get it. Ask them, or someone whose role manages the vault can release the lock.",
     also: "locked by checked out by blocked who has it release",
     show: { label: "Who has what", module: "vault", place: { kind: "everyone" } },
     body: [
       { p: "Their face and since when are beside the file. You can open it, get it and save a copy. You cannot check it in." },
       { p: "Ask... copies a message about the file for Slack or mail. Helios cannot send it itself." },
       { p: "All check-outs, in the sidebar of Vault, lists every check out, by person." },
-      { p: "If they are away, an admin of the vault can Release the lock..., with a reason that goes in the record. What they changed stays on their computer as an edit that is not checked out." },
+      { p: "If they are away, someone whose role manages the vault can Release the lock..., with a reason that goes in the record. What they changed stays on their computer as an edit that is not checked out." },
     ],
   },
   {
@@ -311,12 +311,12 @@ export const TOPICS: readonly HelpTopic[] = [
   },
   {
     id: "vault-deleted", title: "Deleted, and putting back", module: "vault", kind: "task",
-    summary: "Deleted keeps files with their history. Whoever deleted it, or a vault admin, can put it back.",
+    summary: "Deleted keeps files with their history. Whoever deleted it, or someone who manages the vault, can put it back.",
     also: "trash recycle restore undelete",
     show: { label: "Open Deleted", module: "vault", place: { kind: "deleted" } },
     body: [
       { p: "Delete... moves a file or folder to Deleted, for everyone. It keeps its history there." },
-      { p: "You can delete a file you have checked out. An admin of the vault can delete any." },
+      { p: "You can delete a file you have checked out. A role that manages the vault can delete any." },
       { p: "In Deleted, right-click and Put back. It comes back not checked out." },
     ],
   },
@@ -407,7 +407,7 @@ export const TOPICS: readonly HelpTopic[] = [
     summary: "Milestones are days the season works toward. Events are things on a day.",
     also: "milestone event deadline calendar google",
     body: [
-      { p: "A milestone is a day the season works toward. Admins set them. The Timeline groups tasks by them." },
+      { p: "A milestone is a day the season works toward. Roles that may plan the season set them. The Timeline groups tasks by them." },
       { p: "An event is something on a day, such as a meeting. People who change tasks add them, from More or by right-clicking a day in Calendar." },
       { p: "Copy deadlines..., under More, lists what is late and what is due in two weeks, as text to copy or save." },
     ],
@@ -503,7 +503,7 @@ export const TOPICS: readonly HelpTopic[] = [
     id: "agora-books", title: "The books", module: "agora", kind: "idea",
     summary: "The ledger, loose ends and balances, for roles that see the books.",
     also: "ledger finance balances loose ends season statements",
-    show: { label: "How it works", module: "agora", place: { at: "guide", view: "execs" } },
+    show: { label: "How it works", module: "agora", place: { at: "guide" } },
     body: [
       { p: "Roles that see the books have Season, Ledger, Loose ends, Balances and Bring in files." },
       { p: "Every charge needs a category and a subteam. Loose ends lists what is missing: a receipt, a part, a subteam." },

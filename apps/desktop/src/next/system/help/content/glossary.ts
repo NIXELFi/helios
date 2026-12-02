@@ -17,8 +17,8 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
   { id: "synced", term: "Up to date", text: "This computer has the newest version. No mark, or a check, means nothing needs doing.", also: "synced current latest", topic: "vault-get", mark: "check" },
   { id: "autosync", term: "Auto sync", text: "While a vault is open, Helios gets every file that is not left out, and replaces older copies you did not edit. Off, you choose what to get.", also: "automatic download", topic: "vault-auto-sync" },
   { id: "lockedby", term: "Checked out by", text: "Someone else has the file. You can read it and get it, not check it in. Their name and since when are beside it.", also: "locked by held by who has it", topic: "vault-locked" },
-  { id: "release", term: "Release the lock", text: "Ends someone else's check out. Only an admin of the vault can, with a reason that goes in the record. What they changed stays on their computer.", topic: "vault-locked" },
-  { id: "deleted", term: "Deleted", text: "Where deleted files and folders go, with their history. Whoever deleted it, or an admin of the vault, can put it back.", also: "trash recycle restore", topic: "vault-deleted" },
+  { id: "release", term: "Release the lock", text: "Ends someone else's check out. Only a role that manages the vault can, with a reason that goes in the record. What they changed stays on their computer.", topic: "vault-locked" },
+  { id: "deleted", term: "Deleted", text: "Where deleted files and folders go, with their history. Whoever deleted it, or someone who manages the vault, can put it back.", also: "trash recycle restore", topic: "vault-deleted" },
   { id: "onlyhere", term: "Only here", text: "A file you added on this computer that was never checked in. Nobody else has it yet.", also: "draft new", topic: "vault-add", mark: "draft" },
   { id: "twoversions", term: "Two versions", text: "You and someone else both changed a file. Helios keeps both until you choose.", also: "conflict fork", topic: "vault-two", mark: "fork" },
   { id: "heliosfolder", term: "Helios folder", text: "The folder on this computer where Helios keeps the vault's files. SolidWorks opens them from there.", also: "local folder vault path", topic: "vault" },
@@ -28,7 +28,7 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
   { id: "owner", term: "Owner", text: "The person a task is on. A task with no owner is drawn outlined, and Today lists it for its subteam.", also: "assignee", topic: "pm-done" },
   { id: "waitingon", term: "Waiting on", text: "A task that cannot start until another one is done. The line between them shows the order.", also: "dependency blocked by depends predecessor", topic: "pm-waiting" },
   { id: "chain", term: "Longest chain", text: "The run of tasks, one waiting on the next, that decides when the work can be done. A late task on it makes everything after it late.", also: "critical path", topic: "pm-waiting" },
-  { id: "milestone", term: "Milestone", text: "A day the season works toward, such as a competition. Admins set them. Tasks can be grouped by them.", also: "deadline", topic: "pm-milestones" },
+  { id: "milestone", term: "Milestone", text: "A day the season works toward, such as a competition. Roles that may plan the season set them. Tasks can be grouped by them.", also: "deadline", topic: "pm-milestones" },
   { id: "event", term: "Event", text: "Something on a day for the calendar, such as a meeting. It is not work with an owner.", also: "meeting", topic: "pm-milestones" },
   { id: "season", term: "Season", text: "One year of work. Tasks and milestones belong to a season. Choose it from the title menu of Projects.", also: "project year", topic: "pm" },
   { id: "subteam", term: "Subteam", text: "A group of the team with its own tasks, parts and budget. Your subteams come from your roles.", also: "team group", topic: "roles" },
@@ -45,6 +45,6 @@ export const GLOSSARY: readonly GlossaryEntry[] = [
   { id: "ledger", term: "Ledger", text: "Every line of the bank and card statements, each with a category and a subteam.", also: "books transactions", topic: "agora-books" },
   // Everywhere
   { id: "threedots", term: "Three dots", text: "A button or item that ends in three dots asks something first, or says who it reaches, before anything happens.", also: "ellipsis ...", topic: "start" },
-  { id: "role", term: "Role", text: "What you may do, in a subteam or everywhere. Admins give roles and choose what each one can do.", also: "permission access rights", topic: "roles" },
+  { id: "role", term: "Role", text: "What you may do, in a subteam or everywhere. Roles are given, and what each can do is chosen, in Admin.", also: "permission access rights", topic: "roles" },
   { id: "details", term: "Details", text: "The pane at the right about what is selected. [[inspector]] shows and hides it.", also: "inspector pane", topic: "start" },
 ];

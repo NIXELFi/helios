@@ -7,8 +7,8 @@ export const CFD_ACTIONS: readonly ActionHelp[] = [
   // a run
   { id: "cfd.measure", label: "Measure against this", in: C, text: "Makes this run the one the curves are measured against. [[r]] does the same." },
   { id: "cfd.draw-too", label: "Draw it too", in: C, text: "Draws this run's curve beside the one on screen." },
-  { id: "cfd.use-inputs", label: ["Use these inputs", /^Use .+/], in: C, text: "Puts this run's inputs into the design. Nothing is saved until you save the design." },
-  { id: "cfd.export", label: ["Export", /^.+, (CSV|JSON)\.\.\.$/, "Export every result..."], in: C, text: "Saves results as a file you choose." },
+  { id: "cfd.use-inputs", label: "Use these inputs", in: C, text: "Puts this run's inputs into the design. Nothing is saved until you save the design." },
+  { id: "cfd.export", label: ["Export", /^[A-Z][^,]*, (CSV|JSON)\.\.\.$/, "Export every result..."], in: C, text: "Saves results as a file you choose." },
   { id: "cfd.report", label: ["Report...", "Report of its runs..."], in: C, text: "Makes a report of the runs, to read or share." },
   { id: "cfd.stop", label: "Stop", in: C, text: "Stops the run while it is running. [[Mod+.]] does the same." },
   { id: "cfd.delete", label: "Delete", in: C, text: "Deletes the run or study." },
@@ -23,7 +23,6 @@ export const CFD_ACTIONS: readonly ActionHelp[] = [
   { id: "cfd.picture", label: "Picture of the map...", in: C, text: "Saves a picture of the map as a PNG file you choose." },
   // designs
   { id: "cfd.new-copy", label: [/^Copy of .+\.\.\.$/, "Make a copy...", "Copy of this study..."], in: C, text: "Starts a new one from a copy of this. The original stays as it is." },
-  { id: "cfd.template", label: /^.+\.\.\.$/, in: C, text: "Starts a new design from this template." },
   { id: "cfd.open-design", label: ["Open a design...", "Open inputs", "All designs", "All inputs"], in: C, text: "Opens a design, or its inputs. [[Mod+O]] chooses a design file." },
   { id: "cfd.add-compare", label: "Add to Compare", in: C, text: "Puts the design's last finished run in Compare." },
   { id: "cfd.forget", label: "Take off the list", in: C, text: "Takes the design off this list. The file stays. Delete its runs first." },

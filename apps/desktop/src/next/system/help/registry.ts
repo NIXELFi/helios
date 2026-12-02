@@ -6,7 +6,7 @@ import { KEYS, MARK_TITLE, WORDS, keyText, type MarkName, type MenuItem } from "
 import { FILE_MANAGER } from "../../../lib/platform";
 import type { ActionHelp, HelpModule, HelpTopic, MarkHelp, ThingHelp } from "./model";
 import { AGORA_ACTIONS } from "./content/actions/agora";
-import { AGORA_BUTTONS, FORM_BUTTONS, PROJECTS_BUTTONS, TODAY_BUTTONS, VAULT_BUTTONS } from "./content/actions/buttons";
+import { AGORA_BUTTONS, CHOICES, FORM_BUTTONS, PROJECTS_BUTTONS, TODAY_BUTTONS, VAULT_BUTTONS } from "./content/actions/buttons";
 import { CFD_ACTIONS } from "./content/actions/cfd";
 import { COMMON_ACTIONS, SEARCH_ACTIONS, SHELL_ACTIONS, TODAY_ACTIONS } from "./content/actions/general";
 import { LOGS_ACTIONS } from "./content/actions/logs";
@@ -24,7 +24,7 @@ export { GLOSSARY, MARKS, THINGS, TOPICS };
 export const ACTIONS: readonly ActionHelp[] = [
   ...VAULT_ACTIONS, ...PROJECTS_ACTIONS, ...AGORA_ACTIONS, ...TODAY_ACTIONS, ...LOGS_ACTIONS, ...CFD_ACTIONS,
   ...SIM_ACTIONS, ...ADMIN_ACTIONS, ...MARKET_ACTIONS, ...NOTES_ACTIONS, ...GAMES_ACTIONS, ...SHELL_ACTIONS, ...SEARCH_ACTIONS,
-  ...VAULT_BUTTONS, ...PROJECTS_BUTTONS, ...AGORA_BUTTONS, ...TODAY_BUTTONS,
+  ...VAULT_BUTTONS, ...PROJECTS_BUTTONS, ...AGORA_BUTTONS, ...TODAY_BUTTONS, ...CHOICES,
   ...COMMON_ACTIONS, ...FORM_BUTTONS,
 ];
 
@@ -91,6 +91,8 @@ export const isAction = (i: MenuItem): i is Extract<MenuItem, { label: string }>
 
 /** A row of a "What's this?": an item, what it does, and why it is dimmed. */
 export interface ItemRow {
+  /** The explanation it uses, when it has one. */
+  id?: string;
   label: string;
   text: string | null;
   why: string | null;
@@ -131,7 +133,12 @@ export function explainMenu(module: HelpModule, items: readonly MenuItem[], o: {
   for (const i of items) {
     if (!isAction(i) || i.label === "What's this?") continue;
     const a = explainAction(module, i.label);
-    if (a) rows.push({ label: i.label, text: a.text, why: i.why ?? null, topic: a.topic, sub: !!i.items, checked: i.checked });
+    // Choices that say the same (every status, every sort) are one row: "Ordered, Shipped, Delivered".
+    const same = a && !i.why && !i.items ? rows.find((r) => r.id === a.id && !r.why && !r.sub) : undefined;
+    if (same) {
+      same.label += `, ${i.label}`;
+      if (i.checked) same.checked = true;
+    } else if (a) rows.push({ id: a.id, label: i.label, text: a.text, why: i.why ?? null, topic: a.topic, sub: !!i.items, checked: i.checked });
     else if (i.why) rows.push({ label: i.label, text: null, why: i.why, sub: !!i.items, checked: i.checked });
     else choices.push(i.label);
   }

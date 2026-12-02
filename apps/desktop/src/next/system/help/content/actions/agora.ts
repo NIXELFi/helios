@@ -40,13 +40,14 @@ export const AGORA_ACTIONS: readonly ActionHelp[] = [
   { id: "agora.put-subteam", label: /^Put a subteam on .+/, in: A, text: "Adds a subteam to this car's list." },
   // the sheet
   { id: "agora.new-view", label: "New view...", in: A, text: "Saves how the sheet is filtered, grouped and sorted, under a name." },
-  { id: "agora.change-view", label: /^Change .+\.\.\.$/, in: A, text: "Changes this saved view of the sheet." },
+  { id: "agora.change-view", label: /^Change [A-Z0-9][^]*\.\.\.$/, in: A, text: "Changes this saved view of the sheet." },
   { id: "agora.cols", label: ["Show every column", "Leave out what says nothing here"], in: A, text: "Which columns the sheet shows. Only how it looks here." },
   { id: "agora.priority-high", label: "High", in: A, text: "Sets the priority to high." },
   // the books
-  { id: "agora.balances", label: ["Its balances", "Change the account"], in: A, text: "Opens the balances entered for this account.", topic: "agora-books" },
+  { id: "agora.balances", label: "Its balances", in: A, text: "Opens the balances entered for this account.", topic: "agora-books" },
+  { id: "agora.edit-account", label: "Change the account", in: A, text: "Opens this account in Accounts, to change its name, kind, holder, last four digits, limit and notes.", topic: "agora-books" },
   { id: "agora.ledger-filter", label: ["Everything", "Needs something", "Show this week only", /^Show .+ only$/, "All accounts"], in: A, text: "Filters the ledger. Only how it looks here.", topic: "agora-books" },
-  { id: "agora.open-line", label: /^Open .+/, in: A, text: "Opens this line." },
+  { id: "agora.open-line", label: [/^Open [A-Z0-9][^]*$/, /^Open line \d+$/], in: A, text: "Opens this line." },
   { id: "agora.copy-text", label: "Copy as text", in: A, text: "Copies the line's date, vendor, amount and category." },
   { id: "agora.copy-message", label: "Copy the message", in: A, text: "Copies the message, to paste elsewhere." },
 ];

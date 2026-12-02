@@ -70,6 +70,16 @@ describe("help content holds together", () => {
   });
 });
 
+describe("words about people", () => {
+  it("name no role a team makes: Help speaks of what a role allows", () => {
+    const all = [
+      ...TOPICS.flatMap((t) => [t.title, t.summary, ...t.body.flatMap((b) => ("p" in b ? [b.p] : "note" in b ? [b.note] : "steps" in b ? [...b.steps] : "list" in b ? [...b.list] : []))]),
+      ...GLOSSARY.map((g) => g.text), ...ACTIONS.map((a) => a.text), ...THINGS.map((t) => t.text),
+    ];
+    expect(all.filter((x) => /\b(engineers?|execs?|viewers?|CFO|captains?|admins?)\b/.test(x) || /\bleads of\b/i.test(x))).toEqual([]);
+  });
+});
+
 describe("text pieces", () => {
   it("draws keys and system words", () => {
     expect(pieces("Press [[F1]] for help")).toEqual([{ text: "Press " }, { keys: "F1" }, { text: " for help" }]);
@@ -90,6 +100,17 @@ describe("explainAction", () => {
     expect(explainAction("marketplace", "Install Boreas...")?.id).toBe("market.install");
     expect(explainAction("marketplace", "Update to 1.2.0...")?.id).toBe("market.update");
     expect(explainAction("vault", "Show in File Explorer")?.id).toBe("any.show-file");
+  });
+
+  it("a name pattern does not swallow new words", () => {
+    expect(explainAction("agora", "Open in Logs")).toBeNull();
+    expect(explainAction("shell", "Open a new window")).toBeNull();
+    expect(explainAction("org", "Show standings")).toBeNull();
+    expect(explainAction("pm", "Show in the timeline")).toBeNull();
+    expect(explainAction("marketplace", "Open its page")).toBeNull();
+    expect(explainAction("cfd", "Something new...")).toBeNull();
+    expect(explainAction("shell", "Open Vault")?.id).toBe("shell.open-place");
+    expect(explainAction("pm", "Show in Chassis")?.id).toBe("pm.show-in");
   });
 
   it("knows nothing about words no menu has", () => {
@@ -135,6 +156,16 @@ describe("explainMenu", () => {
     expect(inVault.marks[0]!.help.text).toBe(MARKS.find((m) => m.name === "late")!.text);
     const inAdmin = explainMenu("org", [], { marks: [{ name: "late", title: "Failed" }] });
     expect(inAdmin.marks[0]!.help.text).toBe("Failed");
+  });
+
+  it("choices that say the same are one row", () => {
+    const e = explainMenu("agora", [{ label: "Ordered", run: () => {} }, { label: "Shipped", checked: true, run: () => {} }, { label: "Delivered...", run: () => {} }]);
+    expect(e.rows).toHaveLength(1);
+    expect(e.rows[0]).toMatchObject({ label: "Ordered, Shipped, Delivered...", checked: true });
+  });
+
+  it("says what Throw away my changes really does", () => {
+    expect(explainAction("vault", "Throw away my changes...")?.text).toMatch(/check out/);
   });
 
   it("a menu of only names has nothing to explain", () => {

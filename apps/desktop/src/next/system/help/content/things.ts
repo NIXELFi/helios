@@ -42,11 +42,11 @@ export const THINGS: readonly ThingHelp[] = [
   // the rest
   { id: "sim.run", in: "sim", title: "A run", text: "One drive in the simulator, with its laps.", topic: "sim", menuHas: ["Watch replay", "Open run"] },
   { id: "org.person", in: "org", title: "A person", text: "Someone with an account, and their roles.", topic: "roles", menuHas: ["Copy email", "Let in...", "Change rank..."] },
-  { id: "org.role", in: "org", title: "A role", text: "What people with it can do. Admins choose.", topic: "roles", menuHas: ["Copy what it can do"] },
+  { id: "org.role", in: "org", title: "A role", text: "What people with it can do. It is chosen in Admin.", topic: "roles", menuHas: ["Copy what it can do"] },
   { id: "market.plugin", in: "marketplace", title: "A plugin", text: "A tool someone made for Helios.", topic: "marketplace", menuHas: ["Show in Market", /^Install /, /^Update to /] },
   { id: "notes.note", in: "amethyst", title: "A note", text: "A file of the notes folder.", topic: "amethyst", menuHas: ["Show in the graph", "Copy link to it"] },
   { id: "games.game", in: "games", title: "A game", text: "Play it, or see who is ahead.", topic: "games", menuHas: ["Show standings"] },
   { id: "search.result", in: "search", title: "A search result", text: "Something Search found. Enter opens it.", topic: "search", menuHas: ["Open"] },
   { id: "shell.account", in: "shell", title: "You and Helios", text: "Settings, how it looks, help, and your account.", topic: "help", menuHas: ["Settings...", "Sign out"] },
-  { id: "shell.place", in: "shell", title: "A place in the sidebar", text: "One part of Helios. The key beside it goes there from anywhere.", topic: "start", menuHas: [/^Open .+/] },
+  { id: "shell.place", in: "shell", title: "A place in the sidebar", text: "One part of Helios. The key beside it goes there from anywhere.", topic: "start", menuHas: [/^Open [A-Z0-9][^]*$/] },
 ];
