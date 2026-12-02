@@ -5,7 +5,7 @@ import { IconArrowLeft, IconArrowsSort, IconBinaryTree, IconLayoutGrid, IconList
 import {
   Button, Command, ConfirmDialog, Empty, ErrorBlock, KEYS, LoadingRows, Mark, NO_SELECTION, NoteBar, PaneEdge, TextField, ToastNotes, ToolButton, announce, coldSelection, cx, handSelection, only, openMenu,
   dateText, plural, prune, readStored, staleText, useMedia, useNote, usePaneSize, useSize, useStored, writeStored,
-  type DataListHandle, type ListGroup, type MenuItem, type NoteSpec, type Selection,
+  type DataListHandle, type ListGroup, type MenuItem, type NotePart, type NoteSpec, type Selection,
   pressUndo,
 } from "../kit";
 import { ModuleBar, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
@@ -294,7 +294,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     setOtherSel(NO_SELECTION);
     setFilter(place.kind === "everyone" && place.who ? v.nameOf(place.who) : "");
     // What is still undoable stays; the rest was about where you were.
-    if (!noteNow.current?.action) clearNote();
+    clearButUndo(noteNow.current, clearNote);
     setViewer(null);
     setScrub(null);
     setPlan(null);
@@ -1013,15 +1013,25 @@ const DAYS_MIN = 4;
  * A note leaves when what it says is over: another verb began, the server that
  * failed answers again, or its action is not possible anymore.
  */
-function useNoteLife(n: NoteSpec | null, clear: (which?: "under") => void, v: VaultServices) {
+/** What was about something that is over goes, held notes too. An Undo stays, on top or held under a sentence. */
+export function clearButUndo(n: NoteSpec | null, clear: (which?: NotePart) => void): void {
+  if (!n || n.action) return;
+  if (n.under?.action) clear("top");
+  else clear();
+}
+
+export function useNoteLife(n: NoteSpec | null, clear: (which?: NotePart) => void, v: VaultServices) {
   const cur = useRef(n);
   cur.current = n;
   const off = serverWhy(v) !== null;
   useEffect(() => {
-    if (!off && cur.current?.server) clear();
+    if (off) return;
+    // Held under a plain sentence or on top: either way it is not so anymore.
+    if (cur.current?.under?.server) clear("under");
+    if (cur.current?.server) clear("top");
   }, [off, clear]);
   useEffect(() => {
-    if (n?.still && !n.still()) clear();
+    if (n?.still && !n.still()) clear("top");
     if (n?.under?.still && !n.under.still()) clear("under");
   }, [n, v.states, clear]);
   useEffect(() => {
@@ -1029,7 +1039,7 @@ function useNoteLife(n: NoteSpec | null, clear: (which?: "under") => void, v: Va
     let was = count();
     return jobsStore.subscribe(() => {
       const now = count();
-      if (now > was && cur.current && !cur.current.action) clear();
+      if (now > was) clearButUndo(cur.current, clear);
       was = now;
     });
   }, [clear]);

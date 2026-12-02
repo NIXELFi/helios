@@ -1,5 +1,6 @@
 /** The browser itself, with its panes stubbed: what "check out..." from elsewhere opens, and what "Show them" shows. */
-import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, fireEvent } from "@testing-library/react";
+import { useNote } from "../../kit";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -23,7 +24,7 @@ vi.mock("../EveryonePane", () => ({ EVERYONE_BY: [], EVERYONE_SORT: [], Everyone
 vi.mock("../../../modules/vault/data/useVaultDropImport", () => ({ useVaultDropImport: () => ({ importing: false, results: [], total: 0, dragActive: false, hoverFolderId: null, clearResults: () => {} }) }));
 vi.mock("../../../modules/vault/data/useVaultRole", () => ({ useCanCreateVault: () => false }));
 
-import { View } from "../View";
+import { View, clearButUndo, useNoteLife } from "../View";
 import { vaultStore, type VaultServices } from "../services/store";
 import type { FileState } from "../state";
 import type { VaultFile } from "../../../modules/vault/data/types";
@@ -93,4 +94,21 @@ it("files dragged onto a folder are moved unasked when it is one, and asked abou
   await drop(["a", "b"], null);
   expect(verbs.move).not.toHaveBeenCalled();
   expect(screen.queryByText(/^Move \d/)).toBeNull();
+});
+
+it("a server note leaves when the server answers, held under a sentence or not; an Undo outlives what is over", () => {
+  const off = { offlineSince: "x", states: new Map() } as unknown as VaultServices;
+  const on = { states: off.states } as unknown as VaultServices;
+  const r = renderHook(({ v }) => { const n = useNote(); useNoteLife(n.note, n.clear, v); return n; }, { initialProps: { v: off } });
+  act(() => r.result.current.show({ text: "Needs the server.", tone: "error", server: true }));
+  act(() => r.result.current.show({ text: "Copied." }));
+  expect(r.result.current.note?.under?.server).toBe(true);
+  r.rerender({ v: on });
+  expect(r.result.current.note?.text).toBe("Copied.");
+  expect(r.result.current.note?.under).toBeUndefined();
+  const clear = vi.fn();
+  clearButUndo({ text: "Copied.", under: { text: "Moved.", action: { label: "Undo", run: () => {} } } }, clear);
+  clearButUndo({ text: "Copied.", under: { text: "Bad.", tone: "error" } }, clear);
+  clearButUndo({ text: "Moved.", action: { label: "Undo", run: () => {} } }, clear);
+  expect(clear.mock.calls).toEqual([["top"], []]);
 });

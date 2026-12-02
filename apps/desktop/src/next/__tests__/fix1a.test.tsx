@@ -92,7 +92,20 @@ describe("notes", () => {
   it("dismissing the top brings back the one under it", () => {
     expect(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Copied." }).under?.text).toBe("Bad.");
     expect(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Moved.", action: { label: "Undo", run: () => {} } }).under).toBeUndefined();
-    expect(dropNote(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Copied." }))?.text).toBe("Bad.");
+    expect(dropNote(stackNote<NoteSpec>({ text: "Bad.", tone: "error" }, { text: "Copied." }), "top")?.text).toBe("Bad.");
+  });
+  it("clear() wipes a held note too; the bar's Dismiss takes only its own", () => {
+    const { result } = renderHook(() => useNote());
+    act(() => result.current.show({ text: "Moved.", action: { label: "Undo", run: () => {} } }));
+    act(() => result.current.show({ text: "Copied." }));
+    act(() => result.current.clear());
+    expect(result.current.note).toBe(null);
+    act(() => result.current.show({ text: "Bad.", tone: "error" }));
+    act(() => result.current.show({ text: "Copied." }));
+    render(<NxScope><NoteBar note={result.current.note} onClear={result.current.clear} /></NxScope>);
+    expect(document.querySelectorAll(".nx-note")).toHaveLength(2);
+    act(() => fireEvent.click(screen.getAllByLabelText("Dismiss")[1]!));
+    expect(result.current.note?.text).toBe("Bad.");
   });
 });
 

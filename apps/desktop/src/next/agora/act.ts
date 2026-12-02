@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { announce, dropNote, isUnreached, stackNote, type NoteSpec } from "../kit";
+import { announce, dropNote, isUnreached, stackNote, type NotePart, type NoteSpec } from "../kit";
 import { agoraNow } from "./services";
 
 /**
@@ -31,12 +31,12 @@ export function say(text: string, tone: "plain" | "error" = "plain", action?: No
   announce(text);
   // A plain sentence leaves by itself, like everywhere else. An error or anything that can be undone stays.
   clearTimeout(leaving);
-  if (tone === "plain" && !action) leaving = setTimeout(() => { if (state.note?.id === id) dropAgoraNote(); }, 9000);
+  if (tone === "plain" && !action) leaving = setTimeout(() => { if (state.note?.id === id) dropAgoraNote("top"); }, 9000);
 }
 let leaving: ReturnType<typeof setTimeout> | undefined;
 export const clearNote = (): void => put({ note: null });
 /** The bar's Dismiss: the top note goes and the one under it comes back, or `"under"` takes only that one. */
-export const dropAgoraNote = (which?: "under"): void => put({ note: dropNote(state.note, which) });
+export const dropAgoraNote = (which?: NotePart): void => put({ note: dropNote(state.note, which) });
 /** The shape the shipped hooks take. */
 export const flash = (msg: string, error = false): void => say(msg, error ? "error" : "plain");
 
