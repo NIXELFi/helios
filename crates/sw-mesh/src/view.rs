@@ -370,13 +370,19 @@ pub fn choose(m: &Model, picture: Option<&Mask<'_>>) -> Choice {
     }
     // A picture that fits no view (cropped, zoomed, a bare sketch) says nothing.
     let overlap = best.overlap.unwrap_or(0.0);
-    // Only a right way up view: a saved camera upside down is more often some
-    // other rotation than a camera.
-    let agrees = best.from != "default" && m.view.as_ref().and_then(up_axis).is_some_and(|u| u.1 && up_axis(&best.view) == Some(u));
+    let agrees = agrees(best.from, m.view.as_ref(), &best.view);
     if overlap < 0.7 && !(assembly && ahead(overlap, top, plain_score, &scores, agrees)) {
         return Choice { overlap: best.overlap, ..plain };
     }
     best
+}
+
+/// A view the picture chose has the same axis up as the saved camera, right
+/// way up: two separate hints that agree. The saved camera chosen for itself
+/// agrees with itself trivially, so it never counts; a camera upside down is
+/// more often some other rotation than a camera.
+fn agrees(from: &str, saved: Option<&View>, best: &View) -> bool {
+    from == "picture" && saved.and_then(up_axis).is_some_and(|u| u.1 && up_axis(best) == Some(u))
 }
 
 /// The model axis pointing up the screen, with its sign, when one clearly does.
@@ -423,6 +429,23 @@ mod tests {
         // isometric fits about as well.
         assert!(!ahead(0.40, 0.312, 0.125, &scores, true));
         assert!(!ahead(0.649, 0.312, 0.25, &scores, true));
+    }
+
+    #[test]
+    fn only_a_picture_view_can_agree_with_the_camera() {
+        let car = [-0.667, -0.218, 0.712, 0.744, -0.166, 0.647, -0.022, 0.962, 0.273];
+        let z_up = isometrics().into_iter().find(|(v, _)| up_axis(v) == Some((2, true))).unwrap().0;
+        assert!(agrees("picture", Some(&car), &z_up));
+        assert!(!agrees("picture", Some(&car), &ISO));
+        assert!(!agrees("picture", None, &z_up));
+        // A saved Front view chosen as itself: no second opinion.
+        let front = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        assert!(!agrees("saved", Some(&front), &front));
+        assert!(agrees("picture", Some(&front), &ISO));
+        assert!(!agrees("default", Some(&car), &z_up));
+        // Upside down cameras never count.
+        let z_down = isometrics().into_iter().find(|(v, _)| up_axis(v) == Some((2, false))).unwrap().0;
+        assert!(!agrees("picture", Some(&z_down), &z_down));
     }
 
     #[test]

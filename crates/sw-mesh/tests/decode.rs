@@ -35,6 +35,25 @@ fn a_part_gives_its_faces_colours_and_camera() {
 }
 
 #[test]
+fn a_body_record_of_the_second_layout_still_gives_the_body_colour() {
+    let p = SynthPart {
+        bodies: vec![SynthBody { faces: cuboid(BOX.0, BOX.1), colour: Some([9, 8, 7, 255]), declared: None }],
+        colour: Some([40, 50, 60, 255]),
+        ..Default::default()
+    };
+    // Flag 0, 6, then 1 0 0, where the usual one has 1, 6, then the rest.
+    let mut first = vec![1, 0, 0, 0, 6, 0, 0, 0];
+    first.extend([0x33; 12]);
+    let mut second = vec![0, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 0];
+    second.extend([0; 8]);
+    let mut dl = p.display_lists();
+    let at = dl.windows(first.len()).position(|w| w == first.as_slice()).unwrap();
+    dl[at..at + first.len()].copy_from_slice(&second);
+    let m = sw_mesh::part::decode_stream(&dl, 18000, &Limits::default());
+    assert_eq!(m.meshes[0].colours, vec![Some([9, 8, 7, 255]); 6]);
+}
+
+#[test]
 fn windings_agree_with_the_stored_normals() {
     let mut faces = cuboid(BOX.0, BOX.1);
     faces.extend(cylinder([0.1, 0.0, 0.0], 0.01, 0.02, 17));

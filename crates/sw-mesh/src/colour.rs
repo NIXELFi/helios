@@ -55,25 +55,47 @@ impl Vis {
     /// Both strings and six sane doubles: a record, not bytes that look like
     /// the start of one.
     fn whole(&self, d: &[u8]) -> bool {
-        self.parts(d).is_some_and(|(_, _, v)| v.iter().all(|x| (0.0..=1.0001).contains(x)))
+        let named = wstr(d, self.end).and_then(|(_, o)| wstr(d, o)).is_some_and(|(m, _)| !m.is_empty());
+        self.parts(d).is_some_and(|(_, _, v)| v.iter().all(|x| (0.0..=1.0001).contains(x)) && (named || v.iter().any(|x| *x != 0.0)))
     }
 }
 
-/// How far after a record its appearance (texture, name, `.p2m` file) can be.
+/// How far after a record its appearance (texture, name, `.p2m` file) can be,
+/// and how many of its strings are looked at.
 const APPEARANCE: usize = 2048;
+const APPEARANCE_STRINGS: usize = 16;
 
 /// Average colour of the picture of a texture appearance SolidWorks ships, by
-/// the names in the record after `from`, up to its `.p2m` file. Only pictures
-/// far from white are listed: a white tint over them is wrong by a lot.
+/// the names in the record after `from`, up to its `.p2m` file and never past
+/// the start of the next record. Only SolidWorks' own library names count
+/// (a `.p2m`, or a path through `materials` or `textures`), not somebody's own
+/// picture. Only pictures far from white are listed: a white tint over them is
+/// wrong by a lot.
 fn texture_mean(d: &[u8], from: usize) -> Option<[u8; 3]> {
-    let to = from.saturating_add(APPEARANCE).min(d.len());
-    for i in find_all(d, &WSTR, from, to) {
-        let Some((text, _)) = wstr(d, i) else { continue };
-        let name: String = text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
-        if name.contains("carbonfib") {
+    let mut to = from.saturating_add(APPEARANCE).min(d.len());
+    if let Some(next) = find_all(d, &[0xff, 0xff, 0xff, 0xff], from, to).next() {
+        to = next;
+    }
+    if let Some(next) = crate::bytes::find(d, CLASS, from, to) {
+        to = next;
+    }
+    for i in find_all(d, &WSTR, from, to).take(APPEARANCE_STRINGS) {
+        // Long strings (a length byte of FF) are no library names.
+        if d.get(i + 3).is_none_or(|&n| n == 0xff) {
+            continue;
+        }
+        let Some((text, end)) = wstr(d, i) else { continue };
+        if end > to {
+            break;
+        }
+        let path = text.to_ascii_lowercase().replace('\\', "/");
+        let p2m = path.ends_with(".p2m");
+        let library = p2m || path.contains("materials/") || path.contains("textures/");
+        let name: String = path.chars().filter(char::is_ascii_alphanumeric).collect();
+        if library && name.contains("carbonfib") {
             return Some(CARBON);
         }
-        if name.ends_with("p2m") {
+        if p2m {
             break;
         }
     }
@@ -253,6 +275,52 @@ mod tests {
         // A colour that is not a texture is never darkened by a name.
         let d = face_record([200, 10, 10], "", &["carbon fiber decal"]);
         assert_eq!(vis_in(&d, 0, d.len()).unwrap().rgba(&d), [200, 10, 10, 255]);
+    }
+
+    #[test]
+    fn a_texture_never_takes_its_neighbours_appearance() {
+        // A texture without a `.p2m` of its own, then the next face's carbon.
+        let mut d = face_record([255, 255, 255], "texture", &["textures/metal/brushed.jpg"]);
+        d.extend([0xff, 0xff, 0xff, 0xff, 0x33, 0x80]);
+        record(&mut d, [255, 255, 255], "texture", 0.0, &["materials/composite/carbon fiber.p2m"]);
+        let first = vis_in(&d, 0, d.len()).unwrap();
+        assert_eq!(first.rgba(&d), [255, 255, 255, 255]);
+        let second = vis_in(&d, first.end, d.len()).unwrap();
+        assert_eq!(second.rgba(&d)[0], CARBON[0]);
+        // The same with the next record introducing its class by name.
+        let mut d = face_record([255, 255, 255], "texture", &[]);
+        d.extend(CLASS);
+        wstr_bytes(&mut d, "materials/composite/carbon fiber.p2m");
+        assert_eq!(vis_in(&d, 0, d.len()).unwrap().rgba(&d), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn only_library_names_say_carbon() {
+        // Somebody's own picture named after carbon is not SolidWorks' weave.
+        let d = face_record([255, 255, 255], "texture", &["D:/photos/my carbon fiber hood.png", "materials/plastic/decal.p2m"]);
+        assert_eq!(vis_in(&d, 0, d.len()).unwrap().rgba(&d), [255, 255, 255, 255]);
+        let d = face_record([255, 255, 255], "texture", &["<SystemTexture>/Images/textures/composite/carbon fiber.jpg"]);
+        assert_eq!(vis_in(&d, 0, d.len()).unwrap().rgba(&d)[0], CARBON[0]);
+        // Very long strings are not read.
+        let long = format!("materials/{}carbon fiber.p2m", "x".repeat(300));
+        let mut d = face_record([255, 255, 255], "texture", &[]);
+        let u: Vec<u16> = long.encode_utf16().collect();
+        d.extend(WSTR);
+        d.push(255);
+        d.extend((u.len() as u16).to_le_bytes());
+        d.extend(u.iter().flat_map(|c| c.to_le_bytes()));
+        assert_eq!(vis_in(&d, 0, d.len()).unwrap().rgba(&d), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_tagged_record_of_nothing_but_zeros_is_not_one() {
+        let mut d = vec![0x33, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        d.extend(WSTR);
+        d.push(0);
+        d.extend(WSTR);
+        d.push(0);
+        d.extend([0u8; 48]);
+        assert!(tagged_in(&d, 0, d.len()).is_none());
     }
 
     #[test]
