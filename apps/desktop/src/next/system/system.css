@@ -66,12 +66,12 @@
 .nx-sys-edge { position: absolute; top: -4px; bottom: -4px; width: 20px; margin-left: -10px; cursor: ew-resize; border-radius: 4px; }
 .nx-sys-edge::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 2px; background: var(--nx-ink); }
 .nx-sys-edge i { position: absolute; left: 5px; top: calc(50% - 13px); width: 10px; height: 26px; border-radius: 5px; background: var(--nx-content); box-shadow: 0 0 0 1.5px var(--nx-ink); }
-.nx-sys-edgeword { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding-top: 3px; white-space: nowrap; font: 600 12px / 16px var(--nx-font); }
+.nx-sys-edgeword { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding-top: 3px; white-space: nowrap; font: 600 var(--nx-small) / var(--nx-small-lh) var(--nx-font); }
 .nx-sys-day[data-off] .nx-sys-edge { cursor: default; opacity: .4; }
 
 /* keys */
 .nx-sys-keys { display: inline-flex; gap: 4px; flex: none; }
-.nx-sys-keys kbd { font: 500 12px / 18px var(--nx-font); min-width: 18px; padding: 0 6px; border-radius: 4px; background: var(--nx-well2); text-align: center; white-space: nowrap; }
+.nx-sys-keys kbd { font: 500 var(--nx-small) / 18px var(--nx-font); min-width: 18px; padding: 0 6px; border-radius: 4px; background: var(--nx-well2); text-align: center; white-space: nowrap; }
 .nx-sys-keyset { display: inline-flex; gap: 8px; flex: none; }
 .nx-sys-kbstage { display: grid; place-items: center; padding: 18px 28px; }
 .nx-sys-kb { display: grid; gap: 4px; padding: 8px; width: min(660px, 100%); border-radius: 8px; background: var(--nx-well2); }
@@ -123,7 +123,7 @@
 .nx-sys-alt { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 0 6px 0 0; }
 .nx-sys-alt > :first-child { margin-left: -6px; }
 .nx-sys-server { display: flex; align-items: center; gap: 8px; margin-top: 22px; padding-top: 10px; border-top: var(--nx-hair) solid var(--nx-line); }
-.nx-sys-server .nx-cmd { margin-left: auto; margin-right: 0; font-size: 12px; line-height: 16px; color: var(--nx-ink); }
+.nx-sys-server .nx-cmd { margin-left: auto; margin-right: 0; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink); }
 .nx-sys-authfoot { display: flex; align-items: center; gap: 18px; padding: 12px 0 16px; border-top: var(--nx-hair) solid var(--nx-line); flex: none; white-space: nowrap; }
 .nx-sys-authfoot > span { margin-left: auto; }
 .nx-sys-trouble { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding: 10px 12px; border-radius: var(--nx-r-ctl); background: var(--nx-well); }

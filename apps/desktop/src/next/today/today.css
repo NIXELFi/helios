@@ -33,7 +33,7 @@
 .nx-td-fact > .nx-mk { align-self: center; }
 .nx-td-fact.nx-danger { color: var(--nx-red); }
 .nx-td-acts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.nx-td-why { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); }
+.nx-td-why { margin-top: 8px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
 
 /* its time below */
 .nx-td-film { --nx-td-filmh: 154px; flex: none; height: var(--nx-td-filmh); border-top: 0; border-bottom: var(--nx-hair) solid var(--nx-line); }
@@ -51,7 +51,7 @@
 .nx-td-fi:hover .nx-pic { background: var(--nx-well2); }
 .nx-td-fn, .nx-td-fs { display: block; }
 .nx-td-fn { white-space: nowrap; overflow: hidden; }
-.nx-td-fs { font-size: 12px; line-height: 16px; color: var(--nx-ink2); }
+.nx-td-fs { font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
 .nx-td-fp .nx-ov > .nx-td-gold { width: 18px; height: 18px; }
 .nx-td-fp .nx-ov.nx-ovr:has(.nx-td-gold) { background: none; box-shadow: none; }
 
@@ -111,7 +111,7 @@
 .nx-td-card > .nx-td-cp { display: block; height: 76px; border-radius: var(--nx-r-pic); margin-bottom: 6px; }
 .nx-td-card:hover .nx-pic { background: var(--nx-well2); }
 .nx-td-ct { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(var(--nx-lh) * 2); overflow-wrap: anywhere; }
-.nx-td-cw { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); min-width: 0; }
+.nx-td-cw { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); min-width: 0; }
 
 /* the right column */
 .nx-td-right h2 { padding: 18px 0 6px; }
@@ -123,7 +123,7 @@
 .nx-td-rt { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1; min-height: 40px; border-radius: 4px; --nx-mkcut: var(--nx-insp); }
 .nx-td-rt .nx-mk { width: 12px; height: 12px; }
 .nx-td-tt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; }
-.nx-td-rf { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); min-width: 0; }
+.nx-td-rf { display: flex; align-items: center; gap: 5px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); min-width: 0; }
 .nx-td-rf > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .nx-td-rf.nx-err > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .nx-td-rf.nx-wrap > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }

@@ -2,11 +2,11 @@
 .nx-sp .nx-searchfield { height: 48px; }
 .nx-sp .nx-searchbody { grid-template-columns: 400px minmax(0, 1fr); }
 .nx-sp .nx-searchlist { padding: 6px; min-width: 0; }
-.nx-sp .nx-searchlist .nx-pg { padding: 8px 10px 4px; font: 600 12px / 16px var(--nx-font); color: var(--nx-ink2); display: flex; gap: 6px; }
+.nx-sp .nx-searchlist .nx-pg { padding: 8px 10px 4px; font: 600 var(--nx-small) / var(--nx-small-lh) var(--nx-font); color: var(--nx-ink2); display: flex; gap: 6px; }
 .nx-sp .nx-hit { padding: 0 10px; gap: 10px; height: auto; min-height: 28px; }
 .nx[data-os="win"] .nx-sp .nx-hit { min-height: 30px; }
 .nx-sp .nx-hit > .nx-sp-title { flex: 1 1 0; min-width: 0; display: flex; white-space: pre; overflow: hidden; }
-.nx-sp .nx-hitfact { flex: none; max-width: 42%; font-size: 12px; line-height: 16px; text-align: right; }
+.nx-sp .nx-hitfact { flex: none; max-width: 42%; font-size: var(--nx-small); line-height: var(--nx-small-lh); text-align: right; }
 .nx-sp .nx-hit[aria-selected="true"] :is(.nx-danger, .nx-mk, .nx-glyph) { color: var(--nx-row-ink2) !important; }
 .nx-sp .nx-hit[aria-selected="true"] .nx-ring { color: var(--nx-on-accent) !important; --nx-content: var(--nx-row); }
 .nx-sp .nx-hitpic > .nx-face { margin: 0 auto; }
@@ -25,13 +25,13 @@
 .nx-sp-ticks > i.nx-open { background: none; box-shadow: inset 0 0 0 1.5px var(--nx-glyph); }
 .nx-sp-ticks > i.nx-square { border-radius: 1.5px; }
 .nx-sp-ticks > i.nx-on { background: var(--nx-ink); height: 11px; border-radius: 3px; }
-.nx-sp-ticks > span { margin-left: 4px; font-size: 12px; line-height: 16px; color: var(--nx-ink2); }
+.nx-sp-ticks > span { margin-left: 4px; font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
 .nx-sp-head { display: flex; align-items: center; gap: 10px; padding: 20px 16px 4px; }
 .nx-sp-head > div { min-width: 0; display: grid; }
 .nx-sp-list { display: grid; gap: 1px; margin-top: 8px; }
 .nx-sp-list > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 6px; margin: 0 -6px; border-radius: var(--nx-r-row); min-width: 0; }
 .nx-sp-list > button:hover { background: var(--nx-well2); }
-.nx-sp-list > button > .nx-q { margin-left: auto; flex: none; font-size: 12px; }
+.nx-sp-list > button > .nx-q { margin-left: auto; flex: none; font-size: var(--nx-small); }
 .nx-sp-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 8px; }
 .nx-sp-facts > dt { color: var(--nx-ink2); }
 .nx-sp-hint { padding: 20px 16px; color: var(--nx-ink2); display: grid; gap: 6px; }
