@@ -31,6 +31,7 @@ import { Pick } from "./parts/Bar";
 import { Board } from "./views/Board";
 import { Calendar } from "./views/Calendar";
 import { Table, TABLE_COLUMN_WORD } from "./views/Table";
+import { carMenu } from "../system/car/CarSwitch";
 import "./projects.css";
 import { TeamGlyph, openIconPicker } from "./parts/TeamGlyph";
 
@@ -378,8 +379,8 @@ function Projects() {
 
   /* ---------- menus ---------- */
   const seasonItems = (): MenuItem[] => [
-    { head: "Season" },
-    ...[...projects].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })).map((p): MenuItem => ({ label: p.name, checked: p.id === activeId, run: () => usePmStore.getState().setActiveProject(p.id) })),
+    // The cars of the switcher at the top of the window: choosing one here moves the Vault and Agora too.
+    ...carMenu(),
     "-",
     { label: "Rename this season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "renameSeason" }) },
     { label: "New season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "season" }) },
