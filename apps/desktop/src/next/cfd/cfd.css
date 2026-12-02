@@ -4,8 +4,6 @@
 .nx-cf-fill { position: absolute; inset: 0; width: 100%; height: 100%; }
 .nx-cf-up { color: var(--nx-gain); }
 .nx-cf-dn { color: var(--nx-loss); }
-[data-theme="light"] .nx-cf-side .nx-cf-up, [data-theme="light"] .nx-cf-val .nx-cf-up, [data-theme="light"] .nx-cf-cmp .nx-cf-up { color: #0A6479; }
-[data-theme="light"] .nx-cf-side .nx-cf-dn, [data-theme="light"] .nx-cf-val .nx-cf-dn, [data-theme="light"] .nx-cf-cmp .nx-cf-dn { color: #9C4B09; }
 .nx-cf .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-cf-up, .nx-cf .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-cf-dn { color: var(--nx-row-ink2) !important; }
 .nx-cf-sp { flex: 1; }
 .nx-cf-pt { padding-top: 6px; }

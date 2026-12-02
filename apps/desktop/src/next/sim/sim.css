@@ -174,8 +174,6 @@ button.nx-sm-lrow:focus-visible { outline: 2px solid var(--nx-focus); outline-of
   .nx-sm-lapsecs { height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .nx-sm-bar i { transition: none; } }
-[data-theme="light"] .nx-sm-hero .nx-cf-dn, [data-theme="light"] .nx-sm-side .nx-cf-dn { color: #9C4B09; }
-[data-theme="light"] .nx-sm-hero .nx-cf-up, [data-theme="light"] .nx-sm-side .nx-cf-up { color: #0A6479; }
 .nx-sm-stagekey .nx-cmd { color: var(--nx-ink); }
 .nx-sm-form .nx-optrow > span:last-child { flex: 1; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .nx-sm-form .nx-checkrow { display: flex; min-height: 28px; width: 100%; }

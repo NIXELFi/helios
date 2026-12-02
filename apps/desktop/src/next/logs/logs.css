@@ -1,7 +1,5 @@
 /* Logs: the lap above, its time below. Prefix nx-logs-. Plots are canvas; names, values and controls are text. */
 .nx { --nx-logs-long: #5F7A14; --nx-logs-water: #98328C; }
-/* As words on a pane and on the well of the bar: 5.1 and 4.7 to 1. No more specific than this: bright sun has its own. */
-:where(html:not([data-theme="dark"])) :where(.nx) :is(.nx-logs, .nx-logs-tr) { --nx-loss: #A8530B; }
 [data-theme="dark"] .nx { --nx-logs-long: #A9C65A; --nx-logs-water: #EFA0E2; }
 
 .nx-logs { position: absolute; inset: 0; display: flex; min-height: 0; background: var(--nx-content); }
