@@ -29,7 +29,7 @@ export function ClassicFrame({ s }: { s: ShellServices }) {
           and gets the custom in-app title bar; macOS keeps its native overlay
           traffic lights and skips it. */}
       {IS_WINDOWS && <TitleBar context={s.landed ? MODULE_LABEL[active] : null} />}
-      <div data-boot-part="row" className="flex min-h-0 w-full flex-1">
+      <div className="flex min-h-0 w-full flex-1">
         <ModulePicker
           active={s.landed ? active : null}
           onSelect={s.activate}
@@ -54,7 +54,7 @@ export function ClassicFrame({ s }: { s: ShellServices }) {
           canViewReports={s.canSeePresence}
           onOpenReports={() => s.setReportsOpen(true)}
         />
-        <main data-boot-part="main" className="relative min-w-0 flex-1">
+        <main className="relative min-w-0 flex-1">
           {/* Boot: auth is still resolving, so the landing module is unknown.
               One branded splash here hands off to the module's own loader with
               the wordmark in the same place, so boot reads as one screen. */}

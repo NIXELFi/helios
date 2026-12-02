@@ -2,15 +2,23 @@
  * The app side of the start-up overlay (src/boot/boot.inline.*, painted by
  * index.html before this bundle loads) and of the restore-from-minimized
  * entrance. All motion is CSS keyed off attributes on <html>; this file only
- * flips the attributes at the right moments and measures the two trips that
- * depend on layout (the mark into the title bar logo, the trace into the
- * toolbar's bottom edge).
+ * flips the attributes at the right moments.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { currentTheme, subscribeTheme } from "@helios/ui";
 import { readPrefs, usePrefs } from "../lib/prefs";
 import { tauriWindow } from "../shell/windowDrag";
-import { BOOT_ANIM_KEY, bootVariant, type BootVariant } from "./variants";
+
+/** Timings of the one animation ("settle"), in ms; boot.inline.css matches. */
+export const BOOT_TIMING = {
+  /** The icon's fade-up runs at least this long before the hand-off starts,
+   *  so a fast boot never cuts it off. */
+  minIntro: 320,
+  /** The hand-off: overlay out, app from soft focus to sharp. */
+  exitMs: 360,
+  /** The restore-from-minimized entrance. */
+  backMs: 240,
+} as const;
 
 const html = (): HTMLElement => document.documentElement;
 
@@ -30,72 +38,10 @@ function reducedMotion(): boolean {
   }
 }
 
-export function currentVariant(): BootVariant {
-  return bootVariant(html().getAttribute("data-boot-anim"));
-}
-
-/** Store and apply a variant. Takes effect for the next replay / restore and
- *  for the next cold start. */
-export function chooseVariant(id: string): void {
-  const v = bootVariant(id);
-  try {
-    localStorage.setItem(BOOT_ANIM_KEY, v.id);
-  } catch {
-    /* private mode: still applies for this session */
-  }
-  html().setAttribute("data-boot-anim", v.id);
-}
-
-/** A visible element's box, or null when it is missing or not laid out. */
-function box(sel: string): DOMRect | null {
-  for (const el of Array.from(document.querySelectorAll(sel))) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) return r;
-  }
-  return null;
-}
-
-/** Bottom edge of the window's top bar: the toolbar in the new look, the
- *  custom title bar in the classic one. 0 when there is none (classic Mac). */
-function barBottom(): number {
-  return box(".nx-bar")?.bottom ?? box('[data-boot-part="bar"]')?.bottom ?? 0;
-}
-
-/** Measure the layout-dependent trips and hand them to the CSS. */
-function measureExit(v: BootVariant): void {
-  const boot = document.getElementById("helios-boot");
-  if (!boot) return;
-  if (v.id === "mark") {
-    const mark = boot.querySelector<HTMLElement>(".hb-mark")?.getBoundingClientRect();
-    const logo = box("[data-boot-logo]");
-    if (mark && logo && mark.width > 0) {
-      const dx = logo.left + logo.width / 2 - (mark.left + mark.width / 2);
-      const dy = logo.top + logo.height / 2 - (mark.top + mark.height / 2);
-      boot.style.setProperty("--hb-dx", `${dx}px`);
-      boot.style.setProperty("--hb-dy", `${dy}px`);
-      boot.style.setProperty("--hb-s", String(logo.width / mark.width));
-      boot.style.setProperty("--hb-end-o", "1");
-    } else {
-      // No title bar logo (macOS): swell and fade in place.
-      for (const p of ["--hb-dx", "--hb-dy", "--hb-s", "--hb-end-o"]) boot.style.removeProperty(p);
-    }
-  }
-  if (v.id === "trace") {
-    const trace = boot.querySelector<SVGElement>(".hb-trace")?.getBoundingClientRect();
-    if (trace && trace.width > 0) {
-      const y = barBottom();
-      boot.style.setProperty("--hb-ty", `${y - (trace.top + trace.height / 2)}px`);
-      boot.style.setProperty("--hb-sx", String(window.innerWidth / trace.width));
-    }
-  }
-}
-
 function runExit(): void {
   exitTimer = null;
-  const v = currentVariant();
-  measureExit(v);
   html().setAttribute("data-boot", "out");
-  const ms = reducedMotion() ? 200 : v.exitMs + 60;
+  const ms = reducedMotion() ? 200 : BOOT_TIMING.exitMs + 60;
   exitTimer = setTimeout(() => {
     exitTimer = null;
     if (html().getAttribute("data-boot") === "out") html().removeAttribute("data-boot");
@@ -109,9 +55,8 @@ function runExit(): void {
  */
 export function bootReady(): void {
   if (html().getAttribute("data-boot") !== "in" || exitTimer) return;
-  const v = currentVariant();
   const now = performance.now();
-  const minIntro = reducedMotion() ? 0 : v.minIntro;
+  const minIntro = reducedMotion() ? 0 : BOOT_TIMING.minIntro;
   const wait = Math.max(0, introStart + minIntro - now, holdUntil - now);
   // Two frames after the wait, so the shell's first frame is on screen
   // under the overlay before it starts to leave.
@@ -126,9 +71,10 @@ export function setBootStage(stage: string): void {
   if (el && el.textContent !== stage) el.textContent = stage;
 }
 
-/** Replay the cold start in place (no reload). `holdMs` keeps the overlay up
- *  that long so the still-loading state can be seen. */
-export function replayBoot(holdMs = 0): void {
+/** Replay the cold start in place (no reload), for the screenshot harness.
+ *  `holdMs` keeps the overlay up that long so the still-loading state can be
+ *  seen. */
+function replayBoot(holdMs = 0): void {
   if (exitTimer) clearTimeout(exitTimer);
   exitTimer = null;
   const h = html();
@@ -159,8 +105,6 @@ function goAway(): void {
   ensureBackLayer();
   h.removeAttribute("data-boot");
   void document.getElementById("helios-back")?.offsetWidth;
-  const bb = barBottom();
-  h.style.setProperty("--hb-bar-bottom", `${bb}px`);
   h.setAttribute("data-boot-away", "");
   h.setAttribute("data-boot", "back");
 }
@@ -170,20 +114,13 @@ function comeBack(): void {
   if (!away) return;
   away = false;
   const h = html();
-  const v = currentVariant();
   requestAnimationFrame(() => {
     h.removeAttribute("data-boot-away");
     backTimer = setTimeout(() => {
       backTimer = null;
       if (h.getAttribute("data-boot") === "back") h.removeAttribute("data-boot");
-    }, v.backMs + 80);
+    }, BOOT_TIMING.backMs + 80);
   });
-}
-
-/** Play the restore entrance now, as if the window had just come back. */
-export function replayRestore(): void {
-  goAway();
-  setTimeout(comeBack, 30);
 }
 
 function ensureBackLayer(): void {
@@ -191,7 +128,7 @@ function ensureBackLayer(): void {
   const el = document.createElement("div");
   el.id = "helios-back";
   el.setAttribute("aria-hidden", "true");
-  el.innerHTML = '<i class="hb-glow"></i><i class="hb-scan"></i><i class="hb-soft"></i>';
+  el.innerHTML = '<i class="hb-soft"></i>';
   document.body.appendChild(el);
 }
 
@@ -236,11 +173,9 @@ function followTheme(): void {
 export function installBootMotion(): void {
   if (installed || typeof document === "undefined") return;
   installed = true;
-  // For the console and the screenshot harness (uiharness/app/shots/boot.mjs).
+  // For the screenshot harness (uiharness/app/shots/boot.mjs).
   (window as unknown as { __heliosBoot: unknown }).__heliosBoot = {
     replay: replayBoot,
-    restore: replayRestore,
-    choose: chooseVariant,
     /** Start the hand-off now, skipping the intro's minimum time. */
     exitNow: () => {
       if (exitTimer) clearTimeout(exitTimer);

@@ -85,7 +85,6 @@ export function TitleBar({ context }: { context: string | null }) {
   return (
     <div
       onMouseDown={handleWindowDragMouseDown}
-      data-boot-part="bar"
       className="flex h-[38px] flex-none select-none items-center border-b border-helios-line bg-gradient-to-b from-helios-panel to-helios-base"
     >
       <div className="flex items-center gap-[9px] pl-[13px]">
@@ -93,7 +92,6 @@ export function TitleBar({ context }: { context: string | null }) {
           src={heliosIcon}
           alt=""
           draggable={false}
-          data-boot-logo
           className="size-[18px] rounded-[4px] shadow-[0_0_10px_rgb(var(--asu-gold)/0.35)]"
         />
         <span className="font-helios text-[12.5px] text-asu-gold">

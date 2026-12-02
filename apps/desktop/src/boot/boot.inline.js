@@ -1,6 +1,6 @@
 // Inlined into <head> by vite-plugins/bootSplash.ts, right after the theme
 // script, so it runs before first paint. Plain ES5: no bundle, no imports.
-// Picks the start-up animation, tells the CSS which look is coming, and asks
+// Tells the CSS which look is coming, starts the overlay, and asks
 // Rust to show the (initially hidden) window now that the first frame is set.
 (function () {
   var d = document.documentElement;
@@ -9,12 +9,9 @@
   var prefs = {};
   try { prefs = JSON.parse(localStorage.getItem("helios:prefs") || "{}") || {}; } catch (e) {}
   var ui = q.get("ui") || prefs.ui;
-  var ids = __BOOT_IDS__;
-  var a = q.get("bootAnim");
-  try { if (!a) a = localStorage.getItem("helios:bootAnim"); } catch (e) {}
-  if (ids.indexOf(a) < 0) a = __BOOT_DEFAULT__;
+  // Left by the animation preview (removed once settle was chosen).
+  try { localStorage.removeItem("helios:bootAnim"); } catch (e) {}
   d.setAttribute("data-boot-ui", ui === "next" ? "next" : "classic");
-  d.setAttribute("data-boot-anim", a);
   d.setAttribute("data-boot", "in");
   // The app never reported ready (a crash before the frame mounted, a
   // script that failed to load): get out of the way so whatever did render,

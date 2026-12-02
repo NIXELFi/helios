@@ -39,6 +39,8 @@ follow [semver](https://semver.org/).
 - New look: opening a task or a file of the other car (from Search, a notification or the Vault's menu) switches the car with it, and says so beside the switcher.
 - Start-up: Helios opens on an animated start-up screen in your theme, with no dark flash on the light theme, and hands off smoothly to the app. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
 - Coming back from minimized or the tray, the window settles in with a short animation instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
+- Start-up: Helios opens in your theme with no dark flash. The Helios icon fades up, then the app settles in from soft focus to sharp. If it takes a while, a quiet "Signing in…" line shows what it is waiting for.
+- Coming back from minimized or the tray, the window fades in through a brief soft focus instead of just appearing. Reduce motion in Windows or macOS turns both into a plain fade.
 
 ### Changed
 - New look, Projects: the season list in the title menu and the Season place is the car switcher's list; choosing there switches the whole window. Rename and New season stay.
