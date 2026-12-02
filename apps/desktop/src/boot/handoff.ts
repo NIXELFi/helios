@@ -227,6 +227,9 @@ function followTheme(): void {
   };
   subscribeTheme(sync);
   usePrefs.subscribe(sync);
+  // Once now: a `--hidden` start skips boot_show's paint, so the tray's first
+  // show would otherwise keep the dark default on the light theme.
+  sync();
 }
 
 /** Wire the restore entrance. Call once at start-up. */

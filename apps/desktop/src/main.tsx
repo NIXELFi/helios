@@ -13,7 +13,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installGlobalCapture } from "./lib/breadcrumbs";
 import { installExternalLinkHandler } from "./lib/external-links";
 import { installBootMotion } from "./boot/handoff";
-import { installBootPicker } from "./boot/picker";
 import "./styles.css";
 
 // Start capturing diagnostic breadcrumbs (window errors, unhandled rejections,
@@ -27,7 +26,7 @@ installExternalLinkHandler();
 // in dev builds only, the preview picker for choosing between them
 // (Ctrl+Alt+Shift+B).
 installBootMotion();
-if (import.meta.env.DEV) installBootPicker();
+if (import.meta.env.DEV) void import("./boot/picker").then((m) => m.installBootPicker());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
