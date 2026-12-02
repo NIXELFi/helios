@@ -27,6 +27,9 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Updates: "What is new" shows the release's notes again, not only its number, in both looks.
+
 ## [6.9.0] - 2026-12-01
 
 ### Added
