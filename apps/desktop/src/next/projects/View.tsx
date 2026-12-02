@@ -7,7 +7,7 @@ import { recallVisibility, rememberVisibility, visibleSubteams, type SubteamVisi
 import { useWriteError } from "@pm/lib/useWriteError";
 import { useGcalEvents, type GcalEvent } from "@pm/lib/useGcalEvents";
 import { useOnline } from "../today/data/useNow";
-import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
+import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, dropNote, pressUndo, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
 import { ModuleBar, ModulePlaces, Place, PlaceHead, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace } from "../shell";
 import { landOnWork } from "./parts/keys";
 import { askDelete, offlineNow, ready, toggleDone, undoPm } from "./actions";
@@ -344,9 +344,7 @@ function Projects() {
     "Mod+Enter": () => (armed ? toggleDone(mineOf) : false),
     // The Undo on screen is the one the keys press.
     [KEYS.undo]: () => {
-      const n = useUi.getState().note;
-      if (n?.action && /^Undo/.test(n.action.label)) n.action.run();
-      else return undoPm("undo");
+      if (!pressUndo(useUi.getState().note, (w) => useUi.setState({ note: dropNote(useUi.getState().note, w) }))) return undoPm("undo");
     },
     "Mod+Shift+Z": () => undoPm("redo"),
     ...(OS === "win" ? { "Mod+Y": () => undoPm("redo") } : {}),
@@ -525,7 +523,7 @@ function Projects() {
         </div>
       )}
       {lateError && <NoteBar note={{ text: `Not saved. ${lateError}`, tone: "error" }} onClear={clearWrite} />}
-      <NoteBar note={ui.note} onClear={() => ui.say(null)} />
+      <NoteBar note={ui.note} onClear={(w) => useUi.setState({ note: dropNote(useUi.getState().note, w) })} />
     </>
   );
 

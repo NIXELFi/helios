@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DataList, NO_SELECTION, NoteBar, NxScope, ReachLine, assignFaces, faceFill, readDraft, useNote, writeDraft } from "../kit";
+import { DataList, NO_SELECTION, NoteBar, NxScope, ReachLine, assignFaces, dropNote, faceFill, pressUndo, readDraft, stackNote, undoOf, useNote, writeDraft } from "../kit";
 import { errorText, isUnreached, plainError } from "../kit/errors";
 import { columnsFor, packGroups } from "../kit/PictureGrid";
 import { setDraftOwner } from "../kit/store";
@@ -57,6 +57,27 @@ describe("notes", () => {
     fireEvent.click(screen.getByText("go"));
     act(() => void vi.advanceTimersByTime(10_000));
     expect(document.querySelector(".nx-note") !== null).toBe(stays);
+  });
+  it("a plain sentence goes on top of an Undo, which stays after it leaves and runs once", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const { result } = renderHook(() => useNote());
+    act(() => result.current.show({ text: "Moved.", action: { label: "Undo", run } }));
+    act(() => result.current.show({ text: "Copied." }));
+    expect(result.current.note?.text).toBe("Copied.");
+    expect(result.current.note?.under?.text).toBe("Moved.");
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(result.current.note?.text).toBe("Moved.");
+    act(() => result.current.show({ text: "Copied." }));
+    act(() => void pressUndo(result.current.note, result.current.clear));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(undoOf(result.current.note)).toBe(null);
+    expect(result.current.note?.text).toBe("Copied.");
+  });
+  it("dismissing the top brings back the one under it", () => {
+    expect(stackNote({ text: "Bad.", tone: "error" }, { text: "Copied." }).under?.text).toBe("Bad.");
+    expect(stackNote({ text: "Bad.", tone: "error" }, { text: "Moved.", action: { label: "Undo", run: () => {} } }).under).toBeUndefined();
+    expect(dropNote(stackNote({ text: "Bad.", tone: "error" }, { text: "Copied." }))?.text).toBe("Bad.");
   });
 });
 

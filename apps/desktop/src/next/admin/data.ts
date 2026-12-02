@@ -98,25 +98,26 @@ export function useAdminData() {
   }, [io]);
 
   /** A note that can be taken back. The act already happened; undo is a new act that looks first and says what it did. */
-  const { show } = note;
+  const { show, replace } = note;
   const sayUndo = useCallback((text: string, undo?: () => Promise<UndoEnd>, done = "Put back.") => {
     let busy = false;
     const run = () => {
       if (busy || !undo) return;
       busy = true;
-      show({ text: "Looking first" });
+      // What the Undo says next takes its place: a plain sentence must not leave it to be pressed again.
+      replace({ text: "Looking first" });
       void undo().catch((e: unknown) => say(e)).then((end) => {
         busy = false;
-        if (end === null) show({ text: done });
-        else if (typeof end === "object") show({ text: end.part, tone: "error" });
-        else if (end === NOT_LOOKED) show({ text: end, tone: "error", action: { label: "Undo", keep: true, run } });
-        else show({ text: /nothing was put back|as it was already/.test(end) ? end : `Not put back. ${end}`, tone: "error" });
+        if (end === null) replace({ text: done });
+        else if (typeof end === "object") replace({ text: end.part, tone: "error" });
+        else if (end === NOT_LOOKED) replace({ text: end, tone: "error", action: { label: "Undo", keep: true, run } });
+        else replace({ text: /nothing was put back|as it was already/.test(end) ? end : `Not put back. ${end}`, tone: "error" });
         refresh();
       });
     };
     const spec: NoteSpec = undo ? { text, action: { label: "Undo", keep: true, run } } : { text };
     show(spec);
-  }, [show, refresh]);
+  }, [show, replace, refresh]);
 
   return {
     me, can, canAnywhere, capsLoading: mine.loading, legacyAdmin, isOwner: myRole === "owner", seesPeople, seesReports,

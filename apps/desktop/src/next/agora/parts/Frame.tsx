@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NoteBar, PaneEdge, ReachLine, plural, useMedia, usePaneSize, cx } from "../../kit";
-import { clearNote, useAgoraNote } from "../act";
+import { dropAgoraNote, useAgoraNote } from "../act";
 import { useAgora } from "../services";
 import { setUi, useUi } from "../ui";
 
@@ -37,7 +37,7 @@ export function Frame({ list, insp, strip, shown = true, stripId = "strip", stri
       <div className="nx-ag-main" data-pane-wrap="">
         <div className="nx-ag-list">{list}</div>
         <BackLine />
-        <NoteBar note={note} onClear={clearNote} />
+        <NoteBar note={note} onClear={dropAgoraNote} />
       </div>
       {right && (
         <div className="nx-ag-insp">

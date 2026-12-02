@@ -6,6 +6,7 @@ import { errorText,
   Button, Command, ErrorBlock, Face, Icon, KEYS, KindTile, LoadingRows, Mark, NoteBar, PartPicture, Picture, ReachLine, SubteamGlyph, WORDS, isExpired,
   ageText, cx, dateText, firstName, moneyText, openContextMenu, openMenu, plural, sizeText, staleText, timeText, useGrow, useLate, useMedia, useNote, writeDraft,
   type MenuItem,
+  pressUndo,
 } from "../kit";
 import { ModuleBar, useModuleActive, useModuleKeys, useModulePlace, useShell } from "../shell";
 import { revealInExplorer } from "../../modules/vault/data/reveal";
@@ -552,11 +553,7 @@ export function View() {
     // Only what this screen just did and still names. The rest is undone in
     // Projects, where a change to other people's work asks first.
     [KEYS.undo]: () => {
-      const n = note.note;
-      if (!n?.action || n.action.label !== "Undo") return false;
-      note.clear();
-      n.action.run();
-      return true;
+      return pressUndo(note.note, note.clear, /^Undo$/);
     },
     [KEYS.refresh]: () => {
       pm.ws.refresh();
