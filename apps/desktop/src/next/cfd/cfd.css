@@ -190,7 +190,7 @@ canvas.nx-cf-tilepath, .nx-cf-pathpic { width: 100%; }
 .nx-cf-tname { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .nx-cf-tname .nx-gname { min-width: 0; }
 .nx-cf .nx-gcell.nx-sel .nx-cf-tname .nx-gname { background: var(--nx-off); border-radius: 5px; padding: 0 5px; margin: 0 -5px; }
-.nx-cf .nx-gcell.nx-foc .nx-cf-tname .nx-gname { background: var(--nx-row); color: #fff; }
+.nx-cf .nx-gcell.nx-foc .nx-cf-tname .nx-gname { background: var(--nx-row); color: var(--nx-on-accent); }
 .nx-cf .nx-gcell.nx-cold .nx-cf-tname .nx-gname { background: none; }
 .nx-cf-foot { flex: none; height: 36px; display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 0 20px; border-top: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); min-width: 0; }
 .nx-cf-foot > :first-child { min-width: 0; }
@@ -315,8 +315,8 @@ button.nx-cf-bar:hover { background: var(--nx-hover); }
 .nx-cf-evh { font: 500 var(--nx-head)/var(--nx-head-lh) var(--nx-font); color: var(--nx-ink2); }
 .nx-cf-fd svg { width: 100%; height: auto; display: block; }
 .nx-cf-gearbar { display: flex; height: 16px; border-radius: 4px; overflow: hidden; margin: 4px 0 8px; }
-.nx-cf-gearbar span { display: grid; place-content: center; font: 600 10px/1 var(--nx-font); color: #fff; }
-[data-theme="dark"] .nx-cf-gearbar span { color: #211D1A; }
+.nx-cf-gearbar span { display: grid; place-content: center; font: 600 10px/1 var(--nx-font); color: var(--nx-on-fill); background: color-mix(in srgb, var(--g) 92%, #000); }
+[data-theme="dark"] .nx-cf-gearbar span { background: var(--g); }
 .nx-cf-gearsin { grid-column: 1 / 3; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .nx-cf-tire { display: grid; gap: 6px; margin: 10px 0; padding-top: 10px; border-top: var(--nx-hair) solid var(--nx-line); }
 .nx-cf-tirechart { width: 100%; height: auto; display: block; }

@@ -84,8 +84,7 @@
 .nx-td-bar { position: absolute; top: 3px; height: 22px; display: flex; align-items: center; gap: 6px; border-radius: 5px; padding: 0 8px 0 2px; min-width: 0; font-weight: 500; color: var(--nx-ink); }
 .nx-td-bar.nx-solid { background: color-mix(in srgb, var(--c) 92%, #000); }
 [data-theme="dark"] .nx-td-bar.nx-solid { background: var(--c); }
-.nx-td-bar.nx-solid .nx-td-bl { color: #fff; }
-[data-theme="dark"] .nx-td-bar.nx-solid .nx-td-bl { color: #15110F; }
+.nx-td-bar.nx-solid .nx-td-bl { color: var(--nx-on-fill); }
 .nx-td-bar.nx-soft { background: var(--s); box-shadow: inset 0 0 0 1px var(--c); }
 .nx-td-bar.nx-hatch { background: repeating-linear-gradient(135deg, var(--s) 0 4px, transparent 4px 8px), var(--nx-content); box-shadow: inset 0 0 0 1px var(--c); }
 .nx-td-bar.nx-hatch .nx-td-bl { background: var(--nx-content); border-radius: 3px; padding: 0 4px; margin-left: -3px; }

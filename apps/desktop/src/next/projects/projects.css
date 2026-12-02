@@ -17,9 +17,9 @@
 .nx-pj-ring { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none; }
 .nx-pj-ring:hover { background: var(--nx-well2); }
 .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-ring:hover { background: rgba(255, 255, 255, .18); }
-.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-ring { color: #fff !important; }
+.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-ring { color: var(--nx-on-accent) !important; }
 .nx-inactive .nx-haskeys .nx-row.nx-sel .nx-ring { color: inherit !important; }
-.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: #fff !important; }
+.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: var(--nx-on-accent) !important; }
 .nx-pj-noface { display: inline-grid; place-items: center; border-radius: 50%; border: 1px dashed var(--nx-glyph); color: var(--nx-glyph); flex: none; }
 .nx-pj-owner { position: relative; display: inline-flex; flex: none; }
 .nx-pj-plus { position: absolute; right: -7px; bottom: -4px; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--nx-content); color: var(--nx-ink); box-shadow: 0 0 0 var(--nx-hair) var(--nx-line2); font: 600 10px/13px var(--nx-font); text-align: center; letter-spacing: 0; }
@@ -232,9 +232,8 @@ button.nx-pj-card:hover { background: color-mix(in srgb, var(--nx-content) 45%, 
 .nx-pj-calmore { position: absolute; left: 4px; bottom: 2px; padding: 0 4px; border-radius: 4px; }
 .nx-pj-calmore:hover { background: var(--nx-well2); color: var(--nx-ink); }
 .nx-pj-span { position: absolute; height: 18px; border-radius: 4px; background: var(--s); box-shadow: inset 0 0 0 1px var(--c); min-width: 0; cursor: grab; display: block; padding: 0; z-index: 1; }
-.nx-pj-span.nx-pj-going { background: color-mix(in srgb, var(--c) 92%, #000); color: #fff; }
+.nx-pj-span.nx-pj-going { background: color-mix(in srgb, var(--c) 92%, #000); color: var(--nx-on-fill); }
 [data-theme="dark"] .nx .nx-pj-span.nx-pj-going { background: var(--c); }
-[data-theme="dark"] .nx .nx-pj-span.nx-pj-going { color: #14110f; }
 .nx-pj-span.nx-pj-blocked { background: repeating-linear-gradient(135deg, var(--c) 0 3px, var(--s) 3px 8px); }
 .nx-pj-span.nx-pj-nobody { background: var(--nx-content); box-shadow: inset 0 0 0 1.5px var(--c); }
 .nx-pj-span.nx-pj-done { background: var(--nx-well2); box-shadow: inset 0 0 0 1px var(--nx-line2); color: var(--nx-ink2); }
@@ -353,7 +352,7 @@ button.nx-pj-meter:hover { background: var(--nx-well2); }
 .nx-pj-pickrow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 8px; border-radius: var(--nx-r-row); min-width: 0; }
 .nx-pj-pickrow > .nx-cut { flex: 0 1 auto; }
 .nx-pj-picknote { margin-left: auto; flex: 0 2 auto; padding-left: 8px; }
-.nx-pj-pickrow[aria-selected="true"] { background: var(--nx-row); color: #fff; --nx-ink2: var(--nx-row-ink2); --nx-glyph: var(--nx-row-ink2); }
+.nx-pj-pickrow[aria-selected="true"] { background: var(--nx-row); color: var(--nx-on-accent); --nx-ink2: var(--nx-row-ink2); --nx-glyph: var(--nx-row-ink2); }
 .nx-pj-pickrow[aria-disabled="true"] { opacity: .55; }
 .nx-pj-pickempty { padding: 6px 8px; }
 .nx-pj-newtask { display: grid; gap: 10px; }
@@ -425,9 +424,9 @@ button.nx-pj-meter:hover { background: var(--nx-well2); }
 .nx-pj-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); flex: none; }
 .nx-pj-pill[data-st="not_started"] i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tone); }
 .nx-pj-pill[data-pr="critical"], .nx-pj-pill[data-st="blocked"] { font-weight: 500; }
-.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill { color: #fff; background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .34); }
-.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill i { background: #fff; }
-.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill[data-st="not_started"] i { background: transparent; box-shadow: inset 0 0 0 1.5px #fff; }
+.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill { color: var(--nx-on-accent); background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .34); }
+.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill i { background: var(--nx-on-accent); }
+.nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-pj-pill[data-st="not_started"] i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--nx-on-accent); }
 .nx-pj-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .nx-pj-dot[data-st], .nx-pj-dot[data-pr], .nx-pj-dot[data-type] { background: var(--tone); }
 .nx-pj-dot[data-st="not_started"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tone); }
@@ -574,9 +573,9 @@ button.nx-pj-minirow:hover { background: var(--nx-hover); }
 .nx-pj-ydow { text-align: center; line-height: 18px; }
 .nx-pj-yday { position: relative; height: 32px; padding-bottom: 6px; border-radius: var(--nx-r-row); font-size: 12px; display: grid; place-items: center; }
 .nx-pj-yday:hover { background: var(--nx-hover); }
-.nx-pj-ytoday { background: var(--nx-accent); color: #fff; font-weight: 600; }
+.nx-pj-ytoday { background: var(--nx-accent); color: var(--nx-on-accent); font-weight: 600; }
 .nx-pj-ydot { position: absolute; bottom: 3px; left: 50%; width: 5px; height: 5px; margin-left: -3px; border-radius: 50%; background: var(--nx-ink2); }
-.nx-pj-ytoday .nx-pj-ydot { background: #fff; }
+.nx-pj-ytoday .nx-pj-ydot { background: var(--nx-on-accent); }
 .nx-pj-yflag { background: var(--nx-tr-tps); }
 .nx-pj-yev { background: var(--nx-glyph); }
 button.nx-pj-tile { text-align: start; border-radius: var(--nx-r-row); padding: 4px 6px; margin: -4px -6px; }
@@ -689,7 +688,7 @@ button.nx-pj-tile:hover { background: var(--nx-hover); }
 .nx-pj-graph .react-flow__minimap-mask { fill: color-mix(in srgb, var(--nx-ink) 9%, transparent); }
 .nx-pj-graph .react-flow__edge.selected .react-flow__edge-path { stroke: var(--nx-accent); }
 .nx-pj-graph .react-flow__edge-textbg { fill: var(--nx-gold); }
-.nx-pj-graph .react-flow__edge-text { fill: var(--nx-gold-ink, #14110f); font-family: var(--nx-font); }
+.nx-pj-graph .react-flow__edge-text { fill: var(--nx-gold-ink); font-family: var(--nx-font); }
 .nx-pj-graph .react-flow__connection-path { stroke: var(--nx-accent); }
 .nx-pj-graph .react-flow__node:focus-visible { outline: 2px solid var(--nx-ring); outline-offset: 2px; }
 

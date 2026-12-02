@@ -80,7 +80,7 @@
 .nx-logs-cs.nx-best { color: var(--nx-best); }
 .nx-logs-cs.nx-best b { font-weight: 600; }
 .nx-logs-cs.nx-best i { background: var(--nx-best); opacity: 1; }
-.nx-logs-ll:focus-within .nx-logs-lap.nx-sel:focus { background: var(--nx-row); color: #fff; box-shadow: inset 0 0 0 1px var(--nx-row-edge); }
+.nx-logs-ll:focus-within .nx-logs-lap.nx-sel:focus { background: var(--nx-row); color: var(--nx-on-accent); box-shadow: inset 0 0 0 1px var(--nx-row-edge); }
 .nx-logs-lap.nx-sel:focus :is(.nx-logs-cs:not(.nx-best), .nx-logs-cg) { color: var(--nx-row-ink2); }
 .nx-logs-lap.nx-sel:focus .nx-logs-cs:not(.nx-best) i { background: var(--nx-row-ink2); }
 .nx-logs-lap.nx-sel:focus .nx-best { color: #DFC6FF; }

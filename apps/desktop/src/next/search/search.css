@@ -8,7 +8,7 @@
 .nx-sp .nx-hit > .nx-sp-title { flex: 1 1 0; min-width: 0; display: flex; white-space: pre; overflow: hidden; }
 .nx-sp .nx-hitfact { flex: none; max-width: 42%; font-size: 12px; line-height: 16px; text-align: right; }
 .nx-sp .nx-hit[aria-selected="true"] :is(.nx-danger, .nx-mk, .nx-glyph) { color: var(--nx-row-ink2) !important; }
-.nx-sp .nx-hit[aria-selected="true"] .nx-ring { color: #fff !important; --nx-content: var(--nx-row); }
+.nx-sp .nx-hit[aria-selected="true"] .nx-ring { color: var(--nx-on-accent) !important; --nx-content: var(--nx-row); }
 .nx-sp .nx-hitpic > .nx-face { margin: 0 auto; }
 .nx-sp-none { padding: 14px 10px; display: grid; gap: 6px; }
 .nx-sp-side { border-left: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

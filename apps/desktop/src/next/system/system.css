@@ -52,7 +52,7 @@
 .nx-sys-mini { width: 100%; height: auto; }
 .nx-sys-choicename { padding: 1px 8px; border-radius: 5px; }
 .nx-sys-choice [aria-checked="true"] .nx-sys-choicepic { box-shadow: 0 0 0 2px var(--nx-stage-flat), 0 0 0 4px var(--nx-ring); }
-.nx-sys-choice [aria-checked="true"] .nx-sys-choicename { background: var(--nx-row); color: #fff; }
+.nx-sys-choice [aria-checked="true"] .nx-sys-choicename { background: var(--nx-row); color: var(--nx-on-accent); }
 .nx-sys-choice button:focus-visible .nx-sys-choicepic { box-shadow: 0 0 0 2px var(--nx-stage-flat), 0 0 0 5px var(--nx-focus); }
 
 /* one day, quiet part shaded */
@@ -79,7 +79,7 @@
 .nx-sys-kb span { height: 26px; min-width: 0; display: grid; place-items: center; border-radius: 4px; background: var(--nx-content); color: var(--nx-ink2); font: 400 10px / 13px var(--nx-font); overflow: hidden; white-space: nowrap; letter-spacing: 0; }
 .nx-sys-kb .nx-sys-used { color: var(--nx-ink); font-weight: 600; }
 .nx-sys-kb .nx-sys-nokey { background: none; }
-.nx-sys-kb .nx-sys-lit { background: var(--nx-row); color: #fff; }
+.nx-sys-kb .nx-sys-lit { background: var(--nx-row); color: var(--nx-on-accent); }
 .nx-sys-keycols { columns: 2; column-gap: 40px; padding: 18px 28px 0; }
 .nx-sys-keycols section { break-inside: avoid; padding-bottom: 16px; }
 .nx-sys-keycols li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; padding: 2px 8px; margin: 0 -8px; border-radius: var(--nx-r-row); }
@@ -132,8 +132,8 @@
 .nx-sys-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0 -8px; }
 .nx-sys-teams button { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--nx-r-row); min-width: 0; }
 .nx-sys-teams button:hover { background: var(--nx-hover); }
-.nx-sys-teams button[aria-checked="true"] { background: var(--nx-row); color: #fff; }
-.nx-sys-teams button[aria-checked="true"] .nx-glyph { color: #fff !important; }
+.nx-sys-teams button[aria-checked="true"] { background: var(--nx-row); color: var(--nx-on-accent); }
+.nx-sys-teams button[aria-checked="true"] .nx-glyph { color: var(--nx-on-accent) !important; }
 .nx-sys-noglyph { width: 16px; height: 16px; flex: none; }
 .nx-sys-created > .nx-ic { color: var(--nx-ink2); margin-bottom: 12px; }
 .nx-sys-authcaps { position: absolute; right: 0; top: 0; width: 138px; height: var(--nx-bar); z-index: 3; }
@@ -223,7 +223,7 @@
 .nx-sys-rrow > .nx-ic { color: var(--nx-ink2); margin-top: 2px; }
 .nx-sys-rrow:hover { background: var(--nx-well); }
 .nx-sys-rrow.nx-on { background: var(--nx-off); }
-.nx-sys-rrow.nx-on:focus-visible { background: var(--nx-row); color: #fff; --nx-ink2: var(--nx-row-ink2); outline: none; box-shadow: none !important; }
+.nx-sys-rrow.nx-on:focus-visible { background: var(--nx-row); color: var(--nx-on-accent); --nx-ink2: var(--nx-row-ink2); outline: none; box-shadow: none !important; }
 .nx-sys-rerr { padding: 8px; }
 .nx-sys-rd { display: flex; flex-direction: column; }
 .nx-sys-rdshot { display: grid; place-items: center; padding: 16px; min-height: 160px; }

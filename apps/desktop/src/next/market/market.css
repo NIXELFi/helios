@@ -145,4 +145,4 @@
 .nx-store-topicb pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px / 17px ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 8px 10px; background: var(--nx-well); border-radius: 6px; }
 .nx-store-why summary { cursor: default; }
 .nx-store-find .nx-cmd { font-weight: 400; }
-.nx-store-q .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: #fff !important; }
+.nx-store-q .nx-haskeys .nx-row.nx-sel:not(.nx-cold) .nx-glyph { color: var(--nx-on-accent) !important; }

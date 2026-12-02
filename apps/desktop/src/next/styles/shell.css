@@ -154,7 +154,7 @@ body:has(.nx-sys-caps) .nx-caps:not(.nx-sys-scrim *) { background: var(--nx-scri
 .nx-searchlist { padding: 4px 8px 8px; }
 .nx-searchlist .nx-pg { padding: 10px 8px 2px; }
 .nx-hit { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--nx-r-row); }
-.nx-hit[aria-selected="true"] { background: var(--nx-row); box-shadow: inset 0 0 0 var(--nx-hair) var(--nx-row-edge); color: #fff; --nx-ink2: var(--nx-row-ink2); }
+.nx-hit[aria-selected="true"] { background: var(--nx-row); box-shadow: inset 0 0 0 var(--nx-hair) var(--nx-row-edge); color: var(--nx-on-accent); --nx-ink2: var(--nx-row-ink2); }
 .nx-hit[aria-disabled="true"] { color: var(--nx-ink2); }
 .nx-hitpic { width: 28px; height: 22px; display: grid; place-items: center; flex: none; color: var(--nx-ink2); }
 .nx-hitfact { margin-left: auto; flex: 0 1 auto; }

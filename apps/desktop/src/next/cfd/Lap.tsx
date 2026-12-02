@@ -372,7 +372,7 @@ function Telemetry({ lap }: { lap: LapResult }) {
   return (
     <Section title="The lap">
       <div className="nx-cf-gearbar" role="img" aria-label={t.timeInGearFrac.map((f, i) => `Gear ${i + 1} ${Math.round((100 * f) / sum)} percent`).join(", ")}>
-        {t.timeInGearFrac.map((f, i) => ((100 * f) / sum < 0.5 ? null : <span key={i} style={{ width: `${(100 * f) / sum}%`, background: `var(--nx-${hues[i % 6]})` }} data-tip={`Gear ${i + 1}, ${Math.round((100 * f) / sum)} % of the lap`}>{(100 * f) / sum > 8 ? i + 1 : ""}</span>))}
+        {t.timeInGearFrac.map((f, i) => ((100 * f) / sum < 0.5 ? null : <span key={i} style={{ width: `${(100 * f) / sum}%`, ["--g" as string]: `var(--nx-${hues[i % 6]})` }} data-tip={`Gear ${i + 1}, ${Math.round((100 * f) / sum)} % of the lap`}>{(100 * f) / sum > 8 ? i + 1 : ""}</span>))}
       </div>
       <Facts rows={[
         ["Engine speed", `${rpmText(t.avgRpm)} mean, ${rpmText(t.maxRpm)} most`],

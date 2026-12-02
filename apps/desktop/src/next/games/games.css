@@ -15,7 +15,7 @@
 .nx-gm-marq { position: absolute; left: 25.5%; top: 14.1%; width: 35%; height: 8%; display: grid; place-items: center; transform: skewX(4deg) rotate(1deg); container-type: size; }
 .nx-gm-marq span { font-weight: 700; font-size: 54cqh; line-height: 1; color: #F6EFE6; letter-spacing: .01em; white-space: nowrap; }
 .nx-gm-lab { padding: 4px 12px; border-radius: 6px; text-align: center; max-width: 100%; flex: none; margin-top: 6px; }
-.nx-gm-cab.nx-on .nx-gm-lab { background: var(--nx-row); color: #fff; --nx-ink2: var(--nx-row-ink2); box-shadow: inset 0 0 0 var(--nx-hair) var(--nx-row-edge); }
+.nx-gm-cab.nx-on .nx-gm-lab { background: var(--nx-row); color: var(--nx-on-accent); --nx-ink2: var(--nx-row-ink2); box-shadow: inset 0 0 0 var(--nx-hair) var(--nx-row-edge); }
 .nx-gm-cab:hover:not(.nx-on) .nx-gm-lab { background: var(--nx-well); }
 .nx-gm-cab:focus-visible .nx-gm-lab { outline: 2px solid var(--nx-focus); outline-offset: 2px; }
 .nx-gm-play { margin-top: 6px; flex: none; }
