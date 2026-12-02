@@ -22,6 +22,8 @@ export interface PmPlace {
   task?: string | null;
   /** Asked for by another module: opens the New task sheet, then is dropped. */
   create?: { title?: string; subteamId?: string; due?: string } | null;
+  /** Asked for by another module: the list shows only this person's open tasks, then is dropped. */
+  who?: string | null;
 }
 
 export type Scope = { kind: "mine" } | { kind: "late" } | { kind: "car" } | { kind: "subteam"; id: string };
@@ -93,6 +95,7 @@ export function migratePlace(raw: unknown): PmPlace {
   if (view) out.view = view;
   if (typeof p.task === "string" || p.task === null) out.task = p.task;
   if (p.create && typeof p.create === "object") out.create = p.create as PmPlace["create"];
+  if (typeof p.who === "string") out.who = p.who;
   return out;
 }
 

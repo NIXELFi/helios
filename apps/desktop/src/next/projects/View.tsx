@@ -239,6 +239,17 @@ function Projects() {
     go(rest, { replace: true });
   }, [place, go]);
 
+  // Asked for from outside: one person's open work.
+  useEffect(() => {
+    if (!place.who) return;
+    const u = useUi.getState();
+    useUi.setState({ selection: NO_SELECTION, thing: null });
+    u.clearFilter();
+    u.setFilter({ who: place.who, done: false });
+    const { who: _w, ...rest } = place;
+    go(rest, { replace: true });
+  }, [place, go]);
+
   // A season switch empties what belonged to the last one.
   const season = useRef(activeId);
   useEffect(() => {

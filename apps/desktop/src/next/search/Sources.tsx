@@ -172,7 +172,8 @@ function Tasks() {
             tasks={pm.tasks.filter((t) => t.status !== "done" && isMine(t, u.id)).sort((a, b) => (a.due_date ?? "9").localeCompare(b.due_date ?? "9"))}
             held={v.files.filter((f) => f.holder?.id === u.id && f.state !== "draft")} onTask={(id) => open("pm", { task: id })} onFile={(f) => open("vault", { kind: "file", fileId: f.id })} />
         ),
-        open: () => open("pm", teams[0] ? { scope: "subteam", subteamId: teams[0].id } : { scope: "car" }),
+        // Their open tasks, on every subteam.
+        open: () => open("pm", { scope: "car", view: "table", who: u.id }),
       };
     }),
   });
