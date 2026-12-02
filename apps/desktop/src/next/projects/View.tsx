@@ -380,7 +380,7 @@ function Projects() {
   /* ---------- menus ---------- */
   const seasonItems = (): MenuItem[] => [
     // The cars of the switcher at the top of the window: choosing one here moves the Vault and Agora too.
-    ...carMenu(),
+    ...carMenu({ seasons: projects, activeId }),
     "-",
     { label: "Rename this season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "renameSeason" }) },
     { label: "New season...", why: whyNotSeason(rights), run: () => ui.showSheet({ kind: "season" }) },
