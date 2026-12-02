@@ -25,6 +25,22 @@
 .nx-td-date, .nx-td-lines { z-index: 1; }
 .nx-td-date { pointer-events: none; position: absolute; left: 24px; top: 20px; }
 .nx-td-lines { position: absolute; left: 24px; bottom: 20px; width: min(calc(100% - var(--tp) - 60px), 600px); }
+
+/* the date, and the car's countdown under it */
+.nx-td-head { position: absolute; left: 24px; top: 20px; z-index: 2; max-width: max(260px, calc(100% - var(--tp) - 60px)); }
+.nx-td-head > .nx-td-date { position: static; }
+.nx-td-count { margin-top: 6px; display: grid; gap: 1px; }
+.nx-td-count::before { content: ""; width: 18px; height: 2px; border-radius: 1px; background: var(--nx-gold); margin-bottom: 6px; }
+.nx-td-countline { font: 600 var(--nx-pane) / var(--nx-pane-lh) var(--nx-font); color: var(--nx-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.nx-td-countday { font-size: var(--nx-small); line-height: var(--nx-small-lh); color: var(--nx-ink2); }
+.nx-td-countadd { margin-top: 4px; opacity: 0; transition: opacity .12s var(--nx-ease); }
+.nx-td-head:hover .nx-td-countadd, .nx-td-countadd:focus-visible { opacity: 1; }
+.nx-td-head.nx-td-editing { width: min(560px, calc(100% - 48px)); max-width: none; }
+.nx-td-head .nx-reach { margin-top: 8px; border: var(--nx-hair) solid var(--nx-line); border-radius: 8px; box-shadow: var(--nx-float-shadow); }
+.nx-td-countform { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+.nx-td-countform > .nx-fieldwrap { flex: 1 1 180px; min-width: 0; }
+.nx-td-stage:has(.nx-td-editing) .nx-td-lines { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .nx-td-countadd { transition: none; } }
 .nx-td-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .nx-td-mark { white-space: nowrap; }
 .nx-td-mark > .nx-mk { width: 18px; height: 18px; display: inline-block; vertical-align: -3px; margin-left: 4px; }
@@ -152,7 +168,7 @@
 @media (max-height: 879px) { .nx-td, .nx[data-os="win"] .nx-td { --th: 232px; } }
 @media (max-height: 799px) {
   .nx-td, .nx[data-os="win"] .nx-td { --th: 196px; }
-  .nx-td-date { top: 14px; }
+  .nx-td-date, .nx-td-head { top: 14px; }
   .nx-td-lines { bottom: 14px; }
   .nx-td-fp { height: 60px; }
   .nx-td-film { --nx-td-filmh: 136px; }

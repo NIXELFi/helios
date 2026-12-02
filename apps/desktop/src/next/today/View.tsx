@@ -13,6 +13,7 @@ import { revealInExplorer } from "../../modules/vault/data/reveal";
 import { selectCanEditTask, usePmStore } from "../../modules/pm/lib/pmStore";
 import { useMyCapabilities } from "../../modules/org/data/useOrgData";
 import { CarPicture, FileStage, Hero } from "./Hero";
+import { TodayHead } from "./Countdown";
 import { Film, type FilmItem } from "./Film";
 import { Plan } from "./Plan";
 import { Since, type SinceCard } from "./Since";
@@ -458,7 +459,7 @@ export function View() {
 
   /* ---------- the stage ---------- */
   const stage = (() => {
-    const base = { now, ref: grow.target };
+    const base = { now, ref: grow.target, head: <TodayHead now={now} active={active} say={note.show} /> };
     if (!cur) {
       if (vault.status === "noRole") return <Hero {...base} car picture={<CarPicture />} title="" fact="The vault is not open to this account. A lead or an admin can open it." />;
       if (vault.status === "error") return <Hero {...base} car picture={<CarPicture />} title="" fact="Could not read the vault." why={sayWhy(vault.error)} actions={<Button onClick={vault.retry}>Try again</Button>} />;
