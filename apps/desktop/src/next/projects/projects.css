@@ -48,9 +48,10 @@ button.nx-pj-card:hover { background: color-mix(in srgb, var(--nx-content) 45%, 
 .nx-pj-card.nx-sel { background: var(--nx-content); box-shadow: 0 0 0 1.5px var(--nx-ring); }
 .nx-pj-cardname { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; overflow-wrap: anywhere; line-height: 18px; }
 .nx-pj-cardwho { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.nx-pj-gap { position: relative; flex: 1; min-width: 0; display: block; height: 30px; margin-right: 4px; color: var(--nx-glyph); white-space: nowrap; text-align: center; }
+.nx-pj-gap { position: relative; flex: 1; min-width: 0; display: block; height: 30px; margin-right: 4px; color: var(--nx-ink2); white-space: nowrap; text-align: center; }
 .nx-pj-gap > span { display: block; height: 14px; line-height: 14px; margin-top: -3px; overflow: hidden; }
 .nx-pj-gap > svg { position: absolute; left: 0; top: 10px; }
+.nx-pj-gap:not(.nx-pj-gapbad) > svg { color: var(--nx-glyph); }
 .nx-pj-gapbad { color: var(--nx-ink); }
 .nx-pj-gap > .nx-pj-gaphead { left: auto; right: -1px; }
 .nx-pj-beside { align-self: center; padding: 0 12px 0 8px; flex: none; }
@@ -566,7 +567,7 @@ button.nx-pj-minirow:hover { background: var(--nx-hover); }
 .nx-pj-span.nx-pj-resolved.nx-pj-done .nx-cut { text-decoration: line-through; }
 .nx-pj-span.nx-pj-resolved .nx-pj-spanwho, .nx-pj-span.nx-pj-resolved .nx-pj-spanin > .nx-cut { background: none; padding-left: 0; }
 .nx-pj-outmonth { background: var(--nx-insp); }
-.nx-pj-outmonth > .nx-pj-dom { color: var(--nx-glyph); }
+.nx-pj-outmonth > .nx-pj-dom { color: var(--nx-ink2); }
 .nx-pj-year { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); gap: 16px 20px; padding: 8px 20px 24px; align-content: start; }
 .nx-pj-ymonth h3 { padding: 0 0 4px 2px; font-size: inherit; }
 .nx-pj-ygrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
