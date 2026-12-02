@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.9.1] - 2026-12-02
+
 ### Added
 - New look: Help opens on the page for where you are (F1). Search it as you type, with typos forgiven: "how do I check out a part", "why is this file grey", "request a purchase". Pages for every place and the common jobs, a Words list, every key, and What's new.
 - New look: Show me buttons in Help take you to the place a page talks about. They only go there; nothing is changed for you.
