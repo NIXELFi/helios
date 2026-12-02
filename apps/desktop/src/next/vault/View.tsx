@@ -18,7 +18,7 @@ import { vaultToasts } from "../../modules/vault/data/toast";
 import type { FileId, FolderId, VaultFile } from "../../modules/vault/data/types";
 import { BrowserContext, useBrowser, type Ask, type Browser, type Line, type Plan, type PlanOp, type ViewId } from "./ctx";
 import { engineDead } from "./engineDead";
-import { LISTS, ROOT, fileOfPlace, readPlace, type VaultPlace } from "./place";
+import { LISTS, ROOT, fileOfPlace, placeKey as keyOf, readPlace, type VaultPlace } from "./place";
 import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sort, type SortId } from "./rows";
 import { hasEdits } from "./state";
 import { checkInWhy, checkOutWhy, deleteWhy, serverWhy, writeWhy } from "./guards";
@@ -106,8 +106,6 @@ const VIEWS = [
 ];
 
 const TITLES: Partial<Record<VaultPlace["kind"], string>> = { yours: "Checked out by you", newer: "Updates available", differs: "Needs attention", recent: "Changed lately", deleted: "Deleted", everyone: "All check-outs", settings: "Vault settings" };
-
-const keyOf = (vaultId: string) => `helios.next.vault.${vaultId}`;
 
 function BrowserView({ v }: { v: VaultServices }) {
   const { open: openModule, openSearch } = useShell();
