@@ -5,8 +5,8 @@ const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../../modules/purchasing/lib/api", async (orig) => ({ ...(await orig<typeof import("../../../modules/purchasing/lib/api")>()), decide }));
 
 import { NOT_READ, afterOf, ballotNow, clearMarks, cycleMark, pruneMarks, resetBallot, retryMark, segmentsOf, sendBallot, setMark, whyNotVote } from "../votes/ballot";
-import { homePlace, placeOfItem, placeWhy, readPlace } from "../place";
-import { draftOf, draftProblem, draftTotal, emptyDraft, patchOfDraft, rowOfDraft } from "../requests/RequestForm";
+import { homePlace, placeOfItem, placeWhy, readPlace, splitTeams } from "../place";
+import { approversText, draftOf, draftProblem, draftTotal, emptyDraft, patchOfDraft, rowOfDraft } from "../requests/RequestForm";
 import { eventText, leftWords, requestGroups, roundMoney, signedMoney } from "../model/words";
 import { flowLayout, incomeBy } from "../model/season";
 import { needsLine, undoStatus } from "../verbs";
@@ -214,6 +214,10 @@ describe("places", () => {
     expect(placeOfItem(services({}), item("a", { requester_id: "x" }))).toEqual({ at: "all", sel: "a" });
     expect(readPlace({ item: "gone" }, services({}))).toEqual({ at: "requests", sel: "gone" });
   });
+  it("folds a person's later subteams under one row, and loses none", () => {
+    expect(splitTeams(["a", "b"])).toEqual({ shown: ["a", "b"], more: [] });
+    expect(splitTeams(["a", "b", "c", "d", "e"])).toEqual({ shown: ["a", "b", "c"], more: ["d", "e"] });
+  });
 });
 
 describe("the request form", () => {
@@ -234,6 +238,10 @@ describe("the request form", () => {
     expect(draftOf(i)).toMatchObject({ title: "Part a", quantity: "12", unit: "9.84", vendor: "Aurora" });
     expect(patchOfDraft(base, base, [])).toEqual({});
     expect(patchOfDraft(base, { ...base, unit: "10", vendor: "" }, [])).toEqual({ unit_price_cents: 1000, vendor: "" });
+  });
+  it("says who a request goes to before it is sent", () => {
+    expect(approversText(1)).toBe("One exec must approve. Every exec is told.");
+    expect(approversText(3)).toBe("3 execs must approve. Every exec is told.");
   });
 });
 

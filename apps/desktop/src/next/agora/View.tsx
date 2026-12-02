@@ -12,7 +12,7 @@ import { allEvidence, discrepancies } from "../../modules/purchasing/finance/com
 import { looseEnds } from "../../modules/purchasing/finance/looseEnds";
 import { whereLabel } from "../../modules/purchasing/finance/views/shared";
 import { useAgora, type AgoraServices } from "./services";
-import { BOOKS, homePlace, placeWhy, readPlace, type Place as P, type PlaceId } from "./place";
+import { BOOKS, homePlace, placeWhy, readPlace, splitTeams, type Place as P, type PlaceId } from "./place";
 import { closeUi, setUi, useUi } from "./ui";
 import { clearNote, say } from "./act";
 import { letGo } from "./votes/ballot";
@@ -178,14 +178,25 @@ function Places({ a, place, go }: { a: AgoraServices; place: P; go: PageProps["g
   const owed = a.fin.reimbursements.filter((r) => r.user_id === a.uid && (r.status === "requested" || r.status === "owed")).length;
   const on = (at: PlaceId) => place.at === at;
   const n = (x: number) => (x > 0 ? x : null);
+  const teams = splitTeams(a.can.mine);
+  const [more, setMore] = useState(false);
+  // The open subteam is never folded away.
+  const moreOpen = more || (place.at === "team" && teams.more.some((s) => s.id === place.team));
+  const team = (s: (typeof a.can.mine)[number], level: 0 | 1 = 0) => (
+    <Place key={s.id} level={level} label={s.name} lead={<SubteamGlyph code={s.code} />} current={place.at === "team" && place.team === s.id} count={n(a.pur.items.filter((i) => i.item_allocations.some((x) => x.subteam_id === s.id) && !DONE.has(i.status)).length)} onOpen={() => go({ at: "team", team: s.id })} />
+  );
   const row = (at: PlaceId, icon: Parameters<typeof Place>[0]["icon"], count: number | null = null, level: 0 | 1 = 0) =>
     <Place key={at} label={TITLE[at]} icon={icon} count={count} level={level} current={on(at)} testId={`agora-${at}`} onOpen={() => go({ at })} />;
   return (
     <ModulePlaces label="Agora">
       {row("requests", IconShoppingBag, n(mine))}
-      {a.can.mine.slice(0, 3).map((s) => (
-        <Place key={s.id} label={s.name} lead={<SubteamGlyph code={s.code} />} current={place.at === "team" && place.team === s.id} count={n(a.pur.items.filter((i) => i.item_allocations.some((x) => x.subteam_id === s.id) && !DONE.has(i.status)).length)} onOpen={() => go({ at: "team", team: s.id })} />
-      ))}
+      {teams.shown.map((s) => team(s))}
+      {teams.more.length > 0 && (
+        <>
+          <Place level={1} label={`More, ${teams.more.length}`} expanded={moreOpen} onToggle={setMore} onOpen={() => setMore(!moreOpen)} testId="agora-more-teams" />
+          {moreOpen && teams.more.map((s) => team(s, 1))}
+        </>
+      )}
       {row("all", IconTable)}
       {a.can.approve && row("votes", IconCheckbox, n(waiting))}
       {a.can.order && row("order", IconPackage, n(toOrder))}
