@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Approval, Item } from "../../../modules/purchasing/lib/api";
 
-const api = vi.hoisted(() => ({ updateItem: vi.fn() }));
+const api = vi.hoisted(() => ({ updateItem: vi.fn(), addItems: vi.fn() }));
 vi.mock("../../../modules/purchasing/lib/api", async (orig) => ({ ...(await orig<object>()), ...api }));
 const busy = vi.hoisted(() => ({ text: null as string | null }));
 vi.mock("../../shell", async (orig) => ({ ...(await orig<object>()), useBusy: (_: string, t: string | null) => { busy.text = t; } }));
@@ -99,6 +99,23 @@ describe("a copy to a new request", () => {
     expect(value("Item")).toBe("Copied part");
     type("Item", "Copied part 2");
     expect(localStorage.getItem(KEY)).toBe(kept);
+    localStorage.removeItem(KEY);
+  });
+  it("Ctrl+Enter saves a draft and tells nobody; Send for approval asks first", async () => {
+    localStorage.removeItem(KEY);
+    api.addItems.mockReset();
+    api.addItems.mockResolvedValue(["n1"]);
+    render(copy());
+    expect(screen.getByText(/Two execs must approve/)).toBeTruthy();
+    await act(async () => { fireEvent.keyDown(screen.getByLabelText("Item"), { key: "Enter", ctrlKey: true, metaKey: true }); });
+    expect(api.addItems.mock.calls.map((c) => c[4])).toEqual([false]);
+    cleanup();
+    api.addItems.mockClear();
+    render(copy());
+    await press("Send for approval...");
+    expect(api.addItems).not.toHaveBeenCalled();
+    await press("Send");
+    expect(api.addItems.mock.calls.map((c) => c[4])).toEqual([true]);
     localStorage.removeItem(KEY);
   });
   it("is kept itself when nothing else is", () => {

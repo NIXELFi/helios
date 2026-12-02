@@ -34,6 +34,9 @@ function common({ why, tip, keys, busy, testId, onClick, ...rest }: Common) {
  * `kind="filled"`: one per window, and it only ever touches nobody or your own
  * things. Never put it on anything that reaches people, spends or destroys.
  * A verb that reaches others ends in three dots and opens a ReachLine.
+ * The one exception: a filled button may reach others when all it does is open
+ * that ReachLine, which says who is told before anything is sent (Agora's
+ * Send for approval... on a new request).
  */
 export const Button = forwardRef<HTMLButtonElement, Common & { children: ReactNode; kind?: "plain" | "filled"; small?: boolean; icon?: TablerIcon }>(
   function Button({ children, kind = "plain", small, icon, className, ...p }, ref) {
