@@ -209,6 +209,32 @@ describe("a big batch of new files waits to be asked", () => {
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1 + AUTO_ADD_BURST));
   });
 
+  it("'Not these' pressed while a pass is looking at the files still stops them", async () => {
+    autoRelease = true;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const { result, rerender } = mount({ root: ROOT_A, unmatched: many(20, "a") });
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(20));
+      const ten = many(10, "b");
+      rerender({ root: ROOT_A, unmatched: ten });
+      await waitFor(() => expect(result.current.held?.count).toBe(10));
+      // Ten minutes on, a rescan starts a pass; its stat calls hang for a moment.
+      clock.mockReturnValue(now + BURST_WINDOW_MS + 1);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      stat.mockImplementation(async () => { await gate; return { mtime: new Date(now - 60_000) }; });
+      rerender({ root: ROOT_A, unmatched: [...ten] });
+      await waitFor(() => expect(stat).toHaveBeenCalled());
+      act(() => result.current.skipHeld());
+      await act(async () => { release(); });
+      await settle();
+      expect(run).toHaveBeenCalledTimes(20);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("held files stay held after the window runs out, and when fewer remain", async () => {
     autoRelease = true;
     const now = Date.now();

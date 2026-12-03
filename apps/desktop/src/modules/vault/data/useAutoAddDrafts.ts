@@ -262,9 +262,10 @@ export function useAutoAddDrafts(opts: {
           }
         }
         const now = Date.now();
+        // Again after the awaits: "Not these" may have been pressed meanwhile.
         const candidates = selectAutoAddCandidates(
           looked, ledger, mtimes, attemptsRef.current, now,
-        );
+        ).filter((f) => !skippedRef.current.has(keyOf(f)));
         const deferredFresh = looked.some((f) => {
           const m = mtimes.get(f.relativePath);
           return f.sha256 && m != null && now - m < STABLE_AGE_MS;
@@ -298,6 +299,7 @@ export function useAutoAddDrafts(opts: {
             cacheFolders = foldersRef.current;
           }
           if (!isCurrent()) break;
+          if (skippedRef.current.has(keyOf(f))) continue;
           // An EMPTY latest list is not evidence: BrowseScreen yields [] while
           // its snapshot is inconsistent (a file row whose new folder hasn't
           // been fetched yet — every add into a fresh subfolder). Keep going;
