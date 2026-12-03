@@ -16,7 +16,8 @@ export function SyncPublisher() {
   const status = useMemo<SyncStatus | null>(() => {
     if (!v || v.access.status !== "member" || !v.vaultId) return null;
     const panel = (close: () => void) => <SyncPanel close={close} />;
-    const attention = notices.some((n) => n.attention);
+    // New files waiting for a yes need somebody to look.
+    const attention = notices.some((n) => n.attention) || !!v.autoAdd.held;
     const active = runs.find((r) => r.phase !== "done");
     const make = (state: SyncStatus["state"]): SyncStatus => ({ state, panel, attention });
     if (v.offlineSince) return make({ kind: "offline", since: v.offlineSince });
@@ -29,6 +30,7 @@ export function SyncPublisher() {
     if (st?.pausedOverBudget) return make({ kind: "paused", reason: "Getting files is paused: far more than usual today" });
     if (v.locks === null) return make({ kind: "asking" });
     if (v.mode === "auto" && !v.vaultPath) return make({ kind: "paused", reason: "No Helios folder is chosen" });
+    if (v.autoAdd.held) return make({ kind: "paused", reason: `${v.autoAdd.held.count} new files wait to be added` });
     if (st && st.lastFailed > 0) return make({ kind: "problem", text: `${st.lastFailed} did not arrive` });
     if (v.lookups.failed > 0) return make({ kind: "problem", text: `${v.lookups.failed} could not be looked up` });
     return make({ kind: "idle", at: v.mode === "auto" ? (st?.lastRunAt ? new Date(st.lastRunAt) : null) : v.loadedAt });
