@@ -104,7 +104,7 @@ export function SyncPanel({ close }: { close: () => void }) {
           <span className="nx-b5">{heldText(v.autoAdd.held)}</span>
           <span className="nx-q nx-s12 nx-vault-names">{v.autoAdd.held.names.join(", ")}{v.autoAdd.held.count > v.autoAdd.held.names.length ? ` and ${v.autoAdd.held.count - v.autoAdd.held.names.length} more` : ""}</span>
           <div className="nx-vault-syncline">
-            <Button small onClick={v.autoAdd.addHeld}>Add all {v.autoAdd.held.count}</Button>
+            <Button small onClick={v.autoAdd.addHeld}>{v.autoAdd.held.count === 1 ? "Add it" : `Add all ${v.autoAdd.held.count}`}</Button>
             <Command onClick={v.autoAdd.skipHeld}>Not these</Command>
           </div>
         </div>

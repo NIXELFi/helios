@@ -39,6 +39,9 @@ describe("autoAddSkipReason", () => {
       "Aero/CFD/wing.step",
       "Aero/OptimumDynamics.zip",
       "Temp parts/bracket.sldprt", // a folder called Temp is somebody's choice
+      "_Templates/A3.slddrt", // drawing templates, not an installer
+      "Engine/_temperature/log.csv",
+      "Drawings/_Template Parts/plate.sldprt",
       "Electronics/firmware.hex",
       "Engine/temperature log.csv",
       "README",
@@ -49,5 +52,7 @@ describe("autoAddSkipReason", () => {
     expect(autoAddSkipReason("Aero/_temp wing.sldprt")).toBeNull();
     expect(autoAddSkipReason("Aero/my.exe.notes.txt")).toBeNull();
     expect(autoAddSkipReason("Aero\\_temp_x\\wing.sldprt")).not.toBeNull();
+    expect(autoAddSkipReason("Aero/_temp/wing.sldprt")).not.toBeNull();
+    expect(autoAddSkipReason("Aero/_TEMP-1234/wing.sldprt")).not.toBeNull();
   });
 });

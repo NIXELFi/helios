@@ -34,7 +34,7 @@ vi.mock("../useAddLocalFile", () => ({
   useAddLocalFile: () => ({ run, loading: false, error: null }),
 }));
 
-import { useAutoAddDrafts, AUTO_ADD_BURST, splitBurst } from "../useAutoAddDrafts";
+import { useAutoAddDrafts, AUTO_ADD_BURST, BURST_WINDOW_MS, splitBurst, isUnder, heldText } from "../useAutoAddDrafts";
 
 const ROOT_A = "C:/Users/me/Downloads/VAULT/SDM27";
 const ROOT_B = "C:/Users/me/OneDrive/Documents/cad/SDM27";
@@ -181,12 +181,83 @@ describe("a big batch of new files waits to be asked", () => {
   });
 
   it("a folder change forgets what was held and what was approved", async () => {
-    autoRelease = true;
     const files = many(AUTO_ADD_BURST + 1);
     const { result, rerender } = mount({ root: ROOT_A, unmatched: files });
     await waitFor(() => expect(result.current.held).not.toBeNull());
+    act(() => result.current.addHeld());
+    await waitFor(() => expect(addCalls.length).toBe(1));
+    // Stopped mid-approval by pointing at another folder that has the same paths.
     rerender({ root: ROOT_B, unmatched: [] });
-    await waitFor(() => expect(result.current.held).toBeNull());
+    expect(result.current.held).toBeNull();
+    addCalls.shift()!.resolve();
+    await settle();
+    autoRelease = true;
+    rerender({ root: ROOT_B, unmatched: many(AUTO_ADD_BURST + 1, "drop", ROOT_B) });
+    // The yes was for the other folder's files: these are asked about again.
+    await waitFor(() => expect(result.current.held?.count).toBe(AUTO_ADD_BURST + 1));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("an add that a folder change interrupted does not count toward the new folder", async () => {
+    const { rerender } = mount({ root: ROOT_A, unmatched: many(3) });
+    await waitFor(() => expect(addCalls.length).toBe(1));
+    rerender({ root: ROOT_B, unmatched: [] });
+    addCalls.shift()!.resolve();
+    await settle();
+    autoRelease = true;
+    rerender({ root: ROOT_B, unmatched: many(AUTO_ADD_BURST, "fresh", ROOT_B) });
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1 + AUTO_ADD_BURST));
+  });
+
+  it("held files stay held after the window runs out, and when fewer remain", async () => {
+    autoRelease = true;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const files = many(AUTO_ADD_BURST + 1);
+      const { result, rerender } = mount({ root: ROOT_A, unmatched: files });
+      await waitFor(() => expect(result.current.held?.count).toBe(AUTO_ADD_BURST + 1));
+      clock.mockReturnValue(now + BURST_WINDOW_MS + 1);
+      // Part of the unpacked folder was deleted: 10 are left, well under the line.
+      rerender({ root: ROOT_A, unmatched: files.slice(0, 10) });
+      await waitFor(() => expect(result.current.held?.count).toBe(10));
+      await settle();
+      expect(run).not.toHaveBeenCalled();
+      // A genuinely new file is not caught up in it.
+      rerender({ root: ROOT_A, unmatched: [...files.slice(0, 10), lf("Chassis/new.sldprt")] });
+      await waitFor(() => expect(added()).toEqual(["Chassis/new.sldprt"]));
+      expect(result.current.held?.count).toBe(10);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a trickle under the line goes through again once the window has passed", async () => {
+    autoRelease = true;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const { result, rerender } = mount({ root: ROOT_A, unmatched: many(20, "a") });
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(20));
+      clock.mockReturnValue(now + BURST_WINDOW_MS + 1);
+      rerender({ root: ROOT_A, unmatched: many(10, "b") });
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(30));
+      expect(result.current.held).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("what was approved does not count against the next save", async () => {
+    autoRelease = true;
+    const files = many(AUTO_ADD_BURST + 15);
+    const { result, rerender } = mount({ root: ROOT_A, unmatched: files });
+    await waitFor(() => expect(result.current.held).not.toBeNull());
+    act(() => result.current.addHeld());
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(files.length));
+    rerender({ root: ROOT_A, unmatched: [lf("Chassis/bracket.sldprt")] });
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(files.length + 1));
+    expect(result.current.held).toBeNull();
   });
 
   it("turning auto add off forgets what was held", async () => {
@@ -215,5 +286,31 @@ describe("splitBurst", () => {
   });
   it("counts recent adds against the line", () => {
     expect(splitBurst(c.slice(0, 6), new Set(), AUTO_ADD_BURST - 5).held).toHaveLength(6);
+  });
+  it("keeps what is waiting held, under the line or not, and lets new ones past it", () => {
+    const pending = new Set([c[0]!.relativePath.toLowerCase()]);
+    const r = splitBurst(c.slice(0, 3), new Set(), 0, pending);
+    expect(r.held).toEqual([c[0]]);
+    expect(r.go).toEqual(c.slice(1, 3));
+  });
+});
+
+describe("isUnder", () => {
+  const at = (abs: string) => ({ ...lf("x"), absolutePath: abs });
+  it("reads Windows paths however they are spelled", () => {
+    expect(isUnder("C:\\Users\\me\\VAULT\\SDM27", at("C:\\Users\\me\\VAULT/SDM27/Aero/w.sldprt"))).toBe(true);
+    expect(isUnder("c:/users/me/vault/sdm27/", at("C:\\Users\\me\\VAULT\\SDM27\\w.sldprt"))).toBe(true);
+    expect(isUnder("D:\\", at("D:\\/SDM27/w.sldprt"))).toBe(true);
+  });
+  it("is not fooled by a folder whose name starts the same", () => {
+    expect(isUnder("C:/V/SDM27", at("C:/V/SDM27e/w.sldprt"))).toBe(false);
+    expect(isUnder("C:/V/SDM27", at("C:/V/SDM27 old/w.sldprt"))).toBe(false);
+  });
+});
+
+describe("heldText", () => {
+  it("speaks of one file as one", () => {
+    expect(heldText({ count: 1, where: "Aero", names: ["a"] })).toBe("A new file turned up in Aero. Helios did not add it by itself.");
+    expect(heldText({ count: 2, where: "", names: [] })).toBe("2 new files turned up in the vault folder. Helios did not add them by itself.");
   });
 });

@@ -7,7 +7,7 @@
 
 /** Folders whose contents are never a team's work: unpacked installers, OS bins, archive junk. */
 const JUNK_DIR = [
-  /^_temp/i, // installer self-extract (MATLAB `_temp_matlab_*`)
+  /^_temp(?![a-z])/i, // installer self-extract (MATLAB `_temp_matlab_*`), not _Templates
   /^\$/, // `$RECYCLE.BIN`, `$WINDOWS.~BT`, `$Temp`
   /^__MACOSX$/i,
   /^node_modules$/i,

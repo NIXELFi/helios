@@ -53,13 +53,21 @@ export function isUnder(root: string, f: LocalFile): boolean {
 
 /**
  * Which candidates go now and which wait to be asked. Approved ones (keys from
- * `keyOf`) always go; the rest go only when they, plus `recentAdds`, stay
- * within AUTO_ADD_BURST. Pure, exported for tests.
+ * `keyOf`) always go. Ones already held (`pending`) stay held until somebody
+ * answers: a held prompt is a promise, not a timer. The rest go only when
+ * they, plus `recentAdds`, stay within AUTO_ADD_BURST. Pure, exported for tests.
  */
-export function splitBurst(candidates: LocalFile[], approved: ReadonlySet<string>, recentAdds: number): { go: LocalFile[]; held: LocalFile[] } {
-  const fresh = candidates.filter((f) => !approved.has(keyOf(f)));
-  if (fresh.length + recentAdds <= AUTO_ADD_BURST) return { go: candidates, held: [] };
-  return { go: candidates.filter((f) => approved.has(keyOf(f))), held: fresh };
+export function splitBurst(
+  candidates: LocalFile[],
+  approved: ReadonlySet<string>,
+  recentAdds: number,
+  pending: ReadonlySet<string> = new Set(),
+): { go: LocalFile[]; held: LocalFile[] } {
+  const ok = candidates.filter((f) => approved.has(keyOf(f)));
+  const waiting = candidates.filter((f) => !approved.has(keyOf(f)) && pending.has(keyOf(f)));
+  const fresh = candidates.filter((f) => !approved.has(keyOf(f)) && !pending.has(keyOf(f)));
+  if (fresh.length + recentAdds <= AUTO_ADD_BURST) return { go: [...ok, ...fresh], held: waiting };
+  return { go: ok, held: [...waiting, ...fresh] };
 }
 
 /** The deepest folder every held file is in, or "" at the vault's top. */
@@ -129,7 +137,10 @@ export const IDLE_AUTO_ADD: AutoAddStatus = { adding: null, failures: [], lastAd
 
 /** The one sentence both looks say about held files. */
 export function heldText(held: NonNullable<AutoAddStatus["held"]>): string {
-  return `${held.count} new files turned up in ${held.where || "the vault folder"}. Helios did not add them by itself.`;
+  const where = held.where || "the vault folder";
+  return held.count === 1
+    ? `A new file turned up in ${where}. Helios did not add it by itself.`
+    : `${held.count} new files turned up in ${where}. Helios did not add them by itself.`;
 }
 
 type PassState = Pick<AutoAddStatus, "adding" | "failures" | "lastAdded" | "held">;
@@ -157,6 +168,9 @@ export function useAutoAddDrafts(opts: {
   const approvedRef = useRef<Set<string>>(new Set());
   const skippedRef = useRef<Set<string>>(new Set());
   const heldRef = useRef<LocalFile[]>([]);
+  // Every file ever held and not yet answered: it stays held across passes.
+  const pendingRef = useRef<Set<string>>(new Set());
+  // When each unasked auto add landed, for the burst window.
   const recentRef = useRef<number[]>([]);
   const onAddedRef = useRef(onAdded);
   useEffect(() => { onAddedRef.current = onAdded; }, [onAdded]);
@@ -188,25 +202,35 @@ export function useAutoAddDrafts(opts: {
     approvedRef.current = new Set();
     skippedRef.current = new Set();
     heldRef.current = [];
+    pendingRef.current = new Set();
     recentRef.current = [];
+    // Keyed by path in the vault: in another folder that path is another file.
+    attemptsRef.current = new Map();
     setStatus((s) => (s.held === null ? s : { ...s, held: null }));
   }, [vaultId, enabled, root]);
 
   const addHeld = useCallback(() => {
-    for (const f of heldRef.current) approvedRef.current.add(keyOf(f));
+    for (const f of heldRef.current) {
+      approvedRef.current.add(keyOf(f));
+      pendingRef.current.delete(keyOf(f));
+    }
     heldRef.current = [];
     setStatus((s) => ({ ...s, held: null }));
     setTick((t) => t + 1);
   }, []);
   const skipHeld = useCallback(() => {
-    for (const f of heldRef.current) skippedRef.current.add(keyOf(f));
+    for (const f of heldRef.current) {
+      skippedRef.current.add(keyOf(f));
+      pendingRef.current.delete(keyOf(f));
+    }
     heldRef.current = [];
     setStatus((s) => ({ ...s, held: null }));
   }, []);
 
   useEffect(() => {
     if (!enabled || !vaultId || !root || unmatched.length === 0) {
-      // Gone from disk (or nothing to look at): nothing is waiting any more.
+      // Nothing to look at: the prompt goes, but what was held stays held
+      // (pendingRef) if it turns up again — an empty list is often a gap.
       if (heldRef.current.length) {
         heldRef.current = [];
         setStatus((s) => ({ ...s, held: null }));
@@ -225,8 +249,11 @@ export function useAutoAddDrafts(opts: {
     void (async () => {
       try {
         const ledger = await loadLedger(vaultId);
+        // What auto add could ever take. A leftover installer folder (1,252
+        // files) is not stat-ed on every pass, and never keeps a re-check alive.
+        const looked = unmatched.filter((f) => f.sha256 && !autoAddSkipReason(f.relativePath) && isUnder(root, f) && !skippedRef.current.has(keyOf(f)));
         const mtimes = new Map<string, number | null>();
-        for (const f of unmatched) {
+        for (const f of looked) {
           try {
             const info = await stat(f.absolutePath);
             mtimes.set(f.relativePath, info.mtime ? info.mtime.getTime() : null);
@@ -236,9 +263,9 @@ export function useAutoAddDrafts(opts: {
         }
         const now = Date.now();
         const candidates = selectAutoAddCandidates(
-          unmatched, ledger, mtimes, attemptsRef.current, now,
-        ).filter((f) => isUnder(root, f) && !skippedRef.current.has(keyOf(f)));
-        const deferredFresh = unmatched.some((f) => {
+          looked, ledger, mtimes, attemptsRef.current, now,
+        );
+        const deferredFresh = looked.some((f) => {
           const m = mtimes.get(f.relativePath);
           return f.sha256 && m != null && now - m < STABLE_AGE_MS;
         });
@@ -246,9 +273,10 @@ export function useAutoAddDrafts(opts: {
           setTimeout(() => setTick((t) => t + 1), STABLE_AGE_MS + 500);
         }
         recentRef.current = recentRef.current.filter((t) => now - t < BURST_WINDOW_MS);
-        const { go, held } = splitBurst(candidates, approvedRef.current, recentRef.current.length);
+        const { go, held } = splitBurst(candidates, approvedRef.current, recentRef.current.length, pendingRef.current);
         if (!isCurrent()) return;
         heldRef.current = held;
+        for (const f of held) pendingRef.current.add(keyOf(f));
         setStatus((s) => (held.length === 0 && s.held === null ? s : {
           ...s,
           held: held.length ? { count: held.length, where: commonFolder(held), names: held.slice(0, 5).map((f) => f.basename) } : null,
@@ -283,7 +311,9 @@ export function useAutoAddDrafts(opts: {
           const r = await addRunRef.current(vaultId, f, undefined, "auto", folderCache);
           if (r.ok) {
             added.push(f.basename);
-            recentRef.current.push(Date.now());
+            // What a person said yes to is not a burst Helios started.
+            // (A pass a folder change stopped does not count toward the new folder.)
+            if (isCurrent() && !approvedRef.current.has(keyOf(f))) recentRef.current.push(Date.now());
           }
           else failures.push({ name: f.basename, error: r.error ?? "failed" });
         }

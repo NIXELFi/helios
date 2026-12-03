@@ -16,7 +16,7 @@ export function AutoAddBanner({ status }: { status: AutoAddStatus }) {
         <span className="flex flex-wrap items-center gap-2 text-helios-gold">
           {heldText(status.held)}
           <button type="button" className="rounded border border-helios-line px-2 py-0.5 text-white hover:bg-helios-line" onClick={status.addHeld}>
-            Add all {status.held.count}
+            {status.held.count === 1 ? "Add it" : `Add all ${status.held.count}`}
           </button>
           <button type="button" className="rounded px-2 py-0.5 text-helios-dim hover:text-white" onClick={status.skipHeld}>
             Not these
