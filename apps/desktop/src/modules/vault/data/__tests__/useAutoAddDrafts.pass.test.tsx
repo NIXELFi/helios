@@ -81,7 +81,7 @@ describe("useAutoAddDrafts pass", () => {
     const files = [lf("d/1.csv"), lf("d/2.csv"), lf("d/3.csv")];
     const onAdded = vi.fn();
     const { rerender } = renderHook((p: { unmatched: LocalFile[] }) =>
-      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, unmatched: p.unmatched, onAdded }),
+      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded }),
       { initialProps: { unmatched: files } },
     );
 
@@ -100,7 +100,7 @@ describe("useAutoAddDrafts pass", () => {
     const files = [lf("1.csv"), lf("2.csv"), lf("3.csv")];
     const onAdded = vi.fn();
     const { rerender } = renderHook((p: { unmatched: LocalFile[] }) =>
-      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, unmatched: p.unmatched, onAdded }),
+      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded }),
       { initialProps: { unmatched: files } },
     );
     await waitFor(() => expect(addCalls.length).toBe(1));
@@ -117,7 +117,7 @@ describe("useAutoAddDrafts pass", () => {
     const onAdded = vi.fn();
     const { rerender } = renderHook(
       (p: { vaultId: string; unmatched: LocalFile[] }) =>
-        useAutoAddDrafts({ vaultId: p.vaultId as never, enabled: true, unmatched: p.unmatched, onAdded }),
+        useAutoAddDrafts({ vaultId: p.vaultId as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded }),
       { initialProps: { vaultId: "v1", unmatched: files } },
     );
     await waitFor(() => expect(addCalls.length).toBe(1));
@@ -132,7 +132,7 @@ describe("useAutoAddDrafts pass", () => {
   it("picks up files that appeared mid-pass once the pass drains", async () => {
     const onAdded = vi.fn();
     const { rerender } = renderHook((p: { unmatched: LocalFile[] }) =>
-      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, unmatched: p.unmatched, onAdded }),
+      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded }),
       { initialProps: { unmatched: [lf("1.csv")] } },
     );
     await waitFor(() => expect(addCalls.length).toBe(1));
@@ -147,7 +147,7 @@ describe("useAutoAddDrafts pass", () => {
     const files = [lf("new/1.csv"), lf("new/2.csv")];
     const onAdded = vi.fn();
     const { rerender } = renderHook((p: { unmatched: LocalFile[] }) =>
-      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, unmatched: p.unmatched, onAdded }),
+      useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded }),
       { initialProps: { unmatched: files } },
     );
     await waitFor(() => expect(addCalls.length).toBe(1));
@@ -162,7 +162,7 @@ describe("useAutoAddDrafts pass", () => {
     const files = [lf("1.csv"), lf("2.csv")];
     const { result, rerender } = renderHook(
       (p: { vaultId: string; unmatched: LocalFile[] }) =>
-        useAutoAddDrafts({ vaultId: p.vaultId as never, enabled: true, unmatched: p.unmatched, onAdded: () => {} }),
+        useAutoAddDrafts({ vaultId: p.vaultId as never, enabled: true, root: "/v", unmatched: p.unmatched, onAdded: () => {} }),
       { initialProps: { vaultId: "v1", unmatched: files } },
     );
     await waitFor(() => expect(result.current.adding).toBe("1.csv"));
@@ -183,7 +183,7 @@ describe("useAutoAddDrafts pass", () => {
     });
     const { rerender } = renderHook(
       (p: { folders: unknown[] }) =>
-        useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, unmatched: files, onAdded: () => {}, folders: p.folders }),
+        useAutoAddDrafts({ vaultId: "v1" as never, enabled: true, root: "/v", unmatched: files, onAdded: () => {}, folders: p.folders }),
       { initialProps: { folders: [{ id: "a" }] } },
     );
     await waitFor(() => expect(addCalls.length).toBe(1));

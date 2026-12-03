@@ -9,6 +9,7 @@ import { runText } from "./verbs";
 import { refusal } from "../words";
 import { getWhy } from "../guards";
 import { useVaultServices, useVaultSync, type VaultServices } from "./store";
+import { heldText } from "../../../modules/vault/data/useAutoAddDrafts";
 
 const VERB: Record<string, string> = { checkout: "Checking out", checkin: "Checking in", cancel: "Giving back", getLatest: "Getting", delete: "Deleting", add: "Adding", restore: "Putting back", move: "Moving" };
 
@@ -96,6 +97,16 @@ export function SyncPanel({ close }: { close: () => void }) {
         <div className="nx-vault-syncnote">
           <span>{addStopped(v)}</span>
           <Command onClick={v.refresh}>Try again</Command>
+        </div>
+      )}
+      {v.autoAdd.held && (
+        <div className="nx-vault-syncnote" data-testid="autoadd-held">
+          <span className="nx-b5">{heldText(v.autoAdd.held)}</span>
+          <span className="nx-q nx-s12 nx-vault-names">{v.autoAdd.held.names.join(", ")}{v.autoAdd.held.count > v.autoAdd.held.names.length ? ` and ${v.autoAdd.held.count - v.autoAdd.held.names.length} more` : ""}</span>
+          <div className="nx-vault-syncline">
+            <Button small onClick={v.autoAdd.addHeld}>{v.autoAdd.held.count === 1 ? "Add it" : `Add all ${v.autoAdd.held.count}`}</Button>
+            <Command onClick={v.autoAdd.skipHeld}>Not these</Command>
+          </div>
         </div>
       )}
       {st?.pausedOverBudget && (

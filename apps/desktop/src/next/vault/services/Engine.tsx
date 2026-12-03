@@ -7,6 +7,7 @@ import { useSupabaseClient, useUser } from "@helios/auth";
 import { VaultFilesProvider } from "../../../modules/vault/data/vault-files-context";
 import { useVaultAccess, type VaultAccess } from "../../../modules/vault/data/useVaultAccess";
 import { useActiveVault } from "../../../modules/vault/data/useActiveVault";
+import { IDLE_AUTO_ADD } from "../../../modules/vault/data/useAutoAddDrafts";
 import { useVaultRealtimeFeed } from "../../../modules/vault/data/useVaultRealtime";
 import { useVaultSession } from "../../../modules/vault/data/useVaultSession";
 import { useAutoSync } from "../../../modules/vault/data/useAutoSync";
@@ -93,7 +94,7 @@ function Gate({ visited, active, retry }: { visited: ReadonlySet<ShellPlace>; ac
       files: null, filesError: null, fileById: EMPTY_FILES, versionsByFileId: new Map(), folders: null, foldersError: null, folderById: new Map(), loadedAt: null,
       locks: null, lockByFile: null, locksError: null, locksAsOf: 0, asked: NO_IDS, deletedFiles: null, deletedFolders: null, deletedError: null,
       localFiles: null, rootMissing: false, openInSw: new Set(), scanError: null, cadRunning: false, swDocs: [],
-      states: new Map(), nameOf: () => "Unknown member", names: new Map(), unmatched: [], blockedSolverOutput: [], autoAdd: { adding: null, failures: [], lastAdded: [] }, lookups: { failed: 0, waiting: 0 },
+      states: new Map(), nameOf: () => "Unknown member", names: new Map(), unmatched: [], blockedSolverOutput: [], autoAdd: IDLE_AUTO_ADD, lookups: { failed: 0, waiting: 0 },
       watched: { watched: new Set(), isWatched: () => false, watch: () => {}, unwatch: () => {}, toggle: () => {} },
       offlineSince: null, refresh: refetch, rescan: () => {}, freshScan: async () => false,
       verbs: new Proxy({}, { get: (_t, k) => (k === "busy" ? () => false : k === "stop" ? () => {} : refuse) }) as VaultServices["verbs"],

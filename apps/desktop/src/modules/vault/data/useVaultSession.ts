@@ -268,6 +268,8 @@ export function useVaultSession({ live, canonicalLocks = false, treeAt, skipDele
     // Gated on canEdit: a read-only user's auto-adds would hammer
     // pdm_add_and_lock with guaranteed RLS denials on every scan pass.
     enabled: autoSyncEnabled && perms.canEdit,
+    // The folder the list came from: changing it stops a running pass.
+    root: vaultFolderPath,
     unmatched: autoAddable,
     folders,
     onAdded: refetchAfterAdd,

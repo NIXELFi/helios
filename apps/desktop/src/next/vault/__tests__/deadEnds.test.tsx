@@ -37,6 +37,7 @@ import { getResult, factLine } from "../words";
 import { TickLine, type MenuItem } from "../../kit";
 import type { Folder, Lock, VaultFile } from "../../../modules/vault/data/types";
 import type { LocalFile } from "../../../modules/vault/data/useLocalFolderScan";
+import { IDLE_AUTO_ADD } from "../../../modules/vault/data/useAutoAddDrafts";
 
 const file = (id = "a", over: Partial<VaultFile> = {}): VaultFile => ({ id, vault_id: "v", folder_id: "fo", name: `${id}.SLDPRT`, latest_version_id: "v16", created_at: "x", published_at: "x", created_by: "me", latest: { id: "v16", file_id: id, version_num: 16, sha256: "s16", size_bytes: 1000, author_id: "o", comment: null, parent_version_id: null, revision: null, created_at: "2026-11-20T00:00:00Z" }, ...over });
 const folder: Folder = { id: "fo", vault_id: "v", parent_id: null, name: "U", created_at: "x" };
@@ -50,7 +51,7 @@ function setup(rows: [VaultFile, FileState][], over: Partial<VaultServices> = {}
   const v = {
     me: "me", vaultId: "v", vault: { id: "v", name: "SDM27" }, vaultPath: "/h", rootMissing: false, localFiles: [], offlineSince: null, locksError: null, filesError: null, foldersError: null, lockByFile: new Map(), locks: [], loadedAt: null, scanError: null,
     perms: { ready: true, canEdit: true, isVaultAdmin: false }, asked: new Set(), nameOf: () => "Otto Other", states: new Map(rows.map(([f, st]) => [f.id, st])), fileById: new Map(files.map((f) => [f.id, f])), folderById: new Map([["fo", folder]]), folders: [folder], files,
-    watched: { isWatched: () => false, toggle() {} }, verbs, mode: "manual", unmatched: [], deletedFiles: [], deletedFolders: [], lookups: { failed: 0, waiting: 0 }, root: "/r", refresh: () => {}, ...over,
+    watched: { isWatched: () => false, toggle() {} }, verbs, mode: "manual", unmatched: [], autoAdd: IDLE_AUTO_ADD, deletedFiles: [], deletedFolders: [], lookups: { failed: 0, waiting: 0 }, root: "/r", refresh: () => {}, ...over,
   } as unknown as VaultServices;
   vaultStore.set(v);
   const b = {
@@ -322,4 +323,26 @@ it("small: whoever does not have it is told what they can do, and the ticks have
   render(<TickLine label="Versions" value="a" onChange={() => {}} menu={menu} items={[{ id: "a", label: "v1", date: "", person: null, note: null, tag: null, describe: "v1" } as never]} />);
   fireEvent.contextMenu(screen.getByRole("option"));
   expect(menu).toHaveBeenCalledWith("a", expect.anything());
+});
+
+describe("new files held back from auto add (2026-12-02)", () => {
+  it("the sync panel says how many and where, and its buttons answer", () => {
+    const addHeld = vi.fn();
+    const skipHeld = vi.fn();
+    setup([], { mode: "auto", autoAdd: { ...IDLE_AUTO_ADD, held: { count: 325, where: "Engine/VRLI/V1/_temp", names: ["a.dll", "b.pak"] }, addHeld, skipHeld } });
+    syncStore.set({ enabled: true, resume: () => {}, status: { busy: false, totalTasks: 0, completedTasks: 0, lastRunAt: null, repeatBlocked: [], activeFiles: [], lastFailed: 0, lastHeldBack: 0, heldBack: [], failedFiles: [] } as never });
+    render(<SyncPanel close={() => {}} />);
+    expect(screen.getByText(/325 new files turned up in Engine\/VRLI\/V1\/_temp/)).toBeTruthy();
+    expect(screen.getByText(/a\.dll, b\.pak and 323 more/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Add all 325"));
+    expect(addHeld).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Not these"));
+    expect(skipHeld).toHaveBeenCalledTimes(1);
+  });
+  it("says nothing when nothing is held", () => {
+    setup([], { mode: "auto" });
+    syncStore.set({ enabled: true, resume: () => {}, status: { busy: false, totalTasks: 0, completedTasks: 0, lastRunAt: null, repeatBlocked: [], activeFiles: [], lastFailed: 0, lastHeldBack: 0, heldBack: [], failedFiles: [] } as never });
+    render(<SyncPanel close={() => {}} />);
+    expect(screen.queryByTestId("autoadd-held")).toBeNull();
+  });
 });

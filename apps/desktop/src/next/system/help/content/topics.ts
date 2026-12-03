@@ -327,6 +327,7 @@ export const TOPICS: readonly HelpTopic[] = [
       { p: "Save a new file into a folder inside the Helios folder. Helios sees it and marks it Only here: nobody else has it yet. If it is not added by itself, right-click it and choose Add to the vault." },
       { p: "Check it in to give it to everyone. Throw away... removes it from the vault and leaves the copy here." },
       { p: "A very big file asks first, because everyone's Helios would download it. Solver output is not stored." },
+      { p: "Programs, installers and what they unpack (.exe, .dll, a _temp folder) are never added by themselves. More than 25 new files at once wait too: the sync button says how many, with Add all and Not these. Choosing another Helios folder stops any adding at once." },
     ],
   },
   {
