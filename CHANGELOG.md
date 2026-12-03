@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.9.2] - 2026-12-03
+
 ### Fixed
 - Vault: choosing another Helios folder now stops new files being added by themselves straight away. Before, the files already found in the old folder kept being added one after another.
 - Vault: programs, installers and what they unpack are no longer added by themselves. That covers .exe, .msi, .dll, .pak, half-downloaded files, and anything in a `_temp…` or `$…` folder. A MATLAB installer saved into a vault folder had unpacked over a thousand files next to it, and they were being added as drafts. You can still add any of these by hand.
