@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
@@ -71,6 +71,12 @@ vi.mock("@helios/auth", async () => {
 // Import after the mock so Shell picks it up.
 import App from "../src/Shell";
 import { AuthShell, useMyRole } from "../src/auth/AuthShell";
+import { DEFAULT_PREFS, usePrefs } from "../src/lib/prefs";
+
+// These tests drive the classic shell; the new look is the default now.
+beforeEach(() => {
+  usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "classic" } });
+});
 
 afterEach(() => {
   cleanup();

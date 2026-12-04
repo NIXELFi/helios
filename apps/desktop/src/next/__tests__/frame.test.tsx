@@ -56,7 +56,12 @@ afterEach(() => {
 });
 
 describe("the look", () => {
-  it("classic is the default and has no trace of the new one", async () => {
+  it("the new look is the default", () => {
+    expect(DEFAULT_PREFS.ui).toBe("next");
+  });
+
+  it("classic, once chosen, has no trace of the new one", async () => {
+    usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "classic" } });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("logs-app")).toBeInTheDocument());
     expect(document.querySelector(".nx")).toBeNull();

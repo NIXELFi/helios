@@ -228,7 +228,7 @@ function LookRow() {
   return (
     <Row
       label="Interface"
-      hint={ui === "next" ? "The new look, in beta. Classic is one click away, here, at any time." : "Classic. The new look is in beta: try it, and switch back here at any time."}
+      hint={ui === "next" ? "The new look. Classic is one click away, here, at any time." : "Classic. Helios stays on classic until you switch back to the new look here."}
     >
       <Segmented<UiPref>
         label="Interface"
@@ -236,7 +236,7 @@ function LookRow() {
         onChange={(v) => v !== ui && setWanted(v)}
         options={[
           { value: "classic", label: "Classic" },
-          { value: "next", label: "New look (beta)" },
+          { value: "next", label: "New look" },
         ]}
       />
       {wanted !== null && (

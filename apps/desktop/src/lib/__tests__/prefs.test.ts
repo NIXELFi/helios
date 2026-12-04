@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PREFS,
   PREFS_KEY,
   isQuietNow,
   notificationAllowed,
   readPrefs,
+  sanitize,
+  UI_ROUND,
   usePrefs,
 } from "../prefs";
 
@@ -48,6 +50,62 @@ describe("readPrefs", () => {
     expect(readPrefs().autoUpdate).toBe(true);
     usePrefs.getState().update({ autoUpdate: false });
     expect(readPrefs().autoUpdate).toBe(false);
+  });
+});
+
+describe("new look by default (one move, then the user's choice)", () => {
+  /** The store as a fresh boot builds it from what is in localStorage. */
+  async function boot() {
+    vi.resetModules();
+    return (await import("../prefs")).usePrefs.getState().prefs;
+  }
+  const stored = () => JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null");
+
+  it("a fresh install starts on the new look", async () => {
+    expect(DEFAULT_PREFS.ui).toBe("next");
+    expect((await boot()).ui).toBe("next");
+  });
+
+  it("a blob from before the move goes to the new look, even if it said classic, and the move is saved", async () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 1, ui: "classic", landing: "logs" }));
+    const p = await boot();
+    expect(p.ui).toBe("next");
+    expect(p.landing).toBe("logs");
+    expect(stored()).toMatchObject({ ui: "next", uiRound: UI_ROUND, landing: "logs" });
+  });
+
+  it("classic chosen after the move stays classic on every later start", async () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 1, ui: "classic" }));
+    vi.resetModules();
+    const mod = await import("../prefs");
+    expect(mod.usePrefs.getState().prefs.ui).toBe("next"); // the move
+    mod.usePrefs.getState().update({ ui: "classic" }); // then they switch back
+    expect(stored()).toMatchObject({ ui: "classic", uiRound: UI_ROUND });
+    expect((await boot()).ui).toBe("classic");
+    expect((await boot()).ui).toBe("classic");
+    expect(readPrefs().ui).toBe("classic");
+  });
+
+  it("an unrelated settings change keeps the classic choice", async () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 1, ui: "classic", uiRound: UI_ROUND }));
+    vi.resetModules();
+    const mod = await import("../prefs");
+    mod.usePrefs.getState().update({ theme: "light" });
+    expect(stored()).toMatchObject({ ui: "classic", uiRound: UI_ROUND, theme: "light" });
+  });
+
+  it("a blob already moved is not rewritten at boot", async () => {
+    const blob = JSON.stringify({ v: 1, ui: "classic", uiRound: UI_ROUND });
+    localStorage.setItem(PREFS_KEY, blob);
+    expect((await boot()).ui).toBe("classic");
+    expect(localStorage.getItem(PREFS_KEY)).toBe(blob);
+  });
+
+  it("garbage in ui or uiRound falls to the new look", () => {
+    expect(sanitize({ ui: "classic", uiRound: "1" }).ui).toBe("next");
+    expect(sanitize({ ui: "classic", uiRound: Number.NaN }).ui).toBe("next");
+    expect(sanitize({ ui: "pink", uiRound: UI_ROUND }).ui).toBe("next");
+    expect(sanitize({ ui: "classic", uiRound: UI_ROUND }).ui).toBe("classic");
   });
 });
 

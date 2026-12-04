@@ -8,7 +8,10 @@
   try { q = new URLSearchParams(location.search); } catch (e) { q = { get: function () { return null; } }; }
   var prefs = {};
   try { prefs = JSON.parse(localStorage.getItem("helios:prefs") || "{}") || {}; } catch (e) {}
-  var ui = q.get("ui") || prefs.ui;
+  // Mirrors uiOf() in src/lib/prefs.ts: a blob from before UI_ROUND (1)
+  // moves to the new look once; after that a classic choice is kept.
+  var round = typeof prefs.uiRound === "number" ? prefs.uiRound : 0;
+  var ui = q.get("ui") || (round >= 1 && prefs.ui === "classic" ? "classic" : "next");
   // Left by the animation preview (removed once settle was chosen).
   try { localStorage.removeItem("helios:bootAnim"); } catch (e) {}
   d.setAttribute("data-boot-ui", ui === "next" ? "next" : "classic");
