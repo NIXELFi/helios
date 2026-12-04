@@ -56,6 +56,7 @@ vi.mock("@helios/auth", async () => {
 });
 
 import App from "../src/Shell";
+import { DEFAULT_PREFS, usePrefs } from "../src/lib/prefs";
 
 const update: UpdaterAvailable = {
   version: "3.8.0",
@@ -66,6 +67,8 @@ const update: UpdaterAvailable = {
 };
 
 beforeEach(() => {
+  // These tests drive the classic shell; the new look is the default now.
+  usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "classic" } });
   updaterState = { kind: "checking" };
   recheck.mockClear();
   installAndRelaunch.mockClear();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
@@ -80,6 +80,7 @@ vi.mock("@helios/auth", async () => {
 });
 
 import App from "../src/Shell";
+import { DEFAULT_PREFS, usePrefs } from "../src/lib/prefs";
 
 // The full suite runs ~300 files in parallel; the Shell's boot (auth, role,
 // org probe) can take well over waitFor's 1 s default under that load.
@@ -93,6 +94,11 @@ function fireSync() {
 
 const meta = (user_id: string, name: string, module: string, online_at: number) => ({
   user_id, name, subteam: null, module, online_at,
+});
+
+// These tests drive the classic shell; the new look is the default now.
+beforeEach(() => {
+  usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "classic" } });
 });
 
 afterEach(() => {
@@ -110,7 +116,7 @@ describe("Shell presence fan-out", () => {
       JSON.stringify({ url: "https://example.supabase.co", anonKey: "anon-key" }),
     );
     // Land on Logs even when signed in.
-    localStorage.setItem("helios:prefs", JSON.stringify({ landing: "logs" }));
+    localStorage.setItem("helios:prefs", JSON.stringify({ landing: "logs", ui: "classic", uiRound: 1 }));
 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("logs-app")).toBeInTheDocument(), SLOW);

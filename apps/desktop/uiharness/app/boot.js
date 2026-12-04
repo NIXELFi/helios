@@ -16,7 +16,7 @@ if (!opt.keep) { localStorage.clear(); sessionStorage.clear(); }
 if (opt.state !== "noconn") ls("helios:supabase-connection", { url: URLB, anonKey: "stub" });
 if (opt.state !== "signedout" && opt.state !== "noconn") ls("sb-127-auth-token", session());
 // ui: the shell reads prefs.ui. If the pref moves, change it here only.
-ls("helios:prefs", { ui: opt.ui, theme: opt.theme, landing: "last", lastModule: opt.ui === "classic" && ["org", "today"].includes(opt.module) ? "pm" : opt.module, autoUpdate: false, ...JSON.parse(opt.prefs ?? "{}") });
+ls("helios:prefs", { ui: opt.ui, uiRound: 1, theme: opt.theme, landing: "last", lastModule: opt.ui === "classic" && ["org", "today"].includes(opt.module) ? "pm" : opt.module, autoUpdate: false, ...JSON.parse(opt.prefs ?? "{}") });
 ls("helios:ui", opt.ui);
 ls("helios:lastView:__project__", opt.pm); ls(`helios:activeProject:${ME}`, (opt.project === "ev" ? projects[1] : projects[0])?.id ?? "");
 ls("helios:purchasing:view", opt.agora);

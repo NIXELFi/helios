@@ -16,7 +16,8 @@ import { __resetBusy, registerBusy } from "../busy";
 
 beforeEach(() => {
   localStorage.clear();
-  usePrefs.setState({ prefs: { ...DEFAULT_PREFS, autoUpdate: true } });
+  // Classic shell under test; the new look is the default now.
+  usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "classic", autoUpdate: true } });
   install.mockClear();
 });
 afterEach(() => {
