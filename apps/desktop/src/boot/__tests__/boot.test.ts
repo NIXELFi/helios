@@ -71,6 +71,25 @@ describe("bootSplash plugin", () => {
   });
 });
 
+describe("boot script: the coming look follows the one-time move", () => {
+  const run = (prefs: unknown): string | null => {
+    const out = transform("<head><!-- helios:boot-head --></head>");
+    const js = out.slice(out.indexOf("<script>") + 8, out.indexOf("</script>"));
+    if (prefs !== undefined) localStorage.setItem("helios:prefs", JSON.stringify(prefs));
+    try {
+      new Function(js)();
+      return html.getAttribute("data-boot-ui");
+    } finally {
+      localStorage.clear();
+      html.removeAttribute("data-boot");
+    }
+  };
+  it("no settings yet: the new look", () => expect(run(undefined)).toBe("next"));
+  it("classic from before the move: the new look", () => expect(run({ v: 1, ui: "classic" })).toBe("next"));
+  it("classic chosen after the move: classic", () => expect(run({ v: 1, ui: "classic", uiRound: 1 })).toBe("classic"));
+  it("new look after the move: the new look", () => expect(run({ v: 1, ui: "next", uiRound: 1 })).toBe("next"));
+});
+
 describe("hand-off", () => {
   beforeEach(() => {
     vi.useFakeTimers();

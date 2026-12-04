@@ -15,8 +15,17 @@ import { create } from "zustand";
 export const PREFS_KEY = "helios:prefs";
 const PREFS_VERSION = 1;
 
-/** Which interface the window draws. Classic is the shipped one. */
+/** Which interface the window draws. The new look is the default. */
 export type UiPref = "classic" | "next";
+
+/**
+ * Rounds of "move everyone to the new look" this build has run. A stored blob
+ * whose `uiRound` is below this was written before the switch, so its `ui`
+ * is ignored once and becomes "next"; from then on the user's own choice
+ * (classic included) stands. src/boot/boot.inline.js mirrors this rule: keep
+ * the two in step.
+ */
+export const UI_ROUND = 1;
 export type LandingPref = "pm" | "logs" | "last";
 export type ThemePref = "system" | "dark" | "light";
 export type NotificationSource = "vault" | "updates" | "agora";
@@ -29,8 +38,12 @@ export interface QuietHours {
 }
 
 export interface Prefs {
-  /** Classic interface, or the new one (an older build that rewrites the blob drops this, back to classic). */
+  /** Classic interface, or the new one. */
   ui: UiPref;
+  /** The last `UI_ROUND` applied to this blob (see UI_ROUND). An older build
+   *  that rewrites the blob drops it, so a later upgrade moves that machine
+   *  to the new look once more. */
+  uiRound: number;
   /** Dark (the Helios default), light, or follow the OS. */
   theme: ThemePref;
   /** Which module a signed-in launch opens on. */
@@ -55,7 +68,8 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  ui: "classic",
+  ui: "next",
+  uiRound: UI_ROUND,
   theme: "dark",
   landing: "pm",
   lastModule: null,
@@ -81,6 +95,14 @@ function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback;
 }
 
+/** The look a stored blob asks for. A blob from before the current round
+ *  moves to the new look once; after that, its own choice is kept. */
+function uiOf(r: Record<string, unknown>): Pick<Prefs, "ui" | "uiRound"> {
+  const round = typeof r.uiRound === "number" && Number.isFinite(r.uiRound) ? r.uiRound : 0;
+  if (round < UI_ROUND) return { ui: "next", uiRound: UI_ROUND };
+  return { ui: r.ui === "classic" ? "classic" : "next", uiRound: round };
+}
+
 /** Validate an untrusted (stored / partial) object into a full Prefs. */
 export function sanitize(raw: unknown): Prefs {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -88,7 +110,7 @@ export function sanitize(raw: unknown): Prefs {
   const q = (n.quiet && typeof n.quiet === "object" ? n.quiet : {}) as Record<string, unknown>;
   const d = DEFAULT_PREFS;
   return {
-    ui: r.ui === "next" ? "next" : d.ui,
+    ...uiOf(r),
     theme: typeof r.theme === "string" && THEMES.has(r.theme) ? (r.theme as ThemePref) : d.theme,
     landing: typeof r.landing === "string" && LANDING.has(r.landing) ? (r.landing as LandingPref) : d.landing,
     lastModule: typeof r.lastModule === "string" ? r.lastModule : null,
@@ -119,6 +141,20 @@ export function readPrefs(): Prefs {
   }
 }
 
+/** Read at boot. A blob that just took the new-look move is written back at
+ *  once, so the move is recorded even if nothing else changes this run. */
+function loadPrefs(): Prefs {
+  const p = readPrefs();
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    const stored = raw ? (JSON.parse(raw) as unknown) : null;
+    if (stored && typeof stored === "object" && (stored as Record<string, unknown>).uiRound !== p.uiRound) writePrefs(p);
+  } catch {
+    // garbage blob: the defaults (new look) apply; the next update() rewrites it.
+  }
+  return p;
+}
+
 function writePrefs(p: Prefs): void {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ v: PREFS_VERSION, ...p }));
@@ -138,7 +174,7 @@ interface PrefsStore {
 }
 
 export const usePrefs = create<PrefsStore>((set, get) => ({
-  prefs: readPrefs(),
+  prefs: loadPrefs(),
   update: (patch) => {
     const cur = get().prefs;
     const next: Prefs = sanitize({

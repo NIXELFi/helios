@@ -27,6 +27,9 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **The new look is now the default for everyone.** This update moves every computer to the new look once, including ones that were on classic. Classic is still there: Settings → General → Interface (or This look in the new look's settings). If you switch back to classic after this update, Helios keeps you on classic from then on. The look picker no longer says "beta".
+
 ## [6.9.2] - 2026-12-03
 
 ### Fixed
