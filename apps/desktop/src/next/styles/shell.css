@@ -29,6 +29,10 @@ html[data-ui="next"][data-theme="light"], html[data-ui="next"][data-theme="light
 .nx-carsw > .nx-carchev, .nx-carsw > .nx-mk { color: var(--nx-ink2); flex: none; }
 button.nx-carsw:hover, button.nx-carsw[aria-expanded="true"] { background: var(--nx-well); }
 .nx-sidehead .nx-carwrap, .nx-sidehead .nx-carone { margin-left: 2px; flex: 0 1 auto; }
+/* Mac: under the traffic lights, the full width of the sidebar, lined up with its rows. */
+.nx-sidecar { display: flex; flex: none; min-width: 0; padding: 0 8px 4px; margin-top: -8px; }
+.nx-sidecar:empty { display: none; }
+.nx-sidecar .nx-carwrap { flex: 0 1 auto; }
 .nx-sidehead .nx-brand + .nx-carwrap, .nx-sidehead .nx-brand + .nx-carone { margin-left: 4px; }
 .nx-bar .nx-carbar { flex: 0 1 auto; max-width: 180px; margin: 0 4px; }
 .nx-carone { cursor: default; }

@@ -87,10 +87,12 @@ export function Sidebar({ placesRef }: { placesRef: (el: HTMLElement | null) => 
     <nav className="nx-side" aria-label="Helios" data-pane tabIndex={-1}>
       <div className="nx-sidehead" {...dragProps}>
         {OS === "mac" ? <span className="nx-lights" aria-hidden /> : <span className="nx-brand" data-tip={car ? "Helios" : undefined}><HeliosMark />{car ? null : " Helios"}</span>}
-        {/* The car the whole window is on: its name, and the others to switch to. */}
-        <CarSwitch where="side" />
+        {/* The car the whole window is on: its name, and the others to switch to.
+            The Mac's traffic lights take a third of this head, so there it gets a row of its own. */}
+        {OS !== "mac" && <CarSwitch where="side" />}
         <ToolButton icon={IconLayoutSidebar} label="Hide sidebar" keys={KEYS.sidebar} onClick={toggleSidebar} />
       </div>
+      {OS === "mac" && <div className="nx-sidecar"><CarSwitch where="side" /></div>}
       <div ref={body} className="nx-sidebody nx-scroll" onKeyDown={onKeyDown}>
         <div className="nx-duo">
           {PLACES.map((p, i) => row(p, i + 1))}
