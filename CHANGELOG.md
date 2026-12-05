@@ -27,6 +27,11 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.10.1] - 2026-12-05
+
+### Fixed
+- Mac: the car switch at the top left of the sidebar is no longer cut short by the window's close, minimise and zoom buttons. It now sits on its own row just below them, so the whole car name shows.
+
 ## [6.10.0] - 2026-12-04
 
 ### Changed
