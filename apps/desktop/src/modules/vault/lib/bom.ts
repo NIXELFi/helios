@@ -275,7 +275,7 @@ export function assemblyMasses(tree: readonly BomNode[]): Map<string, AssemblyMa
       else grams += c.massGrams * c.quantity;
     }
     // Its own (SOLIDWORKS) mass only when it is no less than the parts known: lower is stale.
-    if (missing.size && n.massGrams != null && n.massGrams >= grams) {
+    if (missing.size && n.massGrams != null && n.massGrams > 0 && n.massGrams >= grams) {
       if (n.fileId) out.set(n.fileId, { grams: n.massGrams, missing: 0, own: true });
       return { grams: n.massGrams, missing: new Set() };
     }
@@ -331,20 +331,23 @@ export function bomTotals(tree: BomNode[]): BomTotals {
  */
 export function bomToCsv(rows: FlatBomRow[], more: BomCsvExtras = {}): string {
   const withVersion = !!more.versionOf;
-  const header = ["Name", "Qty", ...(withVersion ? ["Version", "Revision"] : []), "Unit Mass (g)", "Ext Mass (g)"]
+  const withAsm = !!more.assemblyMass;
+  const header = ["Name", "Qty", ...(withVersion ? ["Version", "Revision"] : []), "Unit Mass (g)", "Ext Mass (g)", ...(withAsm ? ["Sub-assembly Mass Each (g)"] : [])]
     .map(csvCell)
     .join(",");
 
   const dataLines = rows.map((r) => {
     const v = withVersion && r.fileId ? more.versionOf!(r.fileId) : null;
-    // A sub-assembly's mass is its parts' (asked for); its parts are rows too.
-    const unit = r.massGrams ?? (r.isAssembly && r.fileId ? (more.assemblyMass?.get(r.fileId)?.grams ?? null) : null);
+    // A sub-assembly's parts are rows too: its mass has a column of its own,
+    // so Ext Mass still adds up to the whole. ">=" marks a lower bound.
+    const asm = withAsm && r.isAssembly && r.fileId ? more.assemblyMass!.get(r.fileId) : undefined;
     const cells = [
       csvCell(r.name),
       String(r.totalQty),
       ...(withVersion ? [v?.version != null ? String(v.version) : "", csvCell(v?.revision ?? "")] : []),
-      unit != null ? String(unit) : "",
-      unit != null ? String(unit * r.totalQty) : "",
+      r.massGrams != null ? String(r.massGrams) : "",
+      r.extMassGrams != null ? String(r.extMassGrams) : "",
+      ...(withAsm ? [asm && (asm.grams > 0 || !asm.missing) ? csvCell(`${asm.missing ? ">=" : ""}${asm.grams}`) : ""] : []),
     ];
     return cells.join(",");
   });

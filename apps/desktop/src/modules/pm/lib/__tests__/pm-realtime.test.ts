@@ -98,7 +98,7 @@ describe("subscribePmRealtime", () => {
     expect(h.channelNames[0]).not.toBe(h.channelNames[1]);
   });
 
-  it("reconnects with backoff on CHANNEL_ERROR (rebuilds the channel)", () => {
+  it("reconnects with backoff on CHANNEL_ERROR (rebuilds the channel)", async () => {
     vi.useFakeTimers();
     try {
       const h = realtimeClient();
@@ -106,7 +106,7 @@ describe("subscribePmRealtime", () => {
       expect(h.subscribeMock).toHaveBeenCalledTimes(1);
       h.fireStatus("CHANNEL_ERROR");
       expect((h.client.channel as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
-      vi.advanceTimersByTime(5000);
+      await vi.advanceTimersByTimeAsync(5000);
       expect((h.client.channel as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
       expect(h.subscribeMock).toHaveBeenCalledTimes(2);
     } finally {

@@ -87,7 +87,7 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
     s.here === "current" && s.who !== "me" && f.latest ? { label: "Get it again", why: busy ?? getWhy(v), run: () => b.get([f.id]) } : null,
     f.latest ? { label: "Save a copy of the newest...", why: v.offlineSince ? "Needs the server" : null, run: () => void v.verbs.openCopy(f, f.latest!).then((r) => r.text && b.say(r.ok ? r.text : { text: named(f.name, r.text), tone: "error" })) } : null,
     f.latest ? { label: "Versions", run: () => { b.setNotes(true); } } : null,
-    isAssembly(f.name) && b.showAssembly ? { label: "Show what's in it", keys: "Mod+3", run: () => b.showAssembly?.(f.id) } : null,
+    isAssembly(f.name) && b.showAssembly ? { label: "Show what's in it", run: () => b.showAssembly?.(f.id) } : null,
     { label: "Watch", checked: v.watched.isWatched(f.id), run: () => v.watched.toggle(f.id) },
     "-",
     s.who === "nobody" ? { label: "Check out", keys: "Mod+E", why: busy ?? checkOutWhy(v, f, s, true), run: () => b.checkOut(f.id) } : null,

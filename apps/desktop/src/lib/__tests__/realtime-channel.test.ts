@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepChannel } from "../realtime-channel";
 
 /** A client whose every channel hands back its own status callback. */
-function fakeClient(withAuth = false) {
+function fakeClient(withAuth: boolean | "hang" = false) {
   const statusCbs: ((status: string, err?: unknown) => void)[] = [];
   const names: string[] = [];
   const order: string[] = [];
@@ -23,12 +23,11 @@ function fakeClient(withAuth = false) {
   };
   if (withAuth) {
     client.auth = {
-      getSession: vi.fn(async () => {
+      getSession: vi.fn(() => {
         order.push("getSession");
-        return { data: { session: { access_token: "fresh" } } };
+        return withAuth === "hang" ? new Promise(() => {}) : Promise.resolve({ data: { session: { access_token: "fresh" } } });
       }),
     };
-    client.realtime = { setAuth: vi.fn(async () => { order.push("setAuth"); }) };
   }
   /** Status of the newest channel; `at` picks an older one. */
   const fire = (status: string, err?: unknown, at = statusCbs.length - 1) => statusCbs[at]?.(status, err);
@@ -68,13 +67,57 @@ describe("keepChannel", () => {
     stop();
   });
 
-  it("freshens the session and hands realtime the new token before rejoining", async () => {
+  it("freshens the session at once when it drops, and again before a rebuild", async () => {
     const h = fakeClient(true);
     const stop = keepChannel(h.client, opts);
     h.fire("CHANNEL_ERROR", { message: "InvalidJWTToken: Token has expired 31010 seconds ago" });
+    expect(h.order).toEqual(["channel", "getSession"]);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(h.order).toEqual(["channel", "getSession", "setAuth", "channel"]);
-    expect((h.client.realtime as { setAuth: ReturnType<typeof vi.fn> }).setAuth).toHaveBeenCalledWith("fresh");
+    expect(h.order).toEqual(["channel", "getSession", "getSession", "channel"]);
+    stop();
+  });
+
+  it("a getSession that never answers does not hold the rebuild", async () => {
+    const h = fakeClient("hang");
+    const stop = keepChannel(h.client, opts);
+    h.fire("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(5000 + 5000);
+    expect(h.channels()).toBe(2);
+    stop();
+  });
+
+  it("the library rejoining by itself cancels the pending rebuild", async () => {
+    const h = fakeClient();
+    const stop = keepChannel(h.client, opts);
+    h.fire("SUBSCRIBED");
+    h.fire("CHANNEL_ERROR");
+    h.fire("SUBSCRIBED"); // realtime-js rejoined the same channel
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(h.channels()).toBe(1);
+    expect(h.client.removeChannel).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("a rebuild never reuses the topic of the channel that is still leaving", async () => {
+    const h = fakeClient();
+    const stop = keepChannel(h.client, opts);
+    h.fire("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(5000);
+    h.fire("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(h.names).toEqual(["t:1", "t:1:2", "t:1:3"]);
+    stop();
+  });
+
+  it("online and visibilitychange together rebuild once", async () => {
+    const h = fakeClient(true);
+    const stop = keepChannel(h.client, opts);
+    h.fire("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.channels()).toBe(2);
     stop();
   });
 

@@ -165,6 +165,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   const [viewer, setViewer] = useState<Browser["viewer"]>(null);
   // "Show what's in it": the assembly the Assembly view opens on, once.
   const [asmAsk, setAsmAsk] = useState<{ id: string } | null>(null);
+  const clearAsmAsk = useCallback(() => setAsmAsk(null), []);
   // A switch of car from outside waits while something here is open, on screen or hidden (services/switch.ts).
   const holds = holdsFor({ line, ask, plan });
   useEffect(() => {
@@ -805,7 +806,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   else if (place.kind === "deleted") main = <DeletedPane sel={otherSel} onSelect={setOtherSel} onFirst={(id) => setOtherSel((s) => (s.lead || s.hand ? s : coldSelection(id)))} />;
   else if (place.kind === "everyone") main = <EveryonePane arranged={everyone} onCount={setEveryoneCount} filter={filter} onAll={() => setFilter("")} sel={sel} onSelect={setSel} onPrune={pruneSel} />;
   else if (!rows) main = <LoadingRows rows={18} label={`Reading ${v.vault?.name ?? "the vault"}`} />;
-  else if (view === "assembly") main = <AssemblyPane ref={list} ask={asmAsk} inPlace={rows.all.filter((r) => r.kind === "file").map((r) => r.id)} onPeek={() => setViewer({ kind: "part" })} />;
+  else if (view === "assembly") main = <AssemblyPane ref={list} ask={asmAsk} onAsked={clearAsmAsk} inPlace={rows.all.filter((r) => r.kind === "file").map((r) => r.id)} onPeek={() => setViewer({ kind: "part" })} />;
   else if (view === "gallery") {
     main = (
       <GalleryPane

@@ -664,6 +664,14 @@ describe("assemblyMasses", () => {
     expect(assemblyMasses(buildBomTree("MA", g4)).get("SUB")).toEqual({ grams: 80, missing: 1 });
   });
 
+  test("an own Mass of 0 is not trusted over parts without a mass", () => {
+    const g5 = makeGraph(
+      [{ id: "MA", name: "MA.SLDASM" }, { id: "SUB", name: "SUB.SLDASM", massGrams: 0 }, { id: "a", name: "a.SLDPRT" }],
+      [{ parentFileId: "MA", childFileId: "SUB" }, { parentFileId: "SUB", childFileId: "a" }],
+    );
+    expect(assemblyMasses(buildBomTree("MA", g5)).get("SUB")).toEqual({ grams: 0, missing: 1 });
+  });
+
   test("sub-assemblies are not counted as parts without a mass", () => {
     expect(bomTotals(buildBomTree("MA", g)).missingMassCount).toBe(0);
   });
@@ -675,9 +683,12 @@ describe("assemblyMasses", () => {
       versionOf: (id) => (id === "SUB" ? { version: 4, revision: "2" } : { version: 1, revision: null }),
     });
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("Name,Qty,Version,Revision,Unit Mass (g),Ext Mass (g)");
-    expect(lines).toContain("SUB.SLDASM,2,4,2,240,480");
-    expect(lines).toContain("bolt.SLDPRT,8,1,,10,80");
+    expect(lines[0]).toBe("Name,Qty,Version,Revision,Unit Mass (g),Ext Mass (g),Sub-assembly Mass Each (g)");
+    expect(lines).toContain("SUB.SLDASM,2,4,2,,,240");
+    expect(lines).toContain("bolt.SLDPRT,8,1,,10,80,");
+    // Ext Mass still adds up to the whole: 8 bolts, 2 plates, 1 frame.
+    const ext = lines.slice(1).reduce((t, l) => t + (Number(l.split(",")[5]) || 0), 0);
+    expect(ext).toBe(80 + 400 + 5000);
   });
 
   test("the CSV without extras is unchanged", () => {

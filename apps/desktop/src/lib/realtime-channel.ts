@@ -1,39 +1,47 @@
 /**
- * One Supabase realtime channel kept open: rebuilt after it fails, with a
- * capped backoff, a fresh session before every rebuild, and an immediate retry
- * when the network or the window comes back. Shared by the PM and vault feeds.
+ * One Supabase realtime channel kept open: a fresh session as soon as it
+ * fails, a rebuild with a capped backoff if it does not come back by itself, and
+ * an immediate retry when the network or the window comes back. Shared by the
+ * PM and vault feeds.
  *
- * Why the session is freshened first (2026-12-07, a user's console): after a
- * laptop sleeps past its access token's expiry, supabase-js keeps the token it
- * last pushed to realtime (TOKEN_REFRESHED calls realtime.setAuth(token), a
- * pinned token), so every rejoin sent the stale JWT and failed with
- * "InvalidJWTToken: Token has expired 31010 seconds ago" until auth's own ticker
- * caught up. getSession() refreshes an expired session and pushes the new token.
+ * Why the session is freshened (2026-12-07, a user's console): after a laptop
+ * slept past its access token's expiry, supabase-js kept the token it last
+ * pinned on realtime (TOKEN_REFRESHED calls realtime.setAuth(token)), so every
+ * rejoin sent the stale JWT ("InvalidJWTToken: Token has expired 31010 seconds
+ * ago") until auth's own ticker caught up. getSession() refreshes an expired
+ * session, and the TOKEN_REFRESHED it emits pins the new token on realtime and
+ * on every joined channel. Nothing here pins a token itself: one read just
+ * before a sign-out would pin it again after.
+ *
+ * Why each rebuild gets its own topic: realtime-js hands back an existing
+ * channel for a topic, and removeChannel() leaves asynchronously. A rebuild on
+ * the same topic could get the channel that is still leaving, whose subscribe()
+ * does nothing; once it left, no status ever came and the feed was dead.
  *
  * Why the log is quieter: every retry used to print two lines (the failure, and
- * the CLOSED our own teardown of the old channel caused), so an hour offline
- * filled the console. Now: one line when it drops, one every 20 tries while it
- * stays down, one when it is back.
+ * the CLOSED our own teardown of the old channel caused). Now: one line when it
+ * drops, one every 20 rebuilds while it stays down, one when it is back.
  */
 
 const BASE_BACKOFF_MS = 5000;
 const MAX_BACKOFF_MS = 30000;
-/** While down, say so again every this many tries. */
+/** While down, say so again every this many rebuilds. */
 const REMIND_EVERY = 20;
+/** A getSession that does not answer (a stuck auth lock) does not hold the retries. */
+const SESSION_TIMEOUT_MS = 5000;
 
 type Channel = { on: (...a: any[]) => Channel; subscribe: (cb: (status: string, err?: unknown) => void) => unknown };
 
 export interface RealtimeClientLike {
   channel?: (name: string) => any;
   removeChannel?: (ch: any) => unknown;
-  auth?: { getSession?: () => Promise<{ data: { session: { access_token?: string } | null } }> };
-  realtime?: { setAuth?: (token?: string | null) => unknown };
+  auth?: { getSession?: () => Promise<unknown> };
 }
 
 export interface KeepChannelOptions {
   /** Prefix for console lines, e.g. "[pm realtime]". */
   label: string;
-  /** The channel's topic name; must be unique per subscriber. */
+  /** The channel's topic name; must be unique per subscriber. A rebuild adds a suffix. */
   name: string;
   /** Register the channel's handlers. Return the channel. */
   build: (ch: Channel) => Channel;
@@ -60,10 +68,23 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
   let disposed = false;
   let joined = false;
   let downSince: number | null = null;
+  let reminded = 0;
+  let reconnecting = false;
 
   const teardown = () => {
-    if (current != null && typeof c.removeChannel === "function") c.removeChannel(current);
+    if (current != null && typeof c.removeChannel === "function") void c.removeChannel(current);
     current = null;
+  };
+
+  /** Refresh an expired session; its TOKEN_REFRESHED pins the new token on realtime. */
+  const freshen = async () => {
+    const getSession = c.auth?.getSession;
+    if (typeof getSession !== "function") return;
+    try {
+      await Promise.race([getSession.call(c.auth), new Promise((r) => setTimeout(r, SESSION_TIMEOUT_MS))]);
+    } catch {
+      // Offline or auth unreachable: the join fails and is retried.
+    }
   };
 
   const connect = () => {
@@ -72,15 +93,21 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
     // Status from a channel we already replaced (the CLOSED our own
     // removeChannel fires, a late error) is not news.
     const gen = ++generation;
-    const ch = opts.build(c.channel!(opts.name) as Channel);
+    const ch = opts.build(c.channel!(gen === 1 ? opts.name : `${opts.name}:${gen}`) as Channel);
     current = ch.subscribe((status: string, err?: unknown) => {
       if (disposed || gen !== generation) return;
       if (status === "SUBSCRIBED") {
+        // realtime-js rejoins a channel by itself: a rebuild still pending would tear down a live one.
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
         if (downSince !== null) {
           const secs = Math.round((Date.now() - downSince) / 1000);
-          console.info(`${opts.label} connected again after ${attempt} ${attempt === 1 ? "try" : "tries"} (${secs} s)`);
+          console.info(`${opts.label} connected again (${secs} s)`);
         }
         attempt = 0;
+        reminded = 0;
         downSince = null;
         opts.onJoin?.(joined);
         joined = true;
@@ -91,31 +118,30 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
       if (downSince === null) {
         downSince = Date.now();
         console.warn(`${opts.label} connection lost: ${why}. Retrying in the background.`);
-      } else if (attempt % REMIND_EVERY === 0) {
+        // The library's own rejoin (1 s, 2 s, 5 s...) should carry a good token.
+        void freshen();
+      } else if (attempt >= reminded + REMIND_EVERY) {
+        reminded = attempt;
         console.warn(`${opts.label} still not connected after ${attempt} tries: ${why}`);
       }
       schedule();
     });
   };
 
-  /** Refresh an expired session before joining, so the join does not carry a stale token. */
   const reconnect = async () => {
-    if (disposed) return;
-    const getSession = c.auth?.getSession;
-    if (typeof getSession === "function") {
-      try {
-        const { data } = await getSession.call(c.auth);
-        const token = data.session?.access_token;
-        if (token && typeof c.realtime?.setAuth === "function") await c.realtime.setAuth(token);
-      } catch {
-        // Offline or auth unreachable: the join below fails and is retried.
-      }
+    if (disposed || reconnecting) return;
+    reconnecting = true;
+    try {
+      await freshen();
+    } finally {
+      reconnecting = false;
     }
+    if (disposed) return;
     connect();
   };
 
   const schedule = () => {
-    if (timer || disposed) return; // one retry pending at a time
+    if (timer || disposed || reconnecting) return; // one retry pending at a time
     const delay = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, attempt));
     attempt += 1;
     timer = setTimeout(() => {
@@ -129,7 +155,7 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
 
   /** Network back, or the window shown after a sleep: retry now if it is down. */
   const wake = () => {
-    if (disposed || downSince === null) return;
+    if (disposed || downSince === null || reconnecting) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (timer) {
       clearTimeout(timer);

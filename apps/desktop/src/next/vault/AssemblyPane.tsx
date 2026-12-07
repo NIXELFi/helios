@@ -21,7 +21,7 @@ interface Item {
 }
 
 /** One assembly, opened up. What it contains is what the last check-in recorded. */
-export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, ask }: { inPlace: readonly string[]; onPeek: () => void; /** "Show what's in it": open on this one. */ ask?: { id: string } | null }, handle: Ref<DataListHandle>) {
+export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, ask, onAsked }: { inPlace: readonly string[]; onPeek: () => void; /** "Show what's in it": open on this one, once. */ ask?: { id: string } | null; /** The ask was taken: clear it, or the next visit opens on it again. */ onAsked?: () => void }, handle: Ref<DataListHandle>) {
   const list = useRef<DataListHandle>(null);
   useImperativeHandle(handle, () => ({ reveal: (id, where) => list.current?.reveal(id, where), focus: () => list.current?.focus(), element: () => list.current?.element() ?? null }), []);
   const b = useBrowser();
@@ -45,8 +45,10 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
   const picked = b.file && isAssembly(b.file.name) ? b.file.id : null;
   const [root, setRoot] = useState<string | null>(picked);
   useEffect(() => {
-    if (ask) setRoot(ask.id);
-  }, [ask]);
+    if (!ask) return;
+    setRoot(ask.id);
+    onAsked?.();
+  }, [ask, onAsked]);
   // The one here that holds the most, or the car.
   const biggest = useMemo(() => {
     let best: string | null = null;
