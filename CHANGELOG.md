@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.11.0] - 2026-12-07
+
 ### Added
 - **Vault, Assembly view: versions and weights.** Every part and sub-assembly in an assembly now shows its version and revision, and "(v3 here)" when this computer has an older one. Sub-assemblies show their weight, added up from their parts and marked "≥" when some parts have no mass. When parts are missing a mass, the assembly's own SOLIDWORKS Mass property is used instead if it is at least what the known parts weigh. The total at the top uses the same rule. "Save parts list..." adds Version, Revision and sub-assembly weight columns; Ext Mass still adds up to the whole assembly.
 - **"Show what's in it"** on an assembly's right-click menu opens the Assembly view on it.
