@@ -4,6 +4,7 @@ import {
   flattenBom,
   bomTotals,
   bomToCsv,
+  assemblyMasses,
 } from "../bom";
 import type { BomGraph, BomNode, FlatBomRow } from "../bom";
 
@@ -606,5 +607,91 @@ describe("bomToCsv — unresolved (fileId=null) rows round-trip correctly", () =
   test("CSV export includes the unresolved part name", () => {
     const csv = bomToCsv(flat);
     expect(csv).toContain("Ghost.SLDPRT");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// assemblyMasses — what an assembly weighs (Daniel, 2026-12-07)
+// ---------------------------------------------------------------------------
+
+describe("assemblyMasses", () => {
+  // MA → 2× SUB (→ 4× bolt 10 g, 1× plate 200 g) + 1× frame 5000 g
+  const g = makeGraph(
+    [
+      { id: "MA", name: "MA.SLDASM" },
+      { id: "SUB", name: "SUB.SLDASM" },
+      { id: "bolt", name: "bolt.SLDPRT", massGrams: 10 },
+      { id: "plate", name: "plate.SLDPRT", massGrams: 200 },
+      { id: "frame", name: "frame.SLDPRT", massGrams: 5000 },
+    ],
+    [
+      { parentFileId: "MA", childFileId: "SUB" },
+      { parentFileId: "MA", childFileId: "SUB" },
+      { parentFileId: "MA", childFileId: "frame" },
+      ...[1, 2, 3, 4].map(() => ({ parentFileId: "SUB", childFileId: "bolt" })),
+      { parentFileId: "SUB", childFileId: "plate" },
+    ],
+  );
+
+  test("rolls one sub-assembly up from its parts, quantities included", () => {
+    const m = assemblyMasses(buildBomTree("MA", g));
+    expect(m.get("SUB")).toEqual({ grams: 240, missing: 0 });
+  });
+
+  test("a part without a mass makes it a lower bound, counted through nesting", () => {
+    const g2 = makeGraph(
+      [{ id: "MA", name: "MA.SLDASM" }, { id: "SUB", name: "SUB.SLDASM" }, { id: "INNER", name: "INNER.SLDASM" }, { id: "a", name: "a.SLDPRT" }, { id: "b", name: "b.SLDPRT" }, { id: "c", name: "c.SLDPRT", massGrams: 7 }],
+      [{ parentFileId: "MA", childFileId: "SUB" }, { parentFileId: "SUB", childFileId: "INNER" }, { parentFileId: "INNER", childFileId: "a" }, { parentFileId: "INNER", childFileId: "b" }, { parentFileId: "INNER", childFileId: "c" }],
+    );
+    const m = assemblyMasses(buildBomTree("MA", g2));
+    expect(m.get("INNER")).toEqual({ grams: 7, missing: 2 });
+    expect(m.get("SUB")).toEqual({ grams: 7, missing: 2 });
+  });
+
+  test("uses the assembly's own Mass property when its parts are incomplete", () => {
+    const g3 = makeGraph(
+      [{ id: "MA", name: "MA.SLDASM" }, { id: "SUB", name: "SUB.SLDASM", massGrams: 999 }, { id: "a", name: "a.SLDPRT" }],
+      [{ parentFileId: "MA", childFileId: "SUB" }, { parentFileId: "SUB", childFileId: "a" }],
+    );
+    expect(assemblyMasses(buildBomTree("MA", g3)).get("SUB")).toEqual({ grams: 999, missing: 0, own: true });
+  });
+
+  test("an own Mass lower than the parts that have one is stale, so the parts win", () => {
+    const g4 = makeGraph(
+      [{ id: "MA", name: "MA.SLDASM" }, { id: "SUB", name: "SUB.SLDASM", massGrams: 50 }, { id: "a", name: "a.SLDPRT" }, { id: "b", name: "b.SLDPRT", massGrams: 80 }],
+      [{ parentFileId: "MA", childFileId: "SUB" }, { parentFileId: "SUB", childFileId: "a" }, { parentFileId: "SUB", childFileId: "b" }],
+    );
+    expect(assemblyMasses(buildBomTree("MA", g4)).get("SUB")).toEqual({ grams: 80, missing: 1 });
+  });
+
+  test("an own Mass of 0 is not trusted over parts without a mass", () => {
+    const g5 = makeGraph(
+      [{ id: "MA", name: "MA.SLDASM" }, { id: "SUB", name: "SUB.SLDASM", massGrams: 0 }, { id: "a", name: "a.SLDPRT" }],
+      [{ parentFileId: "MA", childFileId: "SUB" }, { parentFileId: "SUB", childFileId: "a" }],
+    );
+    expect(assemblyMasses(buildBomTree("MA", g5)).get("SUB")).toEqual({ grams: 0, missing: 1 });
+  });
+
+  test("sub-assemblies are not counted as parts without a mass", () => {
+    expect(bomTotals(buildBomTree("MA", g)).missingMassCount).toBe(0);
+  });
+
+  test("the CSV carries version, revision, and a sub-assembly's rolled-up mass", () => {
+    const tree = buildBomTree("MA", g);
+    const csv = bomToCsv(flattenBom(tree), {
+      assemblyMass: assemblyMasses(tree),
+      versionOf: (id) => (id === "SUB" ? { version: 4, revision: "2" } : { version: 1, revision: null }),
+    });
+    const lines = csv.split("\n");
+    expect(lines[0]).toBe("Name,Qty,Version,Revision,Unit Mass (g),Ext Mass (g),Sub-assembly Mass Each (g)");
+    expect(lines).toContain("SUB.SLDASM,2,4,2,,,240");
+    expect(lines).toContain("bolt.SLDPRT,8,1,,10,80,");
+    // Ext Mass still adds up to the whole: 8 bolts, 2 plates, 1 frame.
+    const ext = lines.slice(1).reduce((t, l) => t + (Number(l.split(",")[5]) || 0), 0);
+    expect(ext).toBe(80 + 400 + 5000);
+  });
+
+  test("the CSV without extras is unchanged", () => {
+    expect(bomToCsv(flattenBom(buildBomTree("MA", g))).split("\n")[0]).toBe("Name,Qty,Unit Mass (g),Ext Mass (g)");
   });
 });

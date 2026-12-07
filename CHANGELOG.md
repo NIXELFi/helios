@@ -27,6 +27,16 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.11.0] - 2026-12-07
+
+### Added
+- **Vault, Assembly view: versions and weights.** Every part and sub-assembly in an assembly now shows its version and revision, and "(v3 here)" when this computer has an older one. Sub-assemblies show their weight, added up from their parts and marked "≥" when some parts have no mass. When parts are missing a mass, the assembly's own SOLIDWORKS Mass property is used instead if it is at least what the known parts weigh. The total at the top uses the same rule. "Save parts list..." adds Version, Revision and sub-assembly weight columns; Ext Mass still adds up to the whole assembly.
+- **"Show what's in it"** on an assembly's right-click menu opens the Assembly view on it.
+
+### Fixed
+- **Live updates after sleep.** After a laptop slept past its sign-in token, the PM and vault live channels kept rejoining with the expired token ("InvalidJWTToken: Token has expired") until the token refresh caught up. They now refresh the session as soon as a channel drops, so the automatic rejoin carries a fresh token, and retry at once when the network or the window comes back. A rebuilt channel no longer risks picking up the old one while it is still closing, which could leave live updates off until Helios was restarted.
+- **Console spam from dropped live channels.** A dropped connection used to log two warnings per retry for as long as it was down. Now it logs one line when it drops, one every 20 rebuilds while it stays down, and one when it is back.
+
 ## [6.10.1] - 2026-12-05
 
 ### Fixed

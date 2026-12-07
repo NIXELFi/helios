@@ -85,6 +85,8 @@ export interface Browser {
   setNotes: (on: boolean) => void;
   pins: readonly FolderId[];
   setPin: (id: FolderId, on: boolean) => void;
+  /** Open the Assembly view on this assembly. Absent in tests. */
+  showAssembly?: (id: FileId) => void;
 }
 
 export const BrowserContext = createContext<Browser | null>(null);

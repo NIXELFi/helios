@@ -93,7 +93,7 @@ describe("useVaultRealtimeFeed", () => {
     expect(names[0]).not.toBe(names[1]);
   });
 
-  it("re-subscribes on CHANNEL_ERROR with backoff (removes old channel, builds a new one)", () => {
+  it("re-subscribes on CHANNEL_ERROR with backoff (removes old channel, builds a new one)", async () => {
     vi.useFakeTimers();
     try {
       const { client, fireStatus, subscribeMock } = realtimeClient();
@@ -109,7 +109,7 @@ describe("useVaultRealtimeFeed", () => {
 
       // After the backoff delay, the hook tears down the dead channel and
       // builds a fresh subscription.
-      vi.advanceTimersByTime(5000);
+      await vi.advanceTimersByTimeAsync(5000);
       expect((client.removeChannel as any).mock.calls.length).toBeGreaterThanOrEqual(1);
       expect((client.channel as any).mock.calls.length).toBe(2);
       expect(subscribeMock).toHaveBeenCalledTimes(2);
@@ -118,13 +118,13 @@ describe("useVaultRealtimeFeed", () => {
     }
   });
 
-  it("re-subscribes on TIMED_OUT", () => {
+  it("re-subscribes on TIMED_OUT", async () => {
     vi.useFakeTimers();
     try {
       const { client, fireStatus, subscribeMock } = realtimeClient();
       renderHook(() => useVaultRealtimeFeed("v1"), { wrapper: wrap(client) });
       fireStatus("TIMED_OUT");
-      vi.advanceTimersByTime(5000);
+      await vi.advanceTimersByTimeAsync(5000);
       expect(subscribeMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();

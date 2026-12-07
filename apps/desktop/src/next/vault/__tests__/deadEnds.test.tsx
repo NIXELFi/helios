@@ -13,7 +13,7 @@ vi.mock("../../../modules/vault/data/useInContext", () => ({ useInContext: () =>
 vi.mock("../../../modules/vault/data/useFileProperties", () => ({ useFileProperties: () => ({ props: null, notDownloaded: false, loading: false }) }));
 vi.mock("../../../modules/vault/data/useRecentVersions", () => ({ useRecentVersions: () => ({ data: [], error: null, forIds: () => [], refetch: () => {} }) }));
 vi.mock("../../../modules/vault/data/useVaultBom", () => ({ useVaultBom: () => ({ data: { refs: new Map() }, error: null, refetch: () => {} }) }));
-vi.mock("../../../modules/vault/lib/bom", () => ({ bomToCsv: () => "", bomTotals: () => ({ distinctParts: 2, totalInstances: 2, totalMass: 0, missingMassCount: 0 }), flattenBom: () => [], buildBomTree: () => [{ fileId: "a", name: "a", quantity: 1, massGrams: null, children: [] }, { fileId: "b", name: "b", quantity: 1, massGrams: null, children: [] }] }));
+vi.mock("../../../modules/vault/lib/bom", () => ({ assemblyMasses: () => new Map(), bomToCsv: () => "", bomTotals: () => ({ distinctParts: 2, totalInstances: 2, totalMass: 0, missingMassCount: 0 }), flattenBom: () => [], buildBomTree: () => [{ fileId: "a", name: "a", quantity: 1, massGrams: null, children: [] }, { fileId: "b", name: "b", quantity: 1, massGrams: null, children: [] }] }));
 vi.mock("../SyncSwitch", () => ({ SyncSwitch: () => null }));
 vi.mock("../cells", () => ({ HereCell: () => null, WithCell: () => null, RowPicture: () => null, hereMark: () => null }));
 vi.mock("../../shell", async (o) => ({ ...(await o() as object), useShell: () => ({ open: h.open }) }));

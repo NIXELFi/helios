@@ -42,6 +42,8 @@ export interface FlatBomRow {
   massGrams: number | null;
   /** totalQty × massGrams, or null when massGrams is null. */
   extMassGrams: number | null;
+  /** A sub-assembly: its parts are listed too, so it carries no mass of its own here. */
+  isAssembly?: boolean;
 }
 
 /** Summary totals for a BOM. */
@@ -191,7 +193,7 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
   // `hint:<pathHint>` for unresolved ones. Keying unresolved rows by the full
   // path hint (not the basename) keeps two distinct broken refs that happen to
   // share a basename as separate rows, matching the tree grouping.
-  const accum = new Map<string, { name: string; fileId: string | null; totalQty: number; massGrams: number | null }>();
+  const accum = new Map<string, { name: string; fileId: string | null; totalQty: number; massGrams: number | null; isAssembly: boolean }>();
 
   function walk(nodes: BomNode[], parentMultiplier: number): void {
     for (const node of nodes) {
@@ -216,6 +218,7 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
           fileId: node.fileId,
           totalQty: qty,
           massGrams: effectiveMass,
+          isAssembly,
         });
       }
 
@@ -234,12 +237,62 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
     totalQty: r.totalQty,
     massGrams: r.massGrams,
     extMassGrams: r.massGrams != null ? r.totalQty * r.massGrams : null,
+    ...(r.isAssembly ? { isAssembly: true } : {}),
   }));
 }
 
 // ---------------------------------------------------------------------------
 // bomTotals
 // ---------------------------------------------------------------------------
+
+/** Mass of one of an assembly, from what it contains. */
+export interface AssemblyMass {
+  grams: number;
+  /** Parts inside (counted once each) with no mass: then grams is a lower bound. */
+  missing: number;
+  /** grams is the assembly's own Mass property, used because its parts are incomplete. */
+  own?: boolean;
+}
+
+/**
+ * The mass of one of every assembly in the tree, rolled up from its parts
+ * (quantities included). Where some parts have no mass and the assembly has a
+ * Mass property of its own (SOLIDWORKS computed it at the last save) at least
+ * as large as the parts that have one, that is used instead. Pure.
+ */
+export function assemblyMasses(tree: readonly BomNode[]): Map<string, AssemblyMass> {
+  const out = new Map<string, AssemblyMass>();
+  /** Returns the grams of one, and the parts inside with no mass. */
+  const visit = (n: BomNode): { grams: number; missing: Set<string> } => {
+    let grams = 0;
+    const missing = new Set<string>();
+    for (const c of n.children) {
+      if (c.children.length) {
+        const sub = visit(c);
+        grams += sub.grams * c.quantity;
+        for (const k of sub.missing) missing.add(k);
+      } else if (c.massGrams == null) missing.add(c.fileId ?? c.pathHint ?? c.name);
+      else grams += c.massGrams * c.quantity;
+    }
+    // Its own (SOLIDWORKS) mass only when it is no less than the parts known: lower is stale.
+    if (missing.size && n.massGrams != null && n.massGrams > 0 && n.massGrams >= grams) {
+      if (n.fileId) out.set(n.fileId, { grams: n.massGrams, missing: 0, own: true });
+      return { grams: n.massGrams, missing: new Set() };
+    }
+    if (n.fileId) out.set(n.fileId, { grams, missing: missing.size });
+    return { grams, missing };
+  };
+  for (const n of tree) if (n.children.length) visit(n);
+  return out;
+}
+
+/** Extra columns for bomToCsv. */
+export interface BomCsvExtras {
+  /** Version number and revision of a file in the vault. */
+  versionOf?: (fileId: string) => { version: number | null; revision: string | null } | null;
+  /** From assemblyMasses: the mass written for a sub-assembly row. */
+  assemblyMass?: ReadonlyMap<string, AssemblyMass>;
+}
 
 /**
  * Compute summary statistics from a flattened BOM.
@@ -252,6 +305,7 @@ export function bomTotals(tree: BomNode[]): BomTotals {
 
   for (const row of flat) {
     totalInstances += row.totalQty;
+    if (row.isAssembly) continue; // its parts carry its mass
     if (row.massGrams == null) {
       missingMassCount += 1;
     } else {
@@ -275,17 +329,25 @@ export function bomTotals(tree: BomNode[]): BomTotals {
  * Convert a flattened BOM to a CSV string.
  * Columns: Name, Qty, Unit Mass (g), Ext Mass (g)
  */
-export function bomToCsv(rows: FlatBomRow[]): string {
-  const header = ["Name", "Qty", "Unit Mass (g)", "Ext Mass (g)"]
+export function bomToCsv(rows: FlatBomRow[], more: BomCsvExtras = {}): string {
+  const withVersion = !!more.versionOf;
+  const withAsm = !!more.assemblyMass;
+  const header = ["Name", "Qty", ...(withVersion ? ["Version", "Revision"] : []), "Unit Mass (g)", "Ext Mass (g)", ...(withAsm ? ["Sub-assembly Mass Each (g)"] : [])]
     .map(csvCell)
     .join(",");
 
   const dataLines = rows.map((r) => {
+    const v = withVersion && r.fileId ? more.versionOf!(r.fileId) : null;
+    // A sub-assembly's parts are rows too: its mass has a column of its own,
+    // so Ext Mass still adds up to the whole. ">=" marks a lower bound.
+    const asm = withAsm && r.isAssembly && r.fileId ? more.assemblyMass!.get(r.fileId) : undefined;
     const cells = [
       csvCell(r.name),
       String(r.totalQty),
+      ...(withVersion ? [v?.version != null ? String(v.version) : "", csvCell(v?.revision ?? "")] : []),
       r.massGrams != null ? String(r.massGrams) : "",
       r.extMassGrams != null ? String(r.extMassGrams) : "",
+      ...(withAsm ? [asm && (asm.grams > 0 || !asm.missing) ? csvCell(`${asm.missing ? ">=" : ""}${asm.grams}`) : ""] : []),
     ];
     return cells.join(",");
   });

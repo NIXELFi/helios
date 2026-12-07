@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { VaultId } from "./types";
+import { keepChannel } from "../../../lib/realtime-channel";
 import { publishVaultEvent, subscribeVaultEvents, type VaultEventTable } from "./vault-events";
 
 const FEED_TABLES: VaultEventTable[] = ["versions", "locks", "files", "folders"];
@@ -28,71 +29,20 @@ export function useVaultRealtimeFeed(vaultId: VaultId | undefined): void {
 
   useEffect(() => {
     if (!vaultId) return;
-    // Some test mocks omit the realtime API; bail quietly so the surrounding
-    // UI keeps working without realtime events.
-    if (typeof (client as { channel?: unknown }).channel !== "function") return;
-
-    // Reconnect backoff. CHANNEL_ERROR / TIMED_OUT mean the socket dropped or
-    // the join stalled; we rebuild the channel after a short delay. Capped so
-    // a persistently-down realtime endpoint doesn't hammer reconnects.
-    const BASE_BACKOFF_MS = 5000;
-    const MAX_BACKOFF_MS = 30000;
-    let attempt = 0;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let current: ReturnType<typeof client.channel> | null = null;
-    let disposed = false;
-
-    const teardown = () => {
-      if (current) {
-        client.removeChannel(current);
-        current = null;
-      }
-    };
-
-    const connect = () => {
-      if (disposed) return;
-      teardown();
-      let ch = client.channel(`vault:${vaultId}:${instanceId}`);
-      for (const table of FEED_TABLES) {
-        ch = ch.on(
-          "postgres_changes" as any,
-          { event: "*", schema: "pdm", table } as any,
-          (payload: unknown) => {
-            if (disposed) return;
+    // One channel, kept open: backoff, fresh session before each rejoin, quick
+    // retry on wake (lib/realtime-channel). No-op when a test mock has no realtime.
+    return keepChannel(client, {
+      label: "[vault realtime]",
+      name: `vault:${vaultId}:${instanceId}`,
+      build: (ch) => {
+        for (const table of FEED_TABLES) {
+          ch = ch.on("postgres_changes", { event: "*", schema: "pdm", table }, (payload: unknown) => {
             publishVaultEvent(vaultId, table, payload);
-          },
-        );
-      }
-      current = ch.subscribe((status: string, err?: unknown) => {
-        if (disposed) return;
-        if (status === "SUBSCRIBED") {
-          attempt = 0; // healthy join — reset backoff.
-          return;
+          });
         }
-        // Anything else is noteworthy; log it for field debugging.
-        console.warn(`[vault realtime] channel ${vaultId} status: ${status}`, err ?? "");
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          if (reconnectTimer) return; // a reconnect is already pending.
-          const delay = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, attempt));
-          attempt++;
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null;
-            connect();
-          }, delay);
-        }
-      });
-    };
-
-    connect();
-
-    return () => {
-      disposed = true;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      teardown();
-    };
+        return ch;
+      },
+    });
   }, [client, vaultId, instanceId]);
 }
 
