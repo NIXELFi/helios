@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@helios/auth";
+import { keepChannel } from "../../../lib/realtime-channel";
 
 /**
  * The `pm` tables published to Supabase Realtime (all with FULL replica
@@ -26,9 +27,6 @@ export const PM_REALTIME_TABLES = [
   "project_hidden_subteams",
 ] as const;
 
-const BASE_BACKOFF_MS = 5000;
-const MAX_BACKOFF_MS = 30000;
-
 // Per-subscription suffix so two subscribers never collide on one realtime topic
 // name (mirrors useVaultRealtime's useId()). Module-scoped counter keeps it
 // deterministic (no Math.random / Date.now).
@@ -50,7 +48,7 @@ export interface PmRealtimeEvent {
  * it into the same effect that owns the guarded refresh(). Returns a teardown.
  *
  * Mirrors useVaultRealtime: one channel, a per-instance-unique name, and a
- * capped reconnect backoff on CHANNEL_ERROR / TIMED_OUT. No-ops quietly when the
+ * capped reconnect backoff on CHANNEL_ERROR / TIMED_OUT (lib/realtime-channel). No-ops quietly when the
  * client has no realtime API (test stubs / non-realtime environments).
  */
 export function subscribePmRealtime(
@@ -59,65 +57,20 @@ export function subscribePmRealtime(
   /** The channel joined again after a drop: events in between were not seen. */
   onGap?: () => void,
 ): () => void {
-  const c = client as unknown as {
-    channel?: (name: string) => any;
-    removeChannel?: (ch: unknown) => void;
-  };
-  if (typeof c.channel !== "function") return () => {};
-
   instanceCounter += 1;
-  const name = `pm:realtime:${instanceCounter}`;
-  let attempt = 0;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let current: unknown = null;
-  let disposed = false;
-  let joined = false;
-
-  const teardown = () => {
-    if (current != null && typeof c.removeChannel === "function") {
-      c.removeChannel(current);
-    }
-    current = null;
-  };
-
-  const connect = () => {
-    if (disposed) return;
-    teardown();
-    let ch = c.channel!(name);
-    for (const table of PM_REALTIME_TABLES) {
-      ch = ch.on("postgres_changes", { event: "*", schema: "pm", table }, (payload: unknown) =>
-        onEvent({ table, payload }),
-      );
-    }
-    current = ch.subscribe((status: string, err?: unknown) => {
-      if (disposed) return;
-      if (status === "SUBSCRIBED") {
-        attempt = 0; // healthy join — reset backoff.
-        if (joined) onGap?.();
-        joined = true;
-        return;
+  return keepChannel(client, {
+    label: "[pm realtime]",
+    name: `pm:realtime:${instanceCounter}`,
+    build: (ch) => {
+      for (const table of PM_REALTIME_TABLES) {
+        ch = ch.on("postgres_changes", { event: "*", schema: "pm", table }, (payload: unknown) =>
+          onEvent({ table, payload }),
+        );
       }
-      console.warn(`[pm realtime] channel status: ${status}`, err ?? "");
-      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        if (reconnectTimer) return; // a reconnect is already pending.
-        const delay = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, attempt));
-        attempt += 1;
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          connect();
-        }, delay);
-      }
-    });
-  };
-
-  connect();
-
-  return () => {
-    disposed = true;
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    teardown();
-  };
+      return ch;
+    },
+    onJoin: (again) => {
+      if (again) onGap?.();
+    },
+  });
 }
