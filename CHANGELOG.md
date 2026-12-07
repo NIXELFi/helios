@@ -27,6 +27,14 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Vault, Assembly view: versions and weights.** Every part and sub-assembly in an assembly now shows its version and revision, and "(v3 here)" when this computer has an older one. Sub-assemblies show their weight, added up from their parts (marked "≥" when some parts have no mass; SOLIDWORKS' own Mass property fills in when it is complete). The total at the top uses the same rule. "Save parts list..." writes Version and Revision columns and sub-assembly weights.
+- **"Show what's in it"** on an assembly's right-click menu opens the Assembly view on it.
+
+### Fixed
+- **Live updates after sleep.** After a laptop slept past its sign-in token, the PM and vault live channels kept rejoining with the expired token ("InvalidJWTToken: Token has expired") until the token refresh caught up. They now refresh the session before rejoining, and retry at once when the network or the window comes back.
+- **Console spam from dropped live channels.** A dropped connection used to log two warnings per retry for as long as it was down. Now it logs one line when it drops, one every 20 tries while it stays down, and one when it is back.
+
 ## [6.10.1] - 2026-12-05
 
 ### Fixed

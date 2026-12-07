@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { Command, DataList, Empty, ErrorBlock, FileName, LoadingRows, NO_SELECTION, Popup, coldSelection, plural, type Column, type DataListHandle, type Selection } from "../kit";
-import { bomToCsv, bomTotals, buildBomTree, flattenBom, type BomNode, type FlatBomRow } from "../../modules/vault/lib/bom";
+import { assemblyMasses, bomToCsv, bomTotals, buildBomTree, flattenBom, type AssemblyMass, type BomNode, type FlatBomRow } from "../../modules/vault/lib/bom";
 import { formatMass } from "../../modules/vault/lib/massStats";
 import { useVaultBom } from "../../modules/vault/data/useVaultBom";
 import { useBrowser } from "./ctx";
@@ -21,7 +21,7 @@ interface Item {
 }
 
 /** One assembly, opened up. What it contains is what the last check-in recorded. */
-export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }: { inPlace: readonly string[]; onPeek: () => void }, handle: Ref<DataListHandle>) {
+export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, ask }: { inPlace: readonly string[]; onPeek: () => void; /** "Show what's in it": open on this one. */ ask?: { id: string } | null }, handle: Ref<DataListHandle>) {
   const list = useRef<DataListHandle>(null);
   useImperativeHandle(handle, () => ({ reveal: (id, where) => list.current?.reveal(id, where), focus: () => list.current?.focus(), element: () => list.current?.element() ?? null }), []);
   const b = useBrowser();
@@ -44,6 +44,9 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
   const here = useMemo(() => new Set(inPlace), [inPlace]);
   const picked = b.file && isAssembly(b.file.name) ? b.file.id : null;
   const [root, setRoot] = useState<string | null>(picked);
+  useEffect(() => {
+    if (ask) setRoot(ask.id);
+  }, [ask]);
   // The one here that holds the most, or the car.
   const biggest = useMemo(() => {
     let best: string | null = null;
@@ -62,6 +65,9 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
   const tree = useMemo(() => (bom.data && rootId ? buildBomTree(rootId, bom.data) : []), [bom.data, rootId]);
   const totals = useMemo(() => bomTotals(tree), [tree]);
   const parts = useMemo(() => flattenBom(tree), [tree]);
+  // Every assembly's mass, the open one's too (its own Mass property is the fallback, as for the rest).
+  const asmMass = useMemo(() => (rootId && tree.length ? assemblyMasses([{ fileId: rootId, name: "", quantity: 1, massGrams: bom.data?.files?.get(rootId)?.massGrams ?? null, children: tree }]) : new Map<string, AssemblyMass>()), [tree, rootId, bom.data]);
+  const rootMass = rootId ? asmMass.get(rootId) : undefined;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [sel, setSel] = useState<Selection>(NO_SELECTION);
   useEffect(() => setOpen(new Set()), [rootId]);
@@ -124,13 +130,15 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
     if (!at || at === document.body || at.closest(".nx-seg") || at.classList.contains("nx-scene")) list.current?.focus();
   }, [ready]);
 
+  // Short of room, "Checked out" goes first, then "On this computer": what it holds, its version and weight stay.
   const columns = useMemo<Column<Item>[]>(() => [
     { id: "name", head: "Name", width: "flex", min: 200, cell: (i, row) => <><span className="nx-vault-mini">{i.row ? <RowPicture row={i.row} mini /> : null}</span>{i.row ? <FileName name={i.node.name} row={row} /> : <span className="nx-q nx-cut" data-tip={i.node.pathHint}>{i.node.name}, not in the vault</span>}</> },
     { id: "qty", head: "Pieces", width: 56, winWidth: 64, align: "end", cell: (i) => <span className="nx-num">{i.node.quantity}</span> },
-    { id: "mass", head: flat ? "Mass, all" : "Mass, each", width: 84, winWidth: 94, align: "end", hideBelow: 600, cell: (i) => <span className="nx-q nx-num">{i.node.massGrams !== null && !i.node.children.length ? formatMass(flat ? i.node.massGrams * i.node.quantity : i.node.massGrams) : ""}</span> },
-    { id: "here", head: "On this computer", width: 150, winWidth: 168, cell: (i) => (i.row ? <HereCell row={i.row} job={jobFiles.get(i.row.id) ?? null} /> : null) },
-    { id: "with", head: "Checked out", width: 120, winWidth: 134, cell: (i) => (i.row ? <WithCell row={i.row} nameOf={v.nameOf} /> : null) },
-  ], [flat, jobFiles, v.nameOf]);
+    { id: "version", head: "Version", width: 92, winWidth: 104, hideBelow: 560, cell: (i) => <VersionCell row={i.row} /> },
+    { id: "mass", head: flat ? "Mass, all" : "Mass, each", width: 92, winWidth: 102, align: "end", hideBelow: 520, cell: (i) => <MassCell node={i.node} asm={i.node.fileId ? asmMass.get(i.node.fileId) : undefined} times={flat ? i.node.quantity : 1} /> },
+    { id: "here", head: "On this computer", width: 150, winWidth: 168, hideBelow: 700, cell: (i) => (i.row ? <HereCell row={i.row} job={jobFiles.get(i.row.id) ?? null} /> : null) },
+    { id: "with", head: "Checked out", width: 120, winWidth: 134, hideBelow: 880, cell: (i) => (i.row ? <WithCell row={i.row} nameOf={v.nameOf} /> : null) },
+  ], [flat, jobFiles, v.nameOf, asmMass]);
 
   const saveCsv = async () => {
     if (!rootFile) return;
@@ -139,7 +147,13 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
       const path = await saveDialog({ defaultPath: name });
       if (!path) return;
       if (insideVault(path, v.vaultPath)) return b.say({ text: "Choose a place outside the Helios folder, or it would be added to the vault.", tone: "error" });
-      await writeTextFile(path, bomToCsv(parts));
+      await writeTextFile(path, bomToCsv(parts, {
+        assemblyMass: asmMass,
+        versionOf: (id) => {
+          const f = v.fileById.get(id);
+          return f?.latest ? { version: f.latest.version_num, revision: f.latest.revision != null ? String(f.latest.revision) : null } : null;
+        },
+      }));
       b.say({ text: `Saved ${path.split(/[\\/]/).pop()}.`, action: { label: "Show", run: () => void v.verbs.show(path) } });
     } catch (e) {
       b.say({ text: `It could not be saved. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
@@ -153,7 +167,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
       <div className="nx-vault-asmbar">
         <Popup label="Assembly" value={rootId} options={opts} onChange={(id) => { setRoot(id); b.openFile(id); }} width={280} />
         <span className="nx-q nx-cut">
-          {bom.data && rootFile ? (tree.length ? [plural(totals.distinctParts, "part"), plural(totals.totalInstances, "piece"), totals.totalMass > 0 ? formatMass(totals.totalMass) : null, totals.missingMassCount ? `${totals.missingMassCount} without a mass` : null].filter(Boolean).join(", ") : "") : ""}
+          {bom.data && rootFile ? (tree.length ? [plural(totals.distinctParts, "part"), plural(totals.totalInstances, "piece"), rootMass && rootMass.grams > 0 ? `${rootMass.missing ? "at least " : ""}${formatMass(rootMass.grams)}${rootMass.own ? " (its Mass property)" : ""}` : null, rootMass?.missing ? `${rootMass.missing} without a mass` : null].filter(Boolean).join(", ") : "") : ""}
         </span>
         <span className="nx-gcmd">
           {tree.length > 0 && <Command onClick={() => setFlat(!flat)}>{flat ? "As a tree" : "As a parts list"}</Command>}
@@ -189,6 +203,33 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek }
     </div>
   );
 });
+
+/** Newest version in the vault, its revision, and whether this computer has an older one. */
+function VersionCell({ row }: { row: Row | null }) {
+  if (!row || row.kind !== "file") return null;
+  const latest = row.file.latest;
+  if (!latest) return <span className="nx-q">Not checked in</span>;
+  const local = row.st.localNum;
+  const older = local !== null && local < latest.version_num;
+  const tip = older ? `You have v${local}. The vault has v${latest.version_num}.` : `v${latest.version_num} is the newest in the vault`;
+  return (
+    <span className="nx-num nx-cut" data-tip={tip}>
+      v{latest.version_num}
+      {latest.revision != null ? <span className="nx-q">, Rev {latest.revision}</span> : null}
+      {older ? <span className="nx-q"> (v{local} here)</span> : null}
+    </span>
+  );
+}
+
+/** A part's mass; a sub-assembly's from its parts, marked when that is a lower bound. */
+function MassCell({ node, asm, times }: { node: BomNode; asm: AssemblyMass | undefined; times: number }) {
+  if (asm) {
+    if (asm.grams <= 0 && asm.missing) return <span className="nx-q" data-tip={`${plural(asm.missing, "part")} inside without a mass`}>No mass</span>;
+    const tip = asm.own ? "From the assembly's own Mass property: some parts inside have none" : asm.missing ? `At least: ${plural(asm.missing, "part")} inside without a mass` : "The total of the parts inside";
+    return <span className="nx-num" data-tip={tip}>{asm.missing ? "≥ " : ""}{formatMass(asm.grams * times)}</span>;
+  }
+  return <span className="nx-q nx-num">{node.massGrams !== null && !node.children.length ? formatMass(node.massGrams * times) : ""}</span>;
+}
 
 /** Keys of the parents that must be open for this file to be drawn. Null: it is not in there. Pure. */
 export function pathTo(nodes: readonly BomNode[], id: string, prefix = ""): string[] | null {

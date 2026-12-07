@@ -163,6 +163,8 @@ function BrowserView({ v }: { v: VaultServices }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [scrub, setScrub] = useState<string | null>(null);
   const [viewer, setViewer] = useState<Browser["viewer"]>(null);
+  // "Show what's in it": the assembly the Assembly view opens on, once.
+  const [asmAsk, setAsmAsk] = useState<{ id: string } | null>(null);
   // A switch of car from outside waits while something here is open, on screen or hidden (services/switch.ts).
   const holds = holdsFor({ line, ask, plan });
   useEffect(() => {
@@ -466,6 +468,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     plan, setPlan: useCallback((p: Plan | null) => { setPlan(p); if (p) { setInsp(true); setLine(null); } }, [setInsp]),
     scrub, setScrub, viewer, openViewer, say, get: getFiles, checkOut, pickRows, filesOf, rowById: (id) => rows?.byId.get(id), notes, setNotes, pins,
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
+    showAssembly: (id) => { setAsmAsk({ id }); setView("assembly"); },
   };
 
   bNow.current = b;
@@ -802,7 +805,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   else if (place.kind === "deleted") main = <DeletedPane sel={otherSel} onSelect={setOtherSel} onFirst={(id) => setOtherSel((s) => (s.lead || s.hand ? s : coldSelection(id)))} />;
   else if (place.kind === "everyone") main = <EveryonePane arranged={everyone} onCount={setEveryoneCount} filter={filter} onAll={() => setFilter("")} sel={sel} onSelect={setSel} onPrune={pruneSel} />;
   else if (!rows) main = <LoadingRows rows={18} label={`Reading ${v.vault?.name ?? "the vault"}`} />;
-  else if (view === "assembly") main = <AssemblyPane ref={list} inPlace={rows.all.filter((r) => r.kind === "file").map((r) => r.id)} onPeek={() => setViewer({ kind: "part" })} />;
+  else if (view === "assembly") main = <AssemblyPane ref={list} ask={asmAsk} inPlace={rows.all.filter((r) => r.kind === "file").map((r) => r.id)} onPeek={() => setViewer({ kind: "part" })} />;
   else if (view === "gallery") {
     main = (
       <GalleryPane
