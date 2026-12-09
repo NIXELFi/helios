@@ -498,6 +498,8 @@ pub fn run() {
             // elsewhere than on Windows): the add-in then knows at once.
             if let tauri::RunEvent::Exit = _event {
                 _app.state::<Arc<bridge::BridgeState>>().retire();
+                // After the window-state plugin's own save at exit (plugins hear it first).
+                window_place::keep_maximized(_app);
             }
             // macOS counterpart of the Windows single-instance relaunch: a
             // Dock-icon click while the window is hidden-to-tray fires Reopen

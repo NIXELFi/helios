@@ -65,6 +65,34 @@ pub fn show<R: Runtime>(window: &WebviewWindow<R>) {
 pub fn save<R: Runtime>(app: &tauri::AppHandle<R>) {
     use tauri_plugin_window_state::AppHandleExt;
     let _ = app.save_window_state(saved_flags());
+    keep_maximized(app);
+}
+
+/// Never shown since it was restored maximised (a `--hidden` autostart quit from
+/// the tray): the window reads as not maximised, and a save would forget it.
+/// Put the flag back in the file. Called after our save and at exit, after the
+/// plugin's own save there.
+pub fn keep_maximized<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if !WANT_MAXIMIZED.load(Ordering::SeqCst) {
+        return;
+    }
+    let Ok(dir) = app.path().app_config_dir() else { return };
+    let path = dir.join(tauri_plugin_window_state::DEFAULT_FILENAME);
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    if let Some(fixed) = with_maximized(&text) {
+        let _ = std::fs::write(&path, fixed);
+    }
+}
+
+/// The saved states with "main" marked maximised, or None when there is nothing to change.
+pub fn with_maximized(text: &str) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let main = v.get_mut("main")?.as_object_mut()?;
+    if main.get("maximized").and_then(|m| m.as_bool()) == Some(true) {
+        return None;
+    }
+    main.insert("maximized".into(), serde_json::Value::Bool(true));
+    serde_json::to_string(&v).ok()
 }
 
 fn saved_maximized<R: Runtime>(app: &tauri::AppHandle<R>) -> bool {
@@ -217,6 +245,15 @@ mod tests {
     fn too_big_for_its_screen_is_shrunk_on_that_screen() {
         let got = fit(Rect { x: 1400, y: 0, w: 3000, h: 1600 }, &[LAPTOP, RIGHT], 0).unwrap();
         assert_eq!(got, RIGHT);
+    }
+
+    #[test]
+    fn a_pending_maximise_is_written_back() {
+        let out = with_maximized(r#"{"main":{"width":900,"maximized":false}}"#).unwrap();
+        assert!(out.contains(r#""maximized":true"#) && out.contains(r#""width":900"#));
+        assert_eq!(with_maximized(r#"{"main":{"maximized":true}}"#), None);
+        assert_eq!(with_maximized("not json"), None);
+        assert_eq!(with_maximized(r#"{"other":{}}"#), None);
     }
 
     #[test]
