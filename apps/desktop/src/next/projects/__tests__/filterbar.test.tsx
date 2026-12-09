@@ -13,8 +13,9 @@ const CHA: Subteam = { id: "cha", name: "Chassis", code: "CHA", slug: "cha", col
 const U = (id: string): User => ({ id, name: id, email: null });
 
 beforeEach(() => {
-  resetProjectsUi();
+  // The filter is kept in storage: clear it first, or one test's filter starts the next.
   localStorage.clear();
+  resetProjectsUi();
   const data = { tasks: [], subteams: [SUS, CHA], subsystems: [{ id: "s1", subteam_id: "sus", parent_subsystem_id: null, name: "Dampers", code: "DMP", color: null }], users: [U("me")], dependencies: [], milestones: [], pages: [], blocks: [], activity: [], vendors: [], comments: [], links: [], buildRecords: [], events: [] };
   usePmStore.getState().clearWorkspace();
   usePmStore.getState().hydrate({ projects: [{ id: "p", name: "SDM27", description: null }], projectData: { p: data }, activeProjectId: "p", currentUserId: "me", baselineOrg: { subteams: [SUS, CHA], subsystems: data.subsystems, users: data.users }, hiddenSubteams: [], projectRoles: {}, client: {} as unknown as SupabaseClient } as never);

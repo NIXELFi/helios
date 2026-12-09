@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { NO_SELECTION, dropNote, readStored, stackNote, writeStored, type NoteSpec, type Selection } from "../kit";
-import { NO_FILTER, type GroupBy, type SortId, type TaskFilter } from "./model/tasks";
+import { NO_FILTER, type GroupBy, type Only, type SortId, type TaskFilter } from "./model/tasks";
 import { EIGHT_WEEKS } from "./model/timeline";
 import type { View } from "./place";
 
@@ -164,9 +164,37 @@ export interface ProjectsUi {
 
 const GCAL_KEY = "helios:pm:calendarShowGcal";
 
+/** The filter bar is kept between visits and launches; the search words are not. */
+const FILTER_KEY = "helios:next:pm:filter";
+const ONLY: readonly Only[] = ["late", "week", "blocked", "unowned", "undated", "review", "longest"];
+/** A stored filter mended into today's shape; anything unknown falls back to no filter. */
+export function migrateFilter(raw: unknown): TaskFilter {
+  const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const words = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const day = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  return {
+    q: "",
+    who: typeof p.who === "string" ? p.who : null,
+    only: ONLY.includes(p.only as Only) ? (p.only as Only) : null,
+    status: words(p.status),
+    priority: words(p.priority),
+    type: words(p.type),
+    subsystem: words(p.subsystem),
+    team: words(p.team),
+    done: typeof p.done === "boolean" ? p.done : NO_FILTER.done,
+    from: day(p.from),
+    to: day(p.to),
+    dim: typeof p.dim === "boolean" ? p.dim : NO_FILTER.dim,
+  };
+}
+const putFilter = (filter: TaskFilter): TaskFilter => {
+  writeStored(FILTER_KEY, { ...filter, q: "" });
+  return filter;
+};
+
 let noteSeq = 1;
 const initial = () => ({
-  filter: NO_FILTER,
+  filter: migrateFilter(readStored<unknown>(FILTER_KEY, {})),
   selection: NO_SELECTION,
   reach: null,
   trial: null,
@@ -191,8 +219,8 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     set({ prefs });
     writeStored(PREFS_KEY, prefs);
   },
-  setFilter: (p) => set({ filter: { ...get().filter, ...p } }),
-  clearFilter: () => set({ filter: { ...NO_FILTER, done: get().filter.done } }),
+  setFilter: (p) => set({ filter: putFilter({ ...get().filter, ...p }) }),
+  clearFilter: () => set({ filter: putFilter({ ...NO_FILTER, done: get().filter.done }) }),
   select: (selection) => set({ selection, ...(selection.ids.size > 0 ? { thing: null } : {}) }),
   openReach: (reach) => {
     const old = get().reach;
