@@ -183,7 +183,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
           {tree.length > 0 && <Command onClick={() => setFlat(!flat)}>{flat ? "As a tree" : "As a parts list"}</Command>}
           {tree.length > 0 && (
             <Command testId="asm-get-all" why={getAll ? gets!.act!.why : gets?.left.length ? "What is older or not here is left out on this computer" : "Everything in it is here and newest"} onClick={() => gets?.act?.run()}>
-              {getAll ? `Get everything older or missing, ${getAll.toLocaleString("en-US")}${getAll > 20 ? "..." : ""}` : "Get everything older or missing"}
+              {getAll ? `Get ${getAll.toLocaleString("en-US")} older or missing${getAll > 20 ? "..." : ""}` : "Get older or missing"}
             </Command>
           )}
           {tree.length > 0 && <Command onClick={() => void saveCsv()}>Save parts list...</Command>}

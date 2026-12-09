@@ -297,7 +297,7 @@ describe("the Assembly view gets everything in it that is older or missing", () 
     h.flat = [{ fileId: "a" }, { fileId: "b" }, { fileId: "c" }, { fileId: "e" }, { fileId: null }];
     const { b, draw } = setup([[asm, s({})], [file("a"), s({ here: "behind", localNum: 12 })], [file("b"), s({ here: "notHere", local: null })], [file("c"), s({})], [file("e"), s({ here: "edited" })]]);
     draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
-    const btn = screen.getByText(/^Get everything older or missing, 2$/);
+    const btn = screen.getByText(/^Get 2 older or missing$/);
     fireEvent.click(btn);
     // The edited one is named, not got over.
     expect(b.get).toHaveBeenCalledWith(["a", "b"], ["e"]);
@@ -306,7 +306,7 @@ describe("the Assembly view gets everything in it that is older or missing", () 
     h.flat = [{ fileId: "c" }];
     const { b, draw } = setup([[asm, s({})], [file("c"), s({})]]);
     draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
-    const btn = screen.getByText("Get everything older or missing").closest("button")!;
+    const btn = screen.getByText("Get older or missing").closest("button")!;
     expect(btn.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(btn);
     expect(b.get).not.toHaveBeenCalled();
@@ -316,7 +316,7 @@ describe("the Assembly view gets everything in it that is older or missing", () 
     h.flat = many.map((f) => ({ fileId: f.id }));
     const { b, draw } = setup([[asm, s({})], ...many.map((f): [VaultFile, FileState] => [f, s({ here: "notHere", local: null })])]);
     draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
-    fireEvent.click(screen.getByText(/^Get everything older or missing, 21\.\.\.$/));
+    fireEvent.click(screen.getByText(/^Get 21 older or missing\.\.\.$/));
     expect(b.setPlan).toHaveBeenCalledWith(expect.objectContaining({ op: "get", name: "top.SLDASM" }));
     expect(b.get).not.toHaveBeenCalled();
   });
