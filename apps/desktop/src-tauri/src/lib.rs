@@ -404,6 +404,8 @@ pub fn run() {
             // Whatever the page before was doing for the add-in, nobody does now.
             if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 app.state::<Arc<bridge::BridgeState>>().page_gone();
+                // A quit question the old page showed went with it.
+                quit::page_loaded();
             }
             let state = app.state::<PendingOpenFiles>();
             let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());

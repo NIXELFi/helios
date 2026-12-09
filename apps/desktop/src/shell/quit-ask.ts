@@ -20,7 +20,7 @@ export async function answerQuit(seq: number, reasons: readonly string[], askPer
     // No dialog could be shown: Quit must still quit.
     go = true;
   }
-  await invoke("quit_settle", { go });
+  await invoke("quit_settle", { seq, go });
 }
 
 /**
