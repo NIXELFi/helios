@@ -24,7 +24,7 @@ import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sor
 import { hasEdits } from "./state";
 import { checkInWhy, checkOutWhy, deleteWhy, serverWhy, writeWhy } from "./guards";
 import { useRows, RECENT_DAYS } from "./useRows";
-import { useVaultProps } from "../today/data/useVault";
+import { useVaultPropsState } from "../today/data/useVault";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
@@ -158,7 +158,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   // The filter finds SolidWorks properties too: read (once, then kept up to date) when somebody first types in it.
   const [propsWanted, setPropsWanted] = useState(false);
   useEffect(() => { if (filter.trim()) setPropsWanted(true); }, [filter]);
-  const props = useVaultProps(propsWanted);
+  const { map: props, failed: propsFailed } = useVaultPropsState(propsWanted);
   const rows = useRows(v, place, { filter, by: groupBy, sort: place.kind === "recent" ? { id: "changed", dir: "desc" } : sort, sorted, deep: deep && place.kind === "folder", props });
 
   /* ---------- what is selected ---------- */
@@ -800,7 +800,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   const arranged = (
     <ToolButton icon={IconArrowsSort} label="Group and sort" menu why={isList && view === "assembly" ? "An assembly keeps its own order" : null} onClick={(e) => openMenu(e.currentTarget, arrangeMenu(), { label: "Group and sort" })} />
   );
-  const empty = emptyOf({ v, place, filter, propsRead: props !== null, below: rows?.below ?? 0, onBelow: () => setDeep(true), onSearch: () => openSearch(filter), onAll: () => setFilter(""), go: openModule, canEdit: v.perms.canEdit, newFolder: () => openLine({ kind: "newFolder", parent: null }) });
+  const empty = emptyOf({ v, place, filter, props: props !== null ? "read" : propsFailed ? "failed" : "reading", below: rows?.below ?? 0, onBelow: () => setDeep(true), onSearch: () => openSearch(filter), onAll: () => setFilter(""), go: openModule, canEdit: v.perms.canEdit, newFolder: () => openLine({ kind: "newFolder", parent: null }) });
   let main: ReactNode;
   if (place.kind === "settings") {
     main = (
@@ -1079,7 +1079,7 @@ function LeftBar({ folder, files }: { folder: string | null; files: readonly Vau
 }
 
 /** An empty list names what is hiding the rest, or the one thing to do. */
-function emptyOf({ v, place, filter, propsRead, below, onBelow, onSearch, onAll, go, canEdit, newFolder }: { v: VaultServices; place: VaultPlace; filter: string; propsRead: boolean; below: number; onBelow: () => void; onSearch: () => void; onAll: () => void; go: (m: "vault", p?: unknown) => void; canEdit: boolean; newFolder: () => void }): ReactNode {
+function emptyOf({ v, place, filter, props, below, onBelow, onSearch, onAll, go, canEdit, newFolder }: { v: VaultServices; place: VaultPlace; filter: string; props: "read" | "reading" | "failed"; below: number; onBelow: () => void; onSearch: () => void; onAll: () => void; go: (m: "vault", p?: unknown) => void; canEdit: boolean; newFolder: () => void }): ReactNode {
   if (filter) {
     return (
       <Empty
@@ -1091,7 +1091,7 @@ function emptyOf({ v, place, filter, propsRead, below, onBelow, onSearch, onAll,
           </span>
         }
       >
-        <>Nothing {place.kind === "folder" ? "in this folder" : "here"} matches {filter}.{propsRead ? "" : " SolidWorks properties are still being read."}</>
+        <>Nothing {place.kind === "folder" ? "in this folder" : "here"} matches {filter}.{props === "read" ? "" : props === "failed" ? " SolidWorks properties could not be read, so only names and notes were looked at." : " SolidWorks properties are still being read."}</>
       </Empty>
     );
   }
