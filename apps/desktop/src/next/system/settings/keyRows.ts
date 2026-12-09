@@ -31,6 +31,8 @@ export const KEY_GROUPS: KeyGroup[] = [
       k("Undo", KEYS.undo),
       k("Redo", KEYS.redo),
       k("Settings", KEYS.settings),
+      k("Text bigger, smaller", "Mod+=", "Mod+-"),
+      k("Text normal size", "Mod+0"),
       k("Help", "F1"),
       k("What's this?", "Shift+F1"),
       k("Close a line, panel or menu", "Escape"),

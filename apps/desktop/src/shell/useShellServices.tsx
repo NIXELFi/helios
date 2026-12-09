@@ -17,6 +17,8 @@ import type { SettingsTab } from "../components/SettingsDialog";
 /** Classic's tabs, and the panes only the new look has (classic opens General for those). */
 export type SettingsAsk = SettingsTab | "appearance" | "vault" | "account";
 import { getPrefs, usePrefs } from "../lib/prefs";
+import { applyTextSize, stepTextSize, textSizeKey } from "../lib/text-size";
+import { IS_MAC } from "../lib/platform";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../lib/show-file";
 import { useOpenInLogs } from "../lib/open-in-logs";
 import { OPEN_AUTH_EVENT } from "../lib/open-auth";
@@ -54,6 +56,10 @@ export function useShellServices() {
   useEffect(() => {
     applyTheme(prefs.theme);
   }, [prefs.theme]);
+  // Text size (Settings, Appearance; Ctrl+= / Ctrl+- / Ctrl+0): the whole window is zoomed.
+  useEffect(() => {
+    void applyTextSize(prefs.textSize);
+  }, [prefs.textSize]);
   // Modules whose charts read colors at draw time remount on a theme change.
   const themeVersion = useThemeVersion();
   // App Settings dialog (Ctrl/Cmd+, · user pill · rail gear · Vault settings link).
@@ -182,6 +188,12 @@ export function useShellServices() {
       if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         setSettingsTab((t) => t ?? "general");
+      }
+      const size = textSizeKey(e, IS_MAC);
+      if (size !== null) {
+        e.preventDefault();
+        const p = usePrefs.getState();
+        p.update({ textSize: stepTextSize(p.prefs.textSize, size) });
       }
     }
     function onOpen(e: Event) {

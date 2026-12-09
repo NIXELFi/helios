@@ -3,7 +3,7 @@ import { IconArchive, IconBug, IconCopy, IconNotebook, IconRefresh, IconShopping
 import { Button, ConfirmDialog, Facts, Face, Icon, Popup, RadioList, Segmented, SubteamGlyph, Switch, OS, WORDS, plural, useIsDark, useNote, NoteBar } from "../../kit";
 import type { ShellServices } from "../../shell";
 import { useBusyReasons, useShell } from "../../shell";
-import { DIM_AFTER, type LandingPref, type ThemePref } from "../../../lib/prefs";
+import { DIM_AFTER, TEXT_SIZES, type LandingPref, type ThemePref } from "../../../lib/prefs";
 import { PLATFORM, diagnosticsText, openReleaseNotes, pushCloseToTray, revealAppData, useAutostart, useCfdDir, usePmSnapshots } from "../../../lib/app-settings";
 import { DEVICE_NOUN } from "../../../lib/platform";
 import { osNotify } from "../../../lib/os-notify";
@@ -120,7 +120,9 @@ export function Appearance({ s }: P) {
       </div>
       <div className="nx-sys-body nx-scroll">
       <Rows title="Easier to see" note={OS === "mac" ? "Helios follows Increase contrast and Reduce motion in System Settings, Accessibility." : "Helios follows contrast themes and animation effects in Windows Settings, Accessibility."}>
-        {null}
+        <Row label="Text size" note={`Everything in the window grows or shrinks with it. ${OS === "mac" ? "⌘= and ⌘-" : "Ctrl+= and Ctrl+-"} change it anywhere, ${OS === "mac" ? "⌘0" : "Ctrl+0"} goes back to normal.`}>
+          <Popup label="Text size" value={String(s.prefs.textSize)} options={TEXT_SIZES.map((n) => ({ id: String(n), label: n === 100 ? "100%, normal" : `${n}%` }))} onChange={(v) => s.updatePrefs({ textSize: Number(v) })} />
+        </Row>
       </Rows>
       <Rows title="When you are away">
         <Row label="Go almost black" note="After this long with nobody at the computer. Any key or a move of the mouse brings it back. Sync and downloads go on.">
