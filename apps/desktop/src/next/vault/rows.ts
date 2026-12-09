@@ -171,12 +171,31 @@ export function groupRows(i: GroupInput): RowGroup[] {
   return [...out, ...groups.map(({ id, title, items }) => ({ id, title, items }))];
 }
 
-/** Type to filter this list: name, then the last note. */
-export function filterRows(rows: readonly Row[], text: string): Row[] {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+/** SolidWorks properties of the newest version of each file, by file id (Search's, useVaultProperties). */
+export type PropsMap = ReadonlyMap<string, readonly { name: string; value: string }[]>;
+/** Each file's properties as one lower-case line, `name=value value`, made once per map. */
+const propLines = new WeakMap<PropsMap, Map<string, string>>();
+function propLine(props: PropsMap, id: string): string {
+  let lines = propLines.get(props);
+  if (!lines) propLines.set(props, (lines = new Map()));
+  let line = lines.get(id);
+  if (line === undefined) {
+    line = (props.get(id) ?? []).map((p) => `${p.name}=${p.value} ${p.value}`).join(" ").toLowerCase();
+    lines.set(id, line);
+  }
+  return line;
+}
+
+/**
+ * Type to filter this list: name, the last note, and the SolidWorks properties
+ * when they are read (`props`): part number, material, description and the rest.
+ * `material=6061` asks one property; Search's `prop:` is taken as well.
+ */
+export function filterRows(rows: readonly Row[], text: string, props: PropsMap | null = null): Row[] {
+  const words = text.toLowerCase().split(/\s+/).map((w) => w.replace(/^prop:/, "")).filter(Boolean);
   if (!words.length) return rows as Row[];
   return rows.filter((r) => {
-    const hay = `${r.name} ${r.kind === "file" ? (noteLine(r.file.latest?.comment) ?? "") : ""}`.toLowerCase().replace(/_/g, " ") + " " + r.name.toLowerCase();
+    const hay = `${r.name} ${r.kind === "file" ? (noteLine(r.file.latest?.comment) ?? "") : ""}`.toLowerCase().replace(/_/g, " ") + " " + r.name.toLowerCase() + (props && r.kind === "file" ? ` ${propLine(props, r.file.id)}` : "");
     return words.every((w) => hay.includes(w));
   });
 }
