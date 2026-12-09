@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskRow } from "@helios/pm-ui";
-import { DUPLICATE_MAX, duplicatePlan } from "../model/duplicate";
+import { DUPLICATE_MAX, duplicatePlan, duplicateUndoWhyNot } from "../model/duplicate";
 
 const t = (id: string, parent: string | null, o: Partial<TaskRow> = {}): TaskRow => ({ id, parent_task_id: parent, title: id, status: "done", on_critical_path: true, created_by: "u", owner_id: "u", owner: { id: "u" }, owners: [{ id: "u" }, { id: "v" }], subteam_id: "s", subteams: [{ id: "s" }], due_date: "2026-12-01", ...o }) as unknown as TaskRow;
 
@@ -19,5 +19,23 @@ describe("Duplicate", () => {
     expect(duplicatePlan(loop[0]!, loop)!.length).toBe(2);
     const many = [t("r", null), ...Array.from({ length: DUPLICATE_MAX }, (_, i) => t(`k${i}`, "r"))];
     expect(duplicatePlan(many[0]!, many)).toBeNull();
+  });
+});
+
+describe("Duplicate's Undo", () => {
+  const all = [t("a", null), t("b", "a")];
+  let n = 0;
+  const plan = duplicatePlan(all[0]!, all, () => `n${++n}`)!;
+  const now = (o: (x: TaskRow[]) => TaskRow[] = (x) => x) => o([...all, ...plan.map((p) => ({ ...p }))]);
+  it("takes the copies away while they are as made", () => {
+    expect(duplicateUndoWhyNot(plan, now(), [], [])).toBeNull();
+  });
+  it("refuses when anything was added under them, changed, commented or linked", () => {
+    expect(duplicateUndoWhyNot(plan, now((x) => [...x, t("g", "n2")]), [], [])).toMatch(/added under/);
+    expect(duplicateUndoWhyNot(plan, now((x) => x.map((y) => (y.id === "n2" ? { ...y, due_date: "2027-01-01" } : y))), [], [])).toMatch(/changed/);
+    expect(duplicateUndoWhyNot(plan, now((x) => x.map((y) => (y.id === "n2" ? { ...y, owners: [] } : y))), [], [])).toMatch(/changed/);
+    expect(duplicateUndoWhyNot(plan, now(), [{ task_id: "n2" }], [])).toMatch(/comment|link/);
+    expect(duplicateUndoWhyNot(plan, now(), [], [{ task_id: "n1" }])).toMatch(/comment|link/);
+    expect(duplicateUndoWhyNot(plan, now((x) => x.filter((y) => y.id !== "n2")), [], [])).toMatch(/changed|gone/);
   });
 });

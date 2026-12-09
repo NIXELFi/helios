@@ -10,7 +10,7 @@ import { ahead, ownerIds, ringState } from "./model/tasks";
 import { nameList, reachedBy, sees, told } from "./model/people";
 import { backOf } from "./model/follow";
 import { whyNotCreate, whyNotDelete, whyNotEdit, type Rights } from "./model/rules";
-import { DUPLICATE_MAX, duplicatePlan } from "./model/duplicate";
+import { DUPLICATE_MAX, duplicatePlan, duplicateUndoWhyNot } from "./model/duplicate";
 import { keepDone, useUi, type ReachSpec } from "./state";
 
 /*
@@ -879,7 +879,10 @@ export async function duplicateTask(task: TaskRow): Promise<void> {
       label: "Undo",
       run: () => {
         if (!ready()) return;
-        if (pm().tasks.some((t) => t.parent_task_id === top.id && !plan.some((p) => p.id === t.id))) return refuse("Something was added under it since. Delete it yourself if it should go.");
+        // Only what was made, exactly as made: anything changed or added since is somebody's work.
+        const copies = plan.slice(0, made);
+        const no = duplicateUndoWhyNot(copies, pm().tasks, pm().comments, pm().links);
+        if (no) return refuse(no);
         void pm().deleteTaskTree(top.id).then((gone) => ui().say(gone ? { text: "Undone." } : { text: `Not undone. ${said()}`, tone: "error" }));
       },
     },
