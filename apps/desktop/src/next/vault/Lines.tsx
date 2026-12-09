@@ -954,7 +954,10 @@ function RevisionsAsk({ ids }: { ids: readonly string[] }) {
   const [n, setN] = useState("");
   // The versions this is about, as they were when it was asked.
   const [files] = useState(() => ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f?.latest));
+  // None has a version any more (deleted, or the list moved on): nothing to ask.
+  useEffect(() => { if (!files.length) b.setAsk(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const bad = n.trim() !== "" && !/^\d+$/.test(n.trim());
+  if (!files.length) return null;
   return (
     <ConfirmDialog
       title={`Set a revision on ${plural(files.length, "file")}?`}

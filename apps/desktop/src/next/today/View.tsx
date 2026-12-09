@@ -239,6 +239,13 @@ export function View() {
   };
   /** A status or dates change from the menu, saved at once with Undo, as handing a task over is. */
   const quick = useCallback((t: TaskRow, patch: Partial<TaskRow>, done: string) => {
+    // Just ticked done here (its row still shows, with Undo): that hand-off ends, as Undo would.
+    const keep = timers.current.get(t.id);
+    if (keep) clearTimeout(keep);
+    if (undoOf.current.has(t.id)) {
+      undoOf.current.delete(t.id);
+      drop(t.id);
+    }
     const back = remember([{ id: t.id, patch }]);
     const going = settled(() => void usePmStore.getState().updateTask(t.id, patch), t.id);
     back.wrote();
@@ -246,12 +253,14 @@ export function View() {
       () => note.show({ text: done, action: { label: "Undo", run: () => void back.undo().then((no) => note.show(no ? { text: `${t.title}. ${no}`, tone: "error" } : { text: `${t.title} is as it was.` })) } }),
       (e: unknown) => note.show({ text: `${t.title}. Not saved. ${errorText(e instanceof Error ? e.message : String(e)) ?? "The server had a problem."}`, tone: "error" }),
     );
-  }, [note]);
+  }, [note, drop]);
   /** Without a row there is no line to ask in: a task of others is finished in Projects. */
   const taskMenu = useCallback((t: TaskRow, row?: string): MenuItem[] => {
     const can = canEdit(t);
     const asks = reachedBy([t], { status: "done" }, uid).length > 0;
     const why = can.allowed ? offlineWhy : can.reason;
+    // A row just ticked done still shows as it was: the status is the saved one.
+    const now = usePmStore.getState().tasks.find((x) => x.id === t.id)?.status ?? t.status;
     // A change that reaches someone else asks them first, and Today has no line for that: Projects does it.
     const theirs = (patch: Partial<TaskRow>) => (reachedBy([t], patch, uid).length > 0 ? "Also someone else's: change it in Projects." : null);
     const moves = [1, 7, -1, -7].map((n) => {
@@ -264,15 +273,15 @@ export function View() {
     });
     return [
       { label: "Open in Projects", run: () => openTask(t.id) },
-      t.status === "done" || (asks && !row) ? null : { label: asks ? "Mark done..." : "Mark done", why, run: () => doneOrAsk(t, row ?? t.id) },
+      now === "done" || (asks && !row) ? null : { label: asks ? "Mark done..." : "Mark done", why, run: () => doneOrAsk(t, row ?? t.id) },
       {
         label: "Status",
         items: STATUS_ORDER.map((s) => ({
           label: STATUS_WORD[s],
-          checked: t.status === s,
-          why: t.status === s ? null : why ?? (s === "done" ? (asks && !row ? theirs({ status: s }) : null) : theirs({ status: s })),
+          checked: now === s,
+          why: now === s ? null : why ?? (s === "done" ? (asks && !row ? theirs({ status: s }) : null) : theirs({ status: s })),
           run: () => {
-            if (t.status === s) return;
+            if (now === s) return;
             if (s === "done") doneOrAsk(t, row ?? t.id);
             else quick(t, { status: s }, `${t.title}: ${STATUS_WORD[s].toLowerCase()}.`);
           },

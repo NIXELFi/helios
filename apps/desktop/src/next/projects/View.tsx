@@ -448,9 +448,9 @@ function Projects() {
     const byId = new Map(usePmStore.getState().tasks.map((t) => [t.id, t.title]));
     const csv = toCsv(taskCsvRows(tasks, personName, (id) => byId.get(id)));
     try {
-      if (await saveCsv(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "tasks"} ${w.today}.csv`, csv)) ui.say({ text: `Saved ${plural(tasks.length, "task")}.` });
+      if (await saveCsv(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "tasks"} ${w.today}.csv`, csv)) useUi.getState().say({ text: `Saved ${plural(tasks.length, "task")}.` });
     } catch (e) {
-      ui.say({ text: `The file could not be saved. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
+      useUi.getState().say({ text: `The file could not be saved. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
     }
   };
   /** The rest, behind the three dots as in the other modules. */
@@ -478,7 +478,7 @@ function Projects() {
     ...VIEW_IDS.map((v) => ({ id: `pm:${v}`, title: `Show ${VIEW_WORD[v].toLowerCase()}`, also: v === "gantt" ? "bars plan" : v === "timeline" ? "plan chain season" : v === "table" ? "list tasks" : v === "productivity" ? "progress statistics velocity" : v === "board" ? "kanban columns" : v === "calendar" ? "month events deadlines" : undefined, module: "pm" as const, run: () => setView(v) })),
     task && { id: "pm:done", title: task.status === "done" ? "Mark not done" : "Mark done", fact: task.title, keys: "Mod+Enter", module: "pm", run: () => toggleDone([task]) },
     task && { id: "pm:delete", title: "Delete...", fact: task.title, module: "pm", run: () => askDelete([task]) },
-  ], [noCreate, newTask, setScope, setView, task, csvWhy, groups, title]);
+  ], [noCreate, newTask, setScope, setView, task, csvWhy, groups, title, w.today]);
 
   /* ---------- sidebar ---------- */
   // Classic lets each person reorder the Views list and keeps it in `helios:viewOrder`; both looks read it.

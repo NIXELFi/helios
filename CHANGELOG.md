@@ -35,6 +35,7 @@ follow [semver](https://semver.org/).
 - **Today: Status and Move dates** in a task's right-click menu, saved at once with Undo. A task that is also someone else's is changed in Projects, where they are asked first.
 - **Projects: Duplicate** in the task menu copies a task with every subtask under it, all Not started, with Undo.
 - **Projects: Save as CSV...** (in More, and in Search) saves the tasks the view lists, with the filter as it is.
+- **CSV files open right in Excel.** Saved CSVs (Projects, Agora ledger and discrepancies) start with a UTF-8 mark so names with accents read right, and any cell that could run as a formula is kept as text.
 - **Search finds Settings.** Type appearance, shortcuts, account or updates to open that page of Settings; "Check for updates", "Dark theme", "Light theme" and "Theme as the system" are there too.
 - **Search finds Sim runs before Sim was opened** (the runs on this computer; the team's come once Sim is open).
 - **Settings, Shortcuts** now lists the keys of CFD, Sim and Notes, and the text size keys.
