@@ -40,6 +40,7 @@ export const PROJECTS_ACTIONS: readonly ActionHelp[] = [
   { id: "pm.new-event", label: "New event...", in: P, text: "Adds an event on a day, such as a meeting. People who change tasks can.", topic: "pm-milestones" },
   { id: "pm.new-milestone", label: "New milestone...", in: P, text: "Adds a day the season works toward. Only roles that may plan the season can.", topic: "pm-milestones" },
   { id: "pm.deadlines", label: "Copy deadlines...", in: P, text: "Lists what is late and what is due in two weeks, as text to copy or save.", topic: "pm-milestones" },
+  { id: "pm.csv", label: "Save as CSV...", in: P, text: "Saves the tasks this view lists, with the filter as it is, as a spreadsheet file you choose: name, status, priority, owner, subteam, dates and what each is part of." },
   { id: "pm.refresh", label: "Read everything again", in: P, text: "Asks the server for the season again. Nothing is sent." },
   { id: "pm.classic-cols", label: "Classic's columns", in: P, text: "Puts the table's columns back as they are in the classic look." },
   { id: "pm.reverse", label: "Reverse the order", in: P, text: "Turns the order around. Only how it looks here." },

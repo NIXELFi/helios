@@ -10,7 +10,9 @@ import { useOnline } from "../today/data/useNow";
 import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, dropNote, pressUndo, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
 import { ModuleBar, ModulePlaces, Place, PlaceHead, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace } from "../shell";
 import { landOnWork } from "./parts/keys";
-import { askDelete, offlineNow, ready, toggleDone, undoPm } from "./actions";
+import { askDelete, offlineNow, personName, ready, toggleDone, undoPm } from "./actions";
+import { taskCsvRows } from "./model/csv";
+import { saveCsv, toCsv } from "../../modules/purchasing/finance/api";
 import { useMySubteams, useRights, useWork } from "./data";
 import { useHeldGroups } from "./held";
 import { GROUP_WORD, SORT_WORD, isOpen, type GroupBy, type SortId } from "./model/tasks";
@@ -432,6 +434,22 @@ function Projects() {
         <Pick name="Order" testId="sort-by" on={prefs.sort !== "due" || prefs.dir === "desc"} value={sortWord} items={sortItems} />
       </>
     ) : null;
+  /** The tasks this view lists, in its order (folded groups too), to a CSV file. */
+  const listed = (): TaskRow[] => {
+    const seen = new Set<string>();
+    return groups.flatMap((g) => g.tasks).filter((t) => !seen.has(t.id) && !!seen.add(t.id));
+  };
+  const csvWhy = !work ? "Only a list of tasks is saved" : groups.some((g) => g.tasks.length) ? null : "No tasks are listed";
+  const saveListCsv = async () => {
+    const tasks = listed();
+    const byId = new Map(usePmStore.getState().tasks.map((t) => [t.id, t.title]));
+    const csv = toCsv(taskCsvRows(tasks, personName, (id) => byId.get(id)));
+    try {
+      if (await saveCsv(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "tasks"} ${w.today}.csv`, csv)) ui.say({ text: `Saved ${plural(tasks.length, "task")}.` });
+    } catch (e) {
+      ui.say({ text: `The file could not be saved. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
+    }
+  };
   /** The rest, behind the three dots as in the other modules. */
   const more = (): MenuItem[] => [
     view === "table" && { label: "Select all", keys: "Mod+A", run: () => order[0] && select({ ids: new Set(order), anchor: order[0], lead: order[0], hand: true }) },
@@ -442,6 +460,7 @@ function Projects() {
     { label: "New event...", why: whyNotEvent(rights), run: () => { setPrefs({ details: true }); ui.showThing({ kind: "newEvent", date: w.today }); } },
     { label: "New milestone...", why: whyNotMilestone(rights), run: () => { setPrefs({ details: true }); ui.showThing({ kind: "newMilestone", date: w.today }); } },
     { label: "Copy deadlines...", run: () => ui.showSheet({ kind: "deadlines" }) },
+    { label: "Save as CSV...", why: csvWhy, run: () => void saveListCsv() },
     "-",
     { label: "Read everything again", keys: KEYS.refresh, run: ws.refresh },
   ];
@@ -452,10 +471,11 @@ function Projects() {
     { id: "pm:mine", title: "Go to Mine", also: "my tasks work", module: "pm", run: () => setScope({ kind: "mine" }) },
     { id: "pm:late", title: "Go to Late, everyone", also: "overdue", module: "pm", run: () => setScope({ kind: "late" }) },
     { id: "pm:deadlines", title: "Copy deadlines...", also: "report overdue export", module: "pm", run: () => useUi.getState().showSheet({ kind: "deadlines" }) },
+    { id: "pm:csv", title: "Save the task list as CSV...", also: "export spreadsheet excel download", module: "pm", why: csvWhy, run: () => void saveListCsv() },
     ...VIEW_IDS.map((v) => ({ id: `pm:${v}`, title: `Show ${VIEW_WORD[v].toLowerCase()}`, also: v === "gantt" ? "bars plan" : v === "timeline" ? "plan chain season" : v === "table" ? "list tasks" : v === "productivity" ? "progress statistics velocity" : v === "board" ? "kanban columns" : v === "calendar" ? "month events deadlines" : undefined, module: "pm" as const, run: () => setView(v) })),
     task && { id: "pm:done", title: task.status === "done" ? "Mark not done" : "Mark done", fact: task.title, keys: "Mod+Enter", module: "pm", run: () => toggleDone([task]) },
     task && { id: "pm:delete", title: "Delete...", fact: task.title, module: "pm", run: () => askDelete([task]) },
-  ], [noCreate, newTask, setScope, setView, task]);
+  ], [noCreate, newTask, setScope, setView, task, csvWhy, groups, title]);
 
   /* ---------- sidebar ---------- */
   // Classic lets each person reorder the Views list and keeps it in `helios:viewOrder`; both looks read it.
