@@ -60,7 +60,7 @@ export function General({ s }: P) {
         </Row>
         <Row
           label="When I close the window"
-          note={prefs.closeToTray ? `Helios keeps running. Quit from its icon ${OS === "mac" ? "in the menu bar" : "in the tray"}.` : "Helios quits. SolidWorks loses its add-in until Helios is opened again."}
+          note={`${prefs.closeToTray ? `Helios keeps running. Quit from its icon ${OS === "mac" ? "in the menu bar" : "in the tray"}.` : "Helios quits. SolidWorks loses its add-in until Helios is opened again."} When something is not saved, quitting asks first.`}
           error={trayError}
         >
           <Segmented<"tray" | "quit">

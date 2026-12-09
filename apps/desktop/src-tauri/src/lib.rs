@@ -10,6 +10,8 @@ mod plugins;
 mod sim;
 // Remembered window size, position and maximised (tauri-plugin-window-state).
 mod window_place;
+// Quit asks the page about unsaved work first (tray Quit, close-as-quit).
+mod quit;
 
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
@@ -322,7 +324,7 @@ pub fn run() {
                     .menu(&menu)
                     .on_menu_event(|app, e| match e.id().as_ref() {
                         "open" => show_main(app),
-                        "quit" => bridge::leave_when_idle(app, |app| app.exit(0)),
+                        "quit" => quit::ask(app),
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
@@ -388,8 +390,13 @@ pub fn run() {
                 if to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if !quit::leaving() {
+                    // Close means quit: the page is asked about unsaved work
+                    // first (quit.rs), and that quits when it may.
+                    api.prevent_close();
+                    quit::ask(window.app_handle());
                 }
-                // else: let the close proceed — last window gone, app exits.
+                // else: leaving already, let the close proceed.
             }
         })
         .on_page_load(|window, payload| {
@@ -409,6 +416,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
             boot_show,
+            quit::quit_answer,
+            quit::quit_settle,
             set_window_background,
             commands::load_csv::load_csv,
             commands::restart::helios_relaunch,

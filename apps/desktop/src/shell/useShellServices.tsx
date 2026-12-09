@@ -18,6 +18,7 @@ import type { SettingsTab } from "../components/SettingsDialog";
 export type SettingsAsk = SettingsTab | "appearance" | "vault" | "account";
 import { getPrefs, usePrefs } from "../lib/prefs";
 import { applyTextSize, stepTextSize, textSizeKey } from "../lib/text-size";
+import { useQuitAsk } from "./quit-ask";
 import { IS_MAC } from "../lib/platform";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../lib/show-file";
 import { useOpenInLogs } from "../lib/open-in-logs";
@@ -56,6 +57,8 @@ export function useShellServices() {
   useEffect(() => {
     applyTheme(prefs.theme);
   }, [prefs.theme]);
+  // Quit asks about unsaved work first (src-tauri/src/quit.rs).
+  useQuitAsk();
   // Text size (Settings, Appearance; Ctrl+= / Ctrl+- / Ctrl+0): the whole window is zoomed.
   useEffect(() => {
     void applyTextSize(prefs.textSize);
