@@ -39,6 +39,8 @@ export type Ask =
   | { kind: "throwaway"; fileId: FileId }
   | { kind: "discard"; fileId: FileId }
   | { kind: "revision"; fileId: FileId }
+  /** One number, or each its next, on the newest version of several. */
+  | { kind: "revisions"; ids: readonly FileId[] }
   | { kind: "deleteHeld"; ids: readonly FileId[]; folder?: Folder; held: { file: VaultFile; who: string }[]; /** Mine and edited: an undo offers these back. */ kept?: readonly FileId[] };
 
 export interface Browser {

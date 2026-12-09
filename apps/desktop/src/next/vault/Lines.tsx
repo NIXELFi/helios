@@ -834,6 +834,7 @@ export function Asks() {
   const a = b.ask;
   if (!a) return null;
   if (a.kind === "deleteHeld") return <HeldAsk a={a} />;
+  if (a.kind === "revisions") return <RevisionsAsk ids={a.ids} />;
   const file = b.v.fileById.get(a.fileId);
   if (!file) return null;
   if (a.kind === "throwaway") return <ThrowAsk file={file} />;
@@ -923,6 +924,42 @@ function RevisionAsk({ file }: { file: VaultFile }) {
     >
       <p>v{num} gets the number for good, for everyone. It cannot be removed.</p>
       <span className="nx-vault-dfield"><TextField value={n} onChange={setN} placeholder="Next number" label="Revision number" inputMode="numeric" data-autofocus="" /></span>
+    </ConfirmDialog>
+  );
+}
+
+function RevisionsAsk({ ids }: { ids: readonly string[] }) {
+  const b = useBrowser();
+  const s = useSend();
+  const [n, setN] = useState("");
+  // The versions this is about, as they were when it was asked.
+  const [files] = useState(() => ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f?.latest));
+  const bad = n.trim() !== "" && !/^\d+$/.test(n.trim());
+  return (
+    <ConfirmDialog
+      title={`Set a revision on ${plural(files.length, "file")}?`}
+      confirm="Set revisions"
+      destructive
+      busy={s.busy}
+      error={s.error ?? (bad ? "A revision is a whole number." : null)}
+      onClose={() => b.setAsk(null)}
+      onConfirm={async () => {
+        if (bad) return;
+        const num = n.trim() ? Number(n.trim()) : null;
+        // One after another: each is its own write, and one refused does not stop the rest.
+        const out = await s.send(async () => {
+          const r: { file: VaultFile; ok: boolean; text: string }[] = [];
+          for (const f of files) r.push({ file: f, ...(await b.v.verbs.setRevision(f.id, num, f.latest_version_id)) });
+          return r;
+        });
+        const failed = out.filter((x) => !x.ok);
+        if (failed.length === out.length && failed[0]) return s.setError(named(failed[0].file.name, failed[0].text));
+        b.setAsk(null);
+        b.say(failed[0] ? { text: `Set a revision on ${out.length - failed.length} of ${out.length}. ${named(failed[0].file.name, failed[0].text)}`, tone: "error" } : `Set a revision on ${plural(out.length, "file")}.`);
+      }}
+    >
+      <p>The newest version of each gets the number for good, for everyone. It cannot be removed.</p>
+      <span className="nx-vault-dfield"><TextField value={n} onChange={setN} placeholder="Each its next number" label="Revision number" inputMode="numeric" data-autofocus="" /></span>
     </ConfirmDialog>
   );
 }
