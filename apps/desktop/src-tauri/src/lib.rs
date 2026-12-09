@@ -8,6 +8,8 @@ mod commands;
 mod plugins;
 // The driver-in-loop simulator: launching it, and reading the runs it files.
 mod sim;
+// Remembered window size, position and maximised (tauri-plugin-window-state).
+mod window_place;
 
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
@@ -56,7 +58,7 @@ fn boot_show(window: tauri::WebviewWindow, light: bool, next: bool) {
     if window.is_visible().unwrap_or(false) {
         return;
     }
-    let _ = window.show();
+    window_place::show(&window);
     let _ = window.set_focus();
 }
 
@@ -87,7 +89,7 @@ fn set_window_background(window: tauri::WebviewWindow, light: bool, next: bool) 
 pub(crate) fn show_main(app: &tauri::AppHandle) {
     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
+        window_place::show(&w);
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
@@ -219,7 +221,7 @@ pub fn run() {
                     // nothing.
                     let _ = window.emit("helios://open-files", &helios_paths);
                     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let _ = window.show();
+                    window_place::show(&window);
                     let _ = window.unminimize();
                     let _ = window.set_focus();
                 } else if let Some(state) = app.try_state::<PendingOpenFiles>() {
@@ -240,6 +242,9 @@ pub fn run() {
                 show_main(app);
             }
         }))
+        // Saves the main window's size/position/maximised; restoring it is
+        // window_place::restore in setup (it must not show the hidden window).
+        .plugin(window_place::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -260,6 +265,11 @@ pub fn run() {
         // inert until a plugin is installed (the A dev example still uses srcDoc).
         .register_uri_scheme_protocol("plugin", plugins::protocol::handle)
         .setup(move |app| {
+            // First, before anything can show the window: put it back where
+            // it was left (or fit the first launch on this screen).
+            if let Some(w) = app.get_webview_window("main") {
+                window_place::restore(&w);
+            }
             // Best-effort: a bridge failure (e.g. port bind) must never stop the
             // app from launching. The add-in degrades to "Helios not reachable".
             // Only Windows has anything that talks to it; on Linux the token file
@@ -359,7 +369,7 @@ pub fn run() {
                             if !BOOT_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst)
                                 && !w.is_visible().unwrap_or(false)
                             {
-                                let _ = w.show();
+                                window_place::show(&w);
                                 let _ = w.set_focus();
                             }
                         });

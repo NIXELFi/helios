@@ -10,6 +10,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:webview:allow-set-webview-focus",
+    "window-state:allow-save-window-state",
     "core:path:default",
     "core:path:allow-resolve-directory",
     "core:path:allow-resolve",
