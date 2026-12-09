@@ -123,8 +123,12 @@ export interface ProjectsUi {
   prefs: Prefs;
   setPrefs: (p: Partial<Prefs>) => void;
   filter: TaskFilter;
+  /** Set by the app (a link, a scope switch): not kept. */
   setFilter: (p: Partial<TaskFilter>) => void;
   clearFilter: () => void;
+  /** Picked in the filter bar: kept for this account (keepFilterFor). */
+  pickFilter: (p: Partial<TaskFilter>) => void;
+  pickClear: () => void;
   selection: Selection;
   select: (s: Selection) => void;
   reach: ReachSpec | null;
@@ -164,8 +168,9 @@ export interface ProjectsUi {
 
 const GCAL_KEY = "helios:pm:calendarShowGcal";
 
-/** The filter bar is kept between visits and launches; the search words are not. */
-const FILTER_KEY = "helios:next:pm:filter";
+/** What the person picks in the filter bar is kept between visits and launches, per account; the search words are not. */
+const filterKey = (uid: string) => `helios:next:pm:filter:${uid}`;
+let filterUser: string | null = null;
 const ONLY: readonly Only[] = ["late", "week", "blocked", "unowned", "undated", "review", "longest"];
 /** A stored filter mended into today's shape; anything unknown falls back to no filter. */
 export function migrateFilter(raw: unknown): TaskFilter {
@@ -188,13 +193,19 @@ export function migrateFilter(raw: unknown): TaskFilter {
   };
 }
 const putFilter = (filter: TaskFilter): TaskFilter => {
-  writeStored(FILTER_KEY, { ...filter, q: "" });
+  if (filterUser) writeStored(filterKey(filterUser), { ...filter, q: "" });
   return filter;
 };
+/** Signed in as `uid` (Projects on screen): that account's kept filter, once. */
+export function keepFilterFor(uid: string | null): void {
+  if (uid === filterUser) return;
+  filterUser = uid;
+  useUi.setState({ filter: uid ? migrateFilter(readStored<unknown>(filterKey(uid), {})) : NO_FILTER });
+}
 
 let noteSeq = 1;
 const initial = () => ({
-  filter: migrateFilter(readStored<unknown>(FILTER_KEY, {})),
+  filter: NO_FILTER,
   selection: NO_SELECTION,
   reach: null,
   trial: null,
@@ -219,8 +230,10 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     set({ prefs });
     writeStored(PREFS_KEY, prefs);
   },
-  setFilter: (p) => set({ filter: putFilter({ ...get().filter, ...p }) }),
-  clearFilter: () => set({ filter: putFilter({ ...NO_FILTER, done: get().filter.done }) }),
+  setFilter: (p) => set({ filter: { ...get().filter, ...p } }),
+  clearFilter: () => set({ filter: { ...NO_FILTER, done: get().filter.done } }),
+  pickFilter: (p) => set({ filter: putFilter({ ...get().filter, ...p }) }),
+  pickClear: () => set({ filter: putFilter({ ...NO_FILTER, done: get().filter.done }) }),
   select: (selection) => set({ selection, ...(selection.ids.size > 0 ? { thing: null } : {}) }),
   openReach: (reach) => {
     const old = get().reach;
@@ -324,6 +337,7 @@ export function keepDone(id: string, on: boolean): void {
 export function resetProjectsUi(): void {
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
+  filterUser = null;
   useUi.setState(initial());
 }
 

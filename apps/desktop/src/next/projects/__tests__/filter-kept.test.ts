@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { NO_FILTER } from "../model/tasks";
-import { migrateFilter, resetProjectsUi, useUi } from "../state";
+import { keepFilterFor, migrateFilter, resetProjectsUi, useUi } from "../state";
 
 beforeEach(() => {
   localStorage.clear();
   resetProjectsUi();
 });
 
-describe("the Projects filter is kept between visits", () => {
-  test("a filter set now is there after leaving and coming back, without the search words", () => {
-    useUi.getState().setFilter({ status: ["blocked"], only: "late", done: false, q: "brake" });
+describe("the Projects filter is kept between visits, per account", () => {
+  test("a filter picked in the bar is there after leaving and coming back, without the search words", () => {
+    keepFilterFor("u1");
+    useUi.getState().pickFilter({ status: ["blocked"], only: "late", done: false, q: "brake" });
     resetProjectsUi();
+    keepFilterFor("u1");
     const f = useUi.getState().filter;
     expect(f.status).toEqual(["blocked"]);
     expect(f.only).toBe("late");
@@ -18,10 +20,31 @@ describe("the Projects filter is kept between visits", () => {
     expect(f.q).toBe("");
   });
 
-  test("Clear is kept too", () => {
-    useUi.getState().setFilter({ team: ["sus"] });
-    useUi.getState().clearFilter();
+  test("another account does not get it", () => {
+    keepFilterFor("u1");
+    useUi.getState().pickFilter({ status: ["blocked"] });
     resetProjectsUi();
+    keepFilterFor("u2");
+    expect(useUi.getState().filter).toEqual(NO_FILTER);
+  });
+
+  test("a filter set for you (a link to one person's work, a scope switch) is not kept", () => {
+    keepFilterFor("u1");
+    useUi.getState().pickFilter({ team: ["sus"] });
+    useUi.getState().clearFilter();
+    useUi.getState().setFilter({ who: "someone", done: false });
+    resetProjectsUi();
+    keepFilterFor("u1");
+    expect(useUi.getState().filter.team).toEqual(["sus"]);
+    expect(useUi.getState().filter.who).toBeNull();
+  });
+
+  test("Clear in the bar is kept", () => {
+    keepFilterFor("u1");
+    useUi.getState().pickFilter({ team: ["sus"] });
+    useUi.getState().pickClear();
+    resetProjectsUi();
+    keepFilterFor("u1");
     expect(useUi.getState().filter).toEqual(NO_FILTER);
   });
 

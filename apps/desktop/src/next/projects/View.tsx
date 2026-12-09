@@ -28,7 +28,7 @@ import { DeadlinesSheet, DeleteDialog, NewTaskSheet, RemoveSubteamSheet, SeasonS
 import { TaskPane } from "./parts/TaskPane";
 import { EventPane, GcalPane, MilestonePane } from "./parts/ThingPane";
 import { VIEW_IDS, loadViewOrder, saveViewOrder, VIEW_WORD, hasPane, isTaskView, migratePlace, normalizeView, recalledView, rememberView, scopeKeyOf, type PmPlace, type Scope, type View } from "./place";
-import { DEFAULT_TABLE_COLUMNS, groupByOf, groupShut, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
+import { DEFAULT_TABLE_COLUMNS, groupByOf, groupShut, keepFilterFor, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
 import { Pick } from "./parts/Bar";
 import { Board } from "./views/Board";
 import { Calendar } from "./views/Calendar";
@@ -115,6 +115,9 @@ function Projects() {
   const title = scope.kind === "mine" ? "Mine" : scope.kind === "late" ? "Late, everyone" : scope.kind === "car" ? "All subteams" : (subteam?.name ?? "Projects");
 
   const ui = useUi();
+  // This account's kept filter, before anything below sets one for a link.
+  const filterUid = usePmStore((s) => s.currentUserId);
+  useEffect(() => keepFilterFor(filterUid), [filterUid]);
   const { prefs, setPrefs, selection, select, trial, thing } = ui;
   const by: GroupBy = groupByOf(view, prefs);
   const w = useWork(scope, by, view === "table");
@@ -586,7 +589,7 @@ function Projects() {
       default:
     }
     if (emptyScope) return <EmptyScope scope={scope} name={title} unowned={mine[0] ? tasks.filter((t) => isOpen(t) && t.subteam_id === mine[0]!.id && !t.owner_id && (t.owners ?? []).length === 0).length : 0} teamName={mine[0]?.name ?? null} onShow={() => { setScope({ kind: "subteam", id: mine[0]!.id }); useUi.getState().setFilter({ who: "-" }); }} why={noCreate} onNew={() => newTask()} />;
-    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={ui.clearFilter}>Show all</Button>}>No task here passes the filters.</Empty>;
+    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={ui.pickClear}>Show all</Button>}>No task here passes the filters.</Empty>;
     if (view === "table") return <Table ref={list} work={w} groups={groups} onOpenTask={openTask} onGoTo={goToTeamOf} />;
     if (view === "board") return <Board work={w} groups={groups} by={by} onOpenTask={openTask} onGoTo={goToTeamOf} defaults={newTaskDefaults} />;
     if (view === "timeline") return <Timeline ref={tl} work={w} groups={groups} teams={carRows} tableWidth={tableW} onOpenTask={openTask} onOpenTeam={(id) => setScope({ kind: "subteam", id })} onGoTo={goToTeamOf} onMilestone={onMilestone} />;
