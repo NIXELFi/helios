@@ -504,6 +504,51 @@ export function riskOf(v: Browser["v"], files: readonly VaultFile[]): Risk {
   return r;
 }
 const isRisky = (r: Risk): boolean => r.edited.length + r.open.length + r.drafts.length > 0;
+
+/** At most this many files are deleted without the line; more always ask. */
+export const QUICK_DELETE_MAX = 3;
+/**
+ * Why a delete must ask first, or null when the line would only say "it stays in
+ * Deleted": nobody has it (not someone else, not me, whose check out would end),
+ * nothing here is in no version or unsaved, and it is a few files. Whether an
+ * assembly uses it is asked of the server after this (deleteOrAsk).
+ */
+export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states">, ids: readonly string[]): string | null {
+  if (!ids.length || ids.length > QUICK_DELETE_MAX) return "many";
+  const files = ids.map((id) => v.fileById.get(id));
+  if (files.some((f) => !f)) return "gone";
+  for (const f of files as VaultFile[]) {
+    const st = v.states.get(f.id);
+    if (!st) return "unknown";
+    // "asking": the lock list has not answered, so nobody is not known.
+    if (st.who !== "nobody") return st.who === "me" ? "mine" : "held";
+    if (st.saved !== "saved") return "open";
+    if (st.draft || st.unproven || !["current", "behind", "notHere"].includes(st.here)) return "only here";
+  }
+  return null;
+}
+
+/**
+ * Delete at once with Undo when nothing is lost by it (quickDeleteWhyNot) and no
+ * assembly uses it now; anything else, or any doubt, opens the delete line as before.
+ */
+export async function deleteOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  const ask = () => b.openLine({ kind: "delete", ids });
+  if (quickDeleteWhyNot(b.v, ids) || !b.whereUsed) return ask();
+  let used = true;
+  try {
+    used = (await Promise.all(ids.map((id) => b.whereUsed!(id)))).some((rows) => rows.length > 0);
+  } catch {
+    // Not known: ask, the line says where it is used or that it could not tell.
+  }
+  // Looked at again after the wait: someone may have taken it meanwhile.
+  const now = vaultStore.get();
+  if (used || !now || quickDeleteWhyNot(now, ids)) return ask();
+  const r = await b.v.verbs.deleteFiles(ids);
+  const bad = r.result?.outcomes.filter((o) => o.kind === "failed") ?? [];
+  if (!r.done.length) return b.say({ text: bad[0] ? refusal(bad[0].reason, bad[0].name) : r.result?.stopped ? "Stopped. Nothing was deleted." : "Nothing was deleted.", tone: "error" });
+  b.say(undoDelete(b, r, ids));
+}
 function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   if (!isRisky(r)) return null;
   const n = r.edited.length;

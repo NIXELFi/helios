@@ -85,6 +85,8 @@ export interface Browser {
   setNotes: (on: boolean) => void;
   pins: readonly FolderId[];
   setPin: (id: FolderId, on: boolean) => void;
+  /** The assemblies that use a file now (a server read). Absent in tests: a delete then always asks. */
+  whereUsed?: (id: FileId) => Promise<readonly { parentFileId: FileId }[]>;
   /** Open the Assembly view on this assembly. Absent in tests. */
   showAssembly?: (id: FileId) => void;
 }

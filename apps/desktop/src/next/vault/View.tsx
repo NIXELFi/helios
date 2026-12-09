@@ -40,7 +40,8 @@ import { FileInspector, LocalInspector } from "./FileInspector";
 import { FolderInspector } from "./FolderInspector";
 import { PlanInspector } from "./PlanInspector";
 import { DayStrip, HERE, VersionStrip } from "./VersionStrip";
-import { Asks, DeleteLine, MoveLine, NameLine, movedNote } from "./Lines";
+import { Asks, DeleteLine, MoveLine, NameLine, deleteOrAsk, movedNote } from "./Lines";
+import { fetchWhereUsed } from "../../modules/vault/data/useReferences";
 import { DeletedInspector, DeletedPane } from "./DeletedPane";
 import { EVERYONE_BY, EVERYONE_SORT, EveryonePane, useEveryoneArranged } from "./EveryonePane";
 import { About } from "./About";
@@ -470,6 +471,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     scrub, setScrub, viewer, openViewer, say, get: getFiles, checkOut, pickRows, filesOf, rowById: (id) => rows?.byId.get(id), notes, setNotes, pins,
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
     showAssembly: (id) => { setAsmAsk({ id }); setView("assembly"); },
+    whereUsed: (id) => fetchWhereUsed(contextClient, id),
   };
 
   bNow.current = b;
@@ -728,6 +730,7 @@ function BrowserView({ v }: { v: VaultServices }) {
       else if (ids.length) {
         const why = deleteWhy(v, ids.map((id) => v.states.get(id)!).filter(Boolean));
         if (why) say({ text: `${why}.`, tone: "error" });
+        else if (bNow.current) void deleteOrAsk(bNow.current, ids);
         else openLine({ kind: "delete", ids });
       }
       return true;
