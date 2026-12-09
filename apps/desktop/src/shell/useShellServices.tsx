@@ -14,6 +14,8 @@ import { useBridgeSync } from "../modules/vault/data/useBridgeSync";
 import { useOrgAccess } from "./useOrgAccess";
 import { usePurchasingAlerts } from "../modules/purchasing/lib/usePurchasingAlerts";
 import type { SettingsTab } from "../components/SettingsDialog";
+/** Classic's tabs, and the panes only the new look has (classic opens General for those). */
+export type SettingsAsk = SettingsTab | "appearance" | "vault" | "account";
 import { getPrefs, usePrefs } from "../lib/prefs";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../lib/show-file";
 import { useOpenInLogs } from "../lib/open-in-logs";
@@ -55,7 +57,7 @@ export function useShellServices() {
   // Modules whose charts read colors at draw time remount on a theme change.
   const themeVersion = useThemeVersion();
   // App Settings dialog (Ctrl/Cmd+, · user pill · rail gear · Vault settings link).
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsAsk | null>(null);
   const updater = useUpdater();
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("dev");
@@ -183,7 +185,7 @@ export function useShellServices() {
       }
     }
     function onOpen(e: Event) {
-      const tab = (e as CustomEvent<SettingsTab | undefined>).detail;
+      const tab = (e as CustomEvent<SettingsAsk | undefined>).detail;
       setSettingsTab(tab ?? "general");
     }
     window.addEventListener("keydown", onKey);

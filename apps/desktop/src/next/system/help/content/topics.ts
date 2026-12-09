@@ -44,6 +44,7 @@ export const TOPICS: readonly HelpTopic[] = [
     body: [
       { p: "Press [[search]] anywhere. Type part of a name: a file, a task, a part, a log, a person, or a verb such as check in." },
       { p: "Arrows move, Enter opens. Right-click a result for what else you can do with it." },
+      { p: "Settings are found by name too: type appearance, shortcuts or updates to open that page, check for updates, or dark theme to switch." },
       { p: "In a list, [[filter]] filters what is on screen instead." },
     ],
   },
