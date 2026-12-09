@@ -338,7 +338,7 @@ export const TOPICS: readonly HelpTopic[] = [
     show: { label: "Open Deleted", module: "vault", place: { kind: "deleted" } },
     body: [
       { p: "Delete... moves a file or folder to Deleted, for everyone. It keeps its history there." },
-      { p: "Up to three files that nobody has checked out, that hold nothing that is in no version and that no assembly uses go at once, with Undo. Anything else, and folders, ask in a line first." },
+      { p: "Up to three files that nobody has checked out, that hold nothing that is in no version, were not changed in the last ten minutes and that no assembly uses go at once, with Undo. Parts and assemblies ask while anyone has an assembly checked out, since a reference not yet checked in cannot be seen. Anything else, and folders, ask in a line first." },
       { p: "You can delete a file you have checked out. A role that manages the vault can delete any." },
       { p: "In Deleted, right-click and Put back. It comes back not checked out." },
     ],

@@ -6,7 +6,7 @@ import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useWhereUsed, type WhereUsedRow } from "../../modules/vault/data/useReferences";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Ask, type Browser, type Line } from "./ctx";
-import { hasEdits, isCad, type FileState } from "./state";
+import { hasEdits, isAssembly, isCad, type FileState } from "./state";
 import { jobWhy, useFileJob } from "./services/jobs";
 import { vaultStore } from "./services/store";
 import { useSavedAt } from "./useSavedAt";
@@ -507,17 +507,28 @@ const isRisky = (r: Risk): boolean => r.edited.length + r.open.length + r.drafts
 
 /** At most this many files are deleted without the line; more always ask. */
 export const QUICK_DELETE_MAX = 3;
+/** A file checked in or added this recently always asks. */
+export const QUICK_DELETE_RECENT_MS = 10 * 60_000;
+/** Deletes under way, by file: a second press (key repeat) does nothing while the first runs. */
+const deleting = new Set<string>();
 /**
  * Why a delete must ask first, or null when the line would only say "it stays in
  * Deleted": nobody has it (not someone else, not me, whose check out would end),
  * nothing here is in no version or unsaved, and it is a few files. Whether an
  * assembly uses it is asked of the server after this (deleteOrAsk).
  */
-export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states">, ids: readonly string[]): string | null {
+export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states"> & { files?: readonly VaultFile[] | null }, ids: readonly string[], now = Date.now()): string | null {
   if (!ids.length || ids.length > QUICK_DELETE_MAX) return "many";
   const files = ids.map((id) => v.fileById.get(id));
   if (files.some((f) => !f)) return "gone";
+  // Where-used sees only checked-in references. A part or assembly may be in an
+  // assembly somebody has checked out and not checked in yet: ask while any is out.
+  const assemblyOut = () => (v.files ?? [...v.fileById.values()]).some((f) => isAssembly(f.name) && (v.states.get(f.id)?.who ?? "nobody") !== "nobody");
   for (const f of files as VaultFile[]) {
+    // Just added or checked in: it may be what someone is working with right now.
+    const at = Math.max(Date.parse(f.latest?.created_at ?? "") || 0, Date.parse(f.created_at ?? "") || 0);
+    if (now - at < QUICK_DELETE_RECENT_MS) return "recent";
+    if (/\.(sldprt|sldasm)$/i.test(f.name) && assemblyOut()) return "assembly out";
     const st = v.states.get(f.id);
     if (!st) return "unknown";
     // "asking": the lock list has not answered, so nobody is not known.
@@ -533,6 +544,15 @@ export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states">, 
  * assembly uses it now; anything else, or any doubt, opens the delete line as before.
  */
 export async function deleteOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  if (ids.some((id) => deleting.has(id))) return;
+  for (const id of ids) deleting.add(id);
+  try {
+    await quickOrAsk(b, ids);
+  } finally {
+    for (const id of ids) deleting.delete(id);
+  }
+}
+async function quickOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
   const ask = () => b.openLine({ kind: "delete", ids });
   if (quickDeleteWhyNot(b.v, ids) || !b.whereUsed) return ask();
   let used = true;

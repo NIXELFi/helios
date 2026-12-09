@@ -67,3 +67,42 @@ describe("delete from the menu", () => {
     expect(deleteFiles).not.toHaveBeenCalled();
   });
 });
+
+describe("review fixes", () => {
+  const base = (extra: Record<string, unknown> = {}) => {
+    const files = [
+      { id: "a", name: "a.SLDPRT", created_at: "2026-11-01T00:00:00Z", latest: { version_num: 2, created_at: "2026-11-01T00:00:00Z" } },
+      { id: "pdf", name: "spec.pdf", created_at: "2026-11-01T00:00:00Z", latest: { version_num: 1, created_at: "2026-11-01T00:00:00Z" } },
+      { id: "asm", name: "top.SLDASM", created_at: "2026-11-01T00:00:00Z", latest: { version_num: 4, created_at: "2026-11-01T00:00:00Z" } },
+    ];
+    return { files, fileById: new Map(files.map((f) => [f.id, f])), states: new Map([["a", st()], ["pdf", st()], ["asm", st()]]), ...extra } as never;
+  };
+  const NOW = Date.parse("2026-12-09T12:00:00Z");
+  it("a part asks first while anyone has an assembly checked out (a reference not checked in is not seen)", () => {
+    const v = base();
+    (v as { states: Map<string, unknown> }).states.set("asm", st({ who: "other" }));
+    expect(quickDeleteWhyNot(v, ["a"], NOW)).toBe("assembly out");
+    // A file no assembly can use is not held by that.
+    expect(quickDeleteWhyNot(v, ["pdf"], NOW)).toBeNull();
+  });
+  it("a file checked in or added in the last ten minutes asks first", () => {
+    const v = base();
+    (v as { fileById: Map<string, { latest: { created_at: string } }> }).fileById.get("pdf")!.latest.created_at = "2026-12-09T11:55:00Z";
+    expect(quickDeleteWhyNot(v, ["pdf"], NOW)).toBe("recent");
+  });
+  it("pressing Delete again while the first is under way does nothing more", async () => {
+    const v = vault({ a: st() });
+    h.now = v;
+    let release!: () => void;
+    const whereUsed = vi.fn(() => new Promise<[]>((r) => { release = () => r([]); }));
+    const deleteFiles = vi.fn(async (ids: readonly string[]) => ({ done: [...ids], result: null }));
+    const b = { v: { ...(v as object), verbs: { deleteFiles } }, openLine: vi.fn(), say: vi.fn(), whereUsed } as unknown as Browser;
+    const first = deleteOrAsk(b, ["a"]);
+    await deleteOrAsk(b, ["a"]);
+    release();
+    await first;
+    expect(whereUsed).toHaveBeenCalledTimes(1);
+    expect(deleteFiles).toHaveBeenCalledTimes(1);
+    expect(b.say).toHaveBeenCalledTimes(1);
+  });
+});

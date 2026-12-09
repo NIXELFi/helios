@@ -42,7 +42,7 @@ follow [semver](https://semver.org/).
 ### Changed
 - **The window opens where you left it.** Helios remembers its size, place and whether it was maximised. A place on a monitor that is no longer there comes back onto the main screen, and a size too big for this screen is shrunk to fit (the first launch on a 1366x768 laptop now fits).
 - **The Projects filter is kept** between visits and launches (not the words typed in the search field).
-- **Vault: deleting a few files nobody has goes at once, with Undo.** Up to three files that nobody has checked out, that hold nothing that is in no version, are not open and are used by no assembly are moved to Deleted without the line; Undo puts them back. Anything else, and folders, still ask first.
+- **Vault: deleting a few files nobody has goes at once, with Undo.** Up to three files that nobody has checked out, that hold nothing that is in no version, are not open, were not changed in the last ten minutes and are used by no assembly are moved to Deleted without the line; Undo puts them back. The menu then says "Delete" without the dots. Parts and assemblies still ask while anyone has an assembly checked out, because a reference that is not checked in yet cannot be seen. Anything else, and folders, still ask first.
 - **Vault: the list filter finds SolidWorks properties** too, such as part number, material and description, once they are read (the first time you type in the filter). `material=6061` asks one property.
 - **Notes remembers** which folders were open and the last search, for each notes folder.
 

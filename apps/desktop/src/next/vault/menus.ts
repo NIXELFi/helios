@@ -17,7 +17,7 @@ import { vaultStore } from "./services/store";
 import { jobsStore } from "./services/jobs";
 import { runText } from "./services/verbs";
 import { quickCheckOut } from "./plan";
-import { deleteOrAsk } from "./Lines";
+import { deleteOrAsk, quickDeleteWhyNot } from "./Lines";
 import { bytesWhy } from "./guards";
 import { IS_WINDOWS } from "../../lib/platform";
 import { named, refusal } from "./words";
@@ -104,7 +104,7 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
     { label: "Copy vault path", run: () => copy(b, vaultPath, "Path") },
     path ? { label: `Copy path on this computer`, run: () => copy(b, path, "Path") } : null,
     { label: "Move...", why: busy ?? moveWhy(v), run: () => b.openLine({ kind: "move", ids: [f.id] }) },
-    { label: WORDS.moveToTrash, keys: KEYS.trash, why: busy ?? deleteWhy(v, [s]), run: () => void deleteOrAsk(b, [f.id]) },
+    { label: quickDeleteWhyNot(v, [f.id]) ? WORDS.moveToTrash : "Delete", keys: KEYS.trash, why: busy ?? deleteWhy(v, [s]), run: () => void deleteOrAsk(b, [f.id]) },
   ];
 }
 
@@ -165,7 +165,7 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
     here.length ? { label: here.length === files.length ? "Copy paths on this computer" : `Copy ${here.length} paths on this computer`, run: () => copy(b, here.join("\n"), "Paths") } : null,
     "-",
     { label: "Move...", why: moveWhy(v), run: () => b.openLine({ kind: "move", ids: files.map((f) => f.id) }) },
-    { label: WORDS.moveToTrash, keys: KEYS.trash, why: deleteWhy(v, states), run: () => void deleteOrAsk(b, files.map((f) => f.id)) },
+    { label: quickDeleteWhyNot(v, files.map((f) => f.id)) ? WORDS.moveToTrash : "Delete", keys: KEYS.trash, why: deleteWhy(v, states), run: () => void deleteOrAsk(b, files.map((f) => f.id)) },
   ];
 }
 

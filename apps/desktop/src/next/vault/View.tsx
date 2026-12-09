@@ -727,7 +727,8 @@ function BrowserView({ v }: { v: VaultServices }) {
   const onListKey = (e: React.KeyboardEvent, lead: Row | null): boolean | void => {
     const mac = KEYS.trash === "Mod+Backspace";
     if ((mac && e.metaKey && e.key === "Backspace") || (!mac && e.key === "Delete")) {
-      if (!sel.hand) return true;
+      // A held key repeats: one press is one delete.
+      if (!sel.hand || e.repeat) return true;
       const ids = filesOf([...sel.ids].filter((id) => !id.startsWith("folder:"))).map((f) => f.id);
       const onlyFolder = sel.ids.size === 1 && lead?.kind === "folder" ? lead.folder : null;
       e.preventDefault();
@@ -735,7 +736,8 @@ function BrowserView({ v }: { v: VaultServices }) {
       else if (ids.length) {
         const why = deleteWhy(v, ids.map((id) => v.states.get(id)!).filter(Boolean));
         if (why) say({ text: `${why}.`, tone: "error" });
-        else if (bNow.current) void deleteOrAsk(bNow.current, ids);
+        // Folders in the selection: the line, which says what is left out, as before.
+        else if (bNow.current && ![...sel.ids].some((id) => id.startsWith("folder:"))) void deleteOrAsk(bNow.current, ids);
         else openLine({ kind: "delete", ids });
       }
       return true;
