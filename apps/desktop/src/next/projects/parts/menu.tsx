@@ -3,7 +3,7 @@ import { usePmStore } from "@pm/lib/pmStore";
 import { PRIORITY_ORDER, PRIORITY_WORD } from "@pm/lib/labels";
 import { wouldCreateCycle } from "@pm/lib/taskGraph";
 import { KEYS, MonthGrid, OS, openPopover, plural, type MenuItem } from "../../kit";
-import { addWaiting, ask, askDelete, change, getRights, setDates, setField, setOwner, toggleDone } from "../actions";
+import { addWaiting, ask, askDelete, change, duplicateTask, getRights, setDates, setField, setOwner, toggleDone } from "../actions";
 import { ownerIds, shiftDates } from "../model/tasks";
 import { whyNotCreate, whyNotDelete, whyNotEdit } from "../model/rules";
 import { useUi } from "../state";
@@ -49,6 +49,7 @@ export function taskMenu(tasks: readonly TaskRow[], o: { open?: (t: TaskRow) => 
       },
     },
     one && { label: "New subtask...", why: whyNotCreate(rights), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { parentId: one.id, subteamId: one.subteam_id, subsystemId: one.subsystem_id } }) },
+    one && { label: "Duplicate", why: whyNotCreate(rights), run: () => void duplicateTask(one) },
     asked && { label: "Ask...", run: () => ask(one) },
     "-",
     one && o.goTo && { label: `Show in ${one.subteam?.name ?? "its subteam"}`, run: () => o.goTo!(one) },
