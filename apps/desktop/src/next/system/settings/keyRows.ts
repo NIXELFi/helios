@@ -66,6 +66,20 @@ export const KEY_GROUPS: KeyGroup[] = [
     ],
   },
   { title: "Agora", rows: [k("Approve", "y"), k("Decline", "n"), k("Clear the mark", "Delete")] },
+  {
+    title: "CFD",
+    rows: [
+      k("Curves, Waves, Studies, Lap, Inputs", "Mod+1", "Mod+5"), k("Run", "Mod+Enter"), k("Stop", "Mod+."), k("Save", "Mod+S"), k("Save a copy", "Mod+Shift+S"), k("Open a design", "Mod+O"),
+      k("Play the waves", " "), k("Compare with", "r"),
+    ],
+  },
+  { title: "Sim", rows: [k("Play the lap", " "), k("Open in Logs", "l"), k("Watch the replay", "w")] },
+  {
+    title: "Notes",
+    rows: [
+      k("Find a note", "Mod+O"), k("Filter the notes", "Mod+Shift+F"), k("Read, graph", "Mod+1", "Mod+2"), k("Find in the note", "Mod+F"), k("Next, previous found", "Mod+G", "Shift+Mod+G"), k("Read the notes again", "Mod+R"),
+    ],
+  },
 ];
 
 /** The rows of a group that apply now. */
