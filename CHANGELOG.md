@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.12.0] - 2026-12-10
+
 ### Added
 - **Text size.** Settings, Appearance, "Easier to see" now has a text size from 90% to 150%; the whole window grows or shrinks with it. Ctrl+= and Ctrl+- (Cmd on a Mac) change it anywhere, Ctrl+0 goes back to normal.
 - **Quitting asks first when something is not saved.** Quit from the tray, or closing the window when it is set to quit, now lists what is not saved or not finished (a math channel, a CFD design, a vote not sent, a check-in being sent) and offers Quit anyway or Cancel. With nothing open it quits at once, as before. A window that does not answer within 3 seconds is quit anyway. Closing to the tray and restarting for an update are unchanged.
