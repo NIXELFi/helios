@@ -17,6 +17,7 @@ import { vaultStore } from "./services/store";
 import { jobsStore } from "./services/jobs";
 import { runText } from "./services/verbs";
 import { quickCheckOut } from "./plan";
+import { deleteOrAsk, quickDeleteWhyNot } from "./Lines";
 import { bytesWhy } from "./guards";
 import { IS_WINDOWS } from "../../lib/platform";
 import { named, refusal } from "./words";
@@ -103,7 +104,7 @@ export function fileMenu(b: Browser, ids: readonly string[]): MenuItem[] {
     { label: "Copy vault path", run: () => copy(b, vaultPath, "Path") },
     path ? { label: `Copy path on this computer`, run: () => copy(b, path, "Path") } : null,
     { label: "Move...", why: busy ?? moveWhy(v), run: () => b.openLine({ kind: "move", ids: [f.id] }) },
-    { label: WORDS.moveToTrash, keys: KEYS.trash, why: busy ?? deleteWhy(v, [s]), run: () => b.openLine({ kind: "delete", ids: [f.id] }) },
+    { label: quickDeleteWhyNot(v, [f.id]) ? WORDS.moveToTrash : "Delete", keys: KEYS.trash, why: busy ?? deleteWhy(v, [s]), run: () => void deleteOrAsk(b, [f.id]) },
   ];
 }
 
@@ -145,6 +146,10 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
   const states = files.map((f) => v.states.get(f.id)!).filter(Boolean);
   const get = files.filter((f) => ["behind", "notHere"].includes(v.states.get(f.id)?.here ?? ""));
   const quick = quickCheckOutOf(b, files);
+  const here = files.flatMap((f) => { const p = v.states.get(f.id)?.local?.absolutePath; return p ? [p] : []; });
+  const watching = files.every((f) => v.watched.isWatched(f.id));
+  // Set revision is offered where the one-file menu offers it: a version, not a draft.
+  const numbered = files.filter((f) => f.latest && !v.states.get(f.id)?.draft);
   return [
     { head: plural(files.length, "file") },
     get.length ? { label: `Get ${get.length}, ${sizeText(bytesOf(get))}`, why: getWhy(v), run: () => b.get(get.map((f) => f.id), editedOf(b, files)) } : null,
@@ -152,11 +157,15 @@ function manyMenu(b: Browser, ids: readonly string[]): MenuItem[] {
       : { label: "Check out...", why: writeWhy(v), run: () => b.setPlan({ op: "checkout", name: null, ids: files.map((f) => f.id) }) },
     { label: "Check in...", why: writeWhy(v), run: () => b.setPlan({ op: "checkin", name: null, ids: files.map((f) => f.id) }) },
     giveBackItem(b, files.map((f) => f.id)),
+    numbered.length ? { label: numbered.length === files.length ? "Set revisions..." : `Set revisions on ${numbered.length}...`, why: writeWhy(v), run: () => b.setAsk({ kind: "revisions", ids: numbered.map((f) => f.id) }) } : null,
+    { label: "Watch", checked: watching, run: () => { for (const f of files) if (watching) v.watched.unwatch(f.id); else v.watched.watch(f.id); } },
     "-",
     { label: "Copy names", run: () => copy(b, files.map((f) => f.name).join("\n"), "Names") },
+    { label: "Copy vault paths", run: () => copy(b, files.map((f) => [folderNamePath(f.folder_id, v.folders ?? []), f.name].filter(Boolean).join("/")).join("\n"), "Paths") },
+    here.length ? { label: here.length === files.length ? "Copy paths on this computer" : `Copy ${here.length} paths on this computer`, run: () => copy(b, here.join("\n"), "Paths") } : null,
     "-",
     { label: "Move...", why: moveWhy(v), run: () => b.openLine({ kind: "move", ids: files.map((f) => f.id) }) },
-    { label: WORDS.moveToTrash, keys: KEYS.trash, why: deleteWhy(v, states), run: () => b.openLine({ kind: "delete", ids: files.map((f) => f.id) }) },
+    { label: quickDeleteWhyNot(v, files.map((f) => f.id)) ? WORDS.moveToTrash : "Delete", keys: KEYS.trash, why: deleteWhy(v, states), run: () => void deleteOrAsk(b, files.map((f) => f.id)) },
   ];
 }
 

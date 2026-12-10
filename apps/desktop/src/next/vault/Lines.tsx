@@ -6,7 +6,7 @@ import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useWhereUsed, type WhereUsedRow } from "../../modules/vault/data/useReferences";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Ask, type Browser, type Line } from "./ctx";
-import { hasEdits, isCad, type FileState } from "./state";
+import { hasEdits, isAssembly, isCad, type FileState } from "./state";
 import { jobWhy, useFileJob } from "./services/jobs";
 import { vaultStore } from "./services/store";
 import { useSavedAt } from "./useSavedAt";
@@ -504,6 +504,71 @@ export function riskOf(v: Browser["v"], files: readonly VaultFile[]): Risk {
   return r;
 }
 const isRisky = (r: Risk): boolean => r.edited.length + r.open.length + r.drafts.length > 0;
+
+/** At most this many files are deleted without the line; more always ask. */
+export const QUICK_DELETE_MAX = 3;
+/** A file checked in or added this recently always asks. */
+export const QUICK_DELETE_RECENT_MS = 10 * 60_000;
+/** Deletes under way, by file: a second press (key repeat) does nothing while the first runs. */
+const deleting = new Set<string>();
+/**
+ * Why a delete must ask first, or null when the line would only say "it stays in
+ * Deleted": nobody has it (not someone else, not me, whose check out would end),
+ * nothing here is in no version or unsaved, and it is a few files. Whether an
+ * assembly uses it is asked of the server after this (deleteOrAsk).
+ */
+export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states"> & { files?: readonly VaultFile[] | null }, ids: readonly string[], now = Date.now()): string | null {
+  if (!ids.length || ids.length > QUICK_DELETE_MAX) return "many";
+  const files = ids.map((id) => v.fileById.get(id));
+  if (files.some((f) => !f)) return "gone";
+  // Where-used sees only checked-in references. A part or assembly may be in an
+  // assembly somebody has checked out and not checked in yet: ask while any is out.
+  const assemblyOut = () => (v.files ?? [...v.fileById.values()]).some((f) => isAssembly(f.name) && (v.states.get(f.id)?.who ?? "nobody") !== "nobody");
+  for (const f of files as VaultFile[]) {
+    // Just added or checked in: it may be what someone is working with right now.
+    const at = Math.max(Date.parse(f.latest?.created_at ?? "") || 0, Date.parse(f.created_at ?? "") || 0);
+    if (now - at < QUICK_DELETE_RECENT_MS) return "recent";
+    if (/\.(sldprt|sldasm)$/i.test(f.name) && assemblyOut()) return "assembly out";
+    const st = v.states.get(f.id);
+    if (!st) return "unknown";
+    // "asking": the lock list has not answered, so nobody is not known.
+    if (st.who !== "nobody") return st.who === "me" ? "mine" : "held";
+    if (st.saved !== "saved") return "open";
+    if (st.draft || st.unproven || !["current", "behind", "notHere"].includes(st.here)) return "only here";
+  }
+  return null;
+}
+
+/**
+ * Delete at once with Undo when nothing is lost by it (quickDeleteWhyNot) and no
+ * assembly uses it now; anything else, or any doubt, opens the delete line as before.
+ */
+export async function deleteOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  if (ids.some((id) => deleting.has(id))) return;
+  for (const id of ids) deleting.add(id);
+  try {
+    await quickOrAsk(b, ids);
+  } finally {
+    for (const id of ids) deleting.delete(id);
+  }
+}
+async function quickOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  const ask = () => b.openLine({ kind: "delete", ids });
+  if (quickDeleteWhyNot(b.v, ids) || !b.whereUsed) return ask();
+  let used = true;
+  try {
+    used = (await Promise.all(ids.map((id) => b.whereUsed!(id)))).some((rows) => rows.length > 0);
+  } catch {
+    // Not known: ask, the line says where it is used or that it could not tell.
+  }
+  // Looked at again after the wait: someone may have taken it meanwhile.
+  const now = vaultStore.get();
+  if (used || !now || quickDeleteWhyNot(now, ids)) return ask();
+  const r = await b.v.verbs.deleteFiles(ids);
+  const bad = r.result?.outcomes.filter((o) => o.kind === "failed") ?? [];
+  if (!r.done.length) return b.say({ text: bad[0] ? refusal(bad[0].reason, bad[0].name) : r.result?.stopped ? "Stopped. Nothing was deleted." : "Nothing was deleted.", tone: "error" });
+  b.say(undoDelete(b, r, ids));
+}
 function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   if (!isRisky(r)) return null;
   const n = r.edited.length;
@@ -789,6 +854,7 @@ export function Asks() {
   const a = b.ask;
   if (!a) return null;
   if (a.kind === "deleteHeld") return <HeldAsk a={a} />;
+  if (a.kind === "revisions") return <RevisionsAsk ids={a.ids} />;
   const file = b.v.fileById.get(a.fileId);
   if (!file) return null;
   if (a.kind === "throwaway") return <ThrowAsk file={file} />;
@@ -878,6 +944,45 @@ function RevisionAsk({ file }: { file: VaultFile }) {
     >
       <p>v{num} gets the number for good, for everyone. It cannot be removed.</p>
       <span className="nx-vault-dfield"><TextField value={n} onChange={setN} placeholder="Next number" label="Revision number" inputMode="numeric" data-autofocus="" /></span>
+    </ConfirmDialog>
+  );
+}
+
+function RevisionsAsk({ ids }: { ids: readonly string[] }) {
+  const b = useBrowser();
+  const s = useSend();
+  const [n, setN] = useState("");
+  // The versions this is about, as they were when it was asked.
+  const [files] = useState(() => ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f?.latest));
+  // None has a version any more (deleted, or the list moved on): nothing to ask.
+  useEffect(() => { if (!files.length) b.setAsk(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const bad = n.trim() !== "" && !/^\d+$/.test(n.trim());
+  if (!files.length) return null;
+  return (
+    <ConfirmDialog
+      title={`Set a revision on ${plural(files.length, "file")}?`}
+      confirm="Set revisions"
+      destructive
+      busy={s.busy}
+      error={s.error ?? (bad ? "A revision is a whole number." : null)}
+      onClose={() => b.setAsk(null)}
+      onConfirm={async () => {
+        if (bad) return;
+        const num = n.trim() ? Number(n.trim()) : null;
+        // One after another: each is its own write, and one refused does not stop the rest.
+        const out = await s.send(async () => {
+          const r: { file: VaultFile; ok: boolean; text: string }[] = [];
+          for (const f of files) r.push({ file: f, ...(await b.v.verbs.setRevision(f.id, num, f.latest_version_id)) });
+          return r;
+        });
+        const failed = out.filter((x) => !x.ok);
+        if (failed.length === out.length && failed[0]) return s.setError(named(failed[0].file.name, failed[0].text));
+        b.setAsk(null);
+        b.say(failed[0] ? { text: `Set a revision on ${out.length - failed.length} of ${out.length}. ${named(failed[0].file.name, failed[0].text)}`, tone: "error" } : `Set a revision on ${plural(out.length, "file")}.`);
+      }}
+    >
+      <p>The newest version of each gets the number for good, for everyone. It cannot be removed.</p>
+      <span className="nx-vault-dfield"><TextField value={n} onChange={setN} placeholder="Each its next number" label="Revision number" inputMode="numeric" data-autofocus="" /></span>
     </ConfirmDialog>
   );
 }

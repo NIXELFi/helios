@@ -22,6 +22,9 @@ import { arriving, askedSince, budgetLeft, mineMoved, toOrder, toVote } from "./
 import { useLastLog, useOpened, usePrevDay } from "./data/local";
 import { comment, personName, remember } from "../projects/actions";
 import { reachedBy, sees } from "../projects/model/people";
+import { shiftDates } from "../projects/model/tasks";
+import { shortDay } from "../projects/text";
+import { STATUS_ORDER, STATUS_WORD } from "../../modules/pm/lib/labels";
 import { settled } from "./data/pmWrites";
 import { useNow, useOnline } from "./data/useNow";
 import { useSavedAt } from "./data/useSavedAt";
@@ -234,17 +237,61 @@ export function View() {
     closeLine();
     finish(t);
   };
+  /** A status or dates change from the menu, saved at once with Undo, as handing a task over is. */
+  const quick = useCallback((t: TaskRow, patch: Partial<TaskRow>, done: string) => {
+    // Just ticked done here (its row still shows, with Undo): that hand-off ends, as Undo would.
+    const keep = timers.current.get(t.id);
+    if (keep) clearTimeout(keep);
+    if (undoOf.current.has(t.id)) {
+      undoOf.current.delete(t.id);
+      drop(t.id);
+    }
+    const back = remember([{ id: t.id, patch }]);
+    const going = settled(() => void usePmStore.getState().updateTask(t.id, patch), t.id);
+    back.wrote();
+    void going.then(
+      () => note.show({ text: done, action: { label: "Undo", run: () => void back.undo().then((no) => note.show(no ? { text: `${t.title}. ${no}`, tone: "error" } : { text: `${t.title} is as it was.` })) } }),
+      (e: unknown) => note.show({ text: `${t.title}. Not saved. ${errorText(e instanceof Error ? e.message : String(e)) ?? "The server had a problem."}`, tone: "error" }),
+    );
+  }, [note, drop]);
   /** Without a row there is no line to ask in: a task of others is finished in Projects. */
   const taskMenu = useCallback((t: TaskRow, row?: string): MenuItem[] => {
     const can = canEdit(t);
     const asks = reachedBy([t], { status: "done" }, uid).length > 0;
+    const why = can.allowed ? offlineWhy : can.reason;
+    // A row just ticked done still shows as it was: the status is the saved one.
+    const now = usePmStore.getState().tasks.find((x) => x.id === t.id)?.status ?? t.status;
+    // A change that reaches someone else asks them first, and Today has no line for that: Projects does it.
+    const theirs = (patch: Partial<TaskRow>) => (reachedBy([t], patch, uid).length > 0 ? "Also someone else's: change it in Projects." : null);
+    const moves = [1, 7, -1, -7].map((n) => {
+      const patch = shiftDates(t, n);
+      return {
+        label: `${Math.abs(n) === 7 ? "One week" : "One day"} ${n > 0 ? "later" : "earlier"}`,
+        why: why ?? (patch ? theirs(patch) : "It has no dates."),
+        run: () => patch && quick(t, patch, `${t.title}: due ${patch.due_date ? shortDay(patch.due_date) : "unchanged"}.`),
+      };
+    });
     return [
       { label: "Open in Projects", run: () => openTask(t.id) },
-      t.status === "done" || (asks && !row) ? null : { label: asks ? "Mark done..." : "Mark done", why: can.allowed ? offlineWhy : can.reason, run: () => doneOrAsk(t, row ?? t.id) },
+      now === "done" || (asks && !row) ? null : { label: asks ? "Mark done..." : "Mark done", why, run: () => doneOrAsk(t, row ?? t.id) },
+      {
+        label: "Status",
+        items: STATUS_ORDER.map((s) => ({
+          label: STATUS_WORD[s],
+          checked: now === s,
+          why: now === s ? null : why ?? (s === "done" ? (asks && !row ? theirs({ status: s }) : null) : theirs({ status: s })),
+          run: () => {
+            if (now === s) return;
+            if (s === "done") doneOrAsk(t, row ?? t.id);
+            else quick(t, { status: s }, `${t.title}: ${STATUS_WORD[s].toLowerCase()}.`);
+          },
+        })),
+      },
+      { label: "Move dates", items: moves },
       "-",
       { label: "Copy title", run: () => void navigator.clipboard?.writeText(t.title) },
     ];
-  }, [canEdit, openTask, doneOrAsk, offlineWhy, uid]);
+  }, [canEdit, openTask, doneOrAsk, offlineWhy, uid, quick]);
   const myComments = usePmStore((st) => st.comments);
   /** My comment is the last word on it: that is an ask with no answer yet. */
   const asked = useMemo(() => {

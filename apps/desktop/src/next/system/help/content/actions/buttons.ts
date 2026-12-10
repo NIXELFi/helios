@@ -103,7 +103,7 @@ export const CHOICES: readonly ActionHelp[] = [
   },
   { id: "agora.c.own-view", in: A, label: /^.+, only you$/, text: "A saved view only you see." },
   // Projects
-  { id: "pm.c.status", in: P, label: ["Not started", "In progress", "Blocked", "Needs review"], text: "Sets the task's status. It saves at once, and everyone sees it.", topic: "pm-done" },
+  { id: "pm.c.status", in: ["pm", "today"], label: ["Not started", "In progress", "Blocked", "Needs review"], text: "Sets the task's status. It saves at once, and everyone sees it.", topic: "pm-done" },
   { id: "pm.c.priority", in: P, label: ["Critical", "High", "Medium", "Low"], text: "Sets the task's priority. It saves at once.", topic: "pm-done" },
   { id: "pm.c.type", in: P, label: ["Analysis", "Assembly", "Drawing", "General", "Laser cutting", "Machining", "Part", "Simulation", "Test", "Welding"], text: "Sets what kind of work the task is.", topic: "pm-done" },
   {

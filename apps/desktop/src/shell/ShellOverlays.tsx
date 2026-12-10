@@ -92,7 +92,7 @@ export function ShellOverlays({ s, slots = {} }: { s: ShellServices; slots?: Ove
       ) : (
         <SettingsDialog
           open={s.settingsTab !== null}
-          initialTab={s.settingsTab ?? undefined}
+          initialTab={s.settingsTab === null ? undefined : s.settingsTab === "appearance" || s.settingsTab === "vault" || s.settingsTab === "account" ? "general" : s.settingsTab}
           onClose={() => s.setSettingsTab(null)}
           appVersion={s.appVersion}
           updater={s.updater}

@@ -211,11 +211,15 @@ export function toCsv(rows: Record<string, unknown>[]): string {
   const cell = (v: unknown) => {
     let s = v === null || v === undefined ? "" : String(v);
     // a bank description like "=HYPERLINK(...)" must not run as a formula in Excel
-    if (typeof v === "string" && /^[=+@\t\r]|^-[^0-9.]/.test(s)) s = `'${s}`;
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    // (any leading = + - @ tab or CR; a plain negative amount like "-12.50" stays a number).
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !/^-\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [cols.join(","), ...rows.map((r) => cols.map((k) => cell(r[k])).join(","))].join("\n");
 }
+
+/** The file as saved: a UTF-8 byte order mark first, so Excel reads names with accents right. */
+export const csvFile = (csv: string): string => `﻿${csv}`;
 
 /** Save a CSV through the desktop save dialog, or download it in a browser. */
 /**
@@ -224,7 +228,7 @@ export function toCsv(rows: Record<string, unknown>[]): string {
  * does nothing in the desktop app, and still report success).
  */
 export async function saveCsv(filename: string, csv: string): Promise<boolean> {
-  return saveTextFile(filename, csv, { name: "CSV", extension: "csv", mime: "text/csv" });
+  return saveTextFile(filename, csvFile(csv), { name: "CSV", extension: "csv", mime: "text/csv" });
 }
 
 /** Save any text file where the user picks (true if saved, false if they cancelled). */

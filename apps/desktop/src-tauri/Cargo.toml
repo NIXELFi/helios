@@ -49,6 +49,7 @@ sw-mesh = { path = "../../../crates/sw-mesh" }
 rayon = { workspace = true }
 plugin-host = { path = "../../../crates/plugin-host" }
 ulid = "1"
+tauri-plugin-window-state = "~2.4.1"
 
 # Already linked by rustls; hashes files on Apple silicon, see commands/sha256.rs.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]

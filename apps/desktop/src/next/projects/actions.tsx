@@ -9,7 +9,8 @@ import { dayOf, spanText } from "./text";
 import { ahead, ownerIds, ringState } from "./model/tasks";
 import { nameList, reachedBy, sees, told } from "./model/people";
 import { backOf } from "./model/follow";
-import { whyNotDelete, whyNotEdit, type Rights } from "./model/rules";
+import { whyNotCreate, whyNotDelete, whyNotEdit, type Rights } from "./model/rules";
+import { DUPLICATE_MAX, duplicatePlan, duplicateUndoWhyNot } from "./model/duplicate";
 import { keepDone, useUi, type ReachSpec } from "./state";
 
 /*
@@ -850,6 +851,44 @@ function putCommentBack(c: ReturnType<typeof pm>["comments"][number]): void {
 /* ---------- delete ---------- */
 
 /** Nothing can bring a task back, so this is the one that asks in a dialog. */
+/**
+ * A copy of the task and every subtask under it, saved one after another (a
+ * parent before its children), all Not started. Undo deletes the copies while
+ * nobody has changed them.
+ */
+export async function duplicateTask(task: TaskRow): Promise<void> {
+  const why = whyNotCreate(rights);
+  if (why) return refuse(why);
+  if (!ready()) return;
+  const plan = duplicatePlan(task, pm().tasks);
+  if (!plan) return refuse(`It has more than ${DUPLICATE_MAX} tasks under it. Copy a smaller part.`);
+  let made = 0;
+  for (const t of plan) {
+    // Others are told of their copies as of any new task.
+    if (!(await pm().addTask(t, { extraSubteamIds: (t.subteams ?? []).map((x) => x.id).filter((id) => id !== t.subteam_id) }))) break;
+    made++;
+  }
+  const top = plan[0]!;
+  if (!made) return refuse(`Not copied. ${lastError()}`);
+  ui().select({ ids: new Set([top.id]), anchor: top.id, lead: top.id, hand: true });
+  useUi.setState({ fresh: top.id });
+  ui().say({
+    text: made < plan.length ? `Copied ${made} of ${plan.length}. ${said()}` : plan.length === 1 ? `${top.title} added.` : `${top.title} added, with ${plural(plan.length - 1, "subtask")}.`,
+    tone: made < plan.length ? "error" : undefined,
+    action: {
+      label: "Undo",
+      run: () => {
+        if (!ready()) return;
+        // Only what was made, exactly as made: anything changed or added since is somebody's work.
+        const copies = plan.slice(0, made);
+        const no = duplicateUndoWhyNot(copies, pm().tasks, pm().comments, pm().links);
+        if (no) return refuse(no);
+        void pm().deleteTaskTree(top.id).then((gone) => ui().say(gone ? { text: "Undone." } : { text: `Not undone. ${said()}`, tone: "error" }));
+      },
+    },
+  });
+}
+
 export function askDelete(tasks: readonly TaskRow[]): void {
   const why = tasks.map((t) => whyNotDelete(rights, t)).find((w) => w) ?? null;
   if (why) return refuse(why);

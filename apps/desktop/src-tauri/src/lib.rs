@@ -8,6 +8,10 @@ mod commands;
 mod plugins;
 // The driver-in-loop simulator: launching it, and reading the runs it files.
 mod sim;
+// Remembered window size, position and maximised (tauri-plugin-window-state).
+mod window_place;
+// Quit asks the page about unsaved work first (tray Quit, close-as-quit).
+mod quit;
 
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
@@ -56,7 +60,7 @@ fn boot_show(window: tauri::WebviewWindow, light: bool, next: bool) {
     if window.is_visible().unwrap_or(false) {
         return;
     }
-    let _ = window.show();
+    window_place::show(&window);
     let _ = window.set_focus();
 }
 
@@ -87,7 +91,7 @@ fn set_window_background(window: tauri::WebviewWindow, light: bool, next: bool) 
 pub(crate) fn show_main(app: &tauri::AppHandle) {
     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
+        window_place::show(&w);
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
@@ -219,7 +223,7 @@ pub fn run() {
                     // nothing.
                     let _ = window.emit("helios://open-files", &helios_paths);
                     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let _ = window.show();
+                    window_place::show(&window);
                     let _ = window.unminimize();
                     let _ = window.set_focus();
                 } else if let Some(state) = app.try_state::<PendingOpenFiles>() {
@@ -240,6 +244,9 @@ pub fn run() {
                 show_main(app);
             }
         }))
+        // Saves the main window's size/position/maximised; restoring it is
+        // window_place::restore in setup (it must not show the hidden window).
+        .plugin(window_place::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -260,6 +267,11 @@ pub fn run() {
         // inert until a plugin is installed (the A dev example still uses srcDoc).
         .register_uri_scheme_protocol("plugin", plugins::protocol::handle)
         .setup(move |app| {
+            // First, before anything can show the window: put it back where
+            // it was left (or fit the first launch on this screen).
+            if let Some(w) = app.get_webview_window("main") {
+                window_place::restore(&w);
+            }
             // Best-effort: a bridge failure (e.g. port bind) must never stop the
             // app from launching. The add-in degrades to "Helios not reachable".
             // Only Windows has anything that talks to it; on Linux the token file
@@ -312,7 +324,7 @@ pub fn run() {
                     .menu(&menu)
                     .on_menu_event(|app, e| match e.id().as_ref() {
                         "open" => show_main(app),
-                        "quit" => bridge::leave_when_idle(app, |app| app.exit(0)),
+                        "quit" => quit::ask(app),
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
@@ -359,7 +371,7 @@ pub fn run() {
                             if !BOOT_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst)
                                 && !w.is_visible().unwrap_or(false)
                             {
-                                let _ = w.show();
+                                window_place::show(&w);
                                 let _ = w.set_focus();
                             }
                         });
@@ -378,8 +390,13 @@ pub fn run() {
                 if to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if !quit::leaving() {
+                    // Close means quit: the page is asked about unsaved work
+                    // first (quit.rs), and that quits when it may.
+                    api.prevent_close();
+                    quit::ask(window.app_handle());
                 }
-                // else: let the close proceed — last window gone, app exits.
+                // else: leaving already, let the close proceed.
             }
         })
         .on_page_load(|window, payload| {
@@ -387,6 +404,8 @@ pub fn run() {
             // Whatever the page before was doing for the add-in, nobody does now.
             if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 app.state::<Arc<bridge::BridgeState>>().page_gone();
+                // A quit question the old page showed went with it.
+                quit::page_loaded();
             }
             let state = app.state::<PendingOpenFiles>();
             let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -399,6 +418,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
             boot_show,
+            quit::quit_answer,
+            quit::quit_settle,
             set_window_background,
             commands::load_csv::load_csv,
             commands::restart::helios_relaunch,
@@ -477,6 +498,8 @@ pub fn run() {
             // elsewhere than on Windows): the add-in then knows at once.
             if let tauri::RunEvent::Exit = _event {
                 _app.state::<Arc<bridge::BridgeState>>().retire();
+                // After the window-state plugin's own save at exit (plugins hear it first).
+                window_place::keep_maximized(_app);
             }
             // macOS counterpart of the Windows single-instance relaunch: a
             // Dock-icon click while the window is hidden-to-tray fires Reopen

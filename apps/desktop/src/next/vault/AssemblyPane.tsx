@@ -8,7 +8,7 @@ import { useVaultBom } from "../../modules/vault/data/useVaultBom";
 import { useBrowser } from "./ctx";
 import { HereCell, WithCell, RowPicture } from "./cells";
 import { isAssembly } from "./state";
-import { hereMenu, rowMenu } from "./menus";
+import { getsOf, hereMenu, rowMenu } from "./menus";
 import { byName, type Row } from "./rows";
 import { insideVault } from "./services/verbs";
 import { useRowJobs } from "./services/jobs";
@@ -70,6 +70,14 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
   // Every assembly's mass, the open one's too (its own Mass property is the fallback, as for the rest).
   const asmMass = useMemo(() => (rootId && tree.length ? assemblyMasses([{ fileId: rootId, name: "", quantity: 1, massGrams: bom.data?.files?.get(rootId)?.massGrams ?? null, children: tree }]) : new Map<string, AssemblyMass>()), [tree, rootId, bom.data]);
   const rootMass = rootId ? asmMass.get(rootId) : undefined;
+  // Everything in it (and itself) that is older here or not here, through the Get every multi-select Get uses:
+  // the sync panel with Stop, a plan above twenty, and nothing edited, checked out or open is written over.
+  const inIt = useMemo(() => {
+    const ids = new Set([...(rootId ? [rootId] : []), ...parts.flatMap((p) => (p.fileId ? [p.fileId] : []))]);
+    return [...ids].map((id) => v.fileById.get(id)).filter((f): f is NonNullable<typeof f> => !!f);
+  }, [parts, rootId, v.fileById]);
+  const gets = tree.length ? getsOf(b, inIt, rootFile?.name ?? null) : null;
+  const getAll = gets?.now.length ?? 0;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [sel, setSel] = useState<Selection>(NO_SELECTION);
   useEffect(() => setOpen(new Set()), [rootId]);
@@ -173,6 +181,11 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
         </span>
         <span className="nx-gcmd">
           {tree.length > 0 && <Command onClick={() => setFlat(!flat)}>{flat ? "As a tree" : "As a parts list"}</Command>}
+          {tree.length > 0 && (
+            <Command testId="asm-get-all" why={getAll ? gets!.act!.why : gets?.left.length ? "What is older or not here is left out on this computer" : "Everything in it is here and newest"} onClick={() => gets?.act?.run()}>
+              {getAll ? `Get ${getAll.toLocaleString("en-US")} older or missing${getAll > 20 ? "..." : ""}` : "Get older or missing"}
+            </Command>
+          )}
           {tree.length > 0 && <Command onClick={() => void saveCsv()}>Save parts list...</Command>}
         </span>
       </div>

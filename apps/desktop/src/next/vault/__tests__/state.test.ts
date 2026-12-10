@@ -239,6 +239,16 @@ describe("lists", () => {
     expect(filterRows(rows, "caliper front").map((r) => r.id)).toEqual(["caliper_bracket_front"]);
     expect(filterRows(rows, "").length).toBe(2);
   });
+  it("finds SolidWorks properties once they are read: any value, one property, and Search's prop:", () => {
+    const rows = rowsOf([file("caliper_bracket_front"), file("hub")]);
+    const props = new Map([["hub", [{ name: "PartNo", value: "27-SU-0310" }, { name: "Material", value: "6061-T6 Aluminium" }]]]);
+    expect(filterRows(rows, "27-su-0310", props).map((r) => r.id)).toEqual(["hub"]);
+    expect(filterRows(rows, "material=6061", props).map((r) => r.id)).toEqual(["hub"]);
+    expect(filterRows(rows, "prop:aluminium", props).map((r) => r.id)).toEqual(["hub"]);
+    expect(filterRows(rows, "partno=6061", props)).toEqual([]);
+    // Not read yet: names and notes only.
+    expect(filterRows(rows, "6061", null)).toEqual([]);
+  });
   it("puts a stray file in the nearest folder the vault knows", () => {
     const m = placeLocals([local("a", "x", true, { relativePath: "Uprights/Rears/new/a.SLDPRT" }), local("b", "x", true, { relativePath: "b.SLDPRT" })], FOLDERS);
     expect([...m.keys()]).toEqual(["re", null]);

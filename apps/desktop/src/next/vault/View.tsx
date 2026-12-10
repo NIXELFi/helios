@@ -24,6 +24,7 @@ import { DEFAULT_SORT, GROUP_BY, type GroupBy, type Row, type RowGroup, type Sor
 import { hasEdits } from "./state";
 import { checkInWhy, checkOutWhy, deleteWhy, serverWhy, writeWhy } from "./guards";
 import { useRows, RECENT_DAYS } from "./useRows";
+import { useVaultPropsState } from "../today/data/useVault";
 import { useHeldGroups } from "./useHeldGroups";
 import { useFileVersions } from "./versions";
 import { ListPane } from "./ListPane";
@@ -40,7 +41,8 @@ import { FileInspector, LocalInspector } from "./FileInspector";
 import { FolderInspector } from "./FolderInspector";
 import { PlanInspector } from "./PlanInspector";
 import { DayStrip, HERE, VersionStrip } from "./VersionStrip";
-import { Asks, DeleteLine, MoveLine, NameLine, movedNote } from "./Lines";
+import { Asks, DeleteLine, MoveLine, NameLine, deleteOrAsk, movedNote } from "./Lines";
+import { fetchWhereUsed } from "../../modules/vault/data/useReferences";
 import { DeletedInspector, DeletedPane } from "./DeletedPane";
 import { EVERYONE_BY, EVERYONE_SORT, EveryonePane, useEveryoneArranged } from "./EveryonePane";
 import { About } from "./About";
@@ -153,7 +155,11 @@ function BrowserView({ v }: { v: VaultServices }) {
   const isList = LISTS.has(place.kind);
   const groupBy: GroupBy = place.kind === "recent" ? "changed" : place.kind === "newer" ? "folder" : by;
   const crossFolders = place.kind !== "folder" || deep;
-  const rows = useRows(v, place, { filter, by: groupBy, sort: place.kind === "recent" ? { id: "changed", dir: "desc" } : sort, sorted, deep: deep && place.kind === "folder" });
+  // The filter finds SolidWorks properties too: read (once, then kept up to date) when somebody first types in it.
+  const [propsWanted, setPropsWanted] = useState(false);
+  useEffect(() => { if (filter.trim()) setPropsWanted(true); }, [filter]);
+  const { map: props, failed: propsFailed } = useVaultPropsState(propsWanted);
+  const rows = useRows(v, place, { filter, by: groupBy, sort: place.kind === "recent" ? { id: "changed", dir: "desc" } : sort, sorted, deep: deep && place.kind === "folder", props });
 
   /* ---------- what is selected ---------- */
   const [sel, setSelRaw] = useState<Selection>(() => (coldPlace ? coldSelection(fileOfPlace(stored)) : fileOfPlace(stored) && stored.kind !== "file" ? handSelection(fileOfPlace(stored)!) : NO_SELECTION));
@@ -470,6 +476,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     scrub, setScrub, viewer, openViewer, say, get: getFiles, checkOut, pickRows, filesOf, rowById: (id) => rows?.byId.get(id), notes, setNotes, pins,
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
     showAssembly: (id) => { setAsmAsk({ id }); setView("assembly"); },
+    whereUsed: (id) => fetchWhereUsed(contextClient, id),
   };
 
   bNow.current = b;
@@ -720,7 +727,8 @@ function BrowserView({ v }: { v: VaultServices }) {
   const onListKey = (e: React.KeyboardEvent, lead: Row | null): boolean | void => {
     const mac = KEYS.trash === "Mod+Backspace";
     if ((mac && e.metaKey && e.key === "Backspace") || (!mac && e.key === "Delete")) {
-      if (!sel.hand) return true;
+      // A held key repeats: one press is one delete.
+      if (!sel.hand || e.repeat) return true;
       const ids = filesOf([...sel.ids].filter((id) => !id.startsWith("folder:"))).map((f) => f.id);
       const onlyFolder = sel.ids.size === 1 && lead?.kind === "folder" ? lead.folder : null;
       e.preventDefault();
@@ -728,6 +736,8 @@ function BrowserView({ v }: { v: VaultServices }) {
       else if (ids.length) {
         const why = deleteWhy(v, ids.map((id) => v.states.get(id)!).filter(Boolean));
         if (why) say({ text: `${why}.`, tone: "error" });
+        // Folders in the selection: the line, which says what is left out, as before.
+        else if (bNow.current && ![...sel.ids].some((id) => id.startsWith("folder:"))) void deleteOrAsk(bNow.current, ids);
         else openLine({ kind: "delete", ids });
       }
       return true;
@@ -790,7 +800,7 @@ function BrowserView({ v }: { v: VaultServices }) {
   const arranged = (
     <ToolButton icon={IconArrowsSort} label="Group and sort" menu why={isList && view === "assembly" ? "An assembly keeps its own order" : null} onClick={(e) => openMenu(e.currentTarget, arrangeMenu(), { label: "Group and sort" })} />
   );
-  const empty = emptyOf({ v, place, filter, below: rows?.below ?? 0, onBelow: () => setDeep(true), onSearch: () => openSearch(filter), onAll: () => setFilter(""), go: openModule, canEdit: v.perms.canEdit, newFolder: () => openLine({ kind: "newFolder", parent: null }) });
+  const empty = emptyOf({ v, place, filter, props: props !== null ? "read" : propsFailed ? "failed" : "reading", below: rows?.below ?? 0, onBelow: () => setDeep(true), onSearch: () => openSearch(filter), onAll: () => setFilter(""), go: openModule, canEdit: v.perms.canEdit, newFolder: () => openLine({ kind: "newFolder", parent: null }) });
   let main: ReactNode;
   if (place.kind === "settings") {
     main = (
@@ -1069,7 +1079,7 @@ function LeftBar({ folder, files }: { folder: string | null; files: readonly Vau
 }
 
 /** An empty list names what is hiding the rest, or the one thing to do. */
-function emptyOf({ v, place, filter, below, onBelow, onSearch, onAll, go, canEdit, newFolder }: { v: VaultServices; place: VaultPlace; filter: string; below: number; onBelow: () => void; onSearch: () => void; onAll: () => void; go: (m: "vault", p?: unknown) => void; canEdit: boolean; newFolder: () => void }): ReactNode {
+function emptyOf({ v, place, filter, props, below, onBelow, onSearch, onAll, go, canEdit, newFolder }: { v: VaultServices; place: VaultPlace; filter: string; props: "read" | "reading" | "failed"; below: number; onBelow: () => void; onSearch: () => void; onAll: () => void; go: (m: "vault", p?: unknown) => void; canEdit: boolean; newFolder: () => void }): ReactNode {
   if (filter) {
     return (
       <Empty
@@ -1081,7 +1091,7 @@ function emptyOf({ v, place, filter, below, onBelow, onSearch, onAll, go, canEdi
           </span>
         }
       >
-        {/\bprop:/i.test(filter) ? "Properties are found with Search, not with the filter." : <>Nothing {place.kind === "folder" ? "in this folder" : "here"} matches {filter}.</>}
+        <>Nothing {place.kind === "folder" ? "in this folder" : "here"} matches {filter}.{props === "read" ? "" : props === "failed" ? " SolidWorks properties could not be read, so only names and notes were looked at." : " SolidWorks properties are still being read."}</>
       </Empty>
     );
   }

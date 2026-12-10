@@ -109,6 +109,38 @@ export function buildPropertiesMap(
 }
 
 /**
+ * One cache for the whole window: Search, Today and the Vault's list filter
+ * each ask with this hook, and a version's properties are downloaded once for
+ * all of them. Reset on a vault switch.
+ */
+const shared = {
+  vaultId: undefined as VaultId | undefined,
+  rows: new Map<string, CachedVersionProps>(),
+  /** Version ids some instance is downloading now. */
+  fetching: new Set<string>(),
+  /** The last download failed (cleared by the next that works). */
+  failed: false,
+  subs: new Set<() => void>(),
+};
+const tell = () => { for (const f of [...shared.subs]) f(); };
+function useShared(vaultId: VaultId | undefined): void {
+  if (shared.vaultId === vaultId) return;
+  shared.vaultId = vaultId;
+  shared.rows = new Map();
+  shared.fetching = new Set();
+  shared.failed = false;
+}
+/** Tests only. */
+export function __resetVaultProperties(): void {
+  shared.vaultId = undefined;
+  shared.rows = new Map();
+  shared.fetching = new Set();
+  shared.failed = false;
+  shared.subs.clear();
+}
+const ready = (files: Pick<VaultFile, "latest_version_id">[]) => files.every((f) => !f.latest_version_id || (shared.rows.has(f.latest_version_id) && !shared.fetching.has(f.latest_version_id)));
+
+/**
  * Loads latest-version `properties` for all live files in the vault and
  * returns them as a Map<fileId, SwProperty[]>.
  *
@@ -122,31 +154,52 @@ export function useVaultProperties(
   vaultId: VaultId | undefined,
   files: VaultFile[] | null,
 ): VaultPropertiesMap | null {
+  return useVaultPropertiesState(vaultId, files).map;
+}
+
+/** The map, and whether reading the properties failed (the map then stays as it was, or null). */
+export function useVaultPropertiesState(
+  vaultId: VaultId | undefined,
+  files: VaultFile[] | null,
+): { map: VaultPropertiesMap | null; failed: boolean } {
   const client = useSupabaseClient();
   const [propsMap, setPropsMap] = useState<VaultPropertiesMap | null>(null);
+  const [failed, setFailed] = useState(false);
+  const filesRef = useRef(files);
+  filesRef.current = files;
 
-  // Cache of version id → properties, for ONE vault. Reset on vault switch so
-  // another vault's data can never leak into this one's search.
-  const cacheRef = useRef<{ vaultId: VaultId | undefined; rows: Map<string, CachedVersionProps> }>({
-    vaultId: undefined,
-    rows: new Map(),
-  });
+  // When the first load for this vault is done (and when later ones are), by
+  // whichever instance did it.
+  useEffect(() => {
+    if (!vaultId) return;
+    const on = () => {
+      const fs = filesRef.current;
+      if (shared.vaultId !== vaultId || !fs) return;
+      setFailed(shared.failed);
+      if (ready(fs)) setPropsMap(buildPropertiesMap(fs, shared.rows));
+    };
+    shared.subs.add(on);
+    return () => void shared.subs.delete(on);
+  }, [vaultId]);
 
   // When the oldest not-yet-served catalog change arrived (for MAX_WAIT_MS).
   const firstPendingRef = useRef<number | null>(null);
+  const seenVault = useRef<VaultId | undefined>(undefined);
 
   useEffect(() => {
     if (!vaultId || !files) {
       setPropsMap(null);
       return;
     }
-    if (cacheRef.current.vaultId !== vaultId) {
+    if (seenVault.current !== vaultId) {
       // Clear the previous vault's map BEFORE any fetch begins, so a vault
       // switch never shows stale cross-vault data while loading or on error.
-      cacheRef.current = { vaultId, rows: new Map() };
+      seenVault.current = vaultId;
       setPropsMap(null);
+      setFailed(false);
     }
-    const cache = cacheRef.current.rows;
+    useShared(vaultId);
+    const cache = shared.rows;
 
     let cancelled = false;
     // Trailing debounce with a ceiling: each change restarts the wait, but a
@@ -157,7 +210,9 @@ export function useVaultProperties(
     const timer = setTimeout(() => {
       firstPendingRef.current = null;
       void (async () => {
-        const missing = versionIdsToFetch(files, cache);
+        // What another instance is downloading is theirs: it tells us when it is in.
+        const missing = versionIdsToFetch(files, cache).filter((id) => !shared.fetching.has(id));
+        for (const id of missing) shared.fetching.add(id);
         try {
           for (const chunk of chunkIds(missing)) {
             if (cancelled) return;
@@ -177,17 +232,26 @@ export function useVaultProperties(
             }
           }
         } catch {
-          if (cancelled) return;
+          if (cancelled || shared.vaultId !== vaultId) return;
           // Keep whatever map is already showing (same vault); a first-load
-          // failure stays null so search uses filename-only matching.
+          // failure stays null so search uses filename-only matching. Said, so
+          // nobody waits for it.
+          shared.failed = true;
+          setFailed(true);
+          tell();
           return;
+        } finally {
+          for (const id of missing) shared.fetching.delete(id);
         }
-        if (cancelled || cacheRef.current.vaultId !== vaultId) return;
+        if (cancelled || shared.vaultId !== vaultId) return;
         // Drop cached versions no longer referenced (superseded by a newer
         // check-in, or the file was deleted) so the cache tracks the vault.
         const live = new Set(files.map((f) => f.latest_version_id).filter(Boolean) as string[]);
-        for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
-        setPropsMap(buildPropertiesMap(files, cache));
+        for (const id of cache.keys()) if (!live.has(id) && !shared.fetching.has(id)) cache.delete(id);
+        shared.failed = false;
+        setFailed(false);
+        if (ready(files)) setPropsMap(buildPropertiesMap(files, cache));
+        if (missing.length) tell();
       })();
     }, delay);
 
@@ -197,5 +261,5 @@ export function useVaultProperties(
     };
   }, [client, vaultId, files]);
 
-  return propsMap;
+  return { map: propsMap, failed };
 }

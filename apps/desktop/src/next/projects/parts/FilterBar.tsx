@@ -22,7 +22,7 @@ const DUE_WORD: Record<string, string> = { late: "Late", week: "Next 7 days", un
 /** Dim or hide what the subteam and type ticks leave out: Classic's choice, under the ticks that need it. */
 function Others() {
   const dim = useUi((s) => s.filter.dim);
-  const set = useUi((s) => s.setFilter);
+  const set = useUi((s) => s.pickFilter);
   return (
     <div className="nx-pj-tickfoot">
       <Segmented label="Other tasks" items={[{ id: "dim", label: "Dim others" }, { id: "hide", label: "Hide others" }] as const} value={dim ? "dim" : "hide"} onChange={(v) => set({ dim: v === "dim" })} />
@@ -33,14 +33,14 @@ function Others() {
 /** A list of ticks bound to one array of the filter. It reads the store itself, so it stays right while it is open. */
 function FilterTicks({ field, name, none, ticks, others }: { field: "status" | "priority" | "type" | "team" | "subsystem"; name: string; none: string; ticks: readonly Tick[]; others?: boolean }) {
   const picked = useUi((s) => s.filter[field]);
-  const set = useUi((s) => s.setFilter);
+  const set = useUi((s) => s.pickFilter);
   return <Ticks name={name} none={none} ticks={ticks} picked={picked} onToggle={(id) => set({ [field]: toggle(picked, id) })} onNone={() => set({ [field]: [] })} foot={others && picked.length > 0 ? <Others /> : undefined} />;
 }
 
 function DueRange() {
   const from = useUi((s) => s.filter.from);
   const to = useUi((s) => s.filter.to);
-  const set = useUi((s) => s.setFilter);
+  const set = useUi((s) => s.pickFilter);
   return (
     <div className="nx-pj-ticks" role="group" aria-label="Due between two days">
       <div className="nx-pj-tickhead"><span className="nx-b6">Due between</span>{(from || to) && <Command onClick={() => set({ from: null, to: null })}>Any due date</Command>}</div>
@@ -59,8 +59,8 @@ function DueRange() {
  */
 export const FilterBar = memo(function FilterBar({ work, scope, held, onRelease, extra }: { work: Work; scope: Scope; held?: number; onRelease?: () => void; extra?: ReactNode }) {
   const f = useUi((s) => s.filter);
-  const set = useUi((s) => s.setFilter);
-  const clear = useUi((s) => s.clearFilter);
+  const set = useUi((s) => s.pickFilter);
+  const clear = useUi((s) => s.pickClear);
   const subteams = usePmStore((s) => s.subteams);
   const subsystems = usePmStore((s) => s.subsystems);
   const projectId = usePmStore((s) => s.projectId);

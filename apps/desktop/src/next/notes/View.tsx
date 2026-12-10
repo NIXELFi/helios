@@ -15,6 +15,7 @@ import { NO_SEARCH, Side, searching, type NoteSearch } from "./Side";
 import { rememberRead, togglePin, useMemory, useNotes } from "./store";
 import { pathOf, shortRoot } from "./words";
 import "./notes.css";
+import { readSearch, writeSearch } from "./kept";
 
 type NPlace = { home: true } | { note: string; heading?: string; find?: string } | { list: string } | { graph: string | null };
 const HOME: NPlace = { home: true };
@@ -24,7 +25,12 @@ export function View() {
   const att = useAttachments(n.vault);
   const { openSearch } = useShell();
   const [place, go, cold] = useModulePlace<NPlace>("amethyst", HOME);
-  const [search, setSearch] = useState<NoteSearch>(NO_SEARCH);
+  // The last search is there again next time, for this notes folder.
+  const [search, setSearch] = useState<NoteSearch>(() => readSearch(n.root));
+  const searchRoot = useRef(n.root);
+  useEffect(() => {
+    if (searchRoot.current === n.root) writeSearch(n.root, search);
+  }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
   const [details, setDetails] = useStored<boolean>("helios.next.notes.details", true);
   const [spy, setSpy] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -57,7 +63,8 @@ export function View() {
   useEffect(() => {
     if (rootWas.current === n.root) return;
     rootWas.current = n.root;
-    setSearch(NO_SEARCH);
+    searchRoot.current = n.root;
+    setSearch(readSearch(n.root));
     go(HOME, { replace: true });
   }, [n.root, go]);
 

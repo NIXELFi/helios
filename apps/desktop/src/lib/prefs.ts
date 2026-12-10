@@ -57,6 +57,8 @@ export interface Prefs {
   autoUpdate: boolean;
   /** Minutes with nobody at the computer until the window goes almost black. 0: never. */
   dimAfter: number;
+  /** Text size, in percent of normal: the whole window is zoomed (TEXT_SIZES). */
+  textSize: number;
   notifications: {
     enabled: boolean;
     vault: boolean;
@@ -76,6 +78,7 @@ export const DEFAULT_PREFS: Prefs = {
   closeToTray: true,
   autoUpdate: true,
   dimAfter: 0,
+  textSize: 100,
   notifications: {
     enabled: true,
     vault: true,
@@ -89,6 +92,8 @@ const LANDING: ReadonlySet<string> = new Set<LandingPref>(["pm", "logs", "last"]
 const THEMES: ReadonlySet<string> = new Set<ThemePref>(["system", "dark", "light"]);
 /** Off, then minutes. */
 export const DIM_AFTER: readonly number[] = [0, 1, 2, 5, 10, 15, 30, 60];
+/** Text sizes offered, in percent. Ctrl+= and Ctrl+- step through them. */
+export const TEXT_SIZES: readonly number[] = [90, 100, 110, 125, 150];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -117,6 +122,7 @@ export function sanitize(raw: unknown): Prefs {
     closeToTray: bool(r.closeToTray, d.closeToTray),
     autoUpdate: bool(r.autoUpdate, d.autoUpdate),
     dimAfter: DIM_AFTER.includes(r.dimAfter as number) ? (r.dimAfter as number) : d.dimAfter,
+    textSize: TEXT_SIZES.includes(r.textSize as number) ? (r.textSize as number) : d.textSize,
     notifications: {
       enabled: bool(n.enabled, d.notifications.enabled),
       vault: bool(n.vault, d.notifications.vault),

@@ -3,8 +3,8 @@ import { usePmStore } from "@pm/lib/pmStore";
 import { PRIORITY_ORDER, PRIORITY_WORD } from "@pm/lib/labels";
 import { wouldCreateCycle } from "@pm/lib/taskGraph";
 import { KEYS, MonthGrid, OS, openPopover, plural, type MenuItem } from "../../kit";
-import { addWaiting, ask, askDelete, change, getRights, setDates, setField, setOwner, toggleDone } from "../actions";
-import { ownerIds } from "../model/tasks";
+import { addWaiting, ask, askDelete, change, duplicateTask, getRights, setDates, setField, setOwner, toggleDone } from "../actions";
+import { ownerIds, shiftDates } from "../model/tasks";
 import { whyNotCreate, whyNotDelete, whyNotEdit } from "../model/rules";
 import { useUi } from "../state";
 import { shortDay } from "../text";
@@ -49,6 +49,7 @@ export function taskMenu(tasks: readonly TaskRow[], o: { open?: (t: TaskRow) => 
       },
     },
     one && { label: "New subtask...", why: whyNotCreate(rights), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { parentId: one.id, subteamId: one.subteam_id, subsystemId: one.subsystem_id } }) },
+    one && { label: "Duplicate", why: whyNotCreate(rights), run: () => void duplicateTask(one) },
     asked && { label: "Ask...", run: () => ask(one) },
     "-",
     one && o.goTo && { label: `Show in ${one.subteam?.name ?? "its subteam"}`, run: () => o.goTo!(one) },
@@ -61,15 +62,11 @@ export function taskMenu(tasks: readonly TaskRow[], o: { open?: (t: TaskRow) => 
 export function moveBy(tasks: readonly TaskRow[], days: number): void {
   const list = tasks.filter((t) => t.start_date || t.due_date);
   if (!list.length) return useUi.getState().say({ text: "These have no dates to move." });
-  const iso = (d: string) => {
-    const x = new Date(`${d.slice(0, 10)}T00:00:00Z`);
-    x.setUTCDate(x.getUTCDate() + days);
-    return x.toISOString().slice(0, 10);
-  };
-  const entries = list.map((t) => ({ id: t.id, patch: { ...(t.start_date ? { start_date: iso(t.start_date) } : {}), ...(t.due_date ? { due_date: iso(t.due_date) } : {}) } }));
+  const entries = list.map((t) => ({ id: t.id, patch: shiftDates(t, days)! }));
   const word = `${plural(Math.abs(days), "day")} ${days > 0 ? "later" : "earlier"}`;
+  const due = entries[0]!.patch.due_date;
   change(entries, {
     commit: `Move ${list.length === 1 ? "it" : list.length} ${word}`,
-    done: list.length === 1 ? `${list[0]!.title}: due ${list[0]!.due_date ? shortDay(iso(list[0]!.due_date)) : "unchanged"}.` : `Moved ${plural(list.length, "task")} ${word}.`,
+    done: list.length === 1 ? `${list[0]!.title}: due ${due ? shortDay(due) : "unchanged"}.` : `Moved ${plural(list.length, "task")} ${word}.`,
   });
 }

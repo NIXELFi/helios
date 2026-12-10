@@ -1,7 +1,7 @@
 import { getResult } from "../../vault/words";
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { folderPath } from "../../../modules/vault/data/folder-paths";
-import { useVaultProperties } from "../../../modules/vault/data/useVaultProperties";
+import { useVaultProperties, useVaultPropertiesState } from "../../../modules/vault/data/useVaultProperties";
 import type { Folder, VaultFile } from "../../../modules/vault/data/types";
 import { vaultStore, type VaultServices } from "../../vault/services/store";
 import { jobsStore, type Jobs } from "../../vault/services/jobs";
@@ -146,4 +146,9 @@ export function useTodayVault(active = true): TodayVault {
 export function useVaultProps(on: boolean): ReadonlyMap<string, readonly { name: string; value: string }[]> | null {
   const v = useSyncExternalStore(vaultStore.subscribe, getVault, getVault);
   return useVaultProperties(on ? (v?.vaultId ?? undefined) : undefined, on ? (v?.files ?? null) : null);
+}
+/** The same, and whether reading them failed (the Vault's list filter says so instead of waiting). */
+export function useVaultPropsState(on: boolean): { map: ReadonlyMap<string, readonly { name: string; value: string }[]> | null; failed: boolean } {
+  const v = useSyncExternalStore(vaultStore.subscribe, getVault, getVault);
+  return useVaultPropertiesState(on ? (v?.vaultId ?? undefined) : undefined, on ? (v?.files ?? null) : null);
 }
