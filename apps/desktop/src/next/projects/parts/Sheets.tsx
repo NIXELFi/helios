@@ -13,6 +13,7 @@ import { Button, Command, ConfirmDialog, DateField, Face, Icon, NumberField, Pop
 import { IconChevronDown, IconSelector, IconX } from "@tabler/icons-react";
 import { offlineNow, personName, ready, undoThing } from "../actions";
 import { differing } from "../model/follow";
+import { duplicateUndoWhyNot, taskChanged } from "../model/duplicate";
 import { Clashes, LOOKED, readForm, useFollowed } from "./ThingPane";
 import { ringState } from "../model/tasks";
 import { nameList, sees } from "../model/people";
@@ -87,7 +88,9 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
     tried.current = task.id = tried.current ?? task.id;
     setBusy(true);
     setError(null);
-    const ok = await s.addTask(task, { extraSubteamIds: share.filter((x) => x !== subteamId), prerequisiteIds: before, dependentIds: after, again });
+    const extraSubteamIds = share.filter((x) => x !== subteamId);
+    const askFirst = told.length + extraSubteamIds.length + before.length + after.length > 0;
+    const ok = await s.addTask(task, { extraSubteamIds, prerequisiteIds: before, dependentIds: after, again });
     setBusy(false);
     if (!ok && !usePmStore.getState().tasks.some((t) => t.id === task.id)) return setError(reason());
     rememberLastSubteam(subteamId);
@@ -103,12 +106,13 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
             text: `${task.title} added.${told.length ? ` ${nameList(told)} ${told.length === 1 ? "is" : "are"} told.` : ""}`,
             // It can be taken away again only while nobody else has touched it.
             action: {
-              label: told.length ? "Delete it..." : "Undo",
+              label: askFirst ? "Delete it..." : "Undo",
               run: () => {
-                const now = usePmStore.getState().tasks.find((t) => t.id === task.id);
-                if (!now || !ready()) return;
-                const same = now.title === task.title && now.status === task.status && now.owner_id === task.owner_id && now.due_date === task.due_date && now.start_date === task.start_date && now.priority === task.priority && (now.description ?? "") === (task.description ?? "") && now.subteam_id === task.subteam_id && !usePmStore.getState().links.some((l) => l.task_id === task.id) && !usePmStore.getState().comments.some((c) => c.task_id === task.id) && !usePmStore.getState().tasks.some((t) => t.parent_task_id === task.id);
-                if (told.length || !same) return ui.setDeleting({ ids: [task.id] });
+                const now = usePmStore.getState();
+                if (!now.tasks.some((t) => t.id === task.id) || !ready()) return;
+                if (askFirst || duplicateUndoWhyNot([task], now.tasks, now.comments, now.links, now.dependencies, now.buildRecords)) {
+                  return ui.setDeleting({ ids: [task.id] });
+                }
                 void usePmStore.getState().deleteTaskTree(task.id).then((gone) => {
                   ui.say(gone ? { text: "Undone." } : { text: `Not undone. ${reason()}`, tone: "error" });
                   if (gone) setTimeout(landOnWork, 0);
@@ -200,6 +204,17 @@ function TaskTokens({ ids, onChange, skip, near }: { ids: readonly string[]; onC
 
 /* ---------- delete ---------- */
 
+function taskRelations(ids: { has(id: string): boolean }) {
+  const { comments, links, dependencies, buildRecords } = usePmStore.getState();
+  return [
+    ...buildRecords.filter(b => ids.has(b.task_id)).map(b => JSON.stringify(["build", b.task_id, b.part_file, b.drawing_file, b.drawing_review])),
+    ...comments.filter(c => ids.has(c.task_id)).map(c => JSON.stringify(["comment", c.id, c.body, c.kind, c.parent_comment_id, c.resolved_at])),
+    ...links.filter(l => ids.has(l.task_id)).map(l => JSON.stringify(["link", l.id, l.label, l.url])),
+    ...dependencies.filter(d => ids.has(d.predecessor_id) || ids.has(d.successor_id))
+      .map(d => JSON.stringify(["dependency", d.predecessor_id, d.successor_id, d.dep_type, d.lag_days])),
+  ];
+}
+
 export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
   const tasks = usePmStore((s) => s.tasks);
   const comments = usePmStore((s) => s.comments);
@@ -212,21 +227,44 @@ export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
     const all = new Map<string, TaskRow>();
     for (const r of roots) for (const t of taskSubtree(tasks, r.id)) all.set(t.id, t);
     const rootIds = new Set(roots.map((r) => r.id));
-    return { roots, kids: [...all.values()].filter((t) => !rootIds.has(t.id)), ids: new Set(all.keys()) };
+    return { roots, kids: [...all.values()].filter((t) => !rootIds.has(t.id)), ids: new Set(all.keys()), relations: new Set(taskRelations(all)) };
   });
   const { roots, kids, ids } = frozen;
+  const builds = usePmStore(s => s.buildRecords.filter(b => ids.has(b.task_id)).length);
+  // Keep the displayed list frozen. Only successful writes by this dialog may
+  // change what we expect to find before the next delete (including a retry).
+  const remaining = useRef(new Map([...roots, ...kids].map((t) => [t.id, t])));
   const close = () => useUi.getState().setDeleting(null);
   const run = async (keepChildren: boolean) => {
     if (!ready()) return setError("The server cannot be reached. Nothing was deleted.");
     setBusy(true);
     setError(null);
     let gone = 0;
+    const expected = remaining.current;
     for (const r of roots) {
-      if (!usePmStore.getState().tasks.some((t) => t.id === r.id)) {
+      if (!expected.has(r.id)) {
         gone += 1; // went with its parent
         continue;
       }
-      if (!(await usePmStore.getState().deleteTaskTree(r.id, { keepChildren }))) break;
+      // Check every remaining tree before the first write and after each await.
+      // A new descendant must enter through a parent in the reviewed set.
+      const current = usePmStore.getState();
+      const live = new Map(current.tasks.map((t) => [t.id, t]));
+      const changed = [...expected.values()].some((t) => {
+        const now = live.get(t.id);
+        return !now || taskChanged(t, now);
+      });
+      const newRelation = taskRelations(expected).some(key => !frozen.relations.has(key));
+      if (changed || newRelation || current.tasks.some((t) => t.parent_task_id && expected.has(t.parent_task_id) && !expected.has(t.id))) {
+        setBusy(false);
+        return setError(`${gone ? `Deleted ${gone} of ${roots.length}. ` : ""}The tasks changed. Close this dialog and review them again before deleting.`);
+      }
+      const subtree = taskSubtree(current.tasks, r.id);
+      if (!(await current.deleteTaskTree(r.id, { keepChildren }))) break;
+      for (const t of subtree) {
+        if (!keepChildren || t.id === r.id) expected.delete(t.id);
+        else if (t.parent_task_id === r.id) expected.set(t.id, { ...t, parent_task_id: null });
+      }
       gone += 1;
     }
     setBusy(false);
@@ -236,7 +274,7 @@ export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
   };
   const c = comments.filter((x) => ids.has(x.task_id)).length;
   const l = links.filter((x) => ids.has(x.task_id)).length;
-  const lost = [kids.length ? plural(kids.length, "subtask") : "", c ? plural(c, "comment") : "", l ? plural(l, "link") : ""].filter(Boolean);
+  const lost = [kids.length ? plural(kids.length, "subtask") : "", c ? plural(c, "comment") : "", l ? plural(l, "link") : "", builds ? plural(builds, "build record") : ""].filter(Boolean);
   const one = roots.length === 1 ? roots[0]! : null;
   if (!roots.length) return null;
   return (

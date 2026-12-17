@@ -97,17 +97,18 @@ export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
   const wantsLongest = filter.only === "longest";
   const longest = useMemo<ReadonlySet<string>>(() => (wantsLongest ? computeCriticalPath(tasks, deps) : new Set()), [wantsLongest, tasks, deps]);
 
-  const showDone = filter.done || filter.status.includes("done") || by === "status";
+  const showDone = filter.done || filter.status.includes("done");
+  const visibleStatus = useMemo(() => (t: TaskRow) => isOpen(t) || keep.has(t.id) || showDone, [keep, showDone]);
   const base = useMemo(
-    () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && (isOpen(t) || keep.has(t.id) || showDone)),
-    [tasks, scope, uid, today, primaryOnly, keep, showDone],
+    () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && visibleStatus(t)),
+    [tasks, scope, uid, today, primaryOnly, visibleStatus],
   );
   const shown = useMemo(() => base.filter((t) => passesFilter(t, filter, today, longest)), [base, filter, today, longest]);
   const dimmed = useMemo<ReadonlySet<string>>(
     () => (filter.dim && (filter.team.length > 0 || filter.type.length > 0) ? new Set(shown.filter((t) => !matchesScopeChips(t, filter)).map((t) => t.id)) : new Set()),
     [shown, filter],
   );
-  const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest]);
+  const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => visibleStatus(c.task) && passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest, visibleStatus]);
   const subteam = scope.kind === "subteam" ? (subteams.find((s) => s.id === scope.id) ?? null) : null;
   // The Table is flat, as Classic's; what is done stands at its foot unless the order or the filter is about status.
   const doneLast = flat && by === "none" && sort !== "status" && !filter.status.includes("done");

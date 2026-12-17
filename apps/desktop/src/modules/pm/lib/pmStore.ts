@@ -587,6 +587,8 @@ interface PmState {
     task: TaskRow,
     extra?: {
       extraSubteamIds?: string[];
+      /** The task was inserted but a follow-up failed. Only confirmed memberships are included. */
+      onPartial?: (committed: TaskRow) => void;
       prerequisiteIds?: string[];
       dependentIds?: string[];
       // This id was sent before and got no answer (see insertOrLanded).
@@ -765,6 +767,18 @@ export const usePmStore = create<PmState>((set, get) => {
     } catch {
       finish("failed");
     }
+  }
+
+  // Pull the workspace again, keeping an error that is still on screen (hydrate
+  // clears it). A failed pull leaves things as they are.
+  async function reloadAfterRefusal(): Promise<void> {
+    const shown = get().lastWriteError;
+    try {
+      await get().reloadWorkspace?.();
+    } catch {
+      return;
+    }
+    if (shown && !get().lastWriteError) set({ lastWriteError: shown });
   }
 
   // Take `snap` out of the store again, should the write be refused. Call it
@@ -1580,11 +1594,20 @@ export const usePmStore = create<PmState>((set, get) => {
           // separate fire-and-forget writes that raced the INSERT).
           await insertOrLanded(extra?.again, () => db.insertTask(c, seeded), () => db.patchTask(c, seeded.id, seeded));
           taskCommitted = true;
+          const subteams = seeded.subteams.filter((s) => s.id === seeded.subteam_id);
+          const owners = seeded.owners.filter((u) => u.id === seeded.owner_id);
           try {
-            for (const st of extras) await db.insertTaskSubteam(c, seeded.id, st.id);
-            for (const u of ownerExtras) await db.insertTaskOwner(c, seeded.id, u.id);
+            for (const st of extras) {
+              await db.insertTaskSubteam(c, seeded.id, st.id);
+              subteams.push(st);
+            }
+            for (const u of ownerExtras) {
+              await db.insertTaskOwner(c, seeded.id, u.id);
+              owners.push(u);
+            }
             for (const d of newDeps) await db.insertDependency(c, d);
           } catch (err) {
+            extra?.onPartial?.({ ...seeded, subteams, owners });
             if (err instanceof db.PartialWriteError) throw err;
             const raw = (err instanceof Error ? err.message : String(err)).replace(/\.\s*$/, "");
             throw new db.PartialWriteError(
@@ -1759,9 +1782,11 @@ export const usePmStore = create<PmState>((set, get) => {
       // The server cascades to subtasks, comments, links, owners and
       // dependencies. Removing only the row left its subtasks on screen under a
       // parent that no longer existed (BUGS-pm B2).
-      const gone = new Set(keep ? [id] : taskSubtree(get().tasks, id).map((t) => t.id));
+      const reviewed = taskSubtree(get().tasks, id);
+      const gone = new Set(keep ? [id] : reviewed.map((t) => t.id));
       const snap = {
         tasks: get().tasks,
+        buildRecords: get().buildRecords,
         dependencies: get().dependencies,
         comments: get().comments,
         links: get().links,
@@ -1776,6 +1801,7 @@ export const usePmStore = create<PmState>((set, get) => {
         ),
         comments: s.comments.filter((c) => !gone.has(c.task_id)),
         links: s.links.filter((l) => !gone.has(l.task_id)),
+        buildRecords: s.buildRecords.filter((b) => !gone.has(b.task_id)),
         activity: logActivity(s, {
           action: "deleted",
           target_type: "task",
@@ -1786,19 +1812,15 @@ export const usePmStore = create<PmState>((set, get) => {
         }),
       }));
       return persist(
-        (c) =>
-          inOrder(
-            [
-              ...(keep
-                ? [() => db.batchPatchTasks(c, children.map((t) => t.id), { parent_task_id: null })]
-                : []),
-              () => db.removeTask(c, id),
-            ],
-            `Deleting "${removed.title}"`,
-          ),
+        (c) => db.removeTask(c, id, { ...snap, tasks: reviewed }, keep),
         snapBack(snap),
         [id],
-      );
+      ).then((gone) => {
+        // Refused: this copy may be out of date, and a retry would be refused
+        // again until it is not. After a tick, so a dialog has read the error.
+        if (!gone) setTimeout(() => void reloadAfterRefusal(), 0);
+        return gone;
+      });
     },
 
     addTaskSubteam: (taskId, subteamId) => {

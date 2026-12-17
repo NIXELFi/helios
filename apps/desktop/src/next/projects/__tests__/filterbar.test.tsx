@@ -28,6 +28,16 @@ const bar = (scope: { kind: "car" } | { kind: "subteam"; id: string } = { kind: 
 describe("the filter bar", () => {
   // One row of words, as in Agora's All parts: each opens its choices. Search is the toolbar's filter field.
   const word = (name: RegExp) => screen.getByRole("button", { name });
+  test("the last choice wins between Done and Open tasks only", () => {
+    useUi.getState().pickFilter({ status: ["blocked", "done"] });
+    bar();
+    fireEvent.click(word(/^Show,/));
+    fireEvent.click(screen.getByText("Open tasks only"));
+    expect(useUi.getState().filter).toMatchObject({ done: false, status: ["blocked"] });
+    fireEvent.click(word(/^Status,/));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Done/ }));
+    expect(useUi.getState().filter).toMatchObject({ done: true, status: ["blocked", "done"] });
+  });
   test("every filter Classic's bar has is one press away, each under its own name", () => {
     bar();
     for (const n of [/^Status, Any status/, /^Owner, Any owner/, /^Subteam, Every subteam/, /^Type, Any type/, /^Due, Any due date/, /^Priority, Any priority/, /^Show, All tasks/]) expect(word(n)).toBeTruthy();

@@ -114,9 +114,9 @@ function makeClient(
   }
   function rpc(schema: string, name: string, args: unknown) {
     const thenable = {
-      then<R>(onF: (v: { data: null; error: typeof error }) => R) {
+      then<R>(onF: (v: { data: boolean | null; error: typeof error }) => R) {
         rpcs.push({ schema, name, args });
-        return Promise.resolve({ data: null, error }).then(onF);
+        return Promise.resolve({ data: name === "delete_reviewed_task" && rows === "auto" ? true : null, error }).then(onF);
       },
     };
     return thenable;
@@ -187,11 +187,13 @@ describe("task mutations", () => {
     expect(calls[0]!.eqs).toEqual([["id", "t1"]]);
   });
 
-  test("removeTask deletes the row scoped by id", async () => {
-    const { client, calls } = makeClient();
-    await removeTask(client, "t1");
-    expect(calls[0]!).toMatchObject({ table: "tasks", op: "delete" });
-    expect(calls[0]!.eqs).toEqual([["id", "t1"]]);
+  test("removeTask checks the reviewed tree in one RPC, without a direct delete", async () => {
+    const { client, calls, rpcs } = makeClient();
+    await removeTask(client, "t1", { tasks: [makeTask()], comments: [], links: [], dependencies: [], buildRecords: [] }, false);
+    expect(calls).toEqual([]);
+    expect(rpcs).toMatchObject([{ schema: "pm", name: "delete_reviewed_task", args: {
+      p_id: "t1", p_keep_children: false, p_expected: { tasks: [{ id: "t1", subteam_ids: ["st1"], owner_ids: [] }] },
+    } }]);
   });
 
   test("batchPatchTasks issues ONE update scoped by an id array with stripped columns", async () => {
@@ -252,10 +254,10 @@ describe("task mutations", () => {
     );
   });
 
-  test("removeTask throws when the delete affects zero rows", async () => {
+  test("removeTask requires explicit confirmation from the server", async () => {
     const { client } = makeClient(null, []);
-    await expect(removeTask(client, "t1")).rejects.toThrow(
-      /don't have permission to delete this task/,
+    await expect(removeTask(client, "t1", { tasks: [makeTask()], comments: [], links: [], dependencies: [], buildRecords: [] }, false)).rejects.toThrow(
+      /confirm/i,
     );
   });
 });

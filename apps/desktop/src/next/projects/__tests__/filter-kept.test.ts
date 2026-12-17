@@ -8,6 +8,15 @@ beforeEach(() => {
 });
 
 describe("the Projects filter is kept between visits, per account", () => {
+  test("a link to completed work overrides Open tasks only for this visit", () => {
+    keepFilterFor("u1");
+    useUi.getState().pickFilter({ done: false });
+    useUi.getState().setFilter({ status: ["done"] });
+    expect(useUi.getState().filter.done).toBe(true);
+    resetProjectsUi();
+    keepFilterFor("u1");
+    expect(useUi.getState().filter.done).toBe(false);
+  });
   test("a filter picked in the bar is there after leaving and coming back, without the search words", () => {
     keepFilterFor("u1");
     useUi.getState().pickFilter({ status: ["blocked"], only: "late", done: false, q: "brake" });

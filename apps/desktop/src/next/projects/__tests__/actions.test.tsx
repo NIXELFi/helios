@@ -1,10 +1,13 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { NxScope } from "../../kit";
+import { DeleteDialog, NewTaskSheet } from "../parts/Sheets";
 import type { SupabaseClient } from "@helios/auth";
 import type { TaskRow, User } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
-import { addWaiting, askDelete, change, setDates, setField, setOwner, setRights, setStatus, toggleDone, undoPm } from "../actions";
+import { addWaiting, askDelete, change, duplicateTask, setDates, setField, setOwner, setRights, setStatus, toggleDone, undoPm } from "../actions";
 import { resetProjectsUi, useUi } from "../state";
 
 const SUS = { id: "sus", name: "Suspension", code: "SUS", slug: "sus", color: null };
@@ -15,7 +18,7 @@ const T = (id: string, owner: string | null, over: Partial<TaskRow> = {}): TaskR
   owner: owner ? U(owner) : null, owners: owner ? [U(owner)] : [], ...over,
 });
 interface Write { table: string; op: string; payload?: unknown }
-function client(fail: string | null = null) {
+function client(fail: string | null = null, failTable?: string) {
   const writes: Write[] = [];
   const tbl = (table: string) => {
     const start = (op: string, payload?: unknown) => {
@@ -24,14 +27,18 @@ function client(fail: string | null = null) {
         eq: () => chain, in: (_c: string, v: unknown[]) => ((ids = v), chain), select: () => chain,
         then: (f: (v: unknown) => unknown) => {
           writes.push({ table, op, payload });
-          return Promise.resolve(fail ? { data: null, error: { message: fail } } : { data: (ids ?? [1]).map(() => ({ id: "x" })), error: null }).then(f);
+          return Promise.resolve(fail && (!failTable || table === failTable) ? { data: null, error: { message: fail } } : { data: (ids ?? [1]).map(() => ({ id: "x" })), error: null }).then(f);
         },
       };
       return chain;
     };
     return { insert: (p: unknown) => start("insert", p), update: (p: unknown) => start("update", p), delete: () => start("delete") };
   };
-  return { c: { schema: () => ({ from: tbl, rpc: () => Promise.resolve({ data: null, error: null }) }) } as unknown as SupabaseClient, writes };
+  const rpc = async (name: string, payload: unknown) => {
+    if (name === "delete_reviewed_task") writes.push({ table: "tasks", op: "delete", payload });
+    return { data: true, error: null };
+  };
+  return { c: { schema: () => ({ from: tbl, rpc }) } as unknown as SupabaseClient, writes };
 }
 function hydrate(c: SupabaseClient, tasks: TaskRow[]) {
   const data = { tasks, subteams: [SUS], subsystems: [], users: ["me", "luca", "wren"].map(U), dependencies: [], milestones: [], pages: [], blocks: [], activity: [], vendors: [], comments: [], links: [], buildRecords: [], events: [], hiddenSubteams: [] };
@@ -46,6 +53,109 @@ beforeEach(() => {
   resetProjectsUi();
   vi.restoreAllMocks();
   setRights({ me: "me", role: "engineer", can: () => false, canAnywhere: () => false, checking: false });
+});
+
+test("Duplicate counts a committed task when saving its co-owner fails and protects later dependencies", async () => {
+  const { c, writes } = client("owner failed", "task_owners");
+  hydrate(c, [T("a", "me", { owners: [U("me"), U("luca")] }), T("b", "me", { parent_task_id: "a" })]);
+  await duplicateTask(task("a"));
+  const note = useUi.getState().note!;
+  expect(note.text).toMatch(/Copied 1 of 2/);
+  expect(note.tone).toBe("error");
+  expect(note.text).toMatch(/created/);
+  const copy = usePmStore.getState().tasks.find((t) => t.id !== "a" && t.id !== "b")!;
+  usePmStore.setState({
+    tasks: usePmStore.getState().tasks.map((t) => t === copy ? { ...t, owners: [U("me")] } : t),
+    dependencies: [{ predecessor_id: copy.id, successor_id: "a", dep_type: "FS", lag_days: 0 }],
+  });
+  note.action!.run();
+  expect(useUi.getState().note!.text).toMatch(/dependency/);
+  expect(writes.some((w) => w.op === "delete")).toBe(false);
+});
+
+test("the last partial copy still shows an error and can be undone after refresh", async () => {
+  const { c, writes } = client("owner failed", "task_owners");
+  hydrate(c, [T("a", "me", { owners: [U("me"), U("luca")], subteams: [SUS, { ...SUS, id: "extra" }] })]);
+  await duplicateTask(task("a"));
+  const note = useUi.getState().note!;
+  expect(note.tone).toBe("error");
+  expect(note.text).toMatch(/created/);
+  usePmStore.setState({
+    tasks: usePmStore.getState().tasks.map((t) => t.id === "a" ? t : { ...t, owners: [U("me")] }),
+  });
+  note.action!.run();
+  await flush();
+  expect(writes.filter((w) => w.op === "delete")).toHaveLength(1);
+  expect(usePmStore.getState().tasks.map((t) => t.id)).toEqual(["a"]);
+});
+
+describe("reviewing the current task before deletion", () => {
+  afterEach(cleanup);
+  const show = (ids: string[]) => render(<NxScope host={false}><DeleteDialog spec={{ ids }} /></NxScope>);
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await act(flush);
+  };
+  test.each(["notes", "dependency", "team"])("review again when a %s change arrives before confirmation", async (change) => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", null), T("b", null)]);
+    show(["a"]);
+    act(() => {
+      if (change === "dependency") usePmStore.setState({ dependencies: [{ predecessor_id: "a", successor_id: "b", dep_type: "FS", lag_days: 0 }] });
+      else usePmStore.setState({ tasks: [change === "notes" ? { ...task("a"), description: "new" } : { ...task("a"), subteams: [SUS, { ...SUS, id: "shared" }] }, task("b")] });
+    });
+    await press("Delete");
+    expect(writes).toEqual([]);
+    expect(screen.getByText(/changed/i)).toBeTruthy();
+  });
+  test("New task Undo asks before removing a task someone has changed", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me")]);
+    render(<NxScope host={false}><NewTaskSheet defaults={{}} mySubteamId="sus" rights={{ me: "me", role: "engineer", can: () => false, canAnywhere: () => false, checking: false }} /></NxScope>);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Mount" } });
+    await press("Add task");
+    const id = usePmStore.getState().tasks.find((t) => t.title === "Mount")!.id;
+    act(() => usePmStore.setState({ dependencies: [{ predecessor_id: id, successor_id: "a", dep_type: "FS", lag_days: 0 }] }));
+    act(() => useUi.getState().note!.action!.run());
+    expect(useUi.getState().deleting?.ids).toEqual([id]);
+    expect(writes.some((w) => w.op === "delete")).toBe(false);
+  });
+  test("a task moved under the second root while the dialog is open prevents the whole delete", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", null), T("b", null), T("c", null)]);
+    show(["a", "b"]);
+    act(() => usePmStore.setState({ tasks: [task("a"), task("b"), { ...task("c"), parent_task_id: "b" }] }));
+    await press("Delete");
+    expect(writes).toEqual([]);
+    expect(screen.getByText(/changed/i)).toBeTruthy();
+  });
+  test("rechecks the next root after waiting for the first delete", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", null), T("b", null)]);
+    const remove = usePmStore.getState().deleteTaskTree;
+    usePmStore.setState({ deleteTaskTree: async (id, opts) => {
+      const ok = await remove(id, opts);
+      if (id === "a") usePmStore.setState({ tasks: [task("b"), T("c", null, { parent_task_id: "b" })] });
+      return ok;
+    } });
+    try {
+      show(["a", "b"]);
+      await press("Delete");
+      expect(writes).toHaveLength(1);
+      expect(screen.getByText(/Deleted 1 of 2/)).toBeTruthy();
+      expect(task("c")).toBeDefined();
+    } finally {
+      usePmStore.setState({ deleteTaskTree: remove });
+    }
+  });
+  test.each([["a", "b"], ["b", "a"]])("overlapping selection %s then %s succeeds", async (first, second) => {
+    const { c } = client();
+    hydrate(c, [T("a", null), T("b", null, { parent_task_id: "a" })]);
+    show([first, second]);
+    await press("Delete");
+    expect(usePmStore.getState().tasks).toEqual([]);
+    expect(useUi.getState().note?.text).toMatch(/2 tasks deleted/);
+  });
 });
 
 describe("the reach rule", () => {
