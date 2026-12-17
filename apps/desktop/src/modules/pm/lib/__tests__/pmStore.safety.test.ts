@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { SupabaseClient } from "@helios/auth";
 import type { TaskRow } from "@helios/pm-ui";
 import { usePmStore, withoutStep } from "../pmStore";
@@ -184,6 +184,21 @@ describe("delete", () => {
     expect(t("2")!.parent_task_id).toBe("1");
     expect(t("1")).toBeDefined();
     expect(writes).toMatchObject([{ op: "rpc", payload: { p_expected: { tasks: [{ id: "1" }, { id: "2" }] } } }]);
+  });
+  test("a refused delete pulls the workspace again and keeps the error on screen", async () => {
+    // Let the pulls asked for by the refusals above go first.
+    await new Promise((r) => setTimeout(r, 5));
+    const { c } = scripted([Promise.resolve({ error: "The tasks changed." })]);
+    hydrate(c, [T("1")]);
+    const reload = vi.fn(async () => usePmStore.setState({ lastWriteError: null }));
+    usePmStore.setState({ reloadWorkspace: reload });
+    try {
+      expect(await S().deleteTask("1")).toBe(false);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(S().lastWriteError?.message).toContain("The tasks changed."));
+    } finally {
+      usePmStore.setState({ reloadWorkspace: null });
+    }
   });
 });
 

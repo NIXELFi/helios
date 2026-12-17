@@ -166,7 +166,9 @@ interface TaskReview {
 export async function removeTask(client: SupabaseClient, id: string, review: TaskReview, keepChildren: boolean): Promise<void> {
   const ids = new Set(review.tasks.map(t => t.id));
   const included = (r: { task_id: string }) => ids.has(r.task_id);
-  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  // Plain comparison, as Postgres orders uuids. A locale may sort "aa" after "z".
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const byId = (a: { id: string }, b: { id: string }) => order(a.id, b.id);
   const expected = {
     tasks: [...review.tasks].sort(byId).map(t => ({
       ...taskColumns(t),
@@ -186,9 +188,9 @@ export async function removeTask(client: SupabaseClient, id: string, review: Tas
     })),
     links: review.links.filter(included).sort(byId).map(({ id, task_id, url, label }) => ({ id, task_id, url, label })),
     dependencies: review.dependencies.filter(d => ids.has(d.predecessor_id) || ids.has(d.successor_id))
-      .sort((a, b) => a.predecessor_id.localeCompare(b.predecessor_id) || a.successor_id.localeCompare(b.successor_id))
+      .sort((a, b) => order(a.predecessor_id, b.predecessor_id) || order(a.successor_id, b.successor_id))
       .map(({ predecessor_id, successor_id, dep_type, lag_days }) => ({ predecessor_id, successor_id, dep_type, lag_days })),
-    builds: review.buildRecords.filter(included).sort((a, b) => a.task_id.localeCompare(b.task_id))
+    builds: review.buildRecords.filter(included).sort((a, b) => order(a.task_id, b.task_id))
       .map(({ task_id, part_file, drawing_file, drawing_review }) => ({ task_id, part_file, drawing_file, drawing_review })),
   };
   const result = await pm(client).rpc("delete_reviewed_task", {

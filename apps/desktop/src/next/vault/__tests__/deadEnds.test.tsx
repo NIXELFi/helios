@@ -1,5 +1,5 @@
 /** Every state has a way on, in words that are on a button. */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
@@ -100,6 +100,22 @@ describe("Deleting several files", () => {
     draw(<DeleteLine ids={["a", "b"]} />);
     expect(await screen.findByText(/a\.SLDPRT is used in car\.SLDASM/)).toBeInTheDocument();
     expect(screen.getByText(/Could not check where b\.SLDPRT is used/)).toBeInTheDocument();
+  });
+
+  it("stops waiting for a check that does not answer, and says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const ids = ["a", "b", "c", "d"];
+      const { b, draw } = setup(ids.map((id) => [file(id), s({})]));
+      b.whereUsed = vi.fn(() => new Promise<never>(() => {}));
+      draw(<DeleteLine ids={ids} />);
+      expect(document.querySelector("[data-commit]")).toHaveAttribute("aria-disabled", "true");
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(screen.getByText(/Could not check where 4 files are used/)).toBeInTheDocument();
+      expect(document.querySelector("[data-commit]")).not.toHaveAttribute("aria-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("limits concurrent reads and stops scheduling work after closing", async () => {

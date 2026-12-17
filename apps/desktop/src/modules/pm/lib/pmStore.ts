@@ -769,6 +769,18 @@ export const usePmStore = create<PmState>((set, get) => {
     }
   }
 
+  // Pull the workspace again, keeping an error that is still on screen (hydrate
+  // clears it). A failed pull leaves things as they are.
+  async function reloadAfterRefusal(): Promise<void> {
+    const shown = get().lastWriteError;
+    try {
+      await get().reloadWorkspace?.();
+    } catch {
+      return;
+    }
+    if (shown && !get().lastWriteError) set({ lastWriteError: shown });
+  }
+
   // Take `snap` out of the store again, should the write be refused. Call it
   // right after the optimistic set (as an argument of persist): what the store
   // holds at that moment is what the write put there.
@@ -1803,7 +1815,12 @@ export const usePmStore = create<PmState>((set, get) => {
         (c) => db.removeTask(c, id, { ...snap, tasks: reviewed }, keep),
         snapBack(snap),
         [id],
-      );
+      ).then((gone) => {
+        // Refused: this copy may be out of date, and a retry would be refused
+        // again until it is not. After a tick, so a dialog has read the error.
+        if (!gone) setTimeout(() => void reloadAfterRefusal(), 0);
+        return gone;
+      });
     },
 
     addTaskSubteam: (taskId, subteamId) => {

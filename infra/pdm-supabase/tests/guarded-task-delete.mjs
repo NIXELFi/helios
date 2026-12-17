@@ -154,6 +154,16 @@ async function exercise(db, writer) {
     console.log("ok - pending", edit.split(" ").slice(0, 3).join(" "));
   }
 
+  // The desktop never loads a link whose predecessor is in another project.
+  await writer.query(`insert into pm.tasks(id,title,project_id) values ('${id(17)}','other season','${id(18)}');
+    insert into pm.task_dependencies values ('${id(17)}','${id(1)}','FS',0)`);
+  await db.query("begin");
+  assert.equal(await remove(false), true);
+  await db.query("rollback");
+  await writer.query(`delete from pm.tasks where id='${id(17)}'`);
+  assert.deepEqual(await tree(), original);
+  console.log("ok - a link from another project does not block deletion");
+
   for (const keep of [true, false]) {
     await db.query("begin");
     assert.equal(await remove(keep), true);

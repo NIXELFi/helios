@@ -28,7 +28,7 @@ follow [semver](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
-- **Vault checks assembly references before deleting files.** A long version history could hide a current assembly. When deleting several files, you can now see which parts are in use and which checks failed. You can cancel while Helios checks.
+- **Vault checks assembly references before deleting files.** A long version history could hide a current assembly. When deleting several files, you can now see which parts are in use and which checks failed. You can cancel while Helios checks, and it stops waiting after ten seconds.
 - **Vault details follow your selection.** Switching parts or assemblies clears the previous file's links right away. If Helios cannot load the parts list, it says so instead of reporting missing parts.
 - **Projects protects shared work during Delete and Undo.** If someone changes a task, adds a subtask or attaches work before deletion, Helios asks you to review again. If deletion fails, subtasks you chose to keep stay with their parent.
 - **Projects reports partial copies.** If a copied task was created but an owner or subteam could not be saved, Helios counts the copy and explains what failed.

@@ -591,6 +591,9 @@ function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   );
 }
 
+/** How long Delete waits for the checks. What is left by then is said to be unchecked. */
+const USAGE_WAIT_MS = 10_000;
+
 /** Read in small batches so a large selection cannot flood the server. */
 function useBulkUsage(ids: readonly string[], b: Browser) {
   const [result, setResult] = useState<{ ids: readonly string[]; text: string } | null>(null);
@@ -599,14 +602,20 @@ function useBulkUsage(ids: readonly string[], b: Browser) {
     let closed = false;
     const name = (id: string) => b.v.fileById.get(id)?.name;
     const read = b.whereUsed;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), USAGE_WAIT_MS); });
     async function check() {
       const warnings: string[] = [];
       const unknown: string[] = [];
       const batchSize = 3;
       for (let i = 0; i < ids.length; i += batchSize) {
         const batch = ids.slice(i, i + batchSize);
-        const results = await Promise.allSettled(batch.map(async (id) => read?.(id)));
+        const results = await Promise.race([Promise.allSettled(batch.map(async (id) => read?.(id))), late]);
         if (closed) return;
+        if (!results) {
+          unknown.push(...ids.slice(i).map((id) => name(id) ?? "a selected file"));
+          break;
+        }
         results.forEach((r, j) => {
           const file = name(batch[j]!) ?? "a selected file";
           if (r.status === "rejected" || !r.value) return unknown.push(file);
@@ -616,13 +625,14 @@ function useBulkUsage(ids: readonly string[], b: Browser) {
           warnings.push(`${file} is used in ${first}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}.`);
         });
       }
+      clearTimeout(timer);
       const shown = warnings.slice(0, 3);
       if (warnings.length > 3) shown.push(`Also in use: ${plural(warnings.length - 3, "other file")}.`);
       if (unknown.length) shown.push(`Could not check where ${unknown.length === 1 ? unknown[0] + " is" : unknown.length + " files are"} used.`);
       setResult({ ids, text: shown.join(" ") });
     }
     void check();
-    return () => { closed = true; };
+    return () => { closed = true; clearTimeout(timer); };
     // The browser object is rebuilt on each render. Only a new line needs a new read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);

@@ -55,8 +55,13 @@ begin
       select id,task_id,url,label from pm.task_links where task_id = any(ids)
     ) r), '[]'),
     'dependencies', coalesce((select jsonb_agg(to_jsonb(r) order by r.predecessor_id,r.successor_id) from (
-      select predecessor_id,successor_id,dep_type,lag_days from pm.task_dependencies
-      where predecessor_id = any(ids) or successor_id = any(ids)
+      -- The desktop files a dependency under its predecessor's project, so a
+      -- link from another season's task is never on screen. Comparing it would
+      -- make its successor impossible to delete. It goes with the task, as before.
+      select d.predecessor_id,d.successor_id,d.dep_type,d.lag_days from pm.task_dependencies d
+      join pm.tasks p on p.id = d.predecessor_id
+      where (d.predecessor_id = any(ids) or d.successor_id = any(ids))
+        and p.project_id = (select project_id from pm.tasks where id = p_id)
     ) r), '[]'),
     'builds', coalesce((select jsonb_agg(to_jsonb(r) order by r.task_id) from (
       select task_id,part_file,drawing_file,drawing_review from pm.build_records where task_id = any(ids)
