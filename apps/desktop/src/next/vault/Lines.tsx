@@ -437,6 +437,10 @@ function MessageLine({ file, st }: { file: VaultFile; st: FileState }) {
   );
 }
 
+const looking = "Looking where it is used.";
+const deleteUsage = (used: ReturnType<typeof useWhereUsed>) =>
+  used.loading ? looking : used.error ? "Could not read where it is used." : usedText(used.data);
+
 function DeleteGoneLine({ file }: { file: VaultFile }) {
   const b = useBrowser();
   const s = useSend();
@@ -444,6 +448,8 @@ function DeleteGoneLine({ file }: { file: VaultFile }) {
   return (
     <ReachLine
       commit="Delete from the vault"
+      why={used.loading ? looking : null}
+      safe={used.loading || !!used.error}
       busy={s.busy}
       error={s.error}
       onClose={() => b.openLine(null)}
@@ -454,7 +460,7 @@ function DeleteGoneLine({ file }: { file: VaultFile }) {
         b.say(undoDelete(b, r, [file.id]));
       }}
     >
-      <div className="nx-vault-break">{file.name} is gone from this computer. Delete it from the vault too, for everyone. {usedText(used.data) ?? ""}</div>
+      <div className="nx-vault-break">{file.name} is gone from this computer. Delete it from the vault too, for everyone. {deleteUsage(used)}</div>
     </ReachLine>
   );
 }
@@ -585,11 +591,50 @@ function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   );
 }
 
+/** Read in small batches so a large selection cannot flood the server. */
+function useBulkUsage(ids: readonly string[], b: Browser) {
+  const [result, setResult] = useState<{ ids: readonly string[]; text: string } | null>(null);
+  useEffect(() => {
+    if (ids.length < 2) return;
+    let closed = false;
+    const name = (id: string) => b.v.fileById.get(id)?.name;
+    const read = b.whereUsed;
+    async function check() {
+      const warnings: string[] = [];
+      const unknown: string[] = [];
+      const batchSize = 3;
+      for (let i = 0; i < ids.length; i += batchSize) {
+        const batch = ids.slice(i, i + batchSize);
+        const results = await Promise.allSettled(batch.map(async (id) => read?.(id)));
+        if (closed) return;
+        results.forEach((r, j) => {
+          const file = name(batch[j]!) ?? "a selected file";
+          if (r.status === "rejected" || !r.value) return unknown.push(file);
+          const rows = r.value;
+          if (!rows.length) return;
+          const first = name(rows[0]!.parentFileId) ?? "an assembly";
+          warnings.push(`${file} is used in ${first}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}.`);
+        });
+      }
+      const shown = warnings.slice(0, 3);
+      if (warnings.length > 3) shown.push(`Also in use: ${plural(warnings.length - 3, "other file")}.`);
+      if (unknown.length) shown.push(`Could not check where ${unknown.length === 1 ? unknown[0] + " is" : unknown.length + " files are"} used.`);
+      setResult({ ids, text: shown.join(" ") });
+    }
+    void check();
+    return () => { closed = true; };
+    // The browser object is rebuilt on each render. Only a new line needs a new read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids]);
+  return ids.length < 2 ? "" : result?.ids === ids ? result.text : null;
+}
+
 export function DeleteLine({ ids }: { ids: readonly string[] }) {
   const b = useBrowser();
   const s = useSend();
   const files = ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f);
-  const used = useWhereUsed(files.length === 1 ? files[0]!.id : null);
+  const used = useWhereUsed(ids.length === 1 ? ids[0]! : null);
+  const bulk = useBulkUsage(ids, b);
   const stOf = (f: VaultFile) => b.v.states.get(f.id);
   const mine = files.filter((f) => stOf(f)?.who === "me").length;
   const held = files.flatMap((f) => {
@@ -607,7 +652,8 @@ export function DeleteLine({ ids }: { ids: readonly string[] }) {
   return (
     <ReachLine
       commit={held.length ? `Delete ${files.length === 1 ? "it" : files.length}...` : WORDS.moveToTrash.replace("...", "")}
-      safe={risk}
+      safe={risk || ids.length > 1 || used.loading || !!used.error}
+      why={bulk === null ? "Checking where these files are used." : used.loading ? looking : null}
       busy={s.busy}
       error={s.error}
       testId="delete-confirm"
@@ -629,8 +675,9 @@ export function DeleteLine({ ids }: { ids: readonly string[] }) {
             : `${edited.length ? `${plural(edited.length, "file")} ${edited.length === 1 ? "holds" : "hold"} changes that are not in the vault.` : ""}${open.length ? ` ${open.length} may be unsaved.` : ""}`.trim()}
         </div>
       )}
+      {bulk === null ? <div role="status">Checking where these files are used.</div> : bulk && <div className="nx-danger" role="status">{bulk}</div>}
       <div className="nx-vault-break">
-        Delete {what} for everyone. {files.length === 1 ? (used.loading ? "Looking where it is used." : used.error ? "Could not read where it is used." : (usedText(used.data) ?? "")) : ""}
+        Delete {what} for everyone. {ids.length === 1 && deleteUsage(used)}
         {mine > 0 ? ` ${files.length === 1 ? "Your check out ends" : `${plural(mine, "check out")} of yours end`}.` : ""} It stays in Deleted and can be put back{mine > 0 ? ", but not checked out" : ""}.
       </div>
       {held.length > 0 && <div className="nx-danger">{held.slice(0, 3).map((h) => `${h.who} has ${h.file.name}`).join(". ")}{held.length > 3 ? `, and ${held.length - 3} more` : ""}. Deleting ends that.</div>}

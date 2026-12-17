@@ -26,7 +26,12 @@ function scripted(answers: Promise<Answer>[]) {
     };
     return { insert: (p: unknown) => start("insert", p), update: (p: unknown) => start("update", p), delete: () => start("delete") };
   };
-  return { c: { schema: () => ({ from: tbl }) } as unknown as SupabaseClient, writes };
+  const rpc = async (name: string, payload: unknown) => {
+    writes.push({ table: name, op: "rpc", payload });
+    const answer = await answers.shift();
+    return answer && "error" in answer ? { error: { message: answer.error } } : { data: true, error: null };
+  };
+  return { c: { schema: () => ({ from: tbl, rpc }) } as unknown as SupabaseClient, writes };
 }
 function hydrate(c: SupabaseClient, tasks: TaskRow[]) {
   usePmStore.getState().clearWorkspace();
@@ -167,8 +172,18 @@ describe("delete", () => {
     const { c, writes } = scripted([]);
     hydrate(c, [T("1"), T("2", { parent_task_id: "1" })]);
     await S().deleteTaskTree("1", { keepChildren: true });
-    expect(writes.map((w) => [w.op, w.payload])).toEqual([["update", { parent_task_id: null }], ["delete", undefined]]);
+    expect(writes).toMatchObject([{ table: "delete_reviewed_task", op: "rpc", payload: {
+      p_id: "1", p_keep_children: true, p_expected: { tasks: [{ id: "1" }, { id: "2" }] },
+    } }]);
     expect(t("2")!.parent_task_id).toBeNull();
+  });
+  test("a stale tree refusal restores the parent and children without retrying a plain delete", async () => {
+    const { c, writes } = scripted([Promise.resolve({ error: "The tasks changed." })]);
+    hydrate(c, [T("1"), T("2", { parent_task_id: "1" }), T("3")]);
+    expect(await S().deleteTaskTree("1", { keepChildren: true })).toBe(false);
+    expect(t("2")!.parent_task_id).toBe("1");
+    expect(t("1")).toBeDefined();
+    expect(writes).toMatchObject([{ op: "rpc", payload: { p_expected: { tasks: [{ id: "1" }, { id: "2" }] } } }]);
   });
 });
 

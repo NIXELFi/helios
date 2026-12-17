@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({ list: null as null | Record<string, unknown>, open
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => ({}), useUser: () => ({ id: "me" }) }));
 vi.mock("../useSavedAt", () => ({ useSavedAt: () => null }));
 vi.mock("../../part3d", () => ({ PartStage: () => null }));
-vi.mock("../../../modules/vault/data/useReferences", () => ({ useWhereUsed: () => ({ data: [] }), useContains: () => ({ data: [] }) }));
+const usage = vi.hoisted(() => vi.fn((): { data: never[] | null; loading: boolean; error: Error | null } => ({ data: [], loading: false, error: null })));
+vi.mock("../../../modules/vault/data/useReferences", () => ({ useWhereUsed: usage, useContains: () => ({ data: [] }) }));
 vi.mock("../../../modules/vault/data/useSwYears", () => ({ useSwYears: () => ({ yearOf: () => null, newestHere: null }), movesUp: () => null, tooNew: () => null, noType: () => null }));
 vi.mock("../../../modules/vault/data/useInContext", () => ({ useInContext: () => null }));
 vi.mock("../../../modules/vault/data/useFileProperties", () => ({ useFileProperties: () => ({ props: null, notDownloaded: false, loading: false }) }));
@@ -20,7 +21,7 @@ vi.mock("../../shell", async (o) => ({ ...(await o() as object), useShell: () =>
 vi.mock("../../kit", async (o) => ({ ...(await o() as object), PartPicture: () => null, DataList: (p: Record<string, unknown>) => { h.list = p; return null; } }));
 
 import { BrowserContext, type Browser, type Line } from "../ctx";
-import { FileLine } from "../Lines";
+import { DeleteLine, FileLine } from "../Lines";
 import { FileInspector } from "../FileInspector";
 import { FolderInspector } from "../FolderInspector";
 import { PlanInspector } from "../PlanInspector";
@@ -66,6 +67,56 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => { for (const f of Object.values(verbs)) f.mockReset().mockResolvedValue({ ok: true, text: "" }); h.open.mockReset(); h.list = null; h.flat = []; jobs.reset(); syncStore.set(null); });
 afterEach(cleanup);
+
+describe.each(["delete", "deleteFromVault"] as const)("Single file %s", (kind) => {
+  const show = () => {
+    const st = s(kind === "delete" ? {} : { here: "notHere", local: null });
+    const { b, draw } = setup([[file(), st]], {}, kind === "delete" ? { kind, ids: ["a"] } : { kind, fileId: "a" });
+    draw(<FileLine file={file()} st={st} />);
+    return b;
+  };
+  it("waits for the assembly check and allows Cancel", () => {
+    usage.mockReturnValueOnce({ data: null, loading: true, error: null });
+    const b = show();
+    expect(document.querySelector("[data-commit]")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(b.openLine).toHaveBeenCalledWith(null);
+  });
+  it("tells the user if usage is unknown before allowing confirmation", () => {
+    usage.mockReturnValueOnce({ data: null, loading: false, error: new Error("offline") });
+    show();
+    expect(screen.getByText(/Could not read where it is used/)).toBeInTheDocument();
+    expect(document.querySelector("[data-commit]")).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("Deleting several files", () => {
+  it("names the part and its assembly even if another file's check failed", async () => {
+    const { b, draw } = setup([[file(), s({})], [file("b"), s({})], [file("car", { name: "car.SLDASM" }), s({})]]);
+    b.whereUsed = vi.fn(async (id: string) => {
+      if (id === "b") throw new Error("offline");
+      return [{ parentFileId: "car" }];
+    });
+    draw(<DeleteLine ids={["a", "b"]} />);
+    expect(await screen.findByText(/a\.SLDPRT is used in car\.SLDASM/)).toBeInTheDocument();
+    expect(screen.getByText(/Could not check where b\.SLDPRT is used/)).toBeInTheDocument();
+  });
+
+  it("limits concurrent reads and stops scheduling work after closing", async () => {
+    const ids = ["a", "b", "c", "d", "e"];
+    const { b, draw } = setup(ids.map((id) => [file(id), s({})]));
+    let finish!: () => void;
+    const pending = new Promise<[]>((resolve) => { finish = () => resolve([]); });
+    b.whereUsed = vi.fn(() => pending);
+    const view = draw(<DeleteLine ids={ids} />);
+    expect(b.whereUsed).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/Checking where these files are used/)).toBeInTheDocument();
+    view.unmount();
+    finish();
+    await flush();
+    expect(b.whereUsed).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("1. give back while SolidWorks runs", () => {
   const mine = (o: Partial<FileState> = {}) => s({ who: "me", lock: lock("me"), saved: "unknown", ...o });

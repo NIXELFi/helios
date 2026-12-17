@@ -3,6 +3,10 @@ import type { TaskRow, User } from "@helios/pm-ui";
 import { EMPTY_FILTERS, applyHardFilters } from "@pm/lib/filters";
 import { NO_FILTER, filterWords, isFiltering, matchesScopeChips, passesFilter } from "../model/tasks";
 import { daysLeft } from "../views/Table";
+import { renderHook } from "@testing-library/react";
+import { usePmStore } from "@pm/lib/pmStore";
+import { useUi } from "../state";
+import { useWork } from "../data";
 
 const SUS = { id: "sus", name: "Suspension", code: "SUS", slug: "sus", color: null };
 const CHA = { id: "cha", name: "Chassis", code: "CHA", slug: "cha", color: null };
@@ -15,6 +19,22 @@ const TODAY = "2026-11-29";
 const pass = (t: TaskRow, f: Partial<typeof NO_FILTER>) => passesFilter(t, { ...NO_FILTER, ...f }, TODAY, new Set());
 
 describe("the filters Classic has across the top", () => {
+  test("grouping by status respects Open tasks only in the list and exported groups", () => {
+    const { tasks } = usePmStore.getState();
+    const { filter } = useUi.getState();
+    try {
+      usePmStore.setState({ tasks: [T("open"), T("closed", { status: "done" })] });
+      useUi.setState({ filter: { ...NO_FILTER, done: false } });
+      const hook = renderHook(() => useWork({ kind: "car" }, "status"));
+      const work = hook.result.current;
+      hook.unmount();
+      expect(work.shown.map(t => t.id)).toEqual(["open"]);
+      expect(work.groups.flatMap(g => g.tasks.map(t => t.id))).toEqual(["open"]);
+    } finally {
+      usePmStore.setState({ tasks });
+      useUi.setState({ filter });
+    }
+  });
   test("nothing set filters nothing, and done tasks are listed as in Classic", () => {
     expect(NO_FILTER.done).toBe(true);
     expect(isFiltering(NO_FILTER)).toBe(false);

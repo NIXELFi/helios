@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FileId, VersionId } from "./types";
 import { fetchByIdsChunked } from "./vault-bulk";
+import { fetchAllRows } from "./paginate";
 
 type SupabaseClientLike = ReturnType<typeof useSupabaseClient>;
 
@@ -67,45 +68,28 @@ function basename(p: string): string {
  * `versions` (parent + child), which makes an embed ambiguous.
  */
 export function useContains(versionId: VersionId | null) {
-  const client = useSupabaseClient();
-  const [data, setData] = useState<ContainsRow[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  useEffect(() => {
-    if (!versionId) { setData(null); setLoading(false); setError(null); return; }
-    let alive = true;
-    setLoading(true); setError(null);
-    (async () => {
-      const { data: refs, error: e1 } = await (client.from("refs") as any)
-        .select("child_path_hint,child_file_id,child_version_id").eq("parent_version_id", versionId);
-      if (!alive) return;
-      if (e1) { setError(e1); setData(null); setLoading(false); return; }
-      const fileIds = (refs ?? []).map((r: any) => r.child_file_id).filter(Boolean);
-      // Resolve names from LIVE files only: a soft-deleted child is a broken
-      // reference (the assembly still points at it, but it's in the recycle
-      // bin), so it renders as unresolved rather than as a healthy link.
-      const names = new Map<string, string>();
-      if (fileIds.length) {
-        const { data: files } = await (client.from("files") as any)
-          .select("id,name").in("id", fileIds).is("deleted_at", null);
-        for (const f of files ?? []) names.set(f.id, f.name);
-      }
-      if (!alive) return;
-      setData((refs ?? []).map((r: any): ContainsRow => {
-        const live = !!r.child_file_id && names.has(r.child_file_id);
-        return {
-          childPathHint: r.child_path_hint,
-          childFileId: r.child_file_id,
-          childVersionId: r.child_version_id,
-          childName: live ? names.get(r.child_file_id)! : basename(r.child_path_hint),
-          resolved: live,
-        };
-      }));
-      setLoading(false);
-    })();
-    return () => { alive = false; };
-  }, [client, versionId]);
-  return { data, loading, error };
+  return useReferenceRows(versionId, fetchContains);
+}
+
+async function fetchContains(client: SupabaseClientLike, versionId: VersionId): Promise<ContainsRow[]> {
+  type Child = { child_path_hint: string; child_file_id: FileId | null; child_version_id: VersionId | null };
+  const { rows, error } = await fetchAllRows<Child>(() =>
+    client.from("refs").select("child_path_hint,child_file_id,child_version_id")
+      .eq("parent_version_id", versionId).order("child_path_hint"),
+  );
+  if (error) throw error;
+  const ids = [...new Set(rows.flatMap(r => r.child_file_id ? [r.child_file_id] : []))];
+  const files = await fetchByIdsChunked<{ id: string; name: string; deleted_at: string | null }>(
+    client, "files", "id,name,deleted_at", ids,
+  );
+  const names = new Map(files.filter(f => !f.deleted_at).map(f => [f.id, f.name]));
+  return rows.map(r => ({
+    childPathHint: r.child_path_hint,
+    childFileId: r.child_file_id,
+    childVersionId: r.child_version_id,
+    childName: names.get(r.child_file_id ?? "") ?? basename(r.child_path_hint),
+    resolved: !!r.child_file_id && names.has(r.child_file_id),
+  }));
 }
 
 /**
@@ -117,10 +101,14 @@ export async function fetchWhereUsed(
   client: SupabaseClientLike,
   fileId: FileId,
 ): Promise<WhereUsedRow[]> {
-  const { data: refs, error: e1 } = await (client.from("refs") as any)
-    .select("parent_version_id").eq("child_file_id", fileId);
+  // Historical versions can fill a whole page before the first live parent.
+  // Order by the complete refs primary key so tied parents page consistently.
+  const { rows: refs, error: e1 } = await fetchAllRows<_RefRow>(() =>
+    client.from("refs").select("parent_version_id").eq("child_file_id", fileId)
+      .order("parent_version_id").order("child_path_hint"),
+  );
   if (e1) throw e1;
-  const verIds = Array.from(new Set((refs ?? []).map((r: any) => r.parent_version_id)));
+  const verIds = Array.from(new Set(refs.map(r => r.parent_version_id)));
   if (!verIds.length) return [];
   // Chunked .in() to avoid the PostgREST 1 000-row cap and HTTP 414 for large
   // version-id lists (a highly-referenced part can appear in thousands of
@@ -129,7 +117,7 @@ export async function fetchWhereUsed(
     client,
     "versions",
     "id,file_id",
-    verIds as string[],
+    verIds,
   );
   const fileIds = Array.from(new Set(versions.map((v) => v.file_id)));
   if (!fileIds.length) return [];
@@ -155,32 +143,34 @@ export async function fetchWhereUsed(
     // Include all files — filterWhereUsedToLatest's deleted_at guard excludes soft-deleted ones.
     liveFetchFields.map((f) => [f.id, f]),
   );
-  return filterWhereUsedToLatest(refs ?? [], versionsById, filesById);
+  return filterWhereUsedToLatest(refs, versionsById, filesById);
 }
 
 /** Parents that reference a given file ("Where Used"). */
 export function useWhereUsed(fileId: FileId | null) {
+  return useReferenceRows(fileId, fetchWhereUsed);
+}
+
+function useReferenceRows<T>(id: string | null, read: (client: SupabaseClientLike, id: string) => Promise<T[]>) {
   const client = useSupabaseClient();
-  const [data, setData] = useState<WhereUsedRow[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const [result, setResult] = useState<{
+    client: SupabaseClientLike;
+    id: string;
+    data: T[] | null;
+    error: Error | null;
+  } | null>(null);
   useEffect(() => {
-    if (!fileId) { setData(null); setLoading(false); setError(null); return; }
+    setResult(null);
+    if (!id) return;
     let alive = true;
-    setLoading(true); setError(null);
-    (async () => {
-      try {
-        const rows = await fetchWhereUsed(client, fileId);
-        if (!alive) return;
-        setData(rows);
-      } catch (e) {
-        if (!alive) return;
-        setError(e as Error);
-        setData(null);
-      }
-      setLoading(false);
-    })();
+    void read(client, id).then(
+      data => { if (alive) setResult({ client, id, data, error: null }); },
+      error => { if (alive) setResult({ client, id, data: null, error }); },
+    );
     return () => { alive = false; };
-  }, [client, fileId]);
-  return { data, loading, error };
+  }, [client, id, read]);
+  // Hide stale links on the selection render, before the effect runs.
+  if (!result || result.id !== id || result.client !== client)
+    return { data: null, loading: !!id, error: null };
+  return { data: result.data, loading: false, error: result.error };
 }

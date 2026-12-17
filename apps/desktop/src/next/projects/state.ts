@@ -181,7 +181,7 @@ export function migrateFilter(raw: unknown): TaskFilter {
     q: "",
     who: typeof p.who === "string" ? p.who : null,
     only: ONLY.includes(p.only as Only) ? (p.only as Only) : null,
-    status: words(p.status),
+    status: words(p.status).filter(s => p.done !== false || s !== "done"),
     priority: words(p.priority),
     type: words(p.type),
     subsystem: words(p.subsystem),
@@ -191,6 +191,13 @@ export function migrateFilter(raw: unknown): TaskFilter {
     to: day(p.to),
     dim: typeof p.dim === "boolean" ? p.dim : NO_FILTER.dim,
   };
+}
+function updateFilter(current: TaskFilter, patch: Partial<TaskFilter>): TaskFilter {
+  const filter = { ...current, ...patch };
+  // Keep the Show menu and status ticks consistent whichever was picked last.
+  if (patch.done === false) filter.status = filter.status.filter(s => s !== "done");
+  else if (patch.status?.includes("done")) filter.done = true;
+  return filter;
 }
 const putFilter = (filter: TaskFilter): TaskFilter => {
   if (filterUser) writeStored(filterKey(filterUser), { ...filter, q: "" });
@@ -230,9 +237,9 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     set({ prefs });
     writeStored(PREFS_KEY, prefs);
   },
-  setFilter: (p) => set({ filter: { ...get().filter, ...p } }),
+  setFilter: (p) => set({ filter: updateFilter(get().filter, p) }),
   clearFilter: () => set({ filter: { ...NO_FILTER, done: get().filter.done } }),
-  pickFilter: (p) => set({ filter: putFilter({ ...get().filter, ...p }) }),
+  pickFilter: (p) => set({ filter: putFilter(updateFilter(get().filter, p)) }),
   pickClear: () => set({ filter: putFilter({ ...NO_FILTER, done: get().filter.done }) }),
   select: (selection) => set({ selection, ...(selection.ids.size > 0 ? { thing: null } : {}) }),
   openReach: (reach) => {

@@ -153,11 +153,49 @@ export async function patchTask(
   );
 }
 
-export async function removeTask(client: SupabaseClient, id: string): Promise<void> {
-  checkAffected(
-    await pm(client).from("tasks").delete().eq("id", id).select("id"),
-    "delete this task",
-  );
+interface TaskReview {
+  tasks: TaskRow[];
+  comments: TaskComment[];
+  links: TaskLink[];
+  dependencies: TaskDependency[];
+  buildRecords: BuildRecord[];
+}
+
+/** Compare the pre-delete view under database locks. Never fall back to DELETE
+ * by id, even if the server hasn't received the migration yet. */
+export async function removeTask(client: SupabaseClient, id: string, review: TaskReview, keepChildren: boolean): Promise<void> {
+  const ids = new Set(review.tasks.map(t => t.id));
+  const included = (r: { task_id: string }) => ids.has(r.task_id);
+  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  const expected = {
+    tasks: [...review.tasks].sort(byId).map(t => ({
+      ...taskColumns(t),
+      actual_days: t.actual_days ?? null,
+      blocked_reason: t.blocked_reason ?? null,
+      review_reason: t.review_reason ?? null,
+      auto_position_x: t.auto_position_x ?? null,
+      auto_position_y: t.auto_position_y ?? null,
+      manual_position_x: t.manual_position_x ?? null,
+      manual_position_y: t.manual_position_y ?? null,
+      owner_ids: [...new Set([...(t.owners ?? []).map(o => o.id), ...(t.owner_id ? [t.owner_id] : [])])].sort(),
+      subteam_ids: [...new Set([...(t.subteams ?? []).map(s => s.id), t.subteam_id])].sort(),
+    })),
+    comments: review.comments.filter(included).sort(byId).map(c => ({
+      id: c.id, task_id: c.task_id, body: c.body, kind: c.kind,
+      parent_comment_id: c.parent_comment_id ?? null, resolved_at: c.resolved_at ?? null,
+    })),
+    links: review.links.filter(included).sort(byId).map(({ id, task_id, url, label }) => ({ id, task_id, url, label })),
+    dependencies: review.dependencies.filter(d => ids.has(d.predecessor_id) || ids.has(d.successor_id))
+      .sort((a, b) => a.predecessor_id.localeCompare(b.predecessor_id) || a.successor_id.localeCompare(b.successor_id))
+      .map(({ predecessor_id, successor_id, dep_type, lag_days }) => ({ predecessor_id, successor_id, dep_type, lag_days })),
+    builds: review.buildRecords.filter(included).sort((a, b) => a.task_id.localeCompare(b.task_id))
+      .map(({ task_id, part_file, drawing_file, drawing_review }) => ({ task_id, part_file, drawing_file, drawing_review })),
+  };
+  const result = await pm(client).rpc("delete_reviewed_task", {
+    p_id: id, p_expected: expected, p_keep_children: keepChildren,
+  });
+  check(result, "delete this task");
+  if (result.data !== true) throw new Error("The server did not confirm deletion. Refresh before trying again.");
 }
 
 // Bulk edit: apply the SAME column patch to many tasks in ONE atomic statement

@@ -52,6 +52,7 @@ export interface Workspace {
 // by fetchTaskRowsByIds (the incremental realtime path), so a task row assembled
 // from a live event has exactly the same shape as one from a full pull.
 const TASK_SELECT =
+  "actual_days,blocked_reason,review_reason,auto_position_x,auto_position_y,manual_position_x,manual_position_y," +
   "id,project_id,subteam_id,subsystem_id,parent_task_id,title,description,type,status,priority,owner_id,start_date,due_date,estimate_days,mrl,on_critical_path,created_by," +
   // Pin the PRIMARY subteam embed to the direct tasks.subteam_id FK.
   // task_subteams adds a SECOND tasks->subteams path, so an unqualified
@@ -175,7 +176,7 @@ export async function fetchWorkspaceRaw(client: SupabaseClient): Promise<RawWork
       .select(
         "id,project_id,name,category,contact_name,email,phone,website,location,processes,machining,lead_time_days,status,notes",
       ),
-    every(() => sb.from("task_comments").select("id,task_id,author_id,body,kind,created_at").order("created_at").order("id")),
+    every(() => sb.from("task_comments").select("id,task_id,author_id,body,kind,created_at,parent_comment_id,resolved_at").order("created_at").order("id")),
     every(() => sb.from("task_links").select("id,task_id,url,label,created_at,created_by").order("created_at").order("id")),
     every(() => sb.from("build_records").select("task_id,part_file,drawing_file,drawing_review").order("task_id")),
     every(() =>
@@ -349,6 +350,15 @@ export function buildWorkspace(raw: RawWorkspace): Workspace {
       estimate_days: num(t.estimate_days),
       mrl: num(t.mrl),
       on_critical_path: Boolean(t.on_critical_path),
+      // Older cache entries lack these fields. Leave absent values out of
+      // serialized workspaces and normalize them to null only at the RPC.
+      actual_days: num(t.actual_days) ?? undefined,
+      blocked_reason: (t.blocked_reason as string | null) ?? undefined,
+      review_reason: (t.review_reason as string | null) ?? undefined,
+      auto_position_x: num(t.auto_position_x) ?? undefined,
+      auto_position_y: num(t.auto_position_y) ?? undefined,
+      manual_position_x: num(t.manual_position_x) ?? undefined,
+      manual_position_y: num(t.manual_position_y) ?? undefined,
       created_by: (t.created_by as string | null) ?? null,
       subteam: primary,
       subteams,

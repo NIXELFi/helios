@@ -61,6 +61,21 @@ export const rpcs = {
   assembly_alert_get: () => [], assembly_alert_set: () => null, pdm_admin_update_user: () => null, pdm_admin_delete_user: () => null,
   pdm_admin_ops_overview: () => overview, pdm_admin_ops_series: (a) => series.slice(-(a.p_days ?? 180)), pdm_admin_ops_people: () => opsPeople, pdm_admin_ops_hourly: () => hourly,
   // ---- projects
+  delete_reviewed_task: ({ p_id, p_expected, p_keep_children }) => {
+    // The harness has no FK cascade. Model the reviewed tree explicitly.
+    const root = db.byId("pm.tasks", p_id);
+    if (!canEditTask(root)) raise("permission denied");
+    const ids = new Set(p_expected.tasks.map(t => t.id));
+    const tasks = db.rows("pm.tasks");
+    if (tasks.some(t => ids.has(t.parent_task_id) && !ids.has(t.id))) raise("The tasks changed.");
+    if (p_keep_children) {
+      for (const t of tasks.filter(t => t.parent_task_id === p_id)) db.update("pm.tasks", t, { parent_task_id: null });
+    } else {
+      for (const t of tasks.filter(t => t.id !== p_id && ids.has(t.id))) db.delete("pm.tasks", t);
+    }
+    db.delete("pm.tasks", root);
+    return true;
+  },
   workspace_cursor: () => [{ tasks: db.rows("pm.tasks").length, tasks_updated_at: db.rows("pm.tasks").reduce((m, t) => (t.updated_at > m ? t.updated_at : m), ""), activity: db.rows("pm.activity").length, task_owners: db.rows("pm.task_owners").length, task_links: db.rows("pm.task_links").length }],
   set_task_primary_owner: (a) => { const t = db.byId("pm.tasks", a.p_task_id); if (!canEditTask(t)) raise(`not authorized to edit task ${a.p_task_id}`); const l = db.by("pm.task_owners", "task_id", t.id); if (!l.some((o) => o.owner_id === a.p_owner_id)) db.insert("pm.task_owners", { task_id: t.id, owner_id: a.p_owner_id, is_primary: false }); for (const o of db.by("pm.task_owners", "task_id", t.id)) db.update("pm.task_owners", o, { is_primary: o.owner_id === a.p_owner_id }); Object.assign(t, { owner_id: a.p_owner_id }); db.emit("pm.tasks", "UPDATE", t, t); return null; },
   set_task_primary_subteam: (a) => { const t = db.byId("pm.tasks", a.p_task_id); if (!canEditTask(t)) raise(`not authorized to edit task ${a.p_task_id}`); const l = db.by("pm.task_subteams", "task_id", t.id); if (!l.some((o) => o.subteam_id === a.p_subteam_id)) db.insert("pm.task_subteams", { task_id: t.id, subteam_id: a.p_subteam_id, is_primary: false }); for (const o of db.by("pm.task_subteams", "task_id", t.id)) db.update("pm.task_subteams", o, { is_primary: o.subteam_id === a.p_subteam_id }); Object.assign(t, { subteam_id: a.p_subteam_id }); db.emit("pm.tasks", "UPDATE", t, t); return null; },

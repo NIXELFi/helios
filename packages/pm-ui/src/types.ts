@@ -194,6 +194,14 @@ export const task = z.object({
 export type Task = z.infer<typeof task>;
 
 export const taskRow = task.extend({
+  // Read-only fields retained to detect edits during a deletion review.
+  actual_days: z.number().nullish(),
+  blocked_reason: z.string().nullish(),
+  review_reason: z.string().nullish(),
+  auto_position_x: z.number().nullish(),
+  auto_position_y: z.number().nullish(),
+  manual_position_x: z.number().nullish(),
+  manual_position_y: z.number().nullish(),
   // The PRIMARY subteam (mirrors subteam_id). Unchanged semantics so every
   // existing single-chip view keeps reading `subteam`/`subteam_id`.
   subteam: subteam,
@@ -365,6 +373,8 @@ export const commentKind = z.enum(["general", "drawing_review"]);
 export type CommentKind = z.infer<typeof commentKind>;
 
 export const taskComment = z.object({
+  parent_comment_id: z.string().uuid().nullish(),
+  resolved_at: z.string().nullish(),
   id: z.string().uuid(),
   task_id: z.string().uuid(),
   author_id: z.string().uuid().nullable(),

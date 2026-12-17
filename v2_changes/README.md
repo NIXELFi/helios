@@ -50,6 +50,17 @@ Running log of issues found in the running UI and the fixes applied. One file pe
 | 42 | Admin panel — `owner` role tier + in-app Users screen for granting/revoking roles (hybrid: owner grants admin, admins grant editor/viewer), enforced by SECURITY DEFINER RPCs | [42-admin-panel.md](42-admin-panel.md) |
 | 43 | Password management + Resend email — change-password (logged in), forgot-password via 6-digit email OTP (no magic-link redirect), custom SMTP on a verified domain, branded recovery template | [43-password-and-email.md](43-password-and-email.md) |
 | 44 | Mandatory profile + managed subteams — display name + subteam required at sign-up, `pdm.subteams` table (seeded, admin-managed), Name/Subteam in the admin panel, subteam·role on the sidebar pill | [44-subteams-and-profile.md](44-subteams-and-profile.md) |
+| 63 | Vault could miss an assembly during quick delete | [63-vault-reference-pages.md](63-vault-reference-pages.md) |
+| 64 | Duplicate Undo could erase new task relationships | [64-duplicate-undo.md](64-duplicate-undo.md) |
+| 65 | Vault deletion warnings could be missing | [65-vault-delete-warnings.md](65-vault-delete-warnings.md) |
+| 66 | Vault showed links from the previous selection | [66-vault-reference-selection.md](66-vault-reference-selection.md) |
+| 67 | Duplicate reported a saved task as missing | [67-partial-task-copy.md](67-partial-task-copy.md) |
+| 68 | Status grouping ignored Open tasks only | [68-open-tasks.md](68-open-tasks.md) |
+| 69 | CFD test timed out on first visit | [69-cfd-first-visit.md](69-cfd-first-visit.md) |
+| 70 | New task Undo could discard edits | [70-new-task-undo.md](70-new-task-undo.md) |
+| 71 | Delete could include an unseen subtask | [71-task-delete-review.md](71-task-delete-review.md) |
+| 72 | Concurrent edits during task deletion | [72-guarded-task-delete.md](72-guarded-task-delete.md) |
+| 73 | Marketplace grant test on Windows | [73-grant-test-windows.md](73-grant-test-windows.md) |
 
 > **Wiki:** see [`docs/wiki/`](../docs/wiki/) for the consolidated user + developer guide.
 

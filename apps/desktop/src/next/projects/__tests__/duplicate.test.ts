@@ -30,6 +30,18 @@ describe("Duplicate's Undo", () => {
   it("takes the copies away while they are as made", () => {
     expect(duplicateUndoWhyNot(plan, now(), [], [])).toBeNull();
   });
+  it("protects a build record attached to a copy", () => {
+    expect(duplicateUndoWhyNot(plan, now(), [], [], [], [{ task_id: "n2" }])).toMatch(/build/);
+  });
+  it("protects secondary teams and both ends of waiting-on links", () => {
+    const changed = now();
+    changed[3]!.subteams = [...changed[3]!.subteams, { ...changed[3]!.subteams[0]!, id: "other" }];
+    expect(duplicateUndoWhyNot(plan, changed, [], [], [])).toMatch(/changed/);
+    const edge = (predecessor_id: string, successor_id: string) => ({ predecessor_id, successor_id });
+    expect(duplicateUndoWhyNot(plan, now(), [], [], [edge("a", "n2")])).toMatch(/dependency/);
+    expect(duplicateUndoWhyNot(plan, now(), [], [], [edge("n1", "b")])).toMatch(/dependency/);
+    expect(duplicateUndoWhyNot(plan, now(), [], [], [edge("a", "b")])).toBeNull();
+  });
   it("refuses when anything was added under them, changed, commented or linked", () => {
     expect(duplicateUndoWhyNot(plan, now((x) => [...x, t("g", "n2")]), [], [])).toMatch(/added under/);
     expect(duplicateUndoWhyNot(plan, now((x) => x.map((y) => (y.id === "n2" ? { ...y, due_date: "2027-01-01" } : y))), [], [])).toMatch(/changed/);
