@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.12.1] - 2026-12-17
+
 ### Fixed
 - **Vault checks assembly references before deleting files.** A long version history could hide a current assembly. When deleting several files, you can now see which parts are in use and which checks failed. You can cancel while Helios checks, and it stops waiting after ten seconds.
 - **Vault details follow your selection.** Switching parts or assemblies clears the previous file's links right away. If Helios cannot load the parts list, it says so instead of reporting missing parts.
