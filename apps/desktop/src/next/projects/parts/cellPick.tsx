@@ -72,15 +72,23 @@ export function CellPick({ field, task, row, children, direct }: { field: PickFi
 export function DatesBox({ task, close, where }: { task: TaskRow; close: () => void; where: Where }) {
   const [start, setStart] = useState(task.start_date?.slice(0, 10) ?? null);
   const [due, setDue] = useState(task.due_date?.slice(0, 10) ?? null);
-  const bad = start && due && due < start ? "Due is before the start." : null;
-  const same = start === (task.start_date?.slice(0, 10) ?? null) && due === (task.due_date?.slice(0, 10) ?? null);
+  const wrong = (s: string | null, d: string | null) => (s && d && d < s ? "Due is before the start." : null);
+  const asIs = (s: string | null, d: string | null) => s === (task.start_date?.slice(0, 10) ?? null) && d === (task.due_date?.slice(0, 10) ?? null);
+  const bad = wrong(start, due);
+  const same = asIs(start, due);
+  /** Enter hands over the day itself: the state does not have it yet. */
+  const save = (s: string | null, d: string | null) => {
+    if (wrong(s, d)) return;
+    close();
+    if (!asIs(s, d)) act.setDates(task, s, d, { where });
+  };
   return (
     <div className="nx-pj-datesbox">
-      <label><span className="nx-q">Start</span><DateField value={start} label="Start" onCommit={setStart} /></label>
-      <label><span className="nx-q">Due</span><DateField value={due} label="Due" onCommit={setDue} /></label>
+      <label><span className="nx-q">Start</span><DateField value={start} label="Start" onCommit={setStart} onEnter={(v) => save(v, due)} /></label>
+      <label><span className="nx-q">Due</span><DateField value={due} label="Due" onCommit={setDue} onEnter={(v) => save(start, v)} /></label>
       {bad && <p className="nx-danger">{bad}</p>}
       <div className="nx-acts">
-        <Button small why={bad ?? (same ? "Nothing changed" : null)} onClick={() => { close(); act.setDates(task, start, due, { where }); }}>Set dates</Button>
+        <Button small why={bad ?? (same ? "Nothing changed" : null)} onClick={() => save(start, due)}>Set dates</Button>
       </div>
     </div>
   );

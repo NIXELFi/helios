@@ -135,7 +135,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
   );
 }
 
-function DatesPop({ start, end, onChange }: { start: string; end: string; onChange: (start: string, end: string) => void }) {
+export function DatesPop({ start, end, onChange }: { start: string; end: string; onChange: (start: string, end: string) => void }) {
   const [s, setS] = useState(start);
   const [e, setE] = useState(end);
   return (

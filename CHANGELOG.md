@@ -30,6 +30,8 @@ follow [semver](https://semver.org/).
 ### Fixed
 - **Projects: a menu entry that opens a picker works again.** With several tasks picked, "Due on...", "Subsystem..." and "Move to a subteam..." took the whole window down; so did "Existing task..." and "Move to another subteam..." in the details of one task.
 - **Projects: undoing a move to another subteam keeps the sharing.** A task that was shared with that subteam before the move is shared with it again after Undo.
+- **Projects: picking a day in the calendar of the Dates box works.** The calendar opened in place of the box and the day was lost. It now lies over the box, the day lands in the field, and Enter saves it. The same goes for "Between two days..." in the filter and the dates of the Agora ledger.
+- **Projects: Enter in the Dates box saves**, or asks first when the task is someone else's. The line under a title or notes you are typing now says which of the two will happen.
 
 ## [6.12.1] - 2026-12-17
 

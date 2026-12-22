@@ -11,6 +11,7 @@ import { isViolated, parentChoices, childChoices, wouldCreateCycle } from "@pm/l
 import { linkDisplay, normalizeUrl } from "@pm/lib/taskLinks";
 import { Button, Command, DateField, Face, Icon, KEYS, NumberField, OS, Section, SubteamGlyph, TaskRing, TextArea, TextField, ToolButton, cx, firstName, openMenu, openPopover, plural, useDraft, useFold } from "../../kit";
 import * as act from "../actions";
+import { reachedBy } from "../model/people";
 import { goodDate, isLate, isOpen, ownerIds, ringState } from "../model/tasks";
 import { whyNotCreate, whyNotDelete, whyNotEdit, whyNotSubsystem, type Rights } from "../model/rules";
 import { useUi } from "../state";
@@ -43,6 +44,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
   const clearFailed = usePmStore((s) => s.clearFailedWrite);
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const why = whyNotEdit(rights);
+  const asks = reachedBy([task], { title: "" }, rights.me).length > 0;
   const [more, setMore] = useFold("pm-more", false);
 
   const before = useMemo(() => deps.filter((d) => d.successor_id === task.id).map((d) => ({ d, t: byId.get(d.predecessor_id) })).filter((x): x is { d: (typeof deps)[number]; t: TaskRow } => !!x.t), [deps, byId, task.id]);
@@ -81,6 +83,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
             big
             required
             why={why}
+            asks={asks}
             onCommit={(title, done) => act.setField([task], { title }, { commit: "Rename it", done: `Renamed ${title}.`, sentence: () => <>Rename <b className="nx-b6">{task.title}</b> to {title}.</> }, { ...P, settled: done, cancelled: () => done(false) })}
           />
         </div>
@@ -173,6 +176,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
         label="Notes"
         placeholder="Notes"
         why={why}
+        asks={asks}
         onCommit={(text, done) => act.setField([task], { description: text || null }, { commit: "Save the notes", done: "Notes saved.", sentence: () => <>Save the notes on <b className="nx-b6">{task.title}</b>.</> }, { ...P, settled: done, cancelled: () => done(false) })}
       />
 
