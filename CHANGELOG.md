@@ -48,6 +48,7 @@ follow [semver](https://semver.org/).
 - **Deleting a folder checks it once more.** If someone added a file to it or checked one out while the question was open, nothing is deleted and Helios asks again with the new files named.
 - **The delete question no longer opens over another file.** If you pick something else while Helios is still checking where a part is used, it leaves a note with "Delete..." instead.
 - **The property filter in the Vault no longer hangs on "reading"** after you leave another page that was loading the same properties.
+- **Assemblies: repeated parts are counted.** Four of the same bolt were listed as one, so piece counts, masses and the saved parts list came out too low. Helios now counts every instance that is not suppressed. Suppressed parts are left out of the list. An assembly checked in before this says "at least" until it is checked in again, or until an admin presses "Read references" in the vault's settings.
 
 ## [6.12.1] - 2026-12-17
 

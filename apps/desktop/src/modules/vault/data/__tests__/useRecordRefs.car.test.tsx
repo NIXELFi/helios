@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const car = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("../../../../lib/car-pictures", () => ({ carAtCheckIn: car.run }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => [] }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => ({ refs: [], virtualParts: 0 }) }));
 const client = { rpc: vi.fn(async () => ({ data: null, error: null })) };
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => client }));
 import { useRecordRefs } from "../useRecordRefs";

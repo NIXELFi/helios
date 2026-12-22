@@ -1,9 +1,10 @@
 /** An assembly that was just checked in: its references are written a moment after the version. */
-import { act, cleanup, render } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ list: null as null | { empty?: { props: { children?: unknown } } }, refetch: vi.fn(), refs: new Map<string, { childFileId: string | null; childPathHint: string }[]>() }));
-vi.mock("../../../modules/vault/data/useVaultBom", () => ({ useVaultBom: () => ({ data: { files: new Map([["top", { name: "Top.SLDASM", massGrams: null }], ["a", { name: "a.SLDPRT", massGrams: null }]]), refs: h.refs }, error: null, refetch: h.refetch }) }));
+const h = vi.hoisted(() => ({ list: null as null | { groups: { items: unknown[] }[]; columns: { id: string; cell: (i: never, row: never) => ReactElement }[]; empty?: { props: { children?: unknown } } }, refetch: vi.fn(), refs: new Map<string, { childFileId: string | null; childPathHint: string; quantity?: number | null }[]>() }));
+vi.mock("../../../modules/vault/data/useVaultBom", () => ({ useVaultBom: () => ({ data: { files: new Map([["top", { name: "Top.SLDASM", massGrams: null }], ["a", { name: "a.SLDPRT", massGrams: 100 }]]), refs: h.refs }, error: null, refetch: h.refetch }) }));
 vi.mock("../cells", () => ({ HereCell: () => null, WithCell: () => null, RowPicture: () => null, hereMark: () => null }));
 vi.mock("../services/jobs", async (o) => ({ ...(await o() as object), useRowJobs: () => new Map() }));
 vi.mock("../../kit", async (o) => ({ ...(await o() as object), DataList: (p: NonNullable<typeof h.list>) => { h.list = p; return p.empty ?? null; } }));
@@ -56,4 +57,29 @@ it("an old version without references says so at once, and is not asked for agai
   expect(r.container.textContent).toContain("References not recorded for Top.SLDASM");
   await pass(60_000);
   expect(h.refetch).not.toHaveBeenCalled();
+});
+
+const piece = (quantity: number | null) => ({ childFileId: "a", childPathHint: "a.SLDPRT", quantity });
+const cell = (id: string) => render(h.list!.columns.find((c) => c.id === id)!.cell(h.list!.groups[0]!.items[0] as never, {} as never)).container.textContent;
+it("shows how many there are, and what they weigh together", () => {
+  h.refs = new Map([["top", [piece(4)]]]);
+  const r = render(pane("2026-12-20T00:00:00Z"));
+  expect(cell("qty")).toBe("4");
+  expect(r.container.textContent).toContain("1 part, 4 pieces, 400 g");
+  fireEvent.click(r.getByText("As a parts list"));
+  expect(cell("mass")).toBe("400 g");
+});
+it("a count nobody took is never shown as one", () => {
+  h.refs = new Map([["top", [piece(null)]]]);
+  const r = render(pane("2026-12-20T00:00:00Z"));
+  expect(cell("qty")).toBe("\u2265 1");
+  expect(r.container.textContent).toContain("1 part, at least 1 piece, at least 100 g");
+  // One of them weighs what it weighs.
+  expect(cell("mass")).toBe("100 g");
+  fireEvent.click(r.getByText("As a parts list"));
+  expect(cell("mass")).toBe("\u2265 100 g");
+});
+it("everything in it suppressed is not the same as not recorded", () => {
+  h.refs = new Map([["top", [piece(0)]]]);
+  expect(render(pane("2026-12-20T00:00:00Z")).container.textContent).toContain("Nothing stands in it as it was saved.");
 });
