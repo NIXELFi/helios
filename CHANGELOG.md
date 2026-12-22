@@ -55,6 +55,11 @@ follow [semver](https://semver.org/).
 - **Opening a .helios file starts Helios with that file.** With Helios closed, the file was lost in the new look.
 - **Logs: finding a run again at the same place keeps it** instead of taking it off the list.
 - **Sim: a teammate's lap that was only half fetched is fetched again** when you open it. It used to stay broken.
+- **Sign out works without a connection.** Offline, or with the server down, Sign out did nothing and the next person at that computer was still you. The same goes for "Forget this server".
+- **Live updates come back when the server closes them.** Projects and the vault could stay quiet until a restart.
+- **A window snapped to half the screen starts there again** instead of in the middle.
+- **Installing an update no longer risks freezing the window**, and a maximised window comes back maximised after it.
+- **Pressing Quit twice quickly asks once.**
 
 ## [6.12.1] - 2026-12-17
 

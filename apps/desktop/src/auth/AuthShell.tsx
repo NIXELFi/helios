@@ -13,6 +13,7 @@ import {
   useUser,
   useAuthLoading,
   useSupabaseClientOrNull,
+  signOutHere,
   type SupabaseClient,
   type User,
 } from "@helios/auth";
@@ -67,14 +68,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
   }, []);
 
   const disconnect = useCallback(async () => {
-    if (client) {
-      try {
-        await client.auth.signOut();
-      } catch {
-        // Best-effort; the user wants to be disconnected regardless of
-        // whether the network round-trip succeeds.
-      }
-    }
+    // Before the address goes: afterwards nobody would know which session to forget.
+    if (client) await signOutHere(client);
     clearStoredConnection();
     setConnectionState(null);
   }, [client]);

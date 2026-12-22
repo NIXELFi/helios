@@ -416,6 +416,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
             boot_show,
+            window_place::keep_window_place,
             quit::quit_answer,
             quit::quit_settle,
             set_window_background,

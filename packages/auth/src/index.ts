@@ -1,4 +1,5 @@
 export { createSupabaseClient, type SupabaseConfig } from "./client";
+export { signOutHere } from "./sign-out";
 export { SupabaseAuthProvider } from "./provider";
 export {
   useUser,
