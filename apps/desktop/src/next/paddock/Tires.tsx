@@ -39,6 +39,7 @@ export function TiresScreen({ set: asked }: { set?: string | null }) {
   const [q, setQ] = useState("");
   const [folded, setFolded] = useState<ReadonlySet<string> | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
   const [on, setOn] = useState({ date: today(), before: false });
   const list = useRef<DataListHandle>(null);
   // Picked once the list has it: a row just added is not in there yet.
@@ -86,8 +87,9 @@ export function TiresScreen({ set: asked }: { set?: string | null }) {
   const filled = draft ? Object.entries(draft).filter(([, d]) => d.inner_mm != null || d.middle_mm != null || d.outer_mm != null) : [];
   const saveReadings = async () => {
     const rows = filled.map(([tire_id, d]): TireMeasurement => ({ ...record(), tire_id, date: on.date, before_running: on.before, inner_mm: d.inner_mm ?? null, middle_mm: d.middle_mm ?? null, outer_mm: d.outer_mm ?? null, hardness_a: d.hardness_a ?? null, notes: "" }));
-    setDraft(null);
-    await hub.put("measurements", rows, `${plural(rows.length, "reading")} saved for ${set?.name}.`);
+    setSaving(true);
+    if (await hub.put("measurements", rows, `${plural(rows.length, "reading")} saved for ${set?.name}.`)) setDraft(null);
+    setSaving(false);
   };
 
   if (!tires.length) return <><ModuleBar title="Tires" sub="None yet" /><Frame body={<Empty note="Each tire gets a serial of its own. Distance adds up from the test days it was on, and Helios asks for a reading when one is due." action={<Button kind="filled" icon={IconPlus} onClick={() => void addSet()}>Add a set of four</Button>}>No tires yet.</Empty>} /></>;
@@ -115,7 +117,7 @@ export function TiresScreen({ set: asked }: { set?: string | null }) {
               </>}
             </div>
             <div className="nx-bn-acts">
-              {draft ? <><Button kind="filled" why={filled.length ? null : "Type at least one depth"} onClick={() => void saveReadings()}>Save readings</Button><Button onClick={() => setDraft(null)}>Cancel</Button></>
+              {draft ? <><Button kind="filled" busy={saving} why={filled.length ? null : "Type at least one depth"} onClick={() => void saveReadings()}>Save readings</Button><Button onClick={() => setDraft(null)}>Cancel</Button></>
                 : <Button icon={IconRuler2} onClick={start}>Measure</Button>}
             </div>
             <div className={cx("nx-pk-corners", !set.tires.some((t) => t.tire.corner) && "nx-pk-loose")}>

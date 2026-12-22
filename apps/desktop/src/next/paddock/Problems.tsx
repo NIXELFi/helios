@@ -48,7 +48,7 @@ export function ProblemsScreen({ id: asked }: { id?: string | null }) {
               <PickLine label="System" value={x.system} options={SYSTEMS.map((s) => ({ id: s as string, label: s }))} onChange={(system) => set({ system })} />
               <PickLine label="Test day" value={x.session_id || null} placeholder="Not at a test" options={[...hub.sessions.map((s) => ({ id: s.session.id, label: `${dateText(s.session.date)}, ${s.session.name}` })), "-" as const, { id: "none", label: "Not at a test" }]} onChange={(v) => { const s = hub.sessions.find((y) => y.session.id === v); set({ session_id: s ? v : "", ...(s ? { date: s.session.date } : {}) }); }} />
               <DateLine label="Date" value={x.date} onCommit={(date) => set({ date })} />
-              {hub.parts.length > 0 && <PickLine label="Part" value={x.part_id || null} placeholder="Not a tracked part" options={hub.parts.map((p) => ({ id: p.part.id, label: p.part.name }))} onChange={(part_id) => set({ part_id })} />}
+              {hub.parts.length > 0 && <PickLine label="Part" value={x.part_id || null} placeholder="Not a tracked part" options={[...hub.parts.map((p) => ({ id: p.part.id, label: p.part.name })), "-" as const, { id: "none", label: "Not a tracked part" }]} onChange={(v) => set({ part_id: v === "none" ? "" : v })} />}
               <NumLine label="Time lost" unit="min" digits={0} value={x.downtime_min} onCommit={(downtime_min) => set({ downtime_min })} />
             </div></Section>
             <Section title="What happened"><Words label="What happened" value={x.description} onCommit={(description) => set({ description })} /></Section>

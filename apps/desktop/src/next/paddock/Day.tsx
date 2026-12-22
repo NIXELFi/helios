@@ -236,5 +236,5 @@ function TiresOn({ label, fit, onPick, own }: { label: string; fit: Fitment; onP
 function SetupPick({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const setups = useSetupList();
   const label = (x: { label: string; version: number }) => `${x.label || "Setup"}, v${x.version}`;
-  return <div className="nx-bn-form"><Line label="Setup">{setups.length ? <Popup small width="100%" label="Setup" value={value || null} placeholder="Not known" options={setups.map((x) => ({ id: x.id, label: label(x) }))} onChange={onChange} /> : <span className="nx-q">None in Setup yet</span>}</Line></div>;
+  return <div className="nx-bn-form"><Line label="Setup">{setups.length ? <Popup small width="100%" label="Setup" value={value || null} placeholder="Not known" options={[...setups.map((x) => ({ id: x.id, label: label(x) })), "-" as const, { id: "none", label: "Not known" }]} onChange={(id) => onChange(id === "none" ? "" : id)} /> : <span className="nx-q">None in Setup yet</span>}</Line></div>;
 }
