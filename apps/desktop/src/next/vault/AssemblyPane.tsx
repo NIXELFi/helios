@@ -12,6 +12,7 @@ import { getsOf, hereMenu, rowMenu } from "./menus";
 import { byName, type Row } from "./rows";
 import { insideVault } from "./services/verbs";
 import { useRowJobs } from "./services/jobs";
+import { useReading } from "./useReading";
 
 interface Item {
   key: string;
@@ -67,6 +68,16 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
   const tree = useMemo(() => (bom.data && rootId ? buildBomTree(rootId, bom.data) : []), [bom.data, rootId]);
   const totals = useMemo(() => bomTotals(tree), [tree]);
   const parts = useMemo(() => flattenBom(tree), [tree]);
+  // The one shown and those inside it: a version of a moment ago may have no references yet.
+  const unread = useMemo(() => {
+    if (!bom.data || !rootId) return [];
+    const inside = parts.flatMap((p) => (p.fileId ? [p.fileId] : []));
+    return [...new Set([rootId, ...inside])].flatMap((id) => {
+      const f = v.fileById.get(id);
+      return f?.latest && isAssembly(f.name) && !bom.data!.refs.get(id)?.length ? [f.latest] : [];
+    });
+  }, [bom.data, rootId, parts, v.fileById]);
+  const reading = useReading(unread, refetch);
   // Every assembly's mass, the open one's too (its own Mass property is the fallback, as for the rest).
   const asmMass = useMemo(() => (rootId && tree.length ? assemblyMasses([{ fileId: rootId, name: "", quantity: 1, massGrams: bom.data?.files?.get(rootId)?.massGrams ?? null, children: tree }]) : new Map<string, AssemblyMass>()), [tree, rootId, bom.data]);
   const rootMass = rootId ? asmMass.get(rootId) : undefined;
@@ -212,7 +223,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
             onPeek={(i) => i.row && onPeek()}
             menu={(i, keys) => (i.row ? rowMenu(b, i.row, new Set(items.flatMap((x) => (x.row && (x.key === i.key || (keys.has(i.key) && keys.has(x.key))) ? [x.row.id] : [])))) : [])}
             backgroundMenu={() => hereMenu(b)}
-            empty={<Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
+            empty={rootFile?.latest && reading.has(rootFile.latest.id) ? <Empty note="It was checked in a moment ago.">Reading what is in it.</Empty> : <Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
           />
         )}
     </div>

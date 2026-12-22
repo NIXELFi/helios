@@ -29,15 +29,22 @@ export function useDeleted(v: VaultServices): DeletedAct[] | null {
   return useMemo(() => (v.deletedFiles && v.deletedFolders ? groupDeleted(v.deletedFiles, v.deletedFolders) : null), [v.deletedFiles, v.deletedFolders]);
 }
 
-/** Folders first, then the files that were not in them, each reported. */
+/** Folders first, then the files that were not in them, each reported. `only`: these come back without the rest of their delete. */
 function usePutBack() {
   const b = useBrowser();
   const [busy, setBusy] = useState<string | null>(null);
-  const run = async (key: string, folders: Folder[], files: VaultFile[]) => {
+  const run = async (key: string, folders: Folder[], files: VaultFile[], only: ReadonlySet<string> = new Set()) => {
     setBusy(key);
     const bad: string[] = [];
+    let told: string | undefined;
+    const batches = new Set<string>();
     for (const f of folders) {
-      const r = await b.v.verbs.restoreFolder(f.id);
+      const alone = only.has(f.id);
+      // One call brings a whole delete back, also when several folders of it are left.
+      if (!alone && f.delete_batch && batches.has(f.delete_batch)) continue;
+      if (!alone && f.delete_batch) batches.add(f.delete_batch);
+      const r = await (alone ? b.v.verbs.restoreFolderOnly(f.id) : b.v.verbs.restoreFolder(f.id));
+      if (r.say) told = r.say;
       if (!r.ok) bad.push(`${f.name}: ${r.text}`);
     }
     if (files.length) {
@@ -48,6 +55,7 @@ function usePutBack() {
     const n = folders.length + files.length;
     const what = folders.length ? (files.length ? `${n} things` : plural(n, "folder")) : plural(n, "file");
     const one = n === 1 ? (folders[0]?.name ?? files[0]!.name) : null;
+    if (n === 1 && told) return b.say(bad.length ? { text: told, tone: "error" } : told);
     b.say(bad.length
       ? { text: one ? `${one} did not come back. ${bad[0]!.slice(one.length + 2)}` : `Put ${n - bad.length} of ${n} back. ${bad.length === 1 ? "One" : bad.length} did not come back. ${bad[0]}`, tone: "error" }
       : one ? `${one} is back, not checked out.` : `Put ${what} back, not checked out.`);
@@ -61,8 +69,17 @@ const restoreSet = (a: DeletedAct) => {
   return { folders, files: folders.length && a.batch ? [] : a.files };
 };
 
+/** The folder that was deleted: with it everything of that delete comes back. Any other one of it comes back alone. */
+const isWhole = (a: DeletedAct, f: Folder): boolean => {
+  if (!a.batch || !f.delete_batch) return true;
+  const top = topFolders(a);
+  const inside = new Set(a.folders.map((x) => x.id));
+  return top.length === 1 && top[0]!.id === f.id && a.files.every((x) => x.folder_id != null && inside.has(x.folder_id));
+};
+
 /** Everything a selection of rows stands for, once, in the order of the list. Pure. */
-export function restoreOf(keys: ReadonlySet<string>, acts: readonly DeletedAct[]): { folders: Folder[]; files: VaultFile[]; by: (string | null)[]; n: number } {
+export function restoreOf(keys: ReadonlySet<string>, acts: readonly DeletedAct[]): { folders: Folder[]; files: VaultFile[]; by: (string | null)[]; n: number; /** Folders to put back without the rest of their delete. */ only: ReadonlySet<string> } {
+  const only = new Set<string>();
   const folders = new Map<string, Folder>();
   const files = new Map<string, VaultFile>();
   const by = new Set<string | null>();
@@ -76,10 +93,22 @@ export function restoreOf(keys: ReadonlySet<string>, acts: readonly DeletedAct[]
       by.add(a.by);
       continue;
     }
-    for (const f of a.folders) if (keys.has(`${a.id}/${f.id}`)) { folders.set(f.id, f); n++; by.add(a.by); }
-    for (const f of a.files) if (keys.has(`${a.id}/${f.id}`)) { files.set(f.id, f); n++; by.add(a.by); }
+    const picked = (id: string) => keys.has(`${a.id}/${id}`);
+    const parent = new Map(a.folders.map((f) => [f.id, f.parent_id]));
+    /** A picked folder above it brings it already. */
+    const brought = (id: string | null | undefined): boolean => {
+      for (let at = id, i = 0; at && parent.has(at) && i < 1000; at = parent.get(at), i++) if (picked(at)) return true;
+      return false;
+    };
+    for (const f of a.folders) if (picked(f.id)) {
+      n++; by.add(a.by);
+      if (brought(f.parent_id)) continue;
+      folders.set(f.id, f);
+      if (!isWhole(a, f)) only.add(f.id);
+    }
+    for (const f of a.files) if (picked(f.id)) { n++; by.add(a.by); if (!brought(f.folder_id)) files.set(f.id, f); }
   }
-  return { folders: [...folders.values()], files: [...files.values()], by: [...by], n };
+  return { folders: [...folders.values()], files: [...files.values()], by: [...by], n, only };
 }
 
 /** What this computer still has of it, or has seen. It is not in the list of live files anymore. */
@@ -160,11 +189,12 @@ export function DeletedPane({ sel, onSelect, onFirst }: { sel: Selection; onSele
           if (ids.size > 1) {
             const all = restoreOf(ids, acts);
             const no = all.by.map((x) => putBackWhy(v, x)).find(Boolean) ?? null;
-            return [{ label: `Put ${all.n} back`, why: no, run: () => void put.run("many", all.folders, all.files) }];
+            return [{ label: `Put ${all.n} back`, why: no, run: () => void put.run("many", all.folders, all.files, all.only) }];
           }
           const why = putBackWhy(v, i.act.by);
           if (many(i)) { const r = restoreSet(i.act); return [{ label: `Put ${plural(i.act.files.length + (i.act.files.length ? 0 : i.act.folders.length), i.act.files.length ? "file" : "folder")} back`, why, run: () => void put.run(i.key, r.folders, r.files) }]; }
-          return [{ label: "Put back", why, run: () => void put.run(i.key, i.folder ? [i.folder] : [], i.file ? [i.file] : []) }];
+          const one = restoreOf(new Set([i.key]), acts);
+          return [{ label: "Put back", why, run: () => void put.run(i.key, one.folders, one.files, one.only) }];
         }}
         testId="deleted-list"
       />
@@ -185,7 +215,7 @@ export function DeletedInspector({ lead, ids, stageH }: { lead: string | null; /
         <div className="nx-vault-head">
           <h2 className="nx-h-obj">{ids.size.toLocaleString("en-US")} selected</h2>
           <div className="nx-q">{[all.files.length ? `${plural(all.files.length, "file")}, ${sizeText(bytesOf(all.files))}` : null, all.folders.length ? plural(all.folders.length, "folder") : null].filter(Boolean).join(", ")}</div>
-          <div className="nx-actions"><Button busy={put.busy === "many"} why={no} testId="deleted-putback" onClick={() => void put.run("many", all.folders, all.files)}>Put {all.n} back</Button></div>
+          <div className="nx-actions"><Button busy={put.busy === "many"} why={no} testId="deleted-putback" onClick={() => void put.run("many", all.folders, all.files, all.only)}>Put {all.n} back</Button></div>
           {no && <p className="nx-q nx-s12">{no}.</p>}
         </div>
         <Section>
@@ -224,7 +254,7 @@ export function DeletedInspector({ lead, ids, stageH }: { lead: string | null; /
         <div className="nx-q">{dateText(act.at, { time: true })}{act.by ? `, ${act.by === v.me ? "you" : v.nameOf(act.by)}` : ""}{file?.latest ? `. ${sizeText(file.latest.size_bytes)}` : !part && act.files.length ? `. ${sizeText(bytesOf(act.files))}` : ""}</div>
         <div className="nx-actions">
           {file ? <Button busy={busy} why={why} onClick={() => void put.run(part ?? act.id, [], [file])}>Put back</Button>
-            : folder ? <Button busy={busy} why={why} onClick={() => void put.run(part!, [folder], [])}>Put back</Button>
+            : folder ? <Button busy={busy} why={why} onClick={() => void put.run(part!, [folder], [], isWhole(act, folder) ? undefined : new Set([folder.id]))}>Put back</Button>
             : <Button busy={busy} why={why} onClick={() => void put.run(act.id, r.folders, r.files)}>Put {act.files.length ? plural(act.files.length, "file") : plural(act.folders.length, "folder")} back</Button>}
         </div>
         {why && <p className="nx-q nx-s12">{why}.</p>}

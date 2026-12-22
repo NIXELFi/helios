@@ -2,6 +2,7 @@ import { useCallback, useState, useRef } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import type { FolderId } from "./types";
 import { friendlyPgError } from "./pg-errors";
+import { isOldFolderServer } from "./folder-now";
 import { notifyLockChange } from "./lock-events";
 
 /** Restore a soft-deleted folder via pdm_restore_folder (clears deleted_at on
@@ -33,5 +34,22 @@ export function useRestoreFolder() {
     return true;
   }, [client]);
 
-  return { run, loading, error, errorRef };
+  /** Only this folder and what is below it, of the same delete. "missing": the server is too old to know how. */
+  const runOnly = useCallback(async (folder_id: FolderId): Promise<"done" | "missing" | "failed"> => {
+    setLoading(true);
+    errorRef.current = null;
+    setError(null);
+    const { error: err } = await client.rpc("pdm_restore_folder_only", { p_folder_id: folder_id });
+    setLoading(false);
+    if (isOldFolderServer(err)) return "missing";
+    if (err) {
+      errorRef.current = new Error(friendlyPgError(err, "folder").message);
+      setError(errorRef.current);
+      return "failed";
+    }
+    notifyLockChange();
+    return "done";
+  }, [client]);
+
+  return { run, runOnly, loading, error, errorRef };
 }

@@ -37,6 +37,7 @@ import { deletedByPath } from "../../../modules/vault/data/deleted-paths";
 import { normalizePathForCompare } from "../../../modules/vault/data/local-match";
 import { localTarget, mtimeOf, recordLedger } from "../../../modules/vault/data/local-target";
 import { filesUnder } from "../../../modules/vault/data/folder-scope";
+import type { FolderNow } from "../../../modules/vault/data/folder-now";
 import { lockReadsBegun } from "../../../modules/vault/data/useLocks";
 import { isAnsysSolverOutput } from "../../../modules/vault/data/ansys-solver-output";
 import { NOT_PROTECTED, setReadonly, flipSwReadonly } from "../../../modules/vault/data/fs-readonly";
@@ -67,6 +68,10 @@ export interface Outcome {
   made?: string;
   /** A private draft is everyone's now. */
   published?: boolean;
+  /** Say this in full, in place of the usual sentence. */
+  say?: string;
+  /** More was in the folder than was agreed to. Nothing was deleted: ask again with this. */
+  now?: FolderNow;
   /** The person closed a save dialog. */
   cancelled?: boolean;
 }
@@ -102,9 +107,13 @@ export interface Verbs {
   setRevision: (id: FileId, n: number | null, seen?: string | null) => Promise<Outcome>;
   release: (lock: Lock, reason: string) => Promise<Outcome>;
   deleteFiles: (ids: readonly FileId[]) => Promise<{ done: FileId[]; result: BatchResult | null }>;
-  deleteFolder: (id: FolderId) => Promise<Outcome>;
+  /** `seen`: the files, and those checked out by others, that the question named. */
+  deleteFolder: (id: FolderId, seen: { files: readonly FileId[]; held: readonly FileId[] }) => Promise<Outcome>;
   restoreFiles: (ids: readonly FileId[]) => Promise<{ done: FileId[]; failed: { id: FileId; why: string }[]; stopped: boolean }>;
+  /** With everything that went in the same delete. */
   restoreFolder: (id: FolderId) => Promise<Outcome>;
+  /** Only this one, with what is in it. */
+  restoreFolderOnly: (id: FolderId) => Promise<Outcome>;
   /** `onlyFrom`, `vaultId`: for an undo. Only what is still where it was put, in that vault. */
   move: (ids: readonly FileId[], to: FolderId | null, o?: { onlyFrom?: FolderId | null; vaultId?: string | null }) => Promise<{ moved: { id: FileId; from: FolderId | null }[]; failed: { id: FileId; why: string }[]; /** Moved, but the copy on this computer stayed where it was. */ left?: FileId[] }>;
   newFolder: (name: string, parent: FolderId | null) => Promise<Outcome>;
@@ -248,6 +257,25 @@ export function useVerbs(input: VerbInput): Verbs {
     const taken = (id: FileId): Outcome | null => {
       const why = jobWhy(id);
       return why ? { ok: false, text: `${why}. Wait for that first.` } : null;
+    };
+    /** Runs in the caller's place in the lane. */
+    const putFilesBack = async (ids: readonly FileId[]) => {
+      markOwn(ids);
+      let stopped = false;
+      const runId = jobs.begin("restore", ids, () => { stopped = true; });
+      jobs.update(runId, { phase: "running", progress: { verb: "Putting back", done: 0, total: ids.length, current: null } });
+      const done: FileId[] = [];
+      const failed: { id: FileId; why: string }[] = [];
+      for (const id of ids) {
+        if (stopped) break;
+        if (await ref.current.h.restoreFile.run(id)) done.push(id);
+        else failed.push({ id, why: refusal(ref.current.h.restoreFile.errorRef.current?.message) });
+        jobs.update(runId, { progress: { verb: "Putting back", done: done.length + failed.length, total: ids.length, current: null } });
+      }
+      jobs.update(runId, { phase: "done", progress: null, stopping: false });
+      ref.current.input.refetchDeleted();
+      svc().refresh();
+      return { done, failed, stopped };
     };
     /** Is it still the vault this was asked of? Every answer may come after a switch. */
     const here = () => {
@@ -1006,34 +1034,18 @@ export function useVerbs(input: VerbInput): Verbs {
         ref.current.input.refetchDeleted();
         return { done: result?.done ?? [], result };
       },
-      deleteFolder: (id) => lanes.misc(async () => {
+      deleteFolder: (id, seen) => lanes.misc(async () => {
         markOwn([`folder:${id}`, ...filesUnder(id, svc().files ?? [], svc().folders ?? []).map((f) => f.id)]);
         const busy = filesUnder(id, svc().files ?? [], svc().folders ?? []).find((f) => jobWhy(f.id));
         if (busy) return { ok: false, text: `${busy.name}: ${jobWhy(busy.id)!.toLowerCase()}. Wait for that first.` };
-        const ok = await ref.current.h.deleteFolder.run(id);
+        const r = await ref.current.h.deleteFolder.runReviewed(id, { ...seen, me: svc().me });
         ref.current.input.refetchFolders();
         ref.current.input.refetchDeleted();
         svc().refresh();
-        return ok ? { ok: true, text: "Moved to Deleted." } : { ok: false, text: refusal(ref.current.h.deleteFolder.errorRef.current?.message) };
+        if (typeof r === "object") return { ok: false, text: "More is in the folder now. Nothing was deleted.", now: r };
+        return r === "done" ? { ok: true, text: "Moved to Deleted." } : { ok: false, text: refusal(ref.current.h.deleteFolder.errorRef.current?.message) };
       }),
-      restoreFiles: (ids) => lanes.misc(async () => {
-        markOwn(ids);
-        let stopped = false;
-        const runId = jobs.begin("restore", ids, () => { stopped = true; });
-        jobs.update(runId, { phase: "running", progress: { verb: "Putting back", done: 0, total: ids.length, current: null } });
-        const done: FileId[] = [];
-        const failed: { id: FileId; why: string }[] = [];
-        for (const id of ids) {
-          if (stopped) break;
-          if (await ref.current.h.restoreFile.run(id)) done.push(id);
-          else failed.push({ id, why: refusal(ref.current.h.restoreFile.errorRef.current?.message) });
-          jobs.update(runId, { progress: { verb: "Putting back", done: done.length + failed.length, total: ids.length, current: null } });
-        }
-        jobs.update(runId, { phase: "done", progress: null, stopping: false });
-        ref.current.input.refetchDeleted();
-        svc().refresh();
-        return { done, failed, stopped };
-      }),
+      restoreFiles: (ids) => lanes.misc(() => putFilesBack(ids)),
       restoreFolder: (id) => lanes.misc(async () => {
         markOwn([`folder:${id}`, ...(svc().deletedFiles ?? []).filter((f) => f.folder_id === id).map((f) => f.id)]);
         const ok = await ref.current.h.restoreFolder.run(id);
@@ -1041,6 +1053,35 @@ export function useVerbs(input: VerbInput): Verbs {
         ref.current.input.refetchDeleted();
         svc().refresh();
         return ok ? { ok: true, text: "Put back." } : { ok: false, text: refusal(ref.current.h.restoreFolder.errorRef.current?.message) };
+      }),
+      restoreFolderOnly: (id) => lanes.misc(async () => {
+        const dirs = svc().deletedFolders ?? [];
+        const top = dirs.find((f) => f.id === id);
+        // What went with it in the same delete. A file deleted on its own before is not part of it.
+        const under = new Set([id]);
+        for (let n = 0; n !== under.size; ) {
+          n = under.size;
+          for (const f of dirs) if (f.parent_id && under.has(f.parent_id) && f.delete_batch === top?.delete_batch) under.add(f.id);
+        }
+        const files = (svc().deletedFiles ?? []).filter((f) => f.folder_id && under.has(f.folder_id) && f.delete_batch === top?.delete_batch).map((f) => f.id);
+        markOwn([...[...under].map((x) => `folder:${x}`), ...files]);
+        const r = await ref.current.h.restoreFolder.runOnly(id);
+        if (r === "missing") {
+          // An older server: a file brings the folders it was in back itself.
+          const name = top?.name ?? "The folder";
+          if (!files.length) return { ok: false, text: "This server can only put the whole delete back.", say: `${name} holds no files, so it cannot come back alone. Put the whole delete back.` };
+          const got = await putFilesBack(files);
+          ref.current.input.refetchFolders();
+          const all = got.done.length === files.length;
+          const n = files.length === 1 ? "the file" : `the ${files.length.toLocaleString("en-US")} files`;
+          return all
+            ? { ok: true, text: "Put back.", say: `Put ${n} of ${name} back, not checked out.` }
+            : { ok: false, text: got.failed[0]?.why ?? "Stopped.", say: `Put ${got.done.length} of ${n} of ${name} back. ${got.failed[0]?.why ?? "It was stopped."}` };
+        }
+        ref.current.input.refetchFolders();
+        ref.current.input.refetchDeleted();
+        svc().refresh();
+        return r === "done" ? { ok: true, text: "Put back." } : { ok: false, text: refusal(ref.current.h.restoreFolder.errorRef.current?.message) };
       }),
 
       move: (ids, to, o = {}) => lanes.misc(async () => {

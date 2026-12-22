@@ -42,6 +42,12 @@ follow [semver](https://semver.org/).
 - **What is in a budget is complete.** Lists of more than 1,000 entries were cut off.
 - **Undoing an order puts the old tax and shipping back.** The order's share stayed on the part.
 - **Square refunds.** A fee that Square gave back was booked as another charge.
+- **Assemblies: large vaults show all their parts.** Helios read only the first 1,000 references of each batch of assemblies, so some assemblies looked empty or short.
+- **Assemblies: a new check-in shows its parts by itself.** The list said "References not recorded" until you left it. It now says it is reading them, and fills in when they arrive, also for someone else's check-in.
+- **Deleted: putting one folder back brings only that folder.** Helios used to put back everything that was deleted with it.
+- **Deleting a folder checks it once more.** If someone added a file to it or checked one out while the question was open, nothing is deleted and Helios asks again with the new files named.
+- **The delete question no longer opens over another file.** If you pick something else while Helios is still checking where a part is used, it leaves a note with "Delete..." instead.
+- **The property filter in the Vault no longer hangs on "reading"** after you leave another page that was loading the same properties.
 
 ## [6.12.1] - 2026-12-17
 

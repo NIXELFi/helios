@@ -476,6 +476,7 @@ function BrowserView({ v }: { v: VaultServices }) {
     scrub, setScrub, viewer, openViewer, say, get: getFiles, checkOut, pickRows, filesOf, rowById: (id) => rows?.byId.get(id), notes, setNotes, pins,
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
     showAssembly: (id) => { setAsmAsk({ id }); setView("assembly"); },
+    selNow: () => selNow.current.ids,
     whereUsed: (id) => fetchWhereUsed(contextClient, id),
   };
 

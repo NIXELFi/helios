@@ -20,7 +20,8 @@ import type { BomGraph } from "../lib/bom";
 import type { QueryResult, VaultId } from "./types";
 import type { SwProperty } from "./types";
 import { fetchAllRows } from "./paginate";
-import { fetchByIdsChunked, fetchLatestVersionProperties } from "./vault-bulk";
+import { subscribeRefsWritten } from "./refs-events";
+import { fetchLatestVersionProperties, fetchManyByIdsChunked } from "./vault-bulk";
 
 export type VaultBomResult = QueryResult<BomGraph>;
 
@@ -99,18 +100,18 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
         .filter((id): id is string => id !== null);
 
       // ── Query 3: All refs whose parent version is in our live version set ─
-      // Chunked via fetchByIdsChunked — large vaults produce large versionIds
-      // lists that can exceed 1 000 rows or the URL length limit.
+      // Chunked and paged via fetchManyByIdsChunked: large vaults exceed the URL
+      // length limit, and one chunk of parents has far more than 1 000 refs.
       const refsMap = new Map<string, { childFileId: string | null; childPathHint: string }[]>();
 
       if (versionIds.length > 0) {
         let refRows: { parent_version_id: string; child_file_id: string | null; child_path_hint: string }[];
         try {
-          refRows = await fetchByIdsChunked<{
+          refRows = await fetchManyByIdsChunked<{
             parent_version_id: string;
             child_file_id: string | null;
             child_path_hint: string;
-          }>(client, "refs", "parent_version_id,child_file_id,child_path_hint", versionIds, "parent_version_id");
+          }>(client, "refs", "parent_version_id,child_file_id,child_path_hint", versionIds, "parent_version_id", ["parent_version_id", "child_path_hint"]);
         } catch (e3) {
           if (!mounted) return;
           setError(e3 instanceof Error ? e3 : new Error(String(e3)));
@@ -163,5 +164,7 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
   }, [client, vaultId, tick]);
 
   const refetch = useCallback(() => setTick((t) => t + 1), []);
+  // A new version is listed before its references are written: read again then.
+  useEffect(() => (vaultId ? subscribeRefsWritten(refetch) : undefined), [vaultId, refetch]);
   return { data, loading, error, refetch };
 }

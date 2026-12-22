@@ -4,10 +4,12 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ReactNode } from "react";
 import { recordable, useRecordRefs } from "../../src/modules/vault/data/useRecordRefs";
+import { REFS_SETTLE_MS, subscribeRefsWritten } from "../../src/modules/vault/data/refs-events";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...(a as [])) }));
 
+let rpcError: { message: string } | null = null;
 let rpcArgs: { name: string; args: any } | null = null;
 function mockClient(): SupabaseClient {
   return {
@@ -15,7 +17,7 @@ function mockClient(): SupabaseClient {
       getSession: vi.fn().mockResolvedValue({ data: { session: { user: { id: "u1" } } }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
     },
-    rpc: (name: string, args: any) => { rpcArgs = { name, args }; return Promise.resolve({ data: 1, error: null }); },
+    rpc: (name: string, args: any) => { rpcArgs = { name, args }; return Promise.resolve({ data: 1, error: rpcError }); },
   } as any;
 }
 const wrap = ({ children }: { children: ReactNode }) => (
@@ -23,7 +25,7 @@ const wrap = ({ children }: { children: ReactNode }) => (
 );
 
 describe("useRecordRefs", () => {
-  beforeEach(() => { rpcArgs = null; invokeMock.mockReset(); });
+  beforeEach(() => { rpcArgs = null; rpcError = null; invokeMock.mockReset(); });
 
   it("parses a SW file then records the hints via pdm_record_refs", async () => {
     invokeMock.mockResolvedValue(["..\\parts\\frame.sldprt"]);
@@ -32,6 +34,26 @@ describe("useRecordRefs", () => {
     expect(invokeMock).toHaveBeenCalledWith("parse_sw_refs", { path: "/v/asm.sldasm" });
     expect(rpcArgs?.name).toBe("pdm_record_refs");
     expect(rpcArgs?.args).toEqual({ p_parent_version_id: "ver-1", p_child_hints: ["frame.sldprt"] });
+  });
+
+  it("says when an assembly's references are written, and nothing for a part or a refusal", async () => {
+    vi.useFakeTimers();
+    const heard = vi.fn();
+    const off = subscribeRefsWritten(heard);
+    try {
+      invokeMock.mockResolvedValue(["frame.sldprt"]);
+      const { result } = renderHook(() => useRecordRefs(), { wrapper: wrap });
+      await result.current.run("ver-1", "/v/frame.sldprt", "frame.sldprt");
+      await vi.advanceTimersByTimeAsync(REFS_SETTLE_MS + 10);
+      expect(heard).not.toHaveBeenCalled();
+      await result.current.run("ver-1", "/v/asm.sldasm", "asm.sldasm");
+      await vi.advanceTimersByTimeAsync(REFS_SETTLE_MS + 10);
+      expect(heard).toHaveBeenCalledTimes(1);
+      rpcError = { message: "no" };
+      await result.current.run("ver-1", "/v/asm.sldasm", "asm.sldasm");
+      await vi.advanceTimersByTimeAsync(REFS_SETTLE_MS + 10);
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally { off(); vi.useRealTimers(); }
   });
 
   it("skips non-SolidWorks files entirely (no parse, no rpc)", async () => {
