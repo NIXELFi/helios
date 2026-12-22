@@ -11,7 +11,7 @@ import { nameList, reachedBy, sees, told } from "./model/people";
 import { backOf } from "./model/follow";
 import { whyNotCreate, whyNotDelete, whyNotEdit, type Rights } from "./model/rules";
 import { DUPLICATE_MAX, duplicatePlan, duplicateUndoWhyNot } from "./model/duplicate";
-import { keepDone, useUi, type ReachSpec } from "./state";
+import { dropNudge, flushNudge, keepDone, useUi, type ReachSpec, type Trial } from "./state";
 
 /*
  * Every change to a task goes through here, so one rule holds everywhere: what
@@ -497,25 +497,51 @@ export function setField(tasks: readonly TaskRow[], patch: Partial<TaskRow>, wor
   change(tasks.map((t) => ({ id: t.id, patch })), { ...w, ...words });
 }
 
+/** Puts a trial up. What comes back takes down that one and no other: by then another task's may be up. */
+function putTrial(t: Trial): () => void {
+  ui().setTrial(t);
+  return () => {
+    if (ui().trial === t) ui().setTrial(null);
+  };
+}
+
+const MOVE = "Move it";
+/**
+ * `task` is the task as it was when the dates were begun (a drag, the keys, the Dates box). Only an end
+ * that was moved is sent: the other may have been changed by somebody meanwhile.
+ */
 export function setDates(task: TaskRow, start: string | null, due: string | null, w: Where & { cascade?: boolean } = {}): void {
-  if (start === task.start_date && due === task.due_date) return ui().setTrial(null);
+  // Moved with the keys a moment ago: another task's is sent first, this one's is what this replaces.
+  if (!dropNudge(task.id)) flushNudge();
+  // A question about its dates that is still open asks about older ones.
+  if (ui().reach?.id === `change:${task.id}:${MOVE}`) ui().closeReach();
+  const off = () => {
+    if (ui().trial?.id === task.id) ui().setTrial(null);
+  };
+  if (start === task.start_date && due === task.due_date) return off();
   if (start && due && due < start) {
-    ui().setTrial(null);
+    off();
     return refuse("It cannot be due before it starts.");
   }
   const patch: Partial<TaskRow> = {};
   if (start !== task.start_date) patch.start_date = start;
   if (due !== task.due_date) patch.due_date = due;
+  const now = { ...(taskOf(task.id) ?? task), ...patch };
+  if (now.start_date && now.due_date && now.due_date < now.start_date) {
+    off();
+    return refuse("Not moved. Its dates were changed meanwhile, and now it would be due before it starts.");
+  }
+  const words = spanText(now.start_date, now.due_date);
   // Until the line is answered the bar stays where it was dropped, and nothing is saved.
-  ui().setTrial({ id: task.id, start, due, ghosts: [], live: false });
+  const clear = putTrial({ id: task.id, start: now.start_date, due: now.due_date, ghosts: [], live: false, base: task });
   change([{ id: task.id, patch }], {
     where: w.where,
-    commit: "Move it",
-    sentence: () => <>Move <b className="nx-b6">{task.title}</b> to {spanText(start, due)}.</>,
-    done: `${task.title}: ${spanText(start, due)}.`,
-    cancelled: () => ui().setTrial(null),
+    commit: MOVE,
+    sentence: () => <>Move <b className="nx-b6">{task.title}</b> to {words}.</>,
+    done: `${task.title}: ${words}.`,
+    cancelled: clear,
     then: () => {
-      ui().setTrial(null);
+      clear();
       if (w.cascade !== false && patch.due_date) tooEarly(task.id);
     },
   });
@@ -552,8 +578,7 @@ export function tooEarly(taskId: string, asked: ReadonlySet<string> = new Set())
   const mine = all.filter(({ t }) => ownerIds(t).length === 0 || ownerIds(t).every((id) => id === me()));
   const theirs = all.filter((x) => !mine.includes(x));
   const past = pastMilestone(shifts, dayOf());
-  ui().setTrial({ id: taskId, start: task.start_date, due: task.due_date, ghosts: shifts, live: false });
-  const clear = () => ui().setTrial(null);
+  const clear = putTrial({ id: taskId, start: task.start_date, due: task.due_date, ghosts: shifts, live: false });
   const shift = (list: typeof all) => list.map(({ s }) => ({ id: s.id, patch: { start_date: s.start, ...(s.due ? { due_date: s.due } : {}) } as Partial<TaskRow> }));
   const names = [...new Set(theirs.flatMap(({ t }) => ownerIds(t)).filter((id) => id !== me()))].map(personName);
   // One question per person, on the first of theirs: a comment lands on one task.

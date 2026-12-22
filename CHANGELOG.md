@@ -32,6 +32,9 @@ follow [semver](https://semver.org/).
 - **Projects: undoing a move to another subteam keeps the sharing.** A task that was shared with that subteam before the move is shared with it again after Undo.
 - **Projects: picking a day in the calendar of the Dates box works.** The calendar opened in place of the box and the day was lost. It now lies over the box, the day lands in the field, and Enter saves it. The same goes for "Between two days..." in the filter and the dates of the Agora ledger.
 - **Projects: Enter in the Dates box saves**, or asks first when the task is someone else's. The line under a title or notes you are typing now says which of the two will happen.
+- **Projects: dates moved with the keys are not lost.** Moving a second task, dragging a bar or leaving the Timeline right after moving a task with the arrow keys saves the first move. Escape still drops it. On someone else's task, pressing again while Helios asks goes on from the date shown.
+- **Projects: dragging one end of a task changes that end only.** If someone else changed the other date meanwhile, theirs stays. If the two no longer fit together, Helios says so and changes nothing.
+- **Projects: the tasks drawn as "too early" stay drawn** while Helios asks about them, also after you moved someone else's task.
 
 ## [6.12.1] - 2026-12-17
 

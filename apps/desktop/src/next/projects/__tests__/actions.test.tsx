@@ -201,6 +201,29 @@ describe("the reach rule", () => {
     expect(useUi.getState().trial).toBeNull();
     expect(writes).toEqual([]);
   });
+  test("asking about a second task takes down the first one's ghosts, not its own", async () => {
+    const { c } = client();
+    hydrate(c, [T("a", "luca"), T("b", "luca")]);
+    setDates(task("a"), "2026-12-01", "2026-12-08");
+    setDates(task("b"), "2026-12-01", "2026-12-09");
+    expect(useUi.getState().reach!.id).toContain("b");
+    expect(useUi.getState().trial).toMatchObject({ id: "b", due: "2026-12-09" });
+    useUi.getState().closeReach();
+    expect(useUi.getState().trial).toBeNull();
+  });
+
+  test("what starts too early after another person's task moved is still drawn after the yes", async () => {
+    const { c } = client();
+    hydrate(c, [T("a", "luca"), T("b", "me", { start_date: "2026-12-05", due_date: "2026-12-07" })]);
+    usePmStore.setState({ dependencies: [{ predecessor_id: "a", successor_id: "b", dep_type: "FS", lag_days: 0 }] });
+    setDates(task("a"), "2026-12-01", "2026-12-09");
+    await commit();
+    expect(useUi.getState().reach!.id).toBe("early:a");
+    expect(useUi.getState().trial?.ghosts.map((g) => g.id)).toEqual(["b"]);
+    useUi.getState().closeReach();
+    expect(useUi.getState().trial).toBeNull();
+  });
+
   test("the value it already has is not a change", async () => {
     const { c, writes } = client();
     hydrate(c, [T("a", "luca")]);

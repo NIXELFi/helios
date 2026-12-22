@@ -28,7 +28,7 @@ import { DeadlinesSheet, DeleteDialog, NewTaskSheet, RemoveSubteamSheet, SeasonS
 import { TaskPane } from "./parts/TaskPane";
 import { EventPane, GcalPane, MilestonePane } from "./parts/ThingPane";
 import { VIEW_IDS, loadViewOrder, saveViewOrder, VIEW_WORD, hasPane, isTaskView, migratePlace, normalizeView, recalledView, rememberView, scopeKeyOf, type PmPlace, type Scope, type View } from "./place";
-import { DEFAULT_TABLE_COLUMNS, groupByOf, groupShut, keepFilterFor, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
+import { DEFAULT_TABLE_COLUMNS, dropNudge, flushNudge, groupByOf, groupShut, keepFilterFor, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
 import { Pick } from "./parts/Bar";
 import { Board } from "./views/Board";
 import { Calendar } from "./views/Calendar";
@@ -130,6 +130,8 @@ function Projects() {
   const moveTo = useCallback((next: PmPlace) => {
     // A filter's choices do not stay open over another screen.
     closeFloat(false);
+    // Dates just moved with the keys are saved, not lost with the screen.
+    flushNudge();
     // A question left half way does not come back over another screen.
     if (useUi.getState().reach?.id.startsWith("ask:")) useUi.setState({ reach: null });
     useUi.getState().closeReach();
@@ -261,6 +263,7 @@ function Projects() {
   useEffect(() => {
     if (season.current === activeId) return;
     season.current = activeId;
+    dropNudge();
     useUi.setState({ selection: NO_SELECTION, thing: null, reach: null, trial: null, note: null });
   }, [activeId]);
 
@@ -375,6 +378,11 @@ function Projects() {
     "Mod+R": () => ws.refresh(),
     F5: () => ws.refresh(),
     Escape: () => {
+      // Dates still moving under the keys: they are not sent, and a question about them is off too.
+      if (trial?.live && dropNudge(trial.id)) {
+        if (ui.reach?.id.startsWith(`change:${trial.id}:`)) ui.closeReach();
+        return ui.setTrial(null);
+      }
       if (ui.reach) return ui.closeReach();
       if (trial) return ui.setTrial(null);
       if (selection.ids.size === 0) return false;

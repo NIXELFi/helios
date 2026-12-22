@@ -209,8 +209,8 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key, true);
       const tr = useUi.getState().trial;
-      const cur = usePmStore.getState().tasks.find((x) => x.id === t.id);
-      if (commit && moved && tr?.id === t.id && cur) setDates(cur, tr.start, tr.due);
+      const here = usePmStore.getState().tasks.some((x) => x.id === t.id);
+      if (commit && moved && tr?.id === t.id && here) setDates(t, tr.start, tr.due);
       else if (tr?.id === t.id && tr.live) setTrial(null);
       if (commit && !moved) select(click(useUi.getState().selection, order, t.id, {}));
     };
