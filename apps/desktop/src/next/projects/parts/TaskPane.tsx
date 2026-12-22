@@ -194,10 +194,10 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
 
       {(kids.length > 0 || !why) && (
       <Section title="Subtasks" count={kids.length || undefined} command={!why && (
-        <Command aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+        <Command aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
           { label: "New subtask...", why: whyNotCreate(rights), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { parentId: task.id, subteamId: task.subteam_id, subsystemId: task.subsystem_id } }) },
-          { label: "Existing task...", run: () => openTaskPick(e.currentTarget, { label: "Subtask", tasks: childChoices(tasks, task.id), nearSubteamId: task.subteam_id, onPick: (id) => { const t = id && byId.get(id); if (t) act.setField([t], { parent_task_id: task.id }, { commit: "Put it under", done: `${t.title} is part of ${task.title}.` }, P); } }) },
-        ], { align: "end", label: "Add a subtask" })}>Add...</Command>
+          { label: "Existing task...", run: () => openTaskPick(el, { label: "Subtask", tasks: childChoices(tasks, task.id), nearSubteamId: task.subteam_id, onPick: (id) => { const t = id && byId.get(id); if (t) act.setField([t], { parent_task_id: task.id }, { commit: "Put it under", done: `${t.title} is part of ${task.title}.` }, P); } }) },
+        ], { align: "end", label: "Add a subtask" }); }}>Add...</Command>
       )}>
         {kids.map((t) => (
           <div key={t.id} className="nx-pj-waitrow">
@@ -413,11 +413,11 @@ function MoreFields({ task, rights, why }: { task: TaskRow; rights: Rights; why:
               <TeamGlyph code={s.code} size={13} />
               <span className="nx-cut">{s.name}{s.id === task.subteam_id && teams.length > 1 ? <span className="nx-q">, leads</span> : null}</span>
               {!why && (
-                <button type="button" aria-label={`${s.name}, options`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+                <button type="button" aria-label={`${s.name}, options`} aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
                   s.id !== task.subteam_id && { label: `Let ${s.name} lead...`, run: () => act.leadBy(task, s.id, true) },
                   s.id !== task.subteam_id && { label: "Stop sharing", run: () => act.removeSubteam(task, s.id) },
-                  s.id === task.subteam_id && { label: "Move to another subteam...", run: () => openSubteamPick(e.currentTarget, { label: "Subteam", current: task.subteam_id, onPick: (id) => act.leadBy(task, id, false) }) },
-                ], { label: s.name })}><Icon as={IconChevronDown} size={12} /></button>
+                  s.id === task.subteam_id && { label: "Move to another subteam...", run: () => openSubteamPick(el, { label: "Subteam", current: task.subteam_id, onPick: (id) => act.leadBy(task, id, false) }) },
+                ], { label: s.name }); }}><Icon as={IconChevronDown} size={12} /></button>
               )}
             </span>
           ))}

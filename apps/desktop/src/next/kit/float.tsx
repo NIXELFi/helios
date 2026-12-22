@@ -86,6 +86,8 @@ if (typeof document !== "undefined") {
 }
 
 function open(f: Omit<FloatState, "id" | "back" | "pointer">) {
+  // It is placed outside every boundary: with nothing to hang on it took the whole window down.
+  if (!f.at) return console.error("[float] nothing to open it under", f.label);
   const from = f.items && current?.content && f.at instanceof Element && f.at.closest(".nx-pop") ? current : undefined;
   if (current && !from) closeFloat(false);
   // The second press on the thing that opened it only closes it.

@@ -7,7 +7,7 @@ import { DeleteDialog, NewTaskSheet } from "../parts/Sheets";
 import type { SupabaseClient } from "@helios/auth";
 import type { TaskRow, User } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
-import { addWaiting, askDelete, change, duplicateTask, setDates, setField, setOwner, setRights, setStatus, toggleDone, undoPm } from "../actions";
+import { addWaiting, askDelete, change, duplicateTask, remember, setDates, setField, setOwner, setRights, setStatus, toggleDone, undoPm } from "../actions";
 import { resetProjectsUi, useUi } from "../state";
 
 const SUS = { id: "sus", name: "Suspension", code: "SUS", slug: "sus", color: null };
@@ -408,6 +408,66 @@ describe("after the answer", () => {
     expect(task("a").owner_id).toBe("luca");
     expect(task("a").owners!.map((o) => o.id)).toEqual(["luca", "wren"]);
     expect(writes.at(-1)).toMatchObject({ table: "task_owners", op: "insert", payload: { owner_id: "wren", is_primary: false } });
+  });
+});
+
+describe("undoing a move to a subteam that shared the task", () => {
+  const AERO = { ...SUS, id: "aer", name: "Aero", code: "AER", slug: "aer" };
+  const org = () => usePmStore.setState((s) => ({ subteams: [SUS, AERO], baselineOrg: { ...s.baselineOrg, subteams: [SUS, AERO] } }));
+  const teams = (id: string) => (task(id).subteams ?? []).map((s) => s.id);
+  const move = (ids: string[]) => change(ids.map((id) => ({ id, patch: { subteam_id: "aer" } })), { commit: "Move", done: "Moved." });
+
+  test("it shares it again, also after a redo; a task that was not shared stays not shared", async () => {
+    const { c, writes } = client();
+    hydrate(c, [T("a", "me", { subteams: [SUS, AERO] }), T("b", "me")]);
+    org();
+    move(["a", "b"]);
+    await flush();
+    expect(teams("a")).toEqual(["aer"]);
+    useUi.getState().note!.action!.run();
+    await flush();
+    expect(teams("a")).toEqual(["sus", "aer"]);
+    expect(teams("b")).toEqual(["sus"]);
+    expect(writes.filter((w) => w.table === "task_subteams" && w.op === "insert")).toHaveLength(1);
+    undoPm("redo");
+    await flush();
+    expect(teams("a")).toEqual(["aer"]);
+    undoPm("undo");
+    await flush();
+    expect(teams("a")).toEqual(["sus", "aer"]);
+    expect(teams("b")).toEqual(["sus"]);
+  });
+
+  test("also when the change is not on the stack any more, and when Today asks", async () => {
+    const { c } = client();
+    hydrate(c, [T("a", "me", { subteams: [SUS, AERO] }), T("b", "me", { subteams: [SUS, AERO] })]);
+    org();
+    move(["a"]);
+    await flush();
+    usePmStore.setState({ undoStack: [] });
+    useUi.getState().note!.action!.run();
+    await flush();
+    expect(teams("a")).toEqual(["sus", "aer"]);
+    const patch = { subteam_id: "aer", subsystem_id: null };
+    const kept = remember([{ id: "b", patch }]);
+    const run = usePmStore.getState().updateTask("b", patch);
+    kept.wrote();
+    await run;
+    expect(teams("b")).toEqual(["aer"]);
+    expect(await kept.undo()).toBeNull();
+    expect(teams("b")).toEqual(["sus", "aer"]);
+  });
+
+  test("sharing that did not come back is said", async () => {
+    const { c } = client("no", "task_subteams");
+    hydrate(c, [T("a", "me", { subteams: [SUS, AERO] })]);
+    org();
+    move(["a"]);
+    await flush();
+    useUi.getState().note!.action!.run();
+    await flush();
+    expect(useUi.getState().note!.text).toMatch(/Aero no longer shares Task a/);
+    expect(useUi.getState().note!.tone).toBe("error");
   });
 });
 

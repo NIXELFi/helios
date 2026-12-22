@@ -29,3 +29,15 @@ it("a popover that fails says so, and the window and the next popover are fine",
   expect(await screen.findByText("Good one")).toBeTruthy();
   quiet.mockRestore();
 });
+
+it("a float with nothing to hang on does not open, and nothing throws", () => {
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<NxScope host><p>Still here</p></NxScope>);
+  act(() => openPopover(null as unknown as Element, () => <p>Nowhere</p>, { label: "Nowhere" }));
+  act(() => openMenu(null as unknown as Element, [{ label: "Nothing", run: () => {} }]));
+  expect(screen.queryByText("Nowhere")).toBeNull();
+  expect(screen.queryByText("Nothing")).toBeNull();
+  expect(screen.getByText("Still here")).toBeTruthy();
+  expect(quiet).toHaveBeenCalled();
+  quiet.mockRestore();
+});
