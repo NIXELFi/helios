@@ -1,5 +1,6 @@
 import type { AgoraServices } from "./services";
 import { ON_THE_WAY, type Item } from "../../modules/purchasing/lib/api";
+import { NO_LEDGER_FILTERS, type LedgerFilters } from "../../modules/purchasing/finance/txnForm";
 import { canRequestItem } from "../../modules/purchasing/lib/partRules";
 
 export type PlaceId =
@@ -20,6 +21,20 @@ export interface Place {
   view?: string;
   /** The request form is open. */
   form?: boolean;
+}
+
+/** Several subteams at once, as the page inside All parts: the ones a shared budget has. */
+export const teamsView = (ids: readonly string[]): string => `teams:${ids.join(",")}`;
+export const teamsOfView = (view: string | undefined): string[] => (view?.startsWith("teams:") ? view.slice(6).split(",").filter(Boolean) : []);
+
+/** The ledger as it opens for a budget's car and subteams, or for one account. */
+export const budgetLines = (car: string | null, ids: readonly string[]): string => `team:${car ?? "team"}:${ids.join(",")}`;
+export const accountLines = (id: number): string => `account:${id}`;
+export function filtersOfView(view: string | undefined): LedgerFilters | null {
+  if (view?.startsWith("account:")) return { ...NO_LEDGER_FILTERS, account: view.slice(8) };
+  if (!view?.startsWith("team:")) return null;
+  const [, car = "", ids = ""] = view.split(":");
+  return { ...NO_LEDGER_FILTERS, car, subteams: ids.split(",").filter(Boolean) };
 }
 
 /** Why a place is not for this person, or null. */

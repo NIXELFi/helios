@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { SupabaseClient } from "@helios/auth";
 import { APPROVED_OR_LATER, recordOrderLines, updateItem, type Item } from "./api";
 import { centsToInput, typedCents } from "./money";
-import { extrasOf, parseOrderText, splitOrder, type OrderTotals } from "./orderText";
+import { extrasOf, orderTotal, parseOrderText, splitOrder, type OrderTotals } from "./orderText";
 import { pdfWords, rows } from "../finance/statementPdf";
 import { today } from "./dates";
 
@@ -82,7 +82,7 @@ export function useOrderSplit({ client, items, canOrder, canOverride = false, ve
   // estimates keep each part's price and add its share of the extras (all of
   // them, unless the cart clearly had other things in it too)
   const shares = asOrder ? splitOrder(parts, totals, partOfCart ? mode : "whole")
-    : splitOrder(parts, { ...totals, total: null }, partOfCart ? "share" : "whole");
+    : splitOrder(parts, { ...totals, total: null, subtotal: partOfCart ? totals.subtotal : null }, partOfCart ? "share" : "whole");
   const bad = MONEY_FIELDS.find(([k]) => f[k].trim() && typedCents(f[k]) === null);
 
   async function save() {
@@ -93,7 +93,7 @@ export function useOrderSplit({ client, items, canOrder, canOverride = false, ve
       if (asOrder) {
         if (!f.orderId.trim()) throw new Error("Enter the vendor's order number.");
         await recordOrderLines(client, shares.map((s) => ({ id: s.id, actual_total_cents: s.total, tax_shipping_cents: s.extra })),
-          f.orderId.trim(), payment, f.date || null, mode === "whole" ? totals.total : null, paidBy);
+          f.orderId.trim(), payment, f.date || null, mode === "whole" ? orderTotal(totals) : null, paidBy);
         say(`${items.length} part${items.length === 1 ? "" : "s"} marked ordered, each with its share of the order.`);
       } else {
         // one save per part: if one fails, say which saved, so it's clear what to redo

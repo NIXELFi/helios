@@ -294,8 +294,17 @@ export async function documentUrl(c: SupabaseClient, path: string): Promise<stri
 // ---- budget breakdown (anyone, in their scope)
 
 export interface BudgetShare { bucket: "spent" | "committed" | "planned"; source: "part" | "ledger"; ref: string; on_date: string | null; label: string; cents: number; txn_id: number | null; item_id: string | null }
-export const fetchBudgetDetail = async (c: SupabaseClient, projectId: string | null, subteamIds: string[]): Promise<BudgetShare[]> =>
-  unwrap(await c.schema("purchasing").rpc("budget_detail", { p_project: projectId, p_subteams: subteamIds }));
+const BUCKET_ORDER = { spent: 0, committed: 1, planned: 2 } as const;
+/**
+ * In pages, so more than the API gives at once is all there. Asked for in an
+ * order without ties (a page must not start in another one), then put in the
+ * order it is read in: by bucket, the newest first.
+ */
+export async function fetchBudgetDetail(c: SupabaseClient, projectId: string | null, subteamIds: string[]): Promise<BudgetShare[]> {
+  const rows = await allRows<BudgetShare>(() => c.schema("purchasing").rpc("budget_detail", { p_project: projectId, p_subteams: subteamIds })
+    .order("bucket").order("on_date").order("source").order("ref").order("item_id").order("txn_id").order("label").order("cents"));
+  return rows.sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] || (a.on_date === b.on_date ? 0 : !a.on_date ? 1 : !b.on_date ? -1 : a.on_date < b.on_date ? 1 : -1));
+}
 
 /** What restore_ledger() reports back. */
 export interface RestoreResult {

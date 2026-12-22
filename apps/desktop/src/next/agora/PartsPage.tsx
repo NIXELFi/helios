@@ -5,7 +5,7 @@ import {
   type DataListHandle, type ListGroup, type MenuItem, type Selection,
 } from "../kit";
 import { ModuleBar, useFocusOnShow, useModuleKeys } from "../shell";
-import { itemCost, type Item } from "../../modules/purchasing/lib/api";
+import { type Item } from "../../modules/purchasing/lib/api";
 import { NO_FILTER, WAITING_LABEL, filterApprovals, isFiltered, sanitizeFilter, type ApprovalFilter } from "../../modules/purchasing/lib/approvalFilter";
 import { groupOrders, partsAsRows } from "../../modules/purchasing/lib/orders";
 import { statusOptions } from "../../modules/purchasing/lib/partRules";
@@ -22,7 +22,7 @@ import { TimeSteps } from "./parts/TimeSteps";
 import { ArrivalStrip } from "./order/ArrivalStrip";
 import { copyText, partMenu } from "./verbs";
 import { setUi, useUi } from "./ui";
-import { requestGroups, sumCost, daysLate } from "./model/words";
+import { costText, requestGroups, sumCost, daysLate } from "./model/words";
 import { BallotMark, Slip } from "./parts/bits";
 import { say } from "./act";
 import { useCurrentCar } from "../system/car/store";
@@ -252,7 +252,7 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
       error={notSent} onClose={() => { setSending(false); setNotSent(null); }} onCommit={(t) => void send(t)}
     >
       <ul className="nx-ag-sum nx-scroll">
-        {marked.map((i) => <li key={i.id}><BallotMark mark={ballot.marks.get(i.id)} /><span className="nx-cut">{i.title}</span><span className="nx-q nx-num">{moneyText(itemCost(i))}</span></li>)}
+        {marked.map((i) => <li key={i.id}><BallotMark mark={ballot.marks.get(i.id)} /><span className="nx-cut">{i.title}</span><span className="nx-q nx-num">{costText(i) || "No price"}</span></li>)}
       </ul>
       {hiddenMarks > 0 && <p className="nx-b5">{plural(hiddenMarks, "more mark")} on requests the filter hides {hiddenMarks === 1 ? "is" : "are"} sent too{hiddenNo ? `, ${hiddenNo} of them ${hiddenNo === 1 ? "a decline" : "declines"}` : ""}.</p>}
       <p className="nx-q nx-s12 nx-ag-ballotnote">Whoever asked is told. A vote cannot be taken back after this.</p>

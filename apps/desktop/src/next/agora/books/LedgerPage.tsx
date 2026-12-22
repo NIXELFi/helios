@@ -10,6 +10,7 @@ import { whereLabel } from "../../../modules/purchasing/finance/views/shared";
 import { accountName } from "../model/accounts";
 import { today } from "../../../modules/purchasing/lib/dates";
 import type { PageProps } from "../View";
+import { filtersOfView } from "../place";
 import { errText, say, useSaving } from "../act";
 import { Frame } from "../parts/Frame";
 import { Tile, Two } from "../parts/bits";
@@ -23,17 +24,11 @@ const weekOf = (d: string) => { const x = new Date(`${d}T00:00:00`); x.setDate(x
 export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageProps) {
   const listRef = useRef<DataListHandle>(null);
   const saving = useSaving();
-  const [f, setF] = useState<LedgerFilters>(NO_LEDGER_FILTERS);
+  const [f, setF] = useState<LedgerFilters>(() => filtersOfView(place.view) ?? NO_LEDGER_FILTERS);
   const [adding, setAdding] = useState(false);
   const set = (p: Partial<LedgerFilters>) => setF((x) => ({ ...x, ...p }));
-  // Sent from a budget line: its subteam's lines.
-  const came = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!place.view?.startsWith("team:") || came.current === place.view) return;
-    came.current = place.view;
-    const [, car, team] = place.view.split(":");
-    setF({ ...NO_LEDGER_FILTERS, car: car ?? "", subteam: team ?? "" });
-  }, [place.view]);
+  // Sent from a budget line or a balance: its lines.
+  useEffect(() => { const to = filtersOfView(place.view); if (to) setF(to); }, [place.view]);
   const { fin, pur } = a;
   const running = useMemo(() => anchoredRunning(fin.txns, fin.accounts, fin.balances), [fin.txns, fin.accounts, fin.balances]);
   const evidence = useMemo(() => allEvidence(fin, pur.items, whereLabel(pur)), [fin, pur]);
@@ -82,7 +77,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
   const income = rows.filter((x) => x.kind === "deposit").reduce((s, x) => s + x.amount_cents, 0);
   const on = JSON.stringify({ ...f, q: "" }) !== JSON.stringify({ ...NO_LEDGER_FILTERS, q: "" });
   const head = (label: string, live: boolean, items: () => MenuItem[]) => <button type="button" className={`nx-cmd nx-ag-fc${live ? " nx-on" : ""}`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, items(), { label })}>{label}<Icon as={IconSelector} size={12} /></button>;
-  const opt = (k: keyof LedgerFilters, any: string, xs: [string, string][]): MenuItem[] => [{ label: any, checked: !f[k], run: () => set({ [k]: "" }) }, "-", ...xs.map(([v, l]): MenuItem => ({ label: l, checked: f[k] === v, run: () => set({ [k]: v }) }))];
+  const opt = (k: "account" | "car" | "category", any: string, xs: [string, string][]): MenuItem[] => [{ label: any, checked: !f[k], run: () => set({ [k]: "" }) }, "-", ...xs.map(([v, l]): MenuItem => ({ label: l, checked: f[k] === v, run: () => set({ [k]: v }) }))];
   const exportCsv = async () => {
     const csv = toCsv(ledgerRows(rows, (id) => fin.accounts.find((x) => x.id === id)?.name ?? "", running, whereLabel(pur)));
     try { if (await saveCsv(`sdm-ledger-${today()}.csv`, csv)) say(`Saved ${plural(rows.length, "line")}.`); } catch (e) { say(`The file could not be saved. ${errText(e)}`, "error"); }
@@ -107,7 +102,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
             <div className="nx-ag-fb">
               {head(one ? accountName(one) : "All accounts", !!f.account, () => opt("account", "All accounts", fin.accounts.map((x) => [String(x.id), accountName(x)])))}
               {head(f.car === "team" ? "Whole team" : f.car === "unassigned" ? "No subteam yet" : pur.projects.find((p) => p.id === f.car)?.car_code ?? "Both cars", !!f.car, () => opt("car", "Both cars", [...pur.projects.map((p): [string, string] => [p.id, p.car_code]), ["team", "Whole team"], ["unassigned", "No subteam yet"]]))}
-              {head(pur.subteams.find((s) => s.id === f.subteam)?.name ?? "All subteams", !!f.subteam, () => opt("subteam", "All subteams", pur.subteams.map((s) => [s.id, s.name])))}
+              {head(f.subteams.length > 1 ? plural(f.subteams.length, "subteam") : pur.subteams.find((s) => s.id === f.subteams[0])?.name ?? "All subteams", !!f.subteams.length, () => [{ label: "All subteams", checked: !f.subteams.length, run: () => set({ subteams: [] }) }, "-", ...pur.subteams.map((s): MenuItem => ({ label: s.name, checked: f.subteams.includes(s.id), run: () => set({ subteams: [s.id] }) }))])}
               {head(f.category || "All categories", !!f.category, () => opt("category", "All categories", fin.categories.map((c) => [c.name, c.name])))}
               <button type="button" className={`nx-cmd nx-ag-fc${f.start || f.end ? " nx-on" : ""}`} aria-haspopup="true" onClick={(e) => openPopover(e.currentTarget, () => <DatesPop start={f.start} end={f.end} onChange={(start, end) => set({ start, end })} />, { label: "Dates", width: 300, align: "start" })}>{dates}<Icon as={IconSelector} size={12} /></button>
               {head(f.attention ? "Needs something" : "Everything", f.attention, () => [{ label: "Everything", checked: !f.attention, run: () => set({ attention: false }) }, { label: "Needs something", checked: f.attention, run: () => set({ attention: true }) }])}

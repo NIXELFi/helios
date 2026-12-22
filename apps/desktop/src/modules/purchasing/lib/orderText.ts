@@ -134,6 +134,9 @@ export function allocate(amount: number, weights: number[]): number[] {
   return out;
 }
 
+/** What the order came to: its total as typed, else what its subtotal and extras add up to. */
+export const orderTotal = (o: OrderTotals): number | null => o.total ?? (o.subtotal !== null ? o.subtotal + extrasOf(o) : null);
+
 export interface CartPart { id: string; price: number }
 export interface CartShare { id: string; price: number; extra: number; total: number }
 
@@ -141,7 +144,8 @@ export interface CartShare { id: string; price: number; extra: number; total: nu
  * Each part's share of an order.
  *  - "whole": these parts are the whole order. The order total is spread over
  *    them by price, so their totals add up to what was charged even if prices
- *    changed since the estimate.
+ *    changed since the estimate. With neither a total nor a subtotal each
+ *    part keeps its price.
  *  - "share": the order also had things that aren't on the parts list. Each
  *    part keeps its price and gets its fraction of the extras (its price over
  *    the order's subtotal).
@@ -151,7 +155,8 @@ export function splitOrder(parts: CartPart[], o: OrderTotals, mode: "whole" | "s
   const extras = extrasOf(o);
   if (mode === "whole") {
     const extra = allocate(extras, prices);
-    const totals = o.total !== null ? allocate(o.total, prices) : parts.map((p, k) => p.price + extra[k]!);
+    const total = orderTotal(o);
+    const totals = total !== null ? allocate(total, prices) : parts.map((p, k) => p.price + extra[k]!);
     return parts.map((p, k) => ({ id: p.id, price: totals[k]! - extra[k]!, extra: extra[k]!, total: totals[k]! }));
   }
   const base = o.subtotal && o.subtotal > 0 ? o.subtotal : prices.reduce((a, b) => a + b, 0);

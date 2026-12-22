@@ -89,6 +89,16 @@ describe("editing a part somebody else changes meanwhile", () => {
   });
 });
 
+describe("clearing the price in the form", () => {
+  it("takes the total that came from it along", async () => {
+    server = { items: [item({ status: "PLANNED", total_estimate_cents: 14400 })], approvals: [] };
+    render(el());
+    type("Each", "");
+    await press("Save");
+    expect(api.updateItem.mock.calls.map((x) => x[2])).toEqual([{ unit_price_cents: null, total_estimate_cents: null }]);
+  });
+});
+
 describe("a copy to a new request", () => {
   const KEY = "helios.next.draft.agora:new:u1";
   const copy = () => <NewRequest a={{ ...svc(), can: { approve: true, ask: [] } } as unknown as AgoraServices} seed={{ title: "Copied part" }} home={{ car: "ic", team: "sus" }} onDraft={() => {}} onDone={() => {}} onClose={() => {}} />;

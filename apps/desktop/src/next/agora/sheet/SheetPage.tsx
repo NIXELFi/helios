@@ -13,6 +13,7 @@ import { normalizeVendor } from "../../../modules/purchasing/finance/importers";
 import { BUILTIN_VIEWS, GROUP_LABEL, SORT_LABEL, applyView, type GroupBy, type SavedView, type SortBy, type ViewConfig } from "../../../modules/purchasing/lib/views";
 import { today } from "../../../modules/purchasing/lib/dates";
 import type { PageProps } from "../View";
+import { teamsOfView } from "../place";
 import { Frame } from "../parts/Frame";
 import { BulkPane, PartPane } from "../requests/PartPane";
 import { EditRequest, addedAs } from "../requests/RequestForm";
@@ -44,7 +45,7 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const prefs = useMemo(() => readStored<Prefs>(PREFS, {}) ?? {}, []);
   const [car, setCarRaw] = useState<string | null>(() => { try { const p = localStorage.getItem(PROJECT); return p && pur.projects.some((x) => x.id === p) ? p : null; } catch { return null; } });
   const setCar = (v: string | null) => { setCarRaw(v); try { if (v) localStorage.setItem(PROJECT, v); else localStorage.removeItem(PROJECT); } catch { /* private mode */ } };
-  const [team, setTeam] = useState<string | null>(() => (prefs.tab !== undefined ? prefs.tab : !a.can.approve && a.can.mine.length === 1 ? a.can.mine[0]!.id : null));
+  const [team, setTeamRaw] = useState<string | null>(() => (prefs.tab !== undefined ? prefs.tab : !a.can.approve && a.can.mine.length === 1 ? a.can.mine[0]!.id : null));
   const [viewId, setViewId] = useState(prefs.view ?? BUILTIN_VIEWS[0]!.id);
   const views: SavedView[] = [...BUILTIN_VIEWS, ...pur.views];
   const view = views.find((v) => v.id === viewId) ?? BUILTIN_VIEWS[0]!;
@@ -67,8 +68,13 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
     if (onCar && car && car !== onCar && pur.projects.some((x) => x.id === onCar)) setCarRaw(onCar);
   }, [onCar]); // eslint-disable-line react-hooks/exhaustive-deps
   const teams = subteamsOfCar(pur.subteams, pur.carSubteams, pur.items, car);
-  const teamOn = team && teams.some((t) => t.id === team) ? team : null;
   const teamOf = useMemo(() => new Map(pur.subteams.map((s) => [s.id, s])), [pur.subteams]);
+  // Sent from a budget several subteams share: all of them, until another subteam or none is picked.
+  const shared = useMemo(() => { const xs = teamsOfView(place.view).filter((id) => teamOf.has(id)); return xs.length > 1 ? xs : null; }, [place.view, teamOf]);
+  const setTeam = (id: string | null) => { setTeamRaw(id); if (place.view) go({ ...place, view: undefined }, { replace: true }); };
+  const teamOn = !shared && team && teams.some((t) => t.id === team) ? team : null;
+  const teamsOn = shared ?? (teamOn ? [teamOn] : null);
+  const teamsKey = teamsOn?.join(",") ?? "";
 
   // Sent here from somewhere else: show that part whatever the view was.
   const asked = useRef<string | undefined>(undefined);
@@ -78,15 +84,15 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
     const i = a.byId.get(place.sel);
     if (!i) return;
     const there = document.querySelector(`[data-part="${place.sel}"]`);
-    if (!there) { setTeam(null); setViewId(BUILTIN_VIEWS[0]!.id); setTweak({}); setCollapsed(new Set()); }
+    if (!there) { setTeamRaw(null); setViewId(BUILTIN_VIEWS[0]!.id); setTweak({}); setCollapsed(new Set()); }
     requestAnimationFrame(() => requestAnimationFrame(() => focusPart(place.sel!)));
   }, [place.sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- rows ---------- */
   const needle = q.trim().toLowerCase();
   const base = useMemo(() => pur.items.filter((i) =>
-    (!car || i.item_allocations.some((x) => x.project_id === car)) && (!teamOn || i.item_allocations.some((x) => x.subteam_id === teamOn))
-    && (!needle || `${i.code} ${i.title} ${i.vendor ?? ""} ${i.part_number} ${i.notes} ${i.requester_name} ${i.vendor_order_id ?? ""}`.toLowerCase().includes(needle))), [pur.items, car, teamOn, needle]);
+    (!car || i.item_allocations.some((x) => x.project_id === car)) && (!teamsOn || i.item_allocations.some((x) => teamsOn.includes(x.subteam_id)))
+    && (!needle || `${i.code} ${i.title} ${i.vendor ?? ""} ${i.part_number} ${i.notes} ${i.requester_name} ${i.vendor_order_id ?? ""}`.toLowerCase().includes(needle))), [pur.items, car, teamsKey, needle]); // eslint-disable-line react-hooks/exhaustive-deps
   const { groups, rows } = useMemo(() => applyView(base, config, { userId: a.uid, subteams: pur.subteams, today: today(), collapsed }), [base, JSON.stringify(config), a.uid, pur.subteams, collapsed]); // eslint-disable-line react-hooks/exhaustive-deps
   const grouped = (config.groupBy ?? "none") !== "none";
   // Nobody chose columns: what is empty or the same in every row here is left out. It is worked out
@@ -95,13 +101,13 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const auto = useRef<{ key: string; hidden: string[] }>({ key: "", hidden: [] });
   const idle = useMemo(() => {
     if (config.hidden) return config.hidden;
-    const key = `${car}|${teamOn}|${viewId}|${needle}|${base.length > 0}`;
+    const key = `${car}|${teamsKey}|${viewId}|${needle}|${base.length > 0}`;
     // A cell is picked or open: columns stay where they are, or it would become another cell.
     if (auto.current.key === key && held.current) return auto.current.hidden;
     const now = saysNothing(base);
     auto.current = { key, hidden: auto.current.key === key ? auto.current.hidden.filter((k) => now.includes(k)) : now };
     return auto.current.hidden;
-  }, [config.hidden, car, teamOn, viewId, needle, base]);
+  }, [config.hidden, car, teamsKey, viewId, needle, base]);
   const cols = useMemo(() => drawnColumns(idle), [idle]);
   /** A block from another program lands in the sheet's own order, whatever is drawn. */
   const asSheet = useMemo(() => sheetColumns(config.hidden ?? []), [config.hidden]);
@@ -150,7 +156,7 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const [h, setH] = useState(600);
   const bounds = range ? rangeBounds(range) : null;
   const active = range ? range.b : null;
-  useEffect(() => { setRange(null); setEdit(null); }, [teamOn, viewId, JSON.stringify(tweak), car, needle]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setRange(null); setEdit(null); }, [teamsKey, viewId, JSON.stringify(tweak), car, needle]); // eslint-disable-line react-hooks/exhaustive-deps
   // The picked cells stay on the parts they were picked on. Before any key or click:
   // Delete, paste and fill act on them.
   const rowIds = useRef<readonly string[]>([]);
@@ -452,7 +458,7 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   /* ---------- new rows ---------- */
   const addCar = car ?? (pur.projects.find((p) => p.id === addCarPick) ?? pur.projects[0])?.id ?? null;
   const addTeams = addCar ? subteamsOfCar(pur.subteams, pur.carSubteams, pur.items, addCar).filter((s) => a.can.approve || can(a.caps, "purchasing.request", s.id)) : [];
-  const addTeam = (teamOn && addTeams.some((s) => s.id === teamOn) ? teamOn : null) ?? (addTeams.find((s) => s.id === addTeamPick) ?? addTeams.find((s) => a.can.mine.some((m) => m.id === s.id)) ?? addTeams[0])?.id ?? null;
+  const addTeam = (teamOn && addTeams.some((s) => s.id === teamOn) ? teamOn : null) ?? (addTeams.find((s) => s.id === addTeamPick && (!shared || shared.includes(s.id))) ?? (shared ? addTeams.find((s) => shared.includes(s.id)) : undefined) ?? addTeams.find((s) => a.can.mine.some((m) => m.id === s.id)) ?? addTeams[0])?.id ?? null;
   const canAdd = !!addCar && !!addTeam && !a.off;
   const addWhere = `${pur.projects.find((p) => p.id === addCar)?.car_code ?? ""} ${teamOf.get(addTeam ?? "")?.name ?? ""}`.trim();
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -544,9 +550,9 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
             <div className="nx-ag-fb">
               {head(view.name, view.id !== BUILTIN_VIEWS[0]!.id, () => [...views.map((v): MenuItem => ({ label: v.shared || v.id.startsWith("builtin:") ? v.name : `${v.name}, only you`, checked: v.id === view.id, run: () => { setViewId(v.id); setTweak({}); setCollapsed(new Set()); } })), "-", { label: "New view...", run: () => setViewSheet({ id: null, name: "", config, shared: true }) }, canEditView && { label: `Change ${view.name}...`, run: () => setViewSheet({ id: view.id, name: view.name, config, shared: view.shared }) }])}
               {pur.projects.length > 1 && head(pur.projects.find((p) => p.id === car)?.car_code ?? "Both cars", !!car, () => [{ label: pur.projects.length === 2 ? "Both cars" : "Every car", checked: !car, run: () => setCar(null) }, ...pur.projects.map((p): MenuItem => ({ label: p.car_code, checked: p.id === car, run: () => setCar(p.id) }))])}
-              {head(teamOf.get(teamOn ?? "")?.name ?? "Every subteam", !!teamOn, () => [
-                { label: "Every subteam", checked: !teamOn, run: () => setTeam(null) }, "-",
-                ...teams.map((t): MenuItem => ({ label: t.name, keys: undefined, lead: <SubteamGlyph code={t.code} />, checked: t.id === teamOn, run: () => setTeam(t.id), items: undefined, testId: undefined })).map((m, k) => (m && typeof m === "object" && "label" in m ? { ...m, label: `${m.label}${countsBy.get(teams[k]!.id) ? `  ${countsBy.get(teams[k]!.id)}` : ""}` } : m)),
+              {head(shared ? (shared.length === 2 ? shared.map((id) => teamOf.get(id)!.name).join(" and ") : plural(shared.length, "subteam")) : teamOf.get(teamOn ?? "")?.name ?? "Every subteam", !!teamsOn, () => [
+                { label: "Every subteam", checked: !teamsOn, run: () => setTeam(null) }, "-",
+                ...teams.map((t): MenuItem => ({ label: t.name, keys: undefined, lead: <SubteamGlyph code={t.code} />, checked: !!teamsOn?.includes(t.id), run: () => setTeam(t.id), items: undefined, testId: undefined })).map((m, k) => (m && typeof m === "object" && "label" in m ? { ...m, label: `${m.label}${countsBy.get(teams[k]!.id) ? `  ${countsBy.get(teams[k]!.id)}` : ""}` } : m)),
                 a.can.structure && notOnCar.length > 0 && "-",
                 a.can.structure && notOnCar.length > 0 && { label: `Put a subteam on ${pur.projects.find((p) => p.id === car)?.car_code}`, items: notOnCar.map((s): MenuItem => ({ label: s.name, lead: <SubteamGlyph code={s.code} />, why: a.off, run: () => void act("agora:structure", () => setCarSubteam(a.client, car!, s.id, true), { done: `${s.name} is on this car.` }).then((r) => r === true && setTeam(s.id)) })) },
               ])}

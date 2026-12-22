@@ -8,6 +8,7 @@ import { fetchBudgetDetail, type BudgetShare } from "../../../modules/purchasing
 import { fetchSeasons, type Season } from "../../../modules/purchasing/lib/api";
 import { today } from "../../../modules/purchasing/lib/dates";
 import type { PageProps } from "../View";
+import { budgetLines, teamsView } from "../place";
 import type { AgoraServices } from "../services";
 import { errText } from "../act";
 import { Frame } from "../parts/Frame";
@@ -113,10 +114,11 @@ export function BudgetsPage({ a, place, go, cold, stale, shown, setShown }: Page
     } },
   ], [a, scale]);
 
-  const parts = (x: BudgetRow) => { try { localStorage.setItem("helios:agora:abacus", JSON.stringify({ ...JSON.parse(localStorage.getItem("helios:agora:abacus") ?? "{}"), view: "builtin:all", tab: x.subteam_ids[0] ?? null })); if (x.project_id) localStorage.setItem("helios:purchasing:project", x.project_id); } catch { /* private mode */ } go({ at: "all" }); };
+  // One subteam is the sheet's own filter. Several go along with the place: the saved filter, which the classic look reads too, holds one.
+  const parts = (x: BudgetRow) => { try { localStorage.setItem("helios:agora:abacus", JSON.stringify({ ...JSON.parse(localStorage.getItem("helios:agora:abacus") ?? "{}"), view: "builtin:all", tab: x.subteam_ids.length === 1 ? x.subteam_ids[0] : null })); if (x.project_id) localStorage.setItem("helios:purchasing:project", x.project_id); } catch { /* private mode */ } go(x.subteam_ids.length > 1 ? { at: "all", view: teamsView(x.subteam_ids) } : { at: "all" }); };
   const menu = (x: BudgetRow): MenuItem[] => [
     { label: "Its parts", run: () => parts(x) },
-    a.can.books && { label: "Its ledger lines", run: () => go({ at: "ledger", view: `team:${x.project_id ?? "team"}:${x.subteam_ids[0] ?? ""}` }) },
+    a.can.books && { label: "Its ledger lines", run: () => go({ at: "ledger", view: budgetLines(x.project_id, x.subteam_ids) }) },
     a.can.approve && "-", a.can.approve && { label: "Set budgets...", run: () => go({ at: "budgets", view: "setup" }) },
   ];
   const tot = a.pur.budgets.reduce((t, x) => ({ b: t.b + x.budget_cents, s: t.s + x.spent_cents }), { b: 0, s: 0 });
@@ -165,7 +167,7 @@ export function BudgetsPage({ a, place, go, cold, stale, shown, setShown }: Page
               </dl>
               {b.subteam_ids.length > 1 && <p className="nx-q">{b.subteam_ids.map((id) => a.pur.subteams.find((s) => s.id === id)?.name).filter(Boolean).join(", ")}</p>}
               {!b.budget_line_id && <p className="nx-b5">This spending is tagged to a subteam no budget line covers.{a.can.approve ? " Add a line for it, or tag the charges again in the ledger." : ""}</p>}
-              <div className="nx-actions"><Button onClick={() => parts(b)}>Its parts</Button>{a.can.books && <Button onClick={() => go({ at: "ledger", view: `team:${b.project_id ?? "team"}:${b.subteam_ids[0] ?? ""}` })}>Its lines</Button>}</div>
+              <div className="nx-actions"><Button onClick={() => parts(b)}>Its parts</Button>{a.can.books && <Button onClick={() => go({ at: "ledger", view: budgetLines(b.project_id, b.subteam_ids) })}>Its lines</Button>}</div>
               {detail.error && !detail.rows ? <ErrorBlock detail={detail.error} onRetry={detail.retry}>What is in it could not be read.</ErrorBlock>
                 : !detail.rows ? <p className="nx-q">Reading what is in it</p>
                 : detail.rows.length === 0 ? <p className="nx-q">Nothing in this line yet.</p>

@@ -35,6 +35,13 @@ follow [semver](https://semver.org/).
 - **Projects: dates moved with the keys are not lost.** Moving a second task, dragging a bar or leaving the Timeline right after moving a task with the arrow keys saves the first move. Escape still drops it. On someone else's task, pressing again while Helios asks goes on from the date shown.
 - **Projects: dragging one end of a task changes that end only.** If someone else changed the other date meanwhile, theirs stays. If the two no longer fit together, Helios says so and changes nothing.
 - **Projects: the tasks drawn as "too early" stay drawn** while Helios asks about them, also after you moved someone else's task.
+- **Clearing a price clears its total.** A part whose price or quantity was emptied kept the old total and still counted against the budget. The total now goes with it, and Undo brings both back. A total typed by hand stays. Parts without a price say "No price" instead of $0.00.
+- **A new date on a ledger line moves the bank's balance too.** Before, the balance kept counting the line on its old day.
+- **Orders typed in without a total add up.** The subtotal and tax you type are now what gets spread over the parts, not the parts' old estimates.
+- **A budget shared by several subteams opens all of them.** "Its parts" and "Its lines" showed only the first subteam. "Its ledger lines" on a balance now shows that account instead of all of them.
+- **What is in a budget is complete.** Lists of more than 1,000 entries were cut off.
+- **Undoing an order puts the old tax and shipping back.** The order's share stayed on the part.
+- **Square refunds.** A fee that Square gave back was booked as another charge.
 
 ## [6.12.1] - 2026-12-17
 

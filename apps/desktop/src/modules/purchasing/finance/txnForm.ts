@@ -43,6 +43,8 @@ export function changedTxnFields(t: Txn, base: TxnForm, form: TxnForm): TxnField
   for (const k of ["date", "account_id", "description", "vendor", "category", "reference", "cleared_date", "status", "notes", "needs_review", "review_note"] as const) {
     if (changed(k)) Object.assign(fields, { [k]: all[k] });
   }
+  // The bank's own date was the same day: it goes along, or the balance stays on the old one.
+  if (changed("date") && t.post_date === base.date) fields.post_date = all.date;
   return fields;
 }
 
@@ -78,8 +80,8 @@ export function splitProblem(split: readonly TxnAllocation[], abs: number): stri
   return null;
 }
 
-export interface LedgerFilters { account: string; car: string; subteam: string; category: string; start: string; end: string; attention: boolean; q: string }
-export const NO_LEDGER_FILTERS: LedgerFilters = { account: "", car: "", subteam: "", category: "", start: "", end: "", attention: false, q: "" };
+export interface LedgerFilters { account: string; car: string; /** Any of these; none is all of them. */ subteams: readonly string[]; category: string; start: string; end: string; attention: boolean; q: string }
+export const NO_LEDGER_FILTERS: LedgerFilters = { account: "", car: "", subteams: [], category: "", start: "", end: "", attention: false, q: "" };
 
 /** The lines a filter shows, newest first. */
 export function filterLedger(txns: readonly Txn[], f: LedgerFilters): Txn[] {
@@ -87,7 +89,7 @@ export function filterLedger(txns: readonly Txn[], f: LedgerFilters): Txn[] {
   return txns.filter((t) =>
     (!f.account || String(t.account_id) === f.account)
     && (!f.car || (f.car === "unassigned" ? !t.txn_allocations.length : t.txn_allocations.some((a) => (a.project_id ?? "team") === f.car)))
-    && (!f.subteam || t.txn_allocations.some((a) => a.subteam_id === f.subteam))
+    && (!f.subteams.length || t.txn_allocations.some((a) => !!a.subteam_id && f.subteams.includes(a.subteam_id)))
     && (!f.category || t.category === f.category)
     && (!f.start || t.date >= f.start) && (!f.end || t.date <= f.end)
     && (!f.attention || needsAttention(t))

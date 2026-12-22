@@ -13,7 +13,7 @@ import { act, errText, say } from "../act";
 import type { Ui } from "../ui";
 import { ids, useLost } from "../lost";
 import { putBack, writeParts, wroteBy, type Back } from "../undo";
-import { patchBack } from "../../../modules/purchasing/lib/partCells";
+import { patchBack, withTotal } from "../../../modules/purchasing/lib/partCells";
 import { Slip, type SlipData } from "../parts/bits";
 import { BudgetPick, Field, MoneyText } from "../parts/fields";
 import { nowText } from "../model/words";
@@ -304,7 +304,7 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
       setError(now.clash.length ? "It changed just now. Nothing was saved." : "A vote came in just now. Nothing was saved.");
       return;
     }
-    const sent = patchOfDraft(now.base, now.d, a.pur.vendors);
+    const sent = withTotal(fresh.item, patchOfDraft(now.base, now.d, a.pur.vendors));
     if (!Object.keys(sent).length) { setBusy(false); say(`${fresh.item.title} has that already.`); onClose(); return; }
     const back: Back = { item: fresh.item, patch: patchBack(fresh.item, sent), wrote: sent };
     const drops = more > 0 && Object.keys(sent).some((k) => VOTED_FIELDS.has(k));
