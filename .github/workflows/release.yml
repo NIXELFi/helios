@@ -88,13 +88,17 @@ jobs:
           # payload), which leaves macOS missing from latest.json. Building
           # per-arch produces a signed .app.tar.gz for each, which become the
           # darwin-aarch64 / darwin-x86_64 fragments (and platform keys).
+          #
+          # Both build on GitHub's Intel Macs. The arm64 `macos-15` pool often has
+          # no machine free, and GitHub drops the job after 15 minutes ("not
+          # acquired by Runner"): v6.7.2, v6.12.1 and v6.12.2 all hit it.
           - platform: macos-aarch64
-            runner: macos-15
+            runner: macos-15-intel
             rust-target: aarch64-apple-darwin
             tauri-args: "--target aarch64-apple-darwin"
             updater-target: darwin-aarch64
           - platform: macos-x64
-            runner: macos-15
+            runner: macos-15-intel
             rust-target: x86_64-apple-darwin
             tauri-args: "--target x86_64-apple-darwin"
             updater-target: darwin-x86_64
@@ -248,6 +252,32 @@ jobs:
           bash scripts/strip-appimage-wayland.sh
           appimage="$(printf '%s' "$ARTIFACT_PATHS" | jq -r '.[] | select(endswith(".AppImage"))')"
           gh release upload "$RELEASE_TAG" "$appimage" "$appimage.sig" --clobber
+
+      # The arm64 app is cross-built, so nothing here has run it. Apple Silicon
+      # refuses to open an app that is the wrong architecture or not signed at all
+      # (an ad-hoc signature is enough), so look before it can be published.
+      - name: Check the macOS app's architecture and signature
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+          WANT: ${{ matrix.platform == 'macos-aarch64' && 'arm64' || 'x86_64' }}
+        run: |
+          set -euo pipefail
+          tarball="$(printf '%s' "$ARTIFACT_PATHS" | jq -r '.[] | select(endswith(".app.tar.gz"))')"
+          dir="$(mktemp -d)"
+          tar -xzf "$tarball" -C "$dir"
+          app="$(find "$dir" -maxdepth 1 -name '*.app')"
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          archs="$(lipo -archs "$exe")"
+          echo "$exe: $archs"
+          [ "$archs" = "$WANT" ] || { echo "::error::expected $WANT, got $archs"; exit 1; }
+          if [ "$WANT" = arm64 ]; then
+            # A copy: inside the bundle codesign would judge the bundle, which has no signature of its own.
+            cp "$exe" "$dir/exe"
+            codesign --verify --verbose=2 "$dir/exe"
+          fi
+          codesign -dv "$app" 2>&1 || true
 
       # Emit this platform's slice of the updater manifest from its OWN build
       # output, so the single assembler job never has to guess filenames across
