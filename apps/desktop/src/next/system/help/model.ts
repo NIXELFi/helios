@@ -94,6 +94,6 @@ export interface MarkHelp {
 }
 
 export const MODULE_WORD: Record<HelpModule, string> = {
-  today: "Today", pm: "Projects", agora: "Agora", logs: "Logs", vault: "Vault", cfd: "CFD", sim: "Sim", amethyst: "Amethyst",
+  today: "Today", pm: "Projects", agora: "Agora", logs: "Logs", vault: "Vault", cfd: "CFD", paddock: "Paddock", setup: "Setup", sim: "Sim", amethyst: "Amethyst",
   games: "Games", marketplace: "Market", org: "Admin", search: "Search", shell: "Helios",
 };

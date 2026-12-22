@@ -34,6 +34,8 @@ import { useRefocusAfterFullScreen } from "./windowFocus";
 
 /** Everywhere the shell can be. Today exists only in the new look. */
 export type ShellPlace = ModuleId | "today";
+/** Places the classic look has no page for. */
+const NEXT_ONLY: ReadonlySet<ShellPlace> = new Set(["today", "paddock", "setup"]);
 
 /**
  * Everything the window owns that is not a module: auth gates, landing, the
@@ -145,7 +147,7 @@ export function useShellServices() {
       // when the remembered module is gated (org-only) or unknown.
       const wanted = prefs.landing === "last" ? prefs.lastModule : prefs.landing;
       const openable = new Set<ShellPlace>(["pm", "agora", "logs", "vault", "cfd", "sim", "games", "amethyst", "marketplace"]);
-      if (next) openable.add("today");
+      if (next) for (const p of NEXT_ONLY) openable.add(p);
       home = wanted && openable.has(wanted as ShellPlace) ? (wanted as ShellPlace) : "pm";
       // "The team's home screen" is PM in the classic look and Today in the new one.
       if (next && prefs.landing === "pm") home = "today";
@@ -155,9 +157,9 @@ export function useShellServices() {
     setVisited((prev) => (prev.has(home) ? prev : new Set(prev).add(home)));
   }, [landed, authLoading, pmEnabled, noOrgAccess, prefs.landing, prefs.lastModule, next]);
 
-  // Today exists only in the new look.
+  // Off a page that only the new look has.
   useEffect(() => {
-    if (next || active !== "today") return;
+    if (next || !NEXT_ONLY.has(active)) return;
     setActive("pm");
     setVisited((prev) => (prev.has("pm") ? prev : new Set(prev).add("pm")));
   }, [next, active]);

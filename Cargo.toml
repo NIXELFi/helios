@@ -4,6 +4,7 @@ members = [
   "crates/helios-core",
   "crates/helios-arrow",
   "crates/helios-csv",
+  "crates/helios-logscan",
   "crates/pdm-core",
   "crates/pdm-sw-parser",
   "crates/sw-mesh",
@@ -17,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "6.12.2"
+version = "6.13.0"
 edition = "2021"
 license = "MIT"
 

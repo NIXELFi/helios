@@ -27,9 +27,15 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
-## [6.12.2] - 2026-12-22
+## [6.13.0] - 2026-12-22
+
+### Added
+- **Paddock**: a new module that tracks testing. Pick a testing folder and Helios reads the logs for the distance and engine hours of each test day, counting copies of a log once. Distance comes from one corrected speed made from GPS, all four wheels, the gearbox and the IMU, so lock-ups, wheelspin, slides and lost GPS do not distort it; each test day and run shows which sensors were used and which are not working. Tires have serial numbers, tread readings, a wear rate and the distance left; parts collect mileage, engine hours and load cycles (braking, turning, power and roll bar twist, counted from the logs) against their service life or a fatigue curve; roll bar parts count only the days the setup sheet says the bar was connected, unless you overrule it; problems and fixes give the distance between failures. "Present" shows the results full screen.
+- **Paddock, Loading cycles**: a workspace for counting loads. Pick a damper, axle roll, spring, drop link, tire, g or the stress at a place on a part, and see its rainflow plot, how often each size came, its frequency content and the ten biggest cycles as they happened. Give it a stress and a material and it adds up the life used, with the steady load counted by Goodman or Smith-Watson-Topper. Forces follow each day's setup sheet. Helios now keeps each run's driving with its record, so a new question needs no log read again. A test day shows how the car compared with its setup sheet, and Paddock files carry the sheets, analyses and load histories.
+- **Setup**: every version of the car's setup side by side, with what changed since the version before. Copy and paste cells to and from Excel. Drivers rate each setup and pin notes on the course. Ride and roll works out roll, pitch, ride and the gap to the ground; a study tries spring and geometry combinations against your targets. Simulator runs link to the setup they were driven on, and courses are checked against the FSAE autocross rules.
 
 ### Fixed
+- **The Slack alert form in Vault settings keeps your changes.** A tick made as the form opened, or a change not saved yet when the spotlight file changed, could be put back.
 - **Projects: a menu entry that opens a picker works again.** With several tasks picked, "Due on...", "Subsystem..." and "Move to a subteam..." took the whole window down; so did "Existing task..." and "Move to another subteam..." in the details of one task.
 - **Projects: undoing a move to another subteam keeps the sharing.** A task that was shared with that subteam before the move is shared with it again after Undo.
 - **Projects: picking a day in the calendar of the Dates box works.** The calendar opened in place of the box and the day was lost. It now lies over the box, the day lands in the field, and Enter saves it. The same goes for "Between two days..." in the filter and the dates of the Agora ledger.

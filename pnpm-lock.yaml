@@ -41,12 +41,18 @@ importers:
       '@helios/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      '@helios/paddock':
+        specifier: workspace:*
+        version: link:../../packages/paddock
       '@helios/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
       '@helios/pm-ui':
         specifier: workspace:*
         version: link:../../packages/pm-ui
+      '@helios/setup':
+        specifier: workspace:*
+        version: link:../../packages/setup
       '@helios/store':
         specifier: workspace:*
         version: link:../../packages/store
@@ -147,6 +153,9 @@ importers:
       autoprefixer:
         specifier: ^10.4.0
         version: 10.5.0(postcss@8.5.14)
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.9
       jsdom:
         specifier: ^25.0.0
         version: 25.0.1
@@ -304,6 +313,37 @@ importers:
         specifier: ^2.0.0
         version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
 
+  packages/paddock:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2.0.0
+        version: 2.11.0
+      '@tauri-apps/plugin-dialog':
+        specifier: ^2.0.0
+        version: 2.7.1
+      dexie:
+        specifier: ^3.2.7
+        version: 3.2.7
+      dexie-react-hooks:
+        specifier: ^1.1.7
+        version: 1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1)
+      react:
+        specifier: ^18.3.0
+        version: 18.3.1
+    devDependencies:
+      '@types/react':
+        specifier: ^18.3.0
+        version: 18.3.28
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.9
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.0.0
+        version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
+
   packages/plugin-sdk:
     devDependencies:
       typescript:
@@ -337,6 +377,34 @@ importers:
       jsdom:
         specifier: ^25.0.0
         version: 25.0.1
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.0.0
+        version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
+
+  packages/setup:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2.0.0
+        version: 2.11.0
+      dexie:
+        specifier: ^3.2.7
+        version: 3.2.7
+      dexie-react-hooks:
+        specifier: ^1.1.7
+        version: 1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1)
+      react:
+        specifier: ^18.3.0
+        version: 18.3.1
+    devDependencies:
+      '@types/react':
+        specifier: ^18.3.0
+        version: 18.3.28
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.9
       typescript:
         specifier: ^5.4.0
         version: 5.9.3
@@ -1664,6 +1732,17 @@ packages:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
     engines: {node: '>=6'}
 
+  dexie-react-hooks@1.1.7:
+    resolution: {integrity: sha512-Lwv5W0Hk+uOW3kGnsU9GZoR1er1B7WQ5DSdonoNG+focTNeJbHW6vi6nBoX534VKI3/uwHebYzSw1fwY6a7mTw==}
+    peerDependencies:
+      '@types/react': '>=16'
+      dexie: ^3.2 || ^4.0.1-alpha
+      react: '>=16'
+
+  dexie@3.2.7:
+    resolution: {integrity: sha512-2a+BXvVhY5op+smDRLxeBAivE7YcYaneXJ1la3HOkUfX9zKkE/AJ8CNgjiXbtXepFyFmJNGSbmjOwqbT749r/w==}
+    engines: {node: '>=6.0'}
+
   didyoumean@1.2.2:
     resolution: {integrity: sha512-gxtyfqMg7GKyhQmb056K7M3xszy/myH8w+B4RT+QXBQsvAOdc3XymqDDPHx1BgPgsdAA5SIifona89YtRATDzw==}
 
@@ -1737,6 +1816,10 @@ packages:
   expect-type@1.3.0:
     resolution: {integrity: sha512-knvyeauYhqjOYvQ66MznSMs83wmHrCycNEN6Ao+2AeYEfxUIkuiVxdEa1qlGEPK+We3n0THiDciYSsCcgW/DoA==}
     engines: {node: '>=12.0.0'}
+
+  fake-indexeddb@6.2.9:
+    resolution: {integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==}
+    engines: {node: '>=18'}
 
   fast-glob@3.3.3:
     resolution: {integrity: sha512-7MptL8U0cqcFdzIzwOTHoilX9x5BrNqye7Z/LuC7kCMRio1EMSyqRK3BEAUD7sXRq4iT4AzTVuZdhgQ2TCvYLg==}
@@ -3636,6 +3719,14 @@ snapshots:
 
   dequal@2.0.3: {}
 
+  dexie-react-hooks@1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1):
+    dependencies:
+      '@types/react': 18.3.28
+      dexie: 3.2.7
+      react: 18.3.1
+
+  dexie@3.2.7: {}
+
   didyoumean@1.2.2: {}
 
   dlv@1.1.3: {}
@@ -3739,6 +3830,8 @@ snapshots:
       '@types/estree': 1.0.8
 
   expect-type@1.3.0: {}
+
+  fake-indexeddb@6.2.9: {}
 
   fast-glob@3.3.3:
     dependencies:

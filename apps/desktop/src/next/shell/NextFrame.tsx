@@ -164,7 +164,7 @@ export function NextFrame({ s }: { s: ShellServices }) {
   const open = useCallback((module: ShellPlace, place?: unknown) => {
     const now = sRef.current;
     if (place !== undefined) {
-      if (now.user || module === "logs" || module === "cfd" || module === "sim" || module === "amethyst" || module === "marketplace") nav.go(module, place);
+      if (now.user || module === "logs" || module === "cfd" || module === "paddock" || module === "setup" || module === "sim" || module === "amethyst" || module === "marketplace") nav.go(module, place);
     }
     if (!now.user && !now.authLoading && NEEDS_SIGN_IN.has(module)) wanted.current = { module, place };
     now.activate(module);

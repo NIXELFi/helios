@@ -1,0 +1,111 @@
+/* Setup. Prefix nx-su. The layout it shares with Paddock is in bench/bench.css. */
+
+/* the sheet */
+.nx-su-sheet { flex: 1; min-height: 0; overflow: auto; outline: none; position: relative; }
+.nx-su-sheet table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; font-variant-numeric: tabular-nums; }
+.nx-su-sheet thead th { position: sticky; top: 0; z-index: 2; height: 46px; padding: 0; text-align: left; background: var(--nx-content); border-bottom: var(--nx-hair) solid var(--nx-line2); font-weight: 400; }
+.nx-su-sheet thead th:first-child { left: 0; z-index: 3; padding: 0 12px 0 20px; }
+.nx-su-sheet thead th > button { display: grid; width: 100%; height: 45px; align-content: center; padding: 0 8px; text-align: left; color: inherit; }
+.nx-su-sheet thead th > button:hover { background: var(--nx-hover); }
+.nx-su-sheet thead th > button:focus-visible { outline: 2px solid var(--nx-focus); outline-offset: -2px; }
+.nx-su-sheet thead th.nx-on { box-shadow: inset 0 -2px 0 var(--nx-ink); }
+.nx-su-sheet tbody th { position: sticky; left: 0; z-index: 1; height: 26px; padding: 0 10px 0 20px; background: var(--nx-content); font-weight: 400; text-align: left; }
+.nx-su-sheet tbody th[scope="row"] > span:first-child { display: inline-block; max-width: 158px; vertical-align: middle; }
+.nx-su-sheet tbody th[scope="row"] > span + span { float: right; line-height: 26px; }
+.nx-su-head th { height: 36px !important; vertical-align: bottom; padding-bottom: 5px !important; font-weight: 600 !important; }
+.nx-su-sheet td { position: relative; height: 26px; padding: 0 8px; text-align: right; cursor: cell; user-select: none; border-bottom: var(--nx-hair) solid var(--nx-line); overflow: hidden; scroll-margin: 48px 8px 8px 242px; }
+.nx-su-sheet td[aria-hidden] { cursor: default; border: 0; }
+.nx-su-first { border-left: var(--nx-hair) solid var(--nx-line); }
+.nx-su-sheet td.nx-su-diff { font-weight: 700; color: var(--nx-ink); background: var(--nx-well); }
+.nx-su-sheet td.nx-su-in { background: var(--nx-well3); }
+.nx-su-sheet td.nx-su-at { box-shadow: inset 0 0 0 1px var(--nx-line2); }
+.nx-su-sheet:focus-within td.nx-su-at { box-shadow: inset 0 0 0 2px var(--nx-focus); }
+.nx-su-sheet td > input { position: absolute; inset: 0; width: 100%; padding: 0 8px; border: 0; text-align: right; font: inherit; color: var(--nx-ink); background: var(--nx-content); box-shadow: inset 0 0 0 2px var(--nx-focus); outline: none; }
+.nx-su-foot { display: flex; align-items: center; gap: 4px 18px; flex-wrap: wrap; }
+
+/* fields in columns */
+.nx-su-rest { height: 100%; min-height: 0; flex: 1; overflow: auto; padding: 16px 24px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 22px 36px; align-content: start; background: var(--nx-content); }
+.nx-su-rest h2 { margin: 0 0 6px; }
+.nx-su-field { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 0 10px; align-items: start; min-height: 28px; }
+.nx-su-field > span:first-child { line-height: 24px; }
+.nx-su-value { display: grid; min-width: 0; }
+.nx-su-value .nx-fieldwrap, .nx-su-value .nx-numfield { display: block; width: 100%; }
+.nx-su-field input { text-align: right; }
+.nx-su-value.nx-su-diff input { font-weight: 700; }
+.nx-su-value > .nx-s12 { text-align: right; padding: 1px 2px 3px; }
+
+/* the car from above */
+.nx-su-car { overflow: auto; min-height: 100%; display: grid; grid-template-columns: minmax(200px, 1fr) minmax(120px, 240px) minmax(200px, 1fr); grid-template-rows: auto 1fr 1fr; gap: 6px 28px; padding: 14px 28px 44px; }
+.nx-su-top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 28px; justify-content: center; }
+.nx-su-topview { grid-column: 2; grid-row: 2 / 4; width: 100%; height: 100%; max-height: 470px; min-height: 220px; place-self: center; }
+.nx-su-corner { border: 0; margin: 0; padding: 0; min-width: 0; align-self: center; width: 100%; max-width: 280px; display: grid; }
+.nx-su-corner legend { padding: 0 0 4px; }
+.nx-su-fl { grid-area: 2 / 1; justify-self: end; }
+.nx-su-fr { grid-area: 2 / 3; }
+.nx-su-rl { grid-area: 3 / 1; justify-self: end; }
+.nx-su-rr { grid-area: 3 / 3; }
+
+/* details */
+.nx-su-ran { display: grid; margin: 0 -8px; }
+.nx-su-ran > button { display: flex; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: var(--nx-r-ctl); color: inherit; text-align: left; }
+.nx-su-ran > button:hover { background: var(--nx-hover); }
+.nx-su-ran > button:focus-visible { outline: 2px solid var(--nx-focus); outline-offset: -2px; }
+.nx-su-said { display: grid; gap: 6px; padding: 8px 0 10px; border-bottom: var(--nx-hair) solid var(--nx-line); }
+.nx-su-said:last-of-type { border-bottom: 0; }
+.nx-su-when { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.nx-su-rate { display: grid; grid-template-columns: 62px repeat(3, minmax(0, 1fr)); gap: 4px 6px; align-items: center; }
+.nx-su-rate .nx-fieldwrap, .nx-su-rate .nx-numfield { display: block; width: 100%; }
+.nx-su-sweep { padding: 3px 0; }
+.nx-su-sweep > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 2px 0 0 22px; }
+.nx-su-sweep > div > label { display: grid; }
+.nx-su-sweep > p { padding: 2px 0 4px 22px; }
+.nx-su-cmds { display: grid; justify-items: start; gap: 2px; margin: 6px 0; }
+.nx-su-rule { padding: 4px 0; }
+
+/* driver feedback */
+.nx-su-who { margin-left: auto; display: flex; gap: 12px; }
+.nx-su-who > span { display: inline-flex; align-items: center; gap: 5px; }
+.nx-su-who i { width: 8px; height: 8px; border-radius: 50%; }
+.nx-su-dot { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; }
+.nx-su-dot::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px var(--nx-insp); }
+.nx-su-dot[aria-pressed="true"]::after { inset: 4px; box-shadow: 0 0 0 2px var(--nx-insp), 0 0 0 3.5px var(--nx-ink); }
+.nx-su-dot:focus-visible { outline: 2px solid var(--nx-focus); }
+
+/* ride and roll */
+.nx-su-ridehead { position: absolute; left: 24px; top: 14px; z-index: 1; }
+.nx-su-ridehead h1 { margin: 0; }
+.nx-su-gaps { position: absolute; top: 18px; right: 24px; bottom: 12px; width: calc(42% - 40px); display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
+.nx-su-gaps h2 { margin: 0; }
+.nx-su-gaps > div > p:first-child { display: flex; justify-content: space-between; }
+.nx-su-gap { position: relative; height: 8px; margin: 3px 0 2px; border-radius: 2px; background: var(--nx-well2); }
+.nx-su-gap > i { display: block; height: 100%; border-radius: 0 2px 2px 0; background: var(--nx-tr-speed); }
+.nx-su-gap > u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--nx-ink); }
+.nx-su-mapkey { position: absolute; right: 18px; top: 18px; width: 154px; display: grid; gap: 4px; }
+.nx-su-mapkey i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 7px; }
+
+/* courses */
+.nx-bn-fillpic { position: absolute; inset: 0; width: 100%; height: 100%; }
+.nx-su-notes { display: grid; grid-template-columns: minmax(0, 1fr) 260px; height: 100%; }
+.nx-su-map { position: relative; }
+.nx-su-pins { overflow: auto; padding: 12px 14px; border-left: var(--nx-hair) solid var(--nx-line); background: var(--nx-content); }
+.nx-su-hint { display: grid; gap: 8px; justify-items: start; padding-bottom: 8px; }
+.nx-su-pin { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 5px 6px; align-items: center; padding: 8px; margin: 0 -8px; border-radius: var(--nx-r-ctl); }
+.nx-su-pin.nx-on { background: var(--nx-well); }
+.nx-su-pin > :nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
+.nx-su-lot { overflow: hidden; touch-action: none; outline: none; cursor: grab; }
+.nx-su-lot:focus-visible { box-shadow: inset 0 0 0 2px var(--nx-focus); }
+.nx-su-zoom { position: absolute; right: 12px; top: 12px; }
+.nx-su-scale { position: absolute; left: 18px; bottom: 12px; color: var(--nx-ink2); pointer-events: none; }
+.nx-su-scale > i { display: block; height: 5px; margin-bottom: 2px; border: solid var(--nx-ink2); border-width: 0 1.5px 1.5px; }
+.nx-su-credit { position: absolute; right: 12px; bottom: 10px; color: #fff; background: rgb(0 0 0 / .55); padding: 1px 6px; border-radius: 3px; }
+.nx-su-order { display: flex; gap: 2px; margin: 6px 0 2px -6px; }
+.nx-su-chips { display: flex; gap: 2px; overflow-x: auto; padding: 4px 20px 8px; }
+.nx-su-chips > button { flex: none; min-width: 34px; height: 26px; padding: 0 8px; border-radius: var(--nx-r-ctl); color: var(--nx-ink2); }
+.nx-su-chips > button:hover { background: var(--nx-hover); }
+.nx-su-chips > button.nx-on { background: var(--nx-well3); color: var(--nx-ink); font-weight: 600; }
+.nx-su-chips > button:focus-visible { outline: 2px solid var(--nx-focus); outline-offset: -2px; }
+
+@media (forced-colors: active) {
+  .nx-su-dot::after, .nx-su-gap > i, .nx-su-gap > u, .nx-su-who i, .nx-su-mapkey i { forced-color-adjust: none; }
+  .nx-su-sheet td.nx-su-in { background: Highlight; color: HighlightText; }
+}

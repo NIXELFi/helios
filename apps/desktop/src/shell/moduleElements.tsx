@@ -34,6 +34,8 @@ export const MODULE_LABEL: Record<ModuleId, string> = {
   cfd: "CFD",
   pm: "PM",
   agora: "Agora",
+  paddock: "Paddock",
+  setup: "Setup",
   sim: "Sim",
   games: "Games",
   amethyst: "Amethyst",
@@ -87,6 +89,8 @@ export function classicModuleGate(s: ShellServices, id: ModuleId): boolean {
   switch (id) {
     case "logs":
     case "cfd":
+    case "paddock":
+    case "setup":
     case "sim":
     case "amethyst":
       return true;
@@ -104,6 +108,7 @@ export function classicModuleGate(s: ShellServices, id: ModuleId): boolean {
   }
 }
 
+// Paddock and Setup were made for the new look and are only in it.
 const ORDER: ModuleId[] = ["logs", "vault", "cfd", "pm", "agora", "sim", "games", "amethyst", "marketplace", "org"];
 
 /**
@@ -140,7 +145,7 @@ export function ClassicModulePanes({ s, skip }: { s: ShellServices; skip?: Reado
   const marketplaceEl = useMemo(() => <MarketplaceModule />, []);
   const orgEl = useMemo(() => <OrgModule key={themeVersion} />, [themeVersion]);
   const el: Record<ModuleId, ReactNode> = {
-    logs: logsEl, vault: vaultEl, cfd: cfdEl, pm: pmEl, agora: agoraEl, sim: simEl,
+    logs: logsEl, vault: vaultEl, cfd: cfdEl, pm: pmEl, agora: agoraEl, paddock: null, setup: null, sim: simEl,
     games: gamesEl, amethyst: amethystEl, marketplace: marketplaceEl, org: orgEl,
   };
 

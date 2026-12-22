@@ -20,7 +20,7 @@ export const toggleWhatsThis = (): void => setWhatsThis(!on);
 export const whatsThisOn = (): boolean => on;
 export const useWhatsThis = (): boolean => useSyncExternalStore((cb) => { subs.add(cb); return () => void subs.delete(cb); }, () => on, () => false);
 
-const MODULES: ReadonlySet<string> = new Set(["today", "pm", "agora", "logs", "vault", "cfd", "sim", "amethyst", "games", "marketplace", "org"]);
+const MODULES: ReadonlySet<string> = new Set(["today", "pm", "agora", "logs", "vault", "cfd", "paddock", "setup", "sim", "amethyst", "games", "marketplace", "org"]);
 
 /** The frame's own controls: the fixed places, the tools, the account, the caption buttons. */
 const FRAME = "[data-t=nav], [data-tool], .nx-acct, [data-t=account], .nx-caps";

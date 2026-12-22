@@ -39,6 +39,10 @@ export const THINGS: readonly ThingHelp[] = [
   { id: "cfd.run", in: "cfd", title: "A run", text: "One calculation of the design.", topic: "cfd", menuHas: ["Measure against this"] },
   { id: "cfd.study", in: "cfd", title: "A study", text: "Many runs with changed inputs, looking for the best.", topic: "cfd", menuHas: ["Copy trials as a table", "Copy of this study..."] },
   { id: "cfd.design", in: "cfd", title: "A design", text: "A file of the engine's inputs, on this computer.", topic: "cfd", menuHas: ["Open inputs", "Add to Compare", "Take off the list"] },
+  // Paddock and Setup
+  { id: "paddock.day", in: "paddock", title: "A test day", text: "One day of running, with the logs that were read for it.", topic: "paddock", menuHas: ["Read its folder again", "Add a run by hand"] },
+  { id: "paddock.set", in: "paddock", title: "A set of tires", text: "Four tires that run together. Each has its own serial number and readings.", topic: "paddock-tires", menuHas: ["Measure", "Delete the set"] },
+  { id: "setup.version", in: "setup", title: "A setup", text: "One version of how the car is set up.", topic: "setup", menuHas: ["New version from this one"] },
   // the rest
   { id: "sim.run", in: "sim", title: "A run", text: "One drive in the simulator, with its laps.", topic: "sim", menuHas: ["Watch replay", "Open run"] },
   { id: "org.person", in: "org", title: "A person", text: "Someone with an account, and their roles.", topic: "roles", menuHas: ["Copy email", "Let in...", "Change rank..."] },
