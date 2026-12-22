@@ -21,7 +21,7 @@ pub mod sw_properties;
 
 pub use error::ParseError;
 pub use preview::{extract_preview_png, extract_preview_png_with, PreviewLimits};
-pub use ref_hint::RefHint;
+pub use ref_hint::{RefCount, RefCounts, RefHint};
 pub use sw_properties::{parse_properties, SwProperty};
 
 /// Top-level entry point.
@@ -34,9 +34,17 @@ pub use sw_properties::{parse_properties, SwProperty};
 /// silently deletes a working where-used graph.
 pub fn parse_refs(bytes: &[u8]) -> Result<alloc::vec::Vec<RefHint>, ParseError> {
     // Files before the 2015 format are compound files; everything since is not.
-    cfb_reader::list_refs(bytes).or_else(|| refs::parse(bytes)).ok_or_else(|| {
-        ParseError::NotCfb(alloc::string::String::from(
-            "neither a compound file nor a SolidWorks file with a readable header",
-        ))
-    })
+    cfb_reader::list_refs(bytes).or_else(|| refs::parse(bytes)).ok_or_else(unreadable)
+}
+
+/// [`parse_refs`], with how many of each reference an assembly holds. The set of
+/// references is the same.
+pub fn parse_ref_counts(bytes: &[u8]) -> Result<RefCounts, ParseError> {
+    cfb_reader::list_refs(bytes).map(RefCounts::unknown).or_else(|| refs::parse_counts(bytes)).ok_or_else(unreadable)
+}
+
+fn unreadable() -> ParseError {
+    ParseError::NotCfb(alloc::string::String::from(
+        "neither a compound file nor a SolidWorks file with a readable header",
+    ))
 }

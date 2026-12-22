@@ -22,7 +22,7 @@
 //! names, not that the assembly still holds it.
 
 extern crate alloc;
-use crate::ref_hint::RefHint;
+use crate::ref_hint::{RefCount, RefCounts, RefHint};
 use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::Read;
@@ -40,11 +40,16 @@ const MAX_REFS: usize = 20_000;
 
 /// `None`: no readable header, so nothing is known about this file.
 pub fn parse(file: &[u8]) -> Option<Vec<RefHint>> {
+    Some(parse_counts(file)?.refs.into_iter().map(|r| RefHint { path: r.path }).collect())
+}
+
+/// The same, with how many of each there are.
+pub fn parse_counts(file: &[u8]) -> Option<RefCounts> {
     let header = stream(file, STREAM, MAX_STREAM)?;
-    match stream(file, TREE, MAX_TREE) {
-        Some(tree) => Some(components(&tree)),
-        None => Some(refs_of(&header)),
-    }
+    Some(match stream(file, TREE, MAX_TREE) {
+        Some(tree) => components(&tree),
+        None => RefCounts::unknown(refs_of(&header)),
+    })
 }
 
 /// The current content of a stream.
@@ -79,8 +84,16 @@ fn record(file: &[u8], h: usize, name: usize, max: usize) -> Option<Vec<u8>> {
     (c.sum() == crc).then_some(out)
 }
 
-/// The files standing directly under any configuration of the assembly.
-fn components(xml: &[u8]) -> Vec<RefHint> {
+/// `swReference`: what stands there, once per instance.
+struct Child {
+    of: String,
+    live: bool,
+    is_virtual: bool,
+}
+
+/// The files standing directly under any configuration of the assembly, and how many
+/// of each stand, not suppressed, in the configuration it was saved in.
+fn components(xml: &[u8]) -> RefCounts {
     use alloc::collections::{BTreeMap, BTreeSet};
     let text = if xml.starts_with(&[0xff, 0xfe]) {
         let units: Vec<u16> = xml[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
@@ -89,8 +102,8 @@ fn components(xml: &[u8]) -> Vec<RefHint> {
         String::from_utf8_lossy(xml).into_owned()
     };
     let mut file: BTreeMap<String, String> = BTreeMap::new();
-    let mut model: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
-    let mut roots: Vec<String> = Vec::new();
+    let mut model: BTreeMap<String, (String, Vec<Child>)> = BTreeMap::new();
+    let mut roots: Vec<(String, bool)> = Vec::new();
     let mut cur: Option<String> = None;
     // Tags only: attribute values never hold a raw `<` or `>` in XML.
     for tag in text.split('<').skip(1) {
@@ -111,24 +124,51 @@ fn components(xml: &[u8]) -> Vec<RefHint> {
             }
             "swReference" => {
                 if let (Some(m), Some(r)) = (cur.as_ref().and_then(|c| model.get_mut(c)), attr(tag, "swModelRef")) {
-                    m.1.push(r);
+                    m.1.push(Child {
+                        of: r,
+                        live: attr(tag, "swSuppressed").as_deref() != Some("YES"),
+                        is_virtual: attr(tag, "swIsVirtualComponent").as_deref() == Some("YES"),
+                    });
                 }
             }
-            "swConfiguration" => roots.extend(attr(tag, "swModelRef")),
+            "swConfiguration" => {
+                roots.extend(attr(tag, "swModelRef").map(|r| (r, attr(tag, "swMostRecentConfiguration").as_deref() == Some("YES"))));
+            }
             _ => {}
+        }
+    }
+    let path_of = |c: &Child| model.get(&c.of).and_then(|m| file.get(&m.0));
+    // More than one configuration and none marked: which one is meant is not guessed.
+    let mut marked = roots.iter().filter(|r| r.1);
+    let now = match (marked.next(), marked.next()) {
+        (Some(r), None) => Some(r),
+        _ if roots.len() == 1 => roots.first(),
+        _ => None,
+    };
+    let shown = now.and_then(|r| model.get(&r.0));
+    let mut count: BTreeMap<String, u32> = BTreeMap::new();
+    let mut virtual_parts = 0;
+    for c in shown.iter().flat_map(|m| &m.1).filter(|c| c.live) {
+        let path = path_of(c).map_or("", String::as_str);
+        let base = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+        if base.contains('^') || (c.is_virtual && base.is_empty()) {
+            virtual_parts += 1;
+        } else if !base.is_empty() {
+            *count.entry(base).or_insert(0) += 1;
         }
     }
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    for child in roots.iter().filter_map(|r| model.get(r)).flat_map(|m| &m.1) {
-        let Some(path) = model.get(child).and_then(|m| file.get(&m.0)) else { continue };
+    for child in roots.iter().filter_map(|r| model.get(&r.0)).flat_map(|m| &m.1) {
+        let Some(path) = path_of(child) else { continue };
         let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
         if stem(path).is_none() || base.contains('^') || !seen.insert(base.to_lowercase()) || out.len() >= MAX_REFS {
             continue;
         }
-        out.push(RefHint { path: path.clone() });
+        let quantity = shown.map(|_| count.get(&base.to_lowercase()).copied().unwrap_or(0));
+        out.push(RefCount { path: path.clone(), quantity });
     }
-    out
+    RefCounts { refs: out, virtual_parts: shown.map(|_| virtual_parts) }
 }
 
 fn attr(tag: &str, key: &str) -> Option<String> {
@@ -295,6 +335,31 @@ mod tests {
             put(&mut f, TREE, body, 4);
             assert_eq!(names(&f), ["Nut (A & S).SLDPRT", "Sub.SLDASM"]);
         }
+    }
+    /// The same fixture as the edge function's reader (tests/vault/vaultRefsFunction.test.ts).
+    const REPEATED: &str = include_str!("../tests/repeated-parts.xml");
+    fn counted(xml: &str) -> RefCounts {
+        let mut f = file(Some(rec("G:\\a\\Corner.SLDASM", ME)), 4);
+        put(&mut f, TREE, xml.as_bytes(), 4);
+        parse_counts(&f).unwrap()
+    }
+    fn pairs(c: &RefCounts) -> Vec<(&str, Option<u32>)> {
+        c.refs.iter().map(|r| (r.path.rsplit('\\').next().unwrap(), r.quantity)).collect()
+    }
+    #[test]
+    fn a_repeated_part_is_counted_in_the_configuration_saved_last() {
+        let c = counted(REPEATED);
+        assert_eq!(pairs(&c), [("Bolt.SLDPRT", Some(3)), ("Plug.SLDPRT", Some(0)), ("Hub.SLDPRT", Some(1)), ("Cover.SLDPRT", Some(0))]);
+        assert_eq!(c.virtual_parts, Some(1));
+    }
+    #[test]
+    fn which_configuration_is_not_guessed() {
+        let c = counted(&REPEATED.replace("swMostRecentConfiguration=\"YES\"", ""));
+        assert_eq!(pairs(&c)[0], ("Bolt.SLDPRT", None));
+        assert_eq!((c.refs.len(), c.virtual_parts), (4, None));
+        // An assembly read from its list has no instances to count.
+        let c = parse_counts(&file(Some([rec("G:\\a\\Hub.SLDPRT", REF), rec("G:\\a\\Corner.SLDASM", ME)].concat()), 4)).unwrap();
+        assert_eq!((pairs(&c), c.virtual_parts), (alloc::vec![("Hub.SLDPRT", None)], None));
     }
     #[test]
     fn a_part_in_context_names_its_assembly_even_after_a_rename() {

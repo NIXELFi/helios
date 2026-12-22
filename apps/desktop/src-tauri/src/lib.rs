@@ -433,6 +433,7 @@ pub fn run() {
             commands::set_readonly::sw_flip_readonly,
             commands::set_readonly::sw_flip_readonly_batch,
             commands::parse_refs::parse_sw_refs,
+            commands::parse_refs::parse_sw_ref_counts,
             commands::parse_refs::parse_sw_properties,
             commands::part_preview::part_preview,
             commands::part_preview::cached_part_preview,
