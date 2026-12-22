@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.12.2] - 2026-12-22
+
 ### Fixed
 - **Projects: a menu entry that opens a picker works again.** With several tasks picked, "Due on...", "Subsystem..." and "Move to a subteam..." took the whole window down; so did "Existing task..." and "Move to another subteam..." in the details of one task.
 - **Projects: undoing a move to another subteam keeps the sharing.** A task that was shared with that subteam before the move is shared with it again after Undo.
