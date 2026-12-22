@@ -49,13 +49,20 @@ type CaseLoad = NonNullable<FatiguePoint["cases"]>[number]["load"];
 /** The cases and g of the team's force calculator, to start from. */
 const CASES: [CaseLoad, string, number][] = [["braking", "Braking", 1.4], ["brakeTurn", "Braking in a turn", 1.28], ["turn", "Turning", 1.6], ["power", "Power", 0.5], ["powerTurn", "Power in a turn", 0.85], ["wheel", "Each wheel turn", 1.6]];
 export const curveText = (c: Fatigue["curve"]) => c.map(([n, s]) => `${n.toLocaleString("en-US")}  ${s}`).join("\n");
-/** One pair a line. Commas are allowed inside the cycles. */
+/** Cycles and stress. Commas are allowed inside the cycles, and between the two where it cannot be one of those: "1000,328". */
+function pointOf(line: string): [number, number] | null {
+  const m = /^\s*([\d.,]+(?:e\+?\d+)?)[\s;:]+([\d.]+)/i.exec(line) ?? /^\s*(\d{4,}|\d+(?:\.\d+)?e\+?\d+),(\d+(?:\.\d+)?)\s*$/i.exec(line);
+  const n = m ? Number(m[1]!.replace(/,/g, "")) : NaN, s = m ? Number(m[2]) : NaN;
+  return n > 0 && s > 0 ? [n, s] : null;
+}
+/** One pair a line. */
 export function readCurve(text: string): Fatigue["curve"] {
-  return text.split("\n").flatMap((l): Fatigue["curve"] => {
-    const m = /^\s*([\d.,]+(?:e\+?\d+)?)[\s;:]+([\d.]+)/i.exec(l);
-    const n = m ? Number(m[1]!.replace(/,/g, "")) : NaN, s = m ? Number(m[2]) : NaN;
-    return n > 0 && s > 0 ? [[n, s]] : [];
-  }).sort((a, b) => a[0] - b[0]);
+  return text.split("\n").flatMap((l) => { const p = pointOf(l); return p ? [p] : []; }).sort((a, b) => a[0] - b[0]);
+}
+/** The first line that says no point, so it is not lost without a word. */
+export function curveProblem(text: string): string | null {
+  const bad = text.split("\n").find((l) => l.trim() && !pointOf(l));
+  return bad === undefined ? null : `"${bad.trim()}" needs the cycles, a space, then the stress.`;
 }
 
 export function PartFatigue({ p, set }: { p: PartSummary; set: Set }) {
@@ -104,7 +111,7 @@ export function PartFatigue({ p, set }: { p: PartSummary; set: Set }) {
         ))}
         <div className="nx-actions nx-bn-gap"><Button onClick={() => save({ points: [...f.points, { name: `Place ${f.points.length + 1}` }] })}>Add a place</Button><Button onClick={() => { set({ fatigue: null }); setOpen(false); }}>Remove the result</Button></div>
         <p className="nx-q nx-s12 nx-bn-gap">Material curve: cycles, then the stress in MPa that fails it there, one pair a line.</p>
-        <Words label="Material curve" value={curveText(f.curve)} placeholder={"1,000  328\n1,000,000  192"} onCommit={(t) => save({ curve: readCurve(t) })} />
+        <Words label="Material curve" value={curveText(f.curve)} placeholder={"1,000  328\n1,000,000  192"} validate={curveProblem} onCommit={(t) => save({ curve: readCurve(t) })} />
         <Words label="Where the numbers came from" value={f.source} placeholder="Where the numbers came from" onCommit={(source) => save({ source })} />
       </>}
     </Section>

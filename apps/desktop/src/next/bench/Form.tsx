@@ -18,8 +18,20 @@ export const DateLine = ({ label, value, onCommit, allowEmpty }: { label: string
 export function PickLine<T extends string>({ label, value, options, onChange, placeholder }: { label: string; value: T | null; options: readonly (Option<T> | "-")[]; onChange: (v: T) => void; placeholder?: string }) {
   return <Line label={label}><Popup<T> small width="100%" label={label} value={value} options={options} onChange={onChange} placeholder={placeholder} /></Line>;
 }
-/** Longer words. Saves when you leave it. */
-export function Words({ label, value, onCommit, placeholder }: { label: string; value: string; onCommit: (v: string) => void; placeholder?: string }) {
+/** Longer words. Saves when you leave it, unless `validate` says what is wrong. Escape drops what was typed. */
+export function Words({ label, value, onCommit, placeholder, validate }: { label: string; value: string; onCommit: (v: string) => void; placeholder?: string; validate?: (v: string) => string | null }) {
   const [draft, setDraft] = useState<string | null>(null);
-  return <TextArea label={label} placeholder={placeholder} value={draft ?? value} onChange={setDraft} onBlur={() => { if (draft !== null && draft !== value) onCommit(draft); setDraft(null); }} maxRows={8} />;
+  const [error, setError] = useState<string | null>(null);
+  const type = (v: string | null) => { setDraft(v); setError(null); };
+  const leave = () => {
+    const bad = draft !== null && draft !== value ? validate?.(draft) ?? null : null;
+    if (bad) return setError(bad);
+    if (draft !== null && draft !== value) onCommit(draft);
+    type(null);
+  };
+  return <>
+    <TextArea label={label} placeholder={placeholder} value={draft ?? value} onChange={type} onBlur={leave} aria-invalid={error ? true : undefined} maxRows={8}
+      onKeyDown={(e) => { if (e.key === "Escape" && draft !== null) { e.preventDefault(); e.stopPropagation(); type(null); } }} />
+    {error && <p className="nx-fielderr" role="alert">{error}</p>}
+  </>;
 }

@@ -25,6 +25,8 @@ export function SheetScreen() {
   const [typing, setTyping] = useState<{ text: string; fresh: boolean } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef(false);
+  // Moving focus back to the sheet blurs the field, which must not save again.
+  const closing = useRef(false);
 
   const rows = useMemo(() => {
     const f = q.trim().toLowerCase();
@@ -61,6 +63,12 @@ export function SheetScreen() {
     const c = Math.max(0, Math.min(mine.length * 2 - 1, step === 2 && dc ? (Math.floor(from.c / 2) + dc) * 2 : from.c + dc));
     if (grow) setTo({ r, c }); else { setAt({ r, c }); setTo(null); }
   };
+  const close = () => {
+    setTyping(null);
+    closing.current = true;
+    grid.current?.focus({ preventScroll: true });
+    closing.current = false;
+  };
   const commit = (dr: number, dc: number) => {
     const p = paramAt(rows[at.r], at.c % 2), s = mine[Math.floor(at.c / 2)];
     if (typing && p && s) {
@@ -68,9 +76,8 @@ export function SheetScreen() {
       if (v === undefined) { const l = limitsOf(p); hub.note.show({ tone: "error", text: l ? `That goes from ${l[0]} to ${l[1]}.` : "That needs a number." }); return; }
       write([{ s, p, v }]);
     }
-    setTyping(null);
     if (dr || dc) move(dr, dc);
-    grid.current?.focus({ preventScroll: true });
+    close();
   };
   const begin = (text?: string) => {
     const p = paramAt(rows[at.r], at.c % 2), s = mine[Math.floor(at.c / 2)];
@@ -177,8 +184,8 @@ export function SheetScreen() {
                           <td key={c} id={`su-${r}-${c}`} role="gridcell" data-cell={`${r}:${c}`} colSpan={wide ? 2 : 1} aria-selected={inBox(r, c, wide)} aria-readonly={row.kind === "calc"} className={cx(diff && "nx-su-diff", side === 0 && "nx-su-first", inBox(r, c, wide) && "nx-su-in", lead && "nx-su-at", row.kind === "calc" && "nx-q")}
                             data-tip={diff ? `Was ${was || "empty"}` : undefined}
                             onPointerDown={down(r, c)} onPointerEnter={() => { if (drag.current) setTo({ r, c }); }} onDoubleClick={() => begin()}>
-                            {editing ? <input autoFocus aria-label={`${row.label}, ${nameOf(s)}`} value={typing.text} onFocus={(e) => { if (!typing.fresh) e.target.select(); }} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => setTyping({ text: e.target.value, fresh: true })} onBlur={() => typing && commit(0, 0)}
-                              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(e.shiftKey ? -1 : 1, 0); else if (e.key === "Tab") { e.preventDefault(); commit(0, e.shiftKey ? -1 : 1); } else if (e.key === "Escape") { setTyping(null); grid.current?.focus(); } }} /> : <span className="nx-cut">{now}</span>}
+                            {editing ? <input autoFocus aria-label={`${row.label}, ${nameOf(s)}`} value={typing.text} onFocus={(e) => { if (!typing.fresh) e.target.select(); }} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => setTyping({ text: e.target.value, fresh: true })} onBlur={() => typing && !closing.current && commit(0, 0)}
+                              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(e.shiftKey ? -1 : 1, 0); else if (e.key === "Tab") { e.preventDefault(); commit(0, e.shiftKey ? -1 : 1); } else if (e.key === "Escape") close(); }} /> : <span className="nx-cut">{now}</span>}
                           </td>);
                       });
                     })}

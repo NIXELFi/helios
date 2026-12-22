@@ -10,7 +10,7 @@ import { Button, DataList, Empty, Facts, Inspector, LoadingRows, Section, Segmen
 import { NumLine, PickLine, TextLine, Words } from "../bench/Form";
 import { Frame } from "./Frame";
 import { useHub, type Hub } from "./hub";
-import { curveText, readCurve } from "./parts/Life";
+import { curveProblem, curveText, readCurve } from "./parts/Life";
 import { infoOf, pick, resultKey, stressOf, tally, useCounting, useTally, type Counted, type Counting, type Tally } from "./cycles/engine";
 import { HowFast, HowOften, Moment, Rainflow, show, whole } from "./cycles/plots";
 
@@ -205,7 +205,7 @@ function Side({ a, info, c, t, day, setDay }: { a: Analysis; info: SignalInfo | 
         </div>}
         {!here && a.mpa != null && <>
           <p className="nx-q nx-s12 nx-bn-gap">Material curve: cycles, then the stress in MPa that fails it there, one pair a line.</p>
-          <Words label="Material curve" value={curveText(a.curve)} placeholder={"1,000  328\n1,000,000  192"} onCommit={(v) => set({ curve: readCurve(v) })} />
+          <Words label="Material curve" value={curveText(a.curve)} placeholder={"1,000  328\n1,000,000  192"} validate={curveProblem} onCommit={(v) => set({ curve: readCurve(v) })} />
         </>}
       </Section>
       {t.life != null && part?.fatigue != null && !day && !a.days && <Section title="Beside the Parts page">
