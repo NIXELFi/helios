@@ -52,20 +52,38 @@ const FILE_KIND = "helios-paddock";
 /** `setup` is what the days' setup sheets need, and is Setup's to read. */
 export const exportText = async (setup?: unknown) => JSON.stringify({ kind: FILE_KIND, version: 1, saved_at: new Date().toISOString(), ...(setup ? { setup } : {}), ...(await readAll()), analyses: await db.analyses.toArray(), histories: await db.histories.toArray() }, null, 1);
 
-/** Adds a saved file to what is here. A record in both is taken from the file. */
-export async function importText(text: string, setup?: (d: unknown) => Promise<number>): Promise<number> {
+/** What opening a file did, in records. `kept`: ours differ and the file's are not newer. */
+export interface Imported { added: number; updated: number; kept: number; same: number }
+type Row = { id: string; created_at?: string; updated_at?: string };
+const changedAt = (r: Row) => Date.parse(r.updated_at ?? r.created_at ?? "") || 0;
+const flat = (r: Row) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Adds a saved file to what is here. Of a record in both, the one changed last stays; when that cannot be told, ours does. */
+export async function importText(text: string, setup?: (d: unknown) => Promise<number>): Promise<Imported> {
   const d = JSON.parse(text) as Partial<Record<string, unknown>>;
   if (d.kind !== FILE_KIND) throw new Error("That file was not saved by Paddock.");
-  let n = 0;
+  const n: Imported = { added: 0, updated: 0, kept: 0, same: 0 };
+  const rowsOf = (t: string) => (Array.isArray(d[t]) ? (d[t] as unknown[]) : []).filter((r): r is Row => typeof (r as Row | null)?.id === "string");
   await db.transaction("rw", TABLES.map((t) => db.table(t)), async () => {
+    const taken = new Set<string>(), left = new Map<string, "kept" | "same">();
     for (const t of TABLES) {
-      const rows = d[t];
-      if (!Array.isArray(rows)) continue;
-      const good = rows.filter((r): r is { id: string } => typeof (r as { id?: unknown } | null)?.id === "string");
-      await db.table(t).bulkPut(good);
-      n += good.length;
+      if (t === "histories") continue;
+      const rows = rowsOf(t), here = (await db.table(t).bulkGet(rows.map((r) => r.id))) as (Row | undefined)[];
+      const put = rows.filter((r, i) => {
+        const own = here[i], stays = own && (flat(own) === flat(r) ? "same" : changedAt(own) >= changedAt(r) ? "kept" : null);
+        if (stays) { n[stays]++; if (t === "runs") left.set(r.id, stays); return false; }
+        if (own) n.updated++; else n.added++;
+        return true;
+      });
+      await db.table(t).bulkPut(put);
+      if (t === "runs") for (const r of put) taken.add(r.id);
     }
+    // A run's driving has no date of its own: it comes with its run, or where there is none.
+    const have = new Set(await db.histories.toCollection().primaryKeys());
+    const put = rowsOf("histories").filter((r) => taken.has(r.id) || !have.has(r.id));
+    await db.table("histories").bulkPut(put);
+    for (const r of put) { const was = left.get(r.id); if (was) { n[was]--; n.updated++; } }
   });
-  if (setup && d.setup && typeof d.setup === "object") n += await setup(d.setup);
+  if (setup && d.setup && typeof d.setup === "object") n.added += await setup(d.setup);
   return n;
 }

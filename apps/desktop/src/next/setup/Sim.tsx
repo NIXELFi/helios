@@ -90,7 +90,7 @@ function RunSide({ r }: { r: RunRow }) {
     const { setup, applied } = applySimSetup(base ? nextSetupVersion(base) : makeSetup(hub.car!.id), run.stats.setup, model);
     const { id: _i, version: _v, created_at: _c, updated_at: _u, vehicle_id: _h, ready: _r, ...fields } = setup;
     void hub.addSetup(base, { ...fields, label: `Sim, ${run.driver || "no name"}`, notes: `From a sim run, ${fmtLap(run.stats.bestLapS)} on ${run.trackName || run.track}.` }, `Setup added with ${plural(applied.length, "value")} from the run.`,
-      { make: (id) => link ? { ...link, setup_id: id } : makeSimRunLink(id, linkFieldsOf(run)), was: link ?? undefined }).then((s) => { if (s) hub.go({ at: "setup", id: s.id }); });
+      { make: (id) => link ? { ...link, setup_id: id, updated_at: new Date().toISOString() } : makeSimRunLink(id, linkFieldsOf(run)), was: link ?? undefined }).then((s) => { if (s) hub.go({ at: "setup", id: s.id }); });
   };
   return (
     <Inspector>

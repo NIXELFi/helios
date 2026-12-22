@@ -10,6 +10,7 @@ import { barsOf, cornerModel, type CornerModel, type RideRollConfig } from "@hel
 import { addBundle, bundleOf, useCarModels, useSetupList, type SheetBundle } from "@helios/setup/db";
 import { useBusy, useModulePlace } from "../shell";
 import { errorText, plural, useNote, useStored } from "../kit";
+import { openedText } from "../bench/opened";
 import type { PaddockPlace } from "./place";
 
 type TableName = "sessions" | "runs" | "tires" | "measurements" | "parts" | "issues" | "analyses";
@@ -26,7 +27,8 @@ export interface Hub extends Books {
   dist: (km: number, digits?: number) => string;
   /** Change some fields of a record. */
   edit: <T extends TableName>(table: T, id: string, patch: Partial<RowOf[T]>) => void;
-  put: <T extends TableName>(table: T, rows: RowOf[T][], say?: string) => Promise<void>;
+  /** False when it could not be saved, which it says itself. */
+  put: <T extends TableName>(table: T, rows: RowOf[T][], say?: string) => Promise<boolean>;
   /** Takes records away, with an Undo that puts all of them back. */
   remove: (what: Partial<Record<TableName | "histories", string[]>>, say: string) => Promise<void>;
   found: Found | null;
@@ -81,13 +83,14 @@ export function HubProvider({ children, loading }: { children: ReactNode; loadin
   const { show } = note;
   const failed = useCallback((text: string, e: unknown) => show({ tone: "error", text: `${text} ${errorText(e instanceof Error ? e.message : String(e)) ?? ""}`.trim() }), [show]);
   const edit = useCallback<Hub["edit"]>((table, id, patch) => {
-    db.table(table).update(id, patch).catch((e) => failed("That was not saved.", e));
+    db.table(table).update(id, { ...patch, updated_at: new Date().toISOString() }).catch((e) => failed("That was not saved.", e));
   }, [failed]);
   const put = useCallback<Hub["put"]>(async (table, rows, say) => {
     try {
       await db.table(table).bulkPut(rows);
       if (say) show({ text: say, action: { label: "Undo", run: () => void db.table(table).bulkDelete(rows.map((r) => r.id)) } });
-    } catch (e) { failed("That was not saved.", e); }
+      return true;
+    } catch (e) { failed("That was not saved.", e); return false; }
   }, [show, failed]);
   const remove = useCallback<Hub["remove"]>(async (what, say) => {
     const kept: [string, unknown[]][] = [];
@@ -112,7 +115,7 @@ export function HubProvider({ children, loading }: { children: ReactNode; loadin
       setReading(true);
       const scan = await scanFolder(path, prefs.gearbox_scale);
       const drafts = draftsFrom(scan, sessions ?? []);
-      if (!drafts.length) return show({ text: "That folder has no .ld or .csv logs in it." });
+      if (!drafts.length) return show(scan.errors.length ? { tone: "error", text: `No log in that folder could be read. ${scan.errors[0]!.path || "The folder"}: ${scan.errors[0]!.message}` } : { text: "That folder has no .ld or .csv logs in it." });
       setFound({ scan, drafts });
       go({ at: "import" });
     } catch (e) { failed("The folder could not be read.", e); } finally { setReading(false); }
@@ -133,7 +136,7 @@ export function HubProvider({ children, loading }: { children: ReactNode; loadin
       if (b.car_model) setPrefs({ car_model: b.car_model });
       return n;
     };
-    try { show({ text: `${plural(await importText(await f.text(), sheets), "record")} added.` }); } catch (e) { failed("That file was not opened.", e); }
+    try { show({ text: openedText(await importText(await f.text(), sheets)) }); } catch (e) { failed("That file was not opened.", e); }
   }, [setPrefs, show, failed]);
 
   const value = useMemo(() => books && { ...books, todo, place, go, prefs, setPrefs, setCar, note, dist, edit, put, remove, found, setFound, read, reading, saveFile, openFile, models, bars, carModels, carModelOf, inspector, setInspector } satisfies Hub,

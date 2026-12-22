@@ -7,7 +7,11 @@ export const CORNERS: Corner[] = ["fl", "fr", "rl", "rr"];
 export type Fitment = Record<Corner, string>;
 export const noTires = (): Fitment => ({ fl: "", fr: "", rl: "", rr: "" });
 
-interface Base { id: string; created_at: string }
+interface Base {
+  id: string; created_at: string;
+  /** Set by every change. Missing until the first one. */
+  updated_at?: string;
+}
 
 export type SpeedSource = "gps" | "wheelFl" | "wheelFr" | "wheelRl" | "wheelRr" | "gearbox";
 /** dead: reads nothing. wrong: does not move with the car. frozen: holds an old value. unknown: too little driving to tell. */

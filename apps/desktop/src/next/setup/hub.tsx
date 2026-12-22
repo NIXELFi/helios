@@ -7,7 +7,8 @@ import {
   type RideRollConfig, type RideRollInputs, type RideRollResult, type Setup, type SetupData, type SimRunLink, type UnitSystem, type Vehicle,
 } from "@helios/setup";
 import { useModulePlace } from "../shell";
-import { errorText, plural, useNote, useStored } from "../kit";
+import { errorText, useNote, useStored } from "../kit";
+import { openedText } from "../bench/opened";
 import type { SetupPlace } from "./place";
 
 type Table = "vehicles" | "setups" | "setup_comments" | "setup_track_notes" | "track_maps" | "rideroll_configs" | "sim_run_links";
@@ -118,7 +119,7 @@ export function HubProvider({ children, loading }: { children: ReactNode; loadin
     } catch (e) { failed("The file was not saved.", e); }
   }, [show, failed]);
   const openFile = useCallback(async (f: File) => {
-    try { show({ text: `${plural(await importText(await f.text()), "record")} added.` }); } catch (e) { failed("That file was not opened.", e); }
+    try { show({ text: openedText(await importText(await f.text())) }); } catch (e) { failed("That file was not opened.", e); }
   }, [show, failed]);
 
   const value = useMemo(() => data && { ...data, place, go, car, setCar, mine, config, setConfig, base, rr, refOf, pinned: mine.some((s) => s.id === pinned) ? pinned : "", setPinned, units, setUnits, note, edit, put, remove, addSetup, deleteSetup, saveFile, openFile, inspector, setInspector } satisfies Hub,

@@ -154,16 +154,36 @@ export const useSetupData = (): SetupData | undefined => useLiveQuery(async () =
   return { vehicles, setups, comments, notes, maps, configs, links };
 }, []);
 
+const FILE_KIND = "helios-setup";
 export async function exportText(): Promise<string> {
-  const out: Record<string, unknown> = { kind: "helios-setup", version: 1 };
+  const out: Record<string, unknown> = { kind: FILE_KIND, version: 1 };
   for (const t of TABLE_NAMES) out[t] = await db.table(t).toArray();
   return JSON.stringify(out);
 }
-/** Adds the records in a saved file, over any with the same id. */
-export async function importText(text: string): Promise<number> {
+/** What opening a file did, in records. `kept`: ours differ and the file's are not newer. */
+export interface Imported { added: number; updated: number; kept: number; same: number }
+type Row = { id: string; created_at?: string; updated_at?: string };
+const changedAt = (r: Row) => Date.parse(r.updated_at ?? r.created_at ?? "") || 0;
+const flat = (r: Row) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Adds the records in a saved file. Of a record in both, the one changed last stays; when that cannot be told, ours does. */
+export async function importText(text: string): Promise<Imported> {
   const data = JSON.parse(text) as Record<string, unknown>;
-  const rows = TABLE_NAMES.flatMap((t) => (Array.isArray(data?.[t]) ? [[t, data[t] as { id: string }[]] as const] : []));
+  if (data?.kind !== FILE_KIND) throw new Error("That file was not saved by Setup.");
+  const rows = TABLE_NAMES.flatMap((t) => (Array.isArray(data[t]) ? [[t, data[t] as Row[]] as const] : []));
   if (!rows.length || rows.some(([, r]) => r.some((x) => typeof x?.id !== "string"))) throw new Error("It is not a Setup file.");
-  await db.transaction("rw", TABLE_NAMES.map((t) => db.table(t)), async () => { for (const [t, r] of rows) await db.table(t).bulkPut(r); });
-  return rows.reduce((n, [, r]) => n + r.length, 0);
+  const n: Imported = { added: 0, updated: 0, kept: 0, same: 0 };
+  await db.transaction("rw", TABLE_NAMES.map((t) => db.table(t)), async () => {
+    for (const [t, r] of rows) {
+      const here = (await db.table(t).bulkGet(r.map((x) => x.id))) as (Row | undefined)[];
+      await db.table(t).bulkPut(r.filter((x, i) => {
+        const own = here[i];
+        if (own && flat(own) === flat(x)) { n.same++; return false; }
+        if (own && changedAt(own) >= changedAt(x)) { n.kept++; return false; }
+        if (own) n.updated++; else n.added++;
+        return true;
+      }));
+    }
+  });
+  return n;
 }

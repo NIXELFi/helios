@@ -24,7 +24,7 @@ export const PADDOCK_ACTIONS: readonly ActionHelp[] = [
   { id: "paddock.units", label: ["Kilometres", "Miles"], in: P, text: "How distances are shown. What is saved does not change." },
   { id: "paddock.season", label: "Season", in: P, text: "Goes to every test day and the totals." },
   { id: "paddock.save", label: "Save records to a file", in: P, text: "Saves every test day, tire, part and problem as one file, to keep or to give to someone." },
-  { id: "paddock.open", label: "Open a Paddock file", in: P, text: "Adds the records of a saved file to the ones here." },
+  { id: "paddock.open", label: "Open a Paddock file", in: P, text: "Adds the records of a saved file to the ones here. Of a record in both, the one changed last stays." },
   { id: "paddock.delete", label: "Delete", in: P, text: "Deletes the record. Undo brings it back. Logs in the vault are not touched." },
 ];
 
@@ -34,7 +34,7 @@ export const SETUP_ACTIONS: readonly ActionHelp[] = [
   { id: "setup.pin", label: "Compare all with this one", in: S, text: "Marks what differs from this setup, instead of from the version before. Choose it again to go back." },
   { id: "setup.add-car", label: "Add a car", in: S, text: "Adds a car with its own setups and ride model." },
   { id: "setup.save", label: "Save setups to a file", in: S, text: "Saves every car, setup, study and course as one file, to keep or to give to someone." },
-  { id: "setup.open", label: "Open a setup file", in: S, text: "Adds the setups of a saved file to the ones here." },
+  { id: "setup.open", label: "Open a setup file", in: S, text: "Adds the setups of a saved file to the ones here. Of a setup in both, the one changed last stays." },
   { id: "setup.delete-model", label: "Delete this car model", in: S, text: "Deletes these ride and roll numbers. The setups stay. Undo brings it back." },
   { id: "setup.delete-car", label: "Delete this car", in: S, text: "Deletes the car with its setups and ride model. Undo brings them back." },
   { id: "setup.units", label: ["Metric", "Inches and pounds"], in: S, text: "How the numbers are shown. What is saved does not change." },
