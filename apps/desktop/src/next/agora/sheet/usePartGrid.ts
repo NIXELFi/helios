@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { updateItem } from "../../../modules/purchasing/lib/api";
-import { PRICED, patchBack, totalBy } from "../../../modules/purchasing/lib/partCells";
+import { updateItem, type Item } from "../../../modules/purchasing/lib/api";
+import { PRICED, patchBack, totalBy, withTotal } from "../../../modules/purchasing/lib/partCells";
 import type { AgoraServices } from "../services";
 import { isLost, say, writeText } from "../act";
 import { putBack, sameValue, wroteBy, type Back, type Change } from "../undo";
@@ -28,13 +28,16 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
   const undo = useRef<Entry[]>([]);
   /** What this window last left in each part. */
   const wroteLately = useRef(new Map<string, Record<string, unknown>>());
+  /** The last answer for each part, and its place among all answers: one newer than a read is what the part holds. */
+  const answers = useRef({ n: 0, of: new Map<string, { n: number; row: object }>() });
   const seq = useRef(1);
   const svc = useRef(a);
   svc.current = a;
   const [, tick] = useState(0);
-  useEffect(() => { chains.current.clear(); undo.current = []; wroteLately.current.clear(); }, [a.uid]);
+  useEffect(() => { chains.current.clear(); undo.current = []; wroteLately.current.clear(); answers.current.of.clear(); }, [a.uid]);
 
-  const write = useCallback(async (changes: readonly Change[], back: Back[] = []): Promise<Sent> => {
+  /** `live` is each part as the read before said it, and `asOf` the last answer before that read. */
+  const write = useCallback(async (changes: readonly (Change & { live?: Item })[], back: Back[] = [], asOf = answers.current.n): Promise<Sent> => {
     setPending((m) => {
       const n = new Map(m);
       for (const c of changes) n.set(c.item.id, { patch: { ...n.get(c.item.id)?.patch, ...c.patch } });
@@ -45,18 +48,27 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
     // Several parts: one at a time, and the first refusal stops the rest.
     for (const c of changes) {
       const before = chains.current.get(c.item.id) ?? Promise.resolve();
-      const mine = before.catch(() => {}).then(() => updateItem(svc.current.client, c.item.id, c.patch));
+      let at = c.live ?? c.item, sent = c.patch;
+      const mine = before.catch(() => {}).then(() => {
+        // An edit queued before this one may have moved the total since.
+        const last = answers.current.of.get(c.item.id);
+        if (last && last.n > asOf) at = { ...at, ...last.row };
+        sent = withTotal(at, c.patch);
+        return updateItem(svc.current.client, c.item.id, sent);
+      });
       chains.current.set(c.item.id, mine);
-      const entry = { item: c.item, patch: patchBack(c.item, c.patch) };
+      const entryOf = () => ({ item: c.item, patch: patchBack({ ...c.item, total_estimate_cents: at.total_estimate_cents }, sent) });
       try {
         const answer = await mine;
+        answers.current.of.set(c.item.id, { n: ++answers.current.n, row: answer ?? {} });
+        const entry = entryOf();
         // Another price field was not what the row said: the old estimate does not go with it. The server works it out.
         if (PRICED.some((k) => !(k in c.patch) && k in (answer ?? {}) && !sameValue(field(answer, k), field(c.item, k))) && !("total_estimate_cents" in c.patch)) delete entry.patch.total_estimate_cents;
-        back.push({ ...entry, wrote: wroteBy(c.patch, answer) });
+        back.push({ ...entry, wrote: wroteBy(sent, answer) });
         went.add(c.item.id);
       } catch (e) {
         // No answer: it may have landed, so it can be undone too. Undo looks first.
-        if (isLost(e)) back.push({ ...entry, wrote: { ...c.patch, ...totalBy(c.item, c.patch) } });
+        if (isLost(e)) back.push({ ...entryOf(), wrote: { ...sent, ...totalBy(at, sent) } });
         error = `${c.item.code}: ${writeText(e)}`;
         break;
       }
@@ -90,6 +102,7 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
     // The list may be a minute old. A field somebody changed since is left alone and
     // said, and a vote that came in meanwhile is not thrown away unasked.
     let now: Awaited<ReturnType<AgoraServices["read"]>>;
+    const asOf = answers.current.n;
     const unmark = () => setPending((m) => {
       const n = new Map(m);
       for (const c of changes) n.delete(c.item.id);
@@ -125,7 +138,7 @@ export function usePartGrid(a: AgoraServices, onBack?: (ids: ReadonlySet<string>
       return;
     }
     // The estimate as the server has it now: an undo puts that one back.
-    const { went, error } = await write(changes.map((c) => ({ ...c, item: { ...c.item, total_estimate_cents: live.get(c.item.id)!.total_estimate_cents } })), back);
+    const { went, error } = await write(changes.map((c) => ({ ...c, live: live.get(c.item.id)!, item: { ...c.item, total_estimate_cents: live.get(c.item.id)!.total_estimate_cents } })), back, asOf);
     for (const b of back) wroteLately.current.set(b.item.id, { ...wroteLately.current.get(b.item.id), ...b.wrote });
     let action;
     if (back.length && o.undoable !== false) {

@@ -5,12 +5,13 @@ import { getVersion } from "@tauri-apps/api/app";
 import { forgetSettledAttempts, recordInstallAttempt, retractInstallAttempt } from "./update-attempts";
 
 /** Save the window's size and place now: the Windows installer ends Helios
- * inside the install call, before the save at exit (window_place.rs). Never
+ * inside the install call, before the save at exit (window_place.rs, not the
+ * plugin's own command: that one can lock the window up, see there). Never
  * holds the update up for more than a moment. */
 async function keepWindowPlace(): Promise<void> {
   try {
     await Promise.race([
-      invoke("plugin:window-state|save_window_state", { flags: 7 }),
+      invoke("keep_window_place"),
       new Promise((done) => setTimeout(done, 500)),
     ]);
   } catch {

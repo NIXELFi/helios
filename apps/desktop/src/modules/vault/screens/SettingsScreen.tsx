@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useUser, useSupabaseClient } from "@helios/auth";
+import { signOutHere, useUser, useSupabaseClient } from "@helios/auth";
 import { useActiveVault } from "../data/useActiveVault";
 import { useIsVaultAdmin } from "../data/useVaultRole";
 import { AssemblyAlertSettings } from "../components/AssemblyAlertSettings";
@@ -29,7 +29,6 @@ export function SettingsScreen() {
   const [pickError, setPickError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   // Install / repair the SOLIDWORKS add-in registration. Prompts once for
   // elevation (the machine-wide discovery entry SOLIDWORKS reads needs admin).
@@ -61,17 +60,8 @@ export function SettingsScreen() {
   async function handleSignOut() {
     if (signingOut) return; // guard against a double-click re-entrancy
     setSigningOut(true);
-    setSignOutError(null);
-    try {
-      const { error } = await client.auth.signOut();
-      if (error) setSignOutError(error.message);
-    } catch (e) {
-      // signOut can reject (network down) — surface it instead of leaving an
-      // unhandled rejection.
-      setSignOutError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSigningOut(false);
-    }
+    await signOutHere(client);
+    setSigningOut(false);
   }
 
   const vaultLabel = activeVault?.name ?? "(no vault selected)";
@@ -99,7 +89,6 @@ export function SettingsScreen() {
           >
             {signingOut ? "Signing out…" : "Sign out"}
           </button>
-          {signOutError && <p className="mt-2 text-xs text-[#EF5350]" role="alert">{signOutError}</p>}
         </div>
       </section>
 

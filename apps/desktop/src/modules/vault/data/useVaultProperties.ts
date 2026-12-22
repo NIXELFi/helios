@@ -21,7 +21,9 @@
 //     on the file's next check-in, i.e. its next version id.)
 //   - only version ids not in the cache are fetched — usually the one new file,
 //   - bursts of catalog changes are coalesced (DEBOUNCE_MS, at most MAX_WAIT_MS),
-//   - a superseded fetch stops between chunks,
+//   - what one instance downloads the others wait for, so a download begun is
+//     finished and told, also when its own caller is superseded or gone; only
+//     another vault, or nobody left, stops it between chunks,
 //   - the previous map stays visible while a refresh is in flight (same vault).
 
 import { useEffect, useRef, useState } from "react";
@@ -212,10 +214,12 @@ export function useVaultPropertiesState(
       void (async () => {
         // What another instance is downloading is theirs: it tells us when it is in.
         const missing = versionIdsToFetch(files, cache).filter((id) => !shared.fetching.has(id));
-        for (const id of missing) shared.fetching.add(id);
+        const { fetching } = shared;
+        for (const id of missing) fetching.add(id);
+        let bad = false;
         try {
           for (const chunk of chunkIds(missing)) {
-            if (cancelled) return;
+            if (shared.rows !== cache || !shared.subs.size) return;
             const { data, error } = await (client.from("versions") as any)
               .select("id,file_id,properties")
               .in("id", chunk);
@@ -232,26 +236,26 @@ export function useVaultPropertiesState(
             }
           }
         } catch {
-          if (cancelled || shared.vaultId !== vaultId) return;
           // Keep whatever map is already showing (same vault); a first-load
           // failure stays null so search uses filename-only matching. Said, so
           // nobody waits for it.
-          shared.failed = true;
-          setFailed(true);
-          tell();
-          return;
+          bad = true;
         } finally {
-          for (const id of missing) shared.fetching.delete(id);
+          for (const id of missing) fetching.delete(id);
+          if (missing.length && shared.rows === cache) {
+            shared.failed = bad;
+            tell();
+          }
         }
-        if (cancelled || shared.vaultId !== vaultId) return;
+        if (bad || cancelled || shared.rows !== cache) return;
         // Drop cached versions no longer referenced (superseded by a newer
         // check-in, or the file was deleted) so the cache tracks the vault.
         const live = new Set(files.map((f) => f.latest_version_id).filter(Boolean) as string[]);
         for (const id of cache.keys()) if (!live.has(id) && !shared.fetching.has(id)) cache.delete(id);
+        if (!ready(files)) return;
         shared.failed = false;
         setFailed(false);
-        if (ready(files)) setPropsMap(buildPropertiesMap(files, cache));
-        if (missing.length) tell();
+        setPropsMap(buildPropertiesMap(files, cache));
       })();
     }, delay);
 

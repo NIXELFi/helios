@@ -111,6 +111,11 @@ export async function linkItem(c: SupabaseClient, itemId: string, txnId: number 
 
 // ---- reimbursements
 
+/** Best effort: a file left over in the private bucket is no reason to say that something failed. */
+const dropFiles = async (c: SupabaseClient, paths: string[]): Promise<void> => {
+  try { await c.storage.from("receipts").remove(paths); } catch { /* it stays */ }
+};
+
 export async function requestReimbursement(c: SupabaseClient, r: {
   amount_cents: number; reason: string; date: string | null; project_id: string | null; subteam_id: string | null; item_id: string | null;
 }): Promise<number> {
@@ -119,10 +124,9 @@ export async function requestReimbursement(c: SupabaseClient, r: {
   })) as number;
 }
 export async function withdrawReimbursement(c: SupabaseClient, r: ReimbursementWithReceipts): Promise<void> {
-  if (r.reimbursement_receipts.length) {
-    await c.storage.from("receipts").remove(r.reimbursement_receipts.map((x) => x.object_path));
-  }
+  // The request first: once an exec has looked it is refused, and then its receipts must still be there.
   unwrap(await F(c).rpc("withdraw_reimbursement", { p_id: r.id }));
+  if (r.reimbursement_receipts.length) await dropFiles(c, r.reimbursement_receipts.map((x) => x.object_path));
 }
 export async function decideReimbursement(c: SupabaseClient, id: number, decision: "approve" | "deny", note = ""): Promise<void> {
   unwrap(await F(c).rpc("decide_reimbursement", { p_id: id, p_decision: decision, p_note: note }));
@@ -156,18 +160,31 @@ export async function deleteReimbursement(c: SupabaseClient, r: ReimbursementWit
 export const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
 export const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
 
-/** Upload receipt files for a reimbursement (the owner while it's being reviewed, or an exec). */
-export async function uploadReceipts(c: SupabaseClient, reimbursementId: number, files: File[]): Promise<void> {
+/**
+ * Upload receipt files for a reimbursement (the owner while it's being reviewed, or an exec).
+ * All are looked at before the first goes. `stored` is told of each that arrived, so that
+ * after a failure only the rest is sent again.
+ */
+export async function uploadReceipts(c: SupabaseClient, reimbursementId: number, files: File[], stored?: (f: File) => void): Promise<void> {
   for (const f of files) {
     if (!RECEIPT_TYPES.includes(f.type)) throw new Error(`${f.name}: receipts must be a photo or a PDF`);
     if (f.size > RECEIPT_MAX_BYTES) throw new Error(`${f.name} is over 10 MB`);
+  }
+  for (const f of files) {
     const safe = f.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "receipt";
     const path = `${reimbursementId}/${crypto.randomUUID().slice(0, 8)}-${safe}`;
     const up = await c.storage.from("receipts").upload(path, f, { contentType: f.type, upsert: false });
     if (up.error) throw new Error(`${f.name}: ${up.error.message}`);
-    unwrap(await F(c).from("reimbursement_receipts").insert({
+    const row = await F(c).from("reimbursement_receipts").insert({
       reimbursement_id: reimbursementId, object_path: path, file_name: f.name, content_type: f.type, size_bytes: f.size,
-    }));
+    });
+    if (row.error) {
+      // Refused, or only its answer was lost? A file without its row is never seen again, so it goes.
+      const there = await F(c).from("reimbursement_receipts").select("object_path").eq("object_path", path);
+      if (!there.error && !there.data?.length) await dropFiles(c, [path]);
+      if (!there.data?.length) unwrap(row);
+    }
+    stored?.(f);
   }
 }
 /**
@@ -294,8 +311,17 @@ export async function documentUrl(c: SupabaseClient, path: string): Promise<stri
 // ---- budget breakdown (anyone, in their scope)
 
 export interface BudgetShare { bucket: "spent" | "committed" | "planned"; source: "part" | "ledger"; ref: string; on_date: string | null; label: string; cents: number; txn_id: number | null; item_id: string | null }
-export const fetchBudgetDetail = async (c: SupabaseClient, projectId: string | null, subteamIds: string[]): Promise<BudgetShare[]> =>
-  unwrap(await c.schema("purchasing").rpc("budget_detail", { p_project: projectId, p_subteams: subteamIds }));
+const BUCKET_ORDER = { spent: 0, committed: 1, planned: 2 } as const;
+/**
+ * In pages, so more than the API gives at once is all there. Asked for in an
+ * order without ties (a page must not start in another one), then put in the
+ * order it is read in: by bucket, the newest first.
+ */
+export async function fetchBudgetDetail(c: SupabaseClient, projectId: string | null, subteamIds: string[]): Promise<BudgetShare[]> {
+  const rows = await allRows<BudgetShare>(() => c.schema("purchasing").rpc("budget_detail", { p_project: projectId, p_subteams: subteamIds })
+    .order("bucket").order("on_date").order("source").order("ref").order("item_id").order("txn_id").order("label").order("cents"));
+  return rows.sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] || (a.on_date === b.on_date ? 0 : !a.on_date ? 1 : !b.on_date ? -1 : a.on_date < b.on_date ? 1 : -1));
+}
 
 /** What restore_ledger() reports back. */
 export interface RestoreResult {

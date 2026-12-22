@@ -35,6 +35,7 @@ const VALUE_LABELS = new Set<string>([
   // agora: cars, subteams, accounts, saved views, column names from data
   "agora/PartsPage.tsx|l",
   "agora/books/LedgerPage.tsx|l",
+  "agora/books/LedgerPage.tsx|s.name",
   "agora/books/LoosePage.tsx|accountName(x)",
   "agora/budgets/BudgetsPage.tsx|p.car_code",
   "agora/sheet/SheetPage.tsx|HEADS[c.key] ?? c.label",

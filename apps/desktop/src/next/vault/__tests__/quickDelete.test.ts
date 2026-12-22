@@ -66,6 +66,29 @@ describe("delete from the menu", () => {
     expect(b.openLine).toHaveBeenCalled();
     expect(deleteFiles).not.toHaveBeenCalled();
   });
+  it("does not open the question over a file picked while it looked, and offers it instead", async () => {
+    const v = vault({ a: st() });
+    h.now = v;
+    let ids = new Set(["a"]);
+    const { b, deleteFiles } = browser(v, (async () => { ids = new Set(["b"]); return [{ parentFileId: "asm" }]; }) as never);
+    (b as { selNow?: () => ReadonlySet<string> }).selNow = () => ids;
+    await deleteOrAsk(b, ["a"]);
+    expect(b.openLine).not.toHaveBeenCalled();
+    expect(deleteFiles).not.toHaveBeenCalled();
+    const note = (b.say as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    expect(note.text).toContain("a.SLDPRT");
+    expect(note.action.label).toBe("Delete...");
+    note.action.run();
+    expect(b.openLine).toHaveBeenCalledWith({ kind: "delete", ids: ["a"] });
+  });
+  it("still asks when the selection is what it was", async () => {
+    const v = vault({ a: st() });
+    h.now = v;
+    const { b } = browser(v, (async () => [{ parentFileId: "asm" }]) as never);
+    (b as { selNow?: () => ReadonlySet<string> }).selNow = () => new Set(["a"]);
+    await deleteOrAsk(b, ["a"]);
+    expect(b.openLine).toHaveBeenCalledWith({ kind: "delete", ids: ["a"] });
+  });
 });
 
 describe("review fixes", () => {

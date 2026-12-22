@@ -133,6 +133,22 @@ describe("importers", () => {
     expect(plan.extra).toEqual([expect.objectContaining({ account_id: 3, amount_cents: -9650, transfer_group: "g1" })]);
   });
 
+  it("square: a refund brings its fee back, or costs one, as the file says", () => {
+    const amounts = (head: string, ...rows: string[]) => parseSquare(parseCsv([head, ...rows].join("\n"))).map((l) => [l.type, l.amount_cents]);
+    const full = "Date,Total Collected,Fees,Net Total,Transaction ID,Event Type";
+    expect(amounts(full, "2026-09-02,$50.00,-$1.75,$48.25,T1,Payment", "2026-09-09,-$50.00,$1.75,-$48.25,T2,Refund")).toEqual([["Payment", 5000], ["Fee", -175], ["Refund", -5000], ["Fee", 175]]);
+    // the net says which way it went, whatever sign the fee is written with
+    expect(amounts(full, "2026-09-09,-$50.00,-$1.75,-$48.25,T2,Refund")).toEqual([["Refund", -5000], ["Fee", 175]]);
+    expect(amounts(full, "2026-09-09,-$50.00,$1.75,-$51.75,T2,Refund")).toEqual([["Refund", -5000], ["Fee", -175]]);
+    expect(amounts(full, "2026-09-02,$50.00,$1.75,$48.25,T1,Payment")).toEqual([["Payment", 5000], ["Fee", -175]]);
+    // no fee, no line
+    expect(amounts(full, "2026-09-09,-$50.00,$0.00,-$50.00,T2,Refund")).toEqual([["Refund", -5000]]);
+    // a net that says something else (a tip, a gift card) is not asked
+    expect(amounts(full, "2026-09-02,$50.00,-$1.75,$40.00,T1,Payment")).toEqual([["Payment", 5000], ["Fee", -175]]);
+    const short = "Date,Total Collected,Fees,Transaction ID,Event Type";
+    expect(amounts(short, "2026-09-02,$50.00,$1.75,T1,Payment", "2026-09-09,-$50.00,$1.75,T2,Refund", "2026-09-10,-$50.00,-$1.75,T3,Refund")).toEqual([["Payment", 5000], ["Fee", -175], ["Refund", -5000], ["Fee", 175], ["Refund", -5000], ["Fee", -175]]);
+  });
+
   it("invoices: vendor spellings are fixed and each invoice finds its one charge", () => {
     expect(normalizeVendor("TPM Breaks", RULES)).toBe("TBM Brakes");
     const inv = parseInvoices(parseCsv(`Vendor,Date,Order #,Total\nTPM Breaks,9/2/2026,T20001,50.58`), RULES);

@@ -13,6 +13,7 @@ import { useSavedAt } from "./useSavedAt";
 import { getVersionWhy, putBackWhy } from "./guards";
 import type { BatchResult } from "../../modules/vault/data/useVaultBatchOps";
 import { nextNum } from "./plan";
+import type { Outcome } from "./services/verbs";
 import { named, refusal } from "./words";
 
 /** `note:<fileId>`: the half typed note belongs to its file. */
@@ -559,7 +560,14 @@ export async function deleteOrAsk(b: Browser, ids: readonly string[]): Promise<v
   }
 }
 async function quickOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
-  const ask = () => b.openLine({ kind: "delete", ids });
+  const before = b.selNow?.();
+  const ask = () => {
+    // Something else was picked during the wait: a question that opens by itself would be read as about that.
+    const now = b.selNow?.();
+    if (!before || !now || (before.size === now.size && [...before].every((id) => now.has(id)))) return b.openLine({ kind: "delete", ids });
+    const name = ids.length === 1 ? (b.v.fileById.get(ids[0]!)?.name ?? "The file") : plural(ids.length, "file");
+    b.say({ text: `${name} ${ids.length === 1 ? "was" : "were"} not deleted. It has to be asked first.`, action: { label: "Delete...", run: () => b.openLine({ kind: "delete", ids }) } });
+  };
   if (quickDeleteWhyNot(b.v, ids) || !b.whereUsed) return ask();
   let used = true;
   try {
@@ -846,6 +854,26 @@ export function NameLine({ kind, parent }: { kind: "folder" | "vault"; parent: s
   );
 }
 
+type Named = { id: string; name: string };
+/** Files a folder question named, and those of them somebody else has. */
+interface Seen { files: readonly Named[]; held: readonly (Named & { who: string })[] }
+const idsOf = (s: Seen) => ({ files: s.files.map((f) => f.id), held: s.held.map((f) => f.id) });
+const nowOf = (b: Browser, now: NonNullable<Outcome["now"]>): Seen => ({ files: now.files, held: now.held.map((l) => ({ ...l, who: b.v.nameOf(l.user) })) });
+
+/** What came into the folder since the question was read. Null: nothing. */
+function cameIn(seen: Seen, now: Seen): string | null {
+  const had = idsOf(seen);
+  const files = now.files.filter((f) => !had.files.includes(f.id));
+  const held = now.held.filter((f) => !had.held.includes(f.id));
+  if (!files.length && !held.length) return null;
+  return [
+    files.length ? `${files.length <= 2 ? files.map((f) => f.name).join(" and ") : plural(files.length, "file")} ${files.length === 1 ? "was" : "were"} added since.` : null,
+    ...held.slice(0, 3).map((h) => `${h.who} checked ${h.name} out since.`),
+    held.length > 3 ? `${held.length - 3} more were checked out too.` : null,
+    "Nothing was deleted. Look at it again, then delete it as it is now.",
+  ].filter(Boolean).join(" ");
+}
+
 export function FolderDeleteLine({ folder }: { folder: import("../../modules/vault/data/types").Folder }) {
   const b = useBrowser();
   const s = useSend();
@@ -853,6 +881,9 @@ export function FolderDeleteLine({ folder }: { folder: import("../../modules/vau
   const risk = riskOf(b.v, files);
   const held = risk.held;
   const kept = keptOf(risk);
+  const now: Seen = { files, held: held.map((h) => ({ id: h.file.id, name: h.file.name, who: h.who })) };
+  // What it said when it opened, or when it last asked again: only that is agreed to.
+  const [seen, setSeen] = useState(now);
   return (
     <ReachLine
       commit={held.length ? "Delete folder..." : WORDS.moveToTrash.replace("...", "")}
@@ -862,8 +893,20 @@ export function FolderDeleteLine({ folder }: { folder: import("../../modules/vau
       testId="delete-folder-confirm"
       onClose={() => b.openLine(null)}
       onCommit={async () => {
-        if (held.length) return b.setAsk({ kind: "deleteHeld", ids: files.map((f) => f.id), folder, held, kept });
-        const r = await s.send(() => b.v.verbs.deleteFolder(folder.id));
+        const more = cameIn(seen, now);
+        if (more) {
+          setSeen(now);
+          return s.setError(more);
+        }
+        if (held.length) return b.setAsk({ kind: "deleteHeld", ids: idsOf(seen).files, folder, held, kept });
+        const r = await s.send(() => b.v.verbs.deleteFolder(folder.id, idsOf(seen)));
+        if (r.now) {
+          const to = nowOf(b, r.now);
+          setSeen(to);
+          s.setError(cameIn(seen, to) ?? r.text);
+          if (to.held.length) b.setAsk({ kind: "deleteHeld", ids: idsOf(to).files, folder, held: to.held.map((h) => ({ file: h, who: h.who })), kept });
+          return;
+        }
         if (!r.ok) return s.setError(r.text);
         b.openLine(null);
         b.say(folderUndo(b, folder, kept));
@@ -1059,7 +1102,13 @@ function HeldAsk({ a }: { a: Extract<Ask, { kind: "deleteHeld" }> }) {
       onClose={() => b.setAsk(null)}
       onConfirm={async () => {
         if (a.folder) {
-          const r = await s.send(() => b.v.verbs.deleteFolder(a.folder!.id));
+          const seen: Seen = { files: a.ids.map((id) => ({ id, name: b.v.fileById.get(id)?.name ?? "A file" })), held: a.held.map((h) => ({ id: h.file.id, name: h.file.name, who: h.who })) };
+          const r = await s.send(() => b.v.verbs.deleteFolder(a.folder!.id, idsOf(seen)));
+          if (r.now) {
+            const to = nowOf(b, r.now);
+            b.setAsk({ ...a, ids: idsOf(to).files, held: to.held.map((h) => ({ file: h, who: h.who })) });
+            return s.setError(cameIn(seen, to) ?? r.text);
+          }
           if (!r.ok) return s.setError(r.text);
           b.setAsk(null);
           b.openLine(null);

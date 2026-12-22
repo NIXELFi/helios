@@ -12,6 +12,7 @@ import { runsInSession, type SessionWindow } from "../components/SessionSummary"
 import type { SyncState } from "../components/SyncPill";
 import type { Pending, PendingAction } from "../components/pending";
 import { deleteSharedRun, fetchSharedRuns, fetchSharedTelemetry, pushRuns, telemetryToKeep } from "../lib/share";
+import { mergeRuns } from "../lib/mergeRuns";
 import { simError, simInfo } from "../lib/toast";
 import { readRunTelemetry, simImportRun, simLaunch, simListRuns, simStatus, simTelemetryPath,
   fmtTime, runBest,
@@ -209,15 +210,12 @@ export function useSimCenter({ active, client, driver, onSession, labelJoin = " 
    * By run id, and local first on purpose: the same run is on this disk AND
    * in the team archive once it has been pushed, and the local one is the one
    * with files behind it -- it can be replayed and opened in Logs, and its
-   * shared twin cannot.
+   * shared twin cannot (see mergeRuns for one whose files are not whole).
    */
   /** The merged list, for callbacks that must not close over a stale copy. */
   const allRunsRef = useRef<SimRun[]>([]);
   const allRuns = useMemo(() => {
-    const byId = new Map<string, SimRun>();
-    for (const r of shared) byId.set(r.runId, r);
-    for (const r of runs) byId.set(r.runId, r);
-    const merged = [...byId.values()];
+    const merged = mergeRuns(runs, shared);
     allRunsRef.current = merged;
     return merged;
   }, [runs, shared]);

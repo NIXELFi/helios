@@ -5,6 +5,7 @@ import { ModuleBar, useFocusOnShow } from "../shell";
 import { markNotificationsRead, type Notification } from "../../modules/purchasing/lib/api";
 import type { PageProps } from "./View";
 import { act } from "./act";
+import { partDraft, useDrafts } from "./drafts";
 import { Frame } from "./parts/Frame";
 import { PartPane } from "./requests/PartPane";
 import { EditRequest } from "./requests/RequestForm";
@@ -38,7 +39,8 @@ export function NewsPage({ a, go, stale, shown, setShown }: PageProps) {
     { id: "i", head: "", width: 20, cell: (x) => <span className="nx-q"><Icon as={ICON.find(([re]) => re.test(x.kind))?.[1] ?? IconBell} /></span> },
     { id: "t", head: "What", width: "flex", min: 160, cell: (x) => <Two a={noticeText(x)} strong={x.read_at === null} b={dateText(x.created_at, { time: dayDiff(x.created_at) > -7 })} /> },
   ], []);
-  const edit = ui.edit && item && ui.edit === item.id ? item : null;
+  const drafts = useDrafts();
+  const edit = item && (ui.edit === item.id || drafts.has(partDraft(item.id))) ? item : null;
   return (
     <>
       <ModuleBar title="News" sub={stale ?? (unread ? `${unread} new` : plural(a.pur.notifications.length, "message"))} commands={<Button why={a.off ?? (unread ? null : "Nothing new")} onClick={() => void act("news", () => markNotificationsRead(a.client), { quiet: true })}>Mark all read</Button>} filter={{ value: q, onChange: setQ, placeholder: "Filter news", onLeave: () => listRef.current?.focus() }} inspector={{ shown: shown && !!(edit ?? n), onChange: setShown }} />

@@ -10,9 +10,11 @@ import { whereLabel } from "../../../modules/purchasing/finance/views/shared";
 import { accountName } from "../model/accounts";
 import { today } from "../../../modules/purchasing/lib/dates";
 import type { PageProps } from "../View";
+import { filtersOfView } from "../place";
 import { errText, say, useSaving } from "../act";
+import { lineDraft, useDrafts } from "../drafts";
 import { Frame } from "../parts/Frame";
-import { Tile, Two } from "../parts/bits";
+import { NotSaved, Tile, Two } from "../parts/bits";
 import { StepLine, StripHead, WeekBars, byWeek, type Point } from "../parts/charts";
 import { signedMoney, txnIcon } from "../model/words";
 import { NewLine, TxnPane, kindName } from "./TxnPane";
@@ -23,17 +25,12 @@ const weekOf = (d: string) => { const x = new Date(`${d}T00:00:00`); x.setDate(x
 export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageProps) {
   const listRef = useRef<DataListHandle>(null);
   const saving = useSaving();
-  const [f, setF] = useState<LedgerFilters>(NO_LEDGER_FILTERS);
+  const drafts = useDrafts();
+  const [f, setF] = useState<LedgerFilters>(() => filtersOfView(place.view) ?? NO_LEDGER_FILTERS);
   const [adding, setAdding] = useState(false);
   const set = (p: Partial<LedgerFilters>) => setF((x) => ({ ...x, ...p }));
-  // Sent from a budget line: its subteam's lines.
-  const came = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!place.view?.startsWith("team:") || came.current === place.view) return;
-    came.current = place.view;
-    const [, car, team] = place.view.split(":");
-    setF({ ...NO_LEDGER_FILTERS, car: car ?? "", subteam: team ?? "" });
-  }, [place.view]);
+  // Sent from a budget line or a balance: its lines.
+  useEffect(() => { const to = filtersOfView(place.view); if (to) setF(to); }, [place.view]);
   const { fin, pur } = a;
   const running = useMemo(() => anchoredRunning(fin.txns, fin.accounts, fin.balances), [fin.txns, fin.accounts, fin.balances]);
   const evidence = useMemo(() => allEvidence(fin, pur.items, whereLabel(pur)), [fin, pur]);
@@ -69,20 +66,20 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
 
   const columns = useMemo<Column<Txn>[]>(() => [
     { id: "t", head: "", width: 40, cell: (x) => { const code = x.txn_allocations.length === 1 ? pur.subteams.find((s) => s.id === x.txn_allocations[0]!.subteam_id)?.code : undefined; return x.kind === "transfer" || !code ? <Tile icon={txnIcon(x)} /> : <Tile code={code} />; } },
-    { id: "what", head: "What", width: "flex", min: 150, cell: (x) => <Two a={x.vendor || x.description || "No description"} b={[dateText(x.date), x.kind === "check" ? `check ${x.reference ?? ""}${x.cleared_date ? "" : ", not cashed"}`.trim() : x.kind !== "charge" ? kindName(x.kind).toLowerCase() : x.vendor && x.description !== x.vendor ? x.description : null, x.status === "expected" ? "expected" : null].filter(Boolean).join(", ")} /> },
+    { id: "what", head: "What", width: "flex", min: 150, cell: (x) => <Two a={x.vendor || x.description || "No description"} b={drafts.has(lineDraft(x.id)) ? <NotSaved /> : [dateText(x.date), x.kind === "check" ? `check ${x.reference ?? ""}${x.cleared_date ? "" : ", not cashed"}`.trim() : x.kind !== "charge" ? kindName(x.kind).toLowerCase() : x.vendor && x.description !== x.vendor ? x.description : null, x.status === "expected" ? "expected" : null].filter(Boolean).join(", ")} /> },
     { id: "sub", head: "Subteam", width: 148, winWidth: 162, hideBelow: 560, cell: (x) => (x.txn_allocations.length > 1 ? <span className="nx-ag-sub">{x.txn_allocations.slice(0, 4).map((y, k) => <SubteamGlyph key={k} code={pur.subteams.find((s) => s.id === y.subteam_id)?.code} />)}<span className="nx-q">{plural(x.txn_allocations.length, "share")}</span></span> : x.txn_allocations[0] ? <span className="nx-cut">{pur.subteams.find((s) => s.id === x.txn_allocations[0]!.subteam_id)?.name}</span> : isSpend(x) && x.status === "posted" ? <span className="nx-b5">None yet</span> : null) },
     { id: "cat", head: "Category", width: 124, hideBelow: 780, cell: (x) => <span className={`nx-cut ${x.category === "Needs category" ? "nx-b5" : "nx-q"}`}>{x.category}</span> },
     { id: "acc", head: "Account", width: 120, hideBelow: 990, cell: (x) => <span className="nx-q nx-cut">{fin.accounts.find((y) => y.id === x.account_id)?.name}</span> },
     { id: "doc", head: "", headTip: "Papers and parts attached", width: 20, hideBelow: 640, align: "end", cell: (x) => <span className="nx-q nx-s12" data-tip={papers.get(x.id) ? plural(papers.get(x.id)!, "paper or part", "papers or parts") : undefined}>{papers.get(x.id) ?? ""}</span> },
     { id: "amt", head: "Amount", width: 104, winWidth: 114, align: "end", cell: (x) => (saving.has(`t:${x.id}`) ? <span className="nx-q">Saving</span> : <span className={`nx-num ${x.amount_cents > 0 && x.kind !== "transfer" ? "nx-okc" : ""}`}>{needsAttention(x) && <i className="nx-ag-dot" data-tip={x.needs_review ? `Flagged: ${x.review_note || "no reason"}` : "Needs a category or a subteam"} />}{signedMoney(x.amount_cents)}</span>) },
     { id: "bal", head: "Balance", headTip: "Its account after this line", width: 104, winWidth: 114, align: "end", hideBelow: 700, cell: (x) => <span className="nx-q nx-num">{moneyText(running.get(x.id))}</span> },
-  ], [pur.subteams, fin.accounts, papers, running, saving]);
+  ], [pur.subteams, fin.accounts, papers, running, saving, drafts]);
 
   const spend = rows.filter((x) => isSpend(x) || x.kind === "credit").reduce((s, x) => s - x.amount_cents, 0);
   const income = rows.filter((x) => x.kind === "deposit").reduce((s, x) => s + x.amount_cents, 0);
   const on = JSON.stringify({ ...f, q: "" }) !== JSON.stringify({ ...NO_LEDGER_FILTERS, q: "" });
   const head = (label: string, live: boolean, items: () => MenuItem[]) => <button type="button" className={`nx-cmd nx-ag-fc${live ? " nx-on" : ""}`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, items(), { label })}>{label}<Icon as={IconSelector} size={12} /></button>;
-  const opt = (k: keyof LedgerFilters, any: string, xs: [string, string][]): MenuItem[] => [{ label: any, checked: !f[k], run: () => set({ [k]: "" }) }, "-", ...xs.map(([v, l]): MenuItem => ({ label: l, checked: f[k] === v, run: () => set({ [k]: v }) }))];
+  const opt = (k: "account" | "car" | "category", any: string, xs: [string, string][]): MenuItem[] => [{ label: any, checked: !f[k], run: () => set({ [k]: "" }) }, "-", ...xs.map(([v, l]): MenuItem => ({ label: l, checked: f[k] === v, run: () => set({ [k]: v }) }))];
   const exportCsv = async () => {
     const csv = toCsv(ledgerRows(rows, (id) => fin.accounts.find((x) => x.id === id)?.name ?? "", running, whereLabel(pur)));
     try { if (await saveCsv(`sdm-ledger-${today()}.csv`, csv)) say(`Saved ${plural(rows.length, "line")}.`); } catch (e) { say(`The file could not be saved. ${errText(e)}`, "error"); }
@@ -107,7 +104,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
             <div className="nx-ag-fb">
               {head(one ? accountName(one) : "All accounts", !!f.account, () => opt("account", "All accounts", fin.accounts.map((x) => [String(x.id), accountName(x)])))}
               {head(f.car === "team" ? "Whole team" : f.car === "unassigned" ? "No subteam yet" : pur.projects.find((p) => p.id === f.car)?.car_code ?? "Both cars", !!f.car, () => opt("car", "Both cars", [...pur.projects.map((p): [string, string] => [p.id, p.car_code]), ["team", "Whole team"], ["unassigned", "No subteam yet"]]))}
-              {head(pur.subteams.find((s) => s.id === f.subteam)?.name ?? "All subteams", !!f.subteam, () => opt("subteam", "All subteams", pur.subteams.map((s) => [s.id, s.name])))}
+              {head(f.subteams.length > 1 ? plural(f.subteams.length, "subteam") : pur.subteams.find((s) => s.id === f.subteams[0])?.name ?? "All subteams", !!f.subteams.length, () => [{ label: "All subteams", checked: !f.subteams.length, run: () => set({ subteams: [] }) }, "-", ...pur.subteams.map((s): MenuItem => ({ label: s.name, checked: f.subteams.includes(s.id), run: () => set({ subteams: [s.id] }) }))])}
               {head(f.category || "All categories", !!f.category, () => opt("category", "All categories", fin.categories.map((c) => [c.name, c.name])))}
               <button type="button" className={`nx-cmd nx-ag-fc${f.start || f.end ? " nx-on" : ""}`} aria-haspopup="true" onClick={(e) => openPopover(e.currentTarget, () => <DatesPop start={f.start} end={f.end} onChange={(start, end) => set({ start, end })} />, { label: "Dates", width: 300, align: "start" })}>{dates}<Icon as={IconSelector} size={12} /></button>
               {head(f.attention ? "Needs something" : "Everything", f.attention, () => [{ label: "Everything", checked: !f.attention, run: () => set({ attention: false }) }, { label: "Needs something", checked: f.attention, run: () => set({ attention: true }) }])}
@@ -135,7 +132,7 @@ export function LedgerPage({ a, place, go, cold, stale, shown, setShown }: PageP
   );
 }
 
-function DatesPop({ start, end, onChange }: { start: string; end: string; onChange: (start: string, end: string) => void }) {
+export function DatesPop({ start, end, onChange }: { start: string; end: string; onChange: (start: string, end: string) => void }) {
   const [s, setS] = useState(start);
   const [e, setE] = useState(end);
   return (

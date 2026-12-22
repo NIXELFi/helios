@@ -62,10 +62,36 @@ pub fn show<R: Runtime>(window: &WebviewWindow<R>) {
 
 /// Write the current size/position now (the updater's restart and a hard
 /// exit never reach the plugin's own save at exit).
+///
+/// Main thread only (see `save_from_elsewhere`): the plugin holds its lock while
+/// it asks the main thread about the window, and its handler for a move or a
+/// resize waits for that lock on the main thread. From another thread the two
+/// can wait for each other for good.
 pub fn save<R: Runtime>(app: &tauri::AppHandle<R>) {
     use tauri_plugin_window_state::AppHandleExt;
     let _ = app.save_window_state(saved_flags());
     keep_maximized(app);
+}
+
+/// `save` for any other thread. Waits a moment for it: a window that is stuck
+/// does not keep Helios from quitting.
+pub fn save_from_elsewhere<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let asked = app.run_on_main_thread(move || {
+        save(&handle);
+        let _ = done.send(());
+    });
+    if asked.is_ok() {
+        let _ = wait.recv_timeout(std::time::Duration::from_millis(1000));
+    }
+}
+
+/// The page keeps the window's place before an update installs (use-updater.ts).
+/// Not `async`: a plain command runs on the main thread, which `save` needs.
+#[tauri::command]
+pub fn keep_window_place(app: tauri::AppHandle) {
+    save(&app);
 }
 
 /// Never shown since it was restored maximised (a `--hidden` autostart quit from
@@ -130,7 +156,9 @@ fn fit_on_screen<R: Runtime>(window: &WebviewWindow<R>) {
         .and_then(|p| monitors.iter().position(|m| m.position() == p.position()))
         .unwrap_or(0);
     let now = Rect { x: pos.x, y: pos.y, w: outer.width, h: outer.height };
-    let Some(to) = fit(now, &areas, primary_idx) else {
+    // The biggest scale here: a window hidden until now may not know its screen yet.
+    let scale = monitors.iter().map(|m| m.scale_factor()).fold(1.0, f64::max);
+    let Some(to) = fit(now, &areas, primary_idx, (BORDER * scale).ceil() as u32) else {
         return;
     };
     if (to.w, to.h) != (now.w, now.h) {
@@ -169,9 +197,15 @@ impl Rect {
 const GRAB_W: i64 = 160;
 const GRAB_H: u32 = 32;
 
+/// What a window may stick out of the work area on each side, at 100 percent.
+/// Windows draws an invisible border around it to resize it by, so one snapped
+/// to half the screen is a little bigger than that half.
+const BORDER: f64 = 16.0;
+
 /// Where the window (outer rect) should go so it is on a screen and no bigger
-/// than it, or None to leave it. `areas` are the monitors' work areas.
-pub fn fit(win: Rect, areas: &[Rect], primary_idx: usize) -> Option<Rect> {
+/// than it, or None to leave it. `areas` are the monitors' work areas, `border`
+/// is what it may stick out on each side.
+pub fn fit(win: Rect, areas: &[Rect], primary_idx: usize, border: u32) -> Option<Rect> {
     if areas.is_empty() || win.w == 0 || win.h == 0 {
         return None;
     }
@@ -192,11 +226,11 @@ pub fn fit(win: Rect, areas: &[Rect], primary_idx: usize) -> Option<Rect> {
     } else {
         areas[primary_idx.min(areas.len() - 1)]
     };
-    let w = win.w.min(target.w);
-    let h = win.h.min(target.h);
-    if reachable && (w, h) == (win.w, win.h) {
+    if reachable && win.w <= target.w + 2 * border && win.h <= target.h + 2 * border {
         return None;
     }
+    let w = win.w.min(target.w);
+    let h = win.h.min(target.h);
     Some(Rect {
         x: target.x + (target.w - w) as i32 / 2,
         y: target.y + (target.h - h) as i32 / 2,
@@ -214,37 +248,55 @@ mod tests {
 
     #[test]
     fn leaves_a_window_that_fits() {
-        assert_eq!(fit(Rect { x: 100, y: 50, w: 1000, h: 600 }, &[LAPTOP], 0), None);
+        assert_eq!(fit(Rect { x: 100, y: 50, w: 1000, h: 600 }, &[LAPTOP], 0, 0), None);
     }
 
     #[test]
     fn first_launch_on_a_small_screen_fits_and_centres() {
-        let got = fit(Rect { x: -117, y: -136, w: 1600, h: 1000 }, &[LAPTOP], 0).unwrap();
+        let got = fit(Rect { x: -117, y: -136, w: 1600, h: 1000 }, &[LAPTOP], 0, 0).unwrap();
         assert_eq!(got, Rect { x: 0, y: 0, w: 1366, h: 728 });
     }
 
     #[test]
     fn a_monitor_that_is_gone_comes_back_to_the_main_screen() {
-        let got = fit(Rect { x: 2000, y: 100, w: 1200, h: 700 }, &[LAPTOP], 0).unwrap();
+        let got = fit(Rect { x: 2000, y: 100, w: 1200, h: 700 }, &[LAPTOP], 0, 0).unwrap();
         assert_eq!(got, Rect { x: 83, y: 14, w: 1200, h: 700 });
     }
 
     #[test]
     fn stays_on_the_second_monitor_when_it_is_there() {
-        assert_eq!(fit(Rect { x: 2000, y: 100, w: 1200, h: 700 }, &[LAPTOP, RIGHT], 0), None);
+        assert_eq!(fit(Rect { x: 2000, y: 100, w: 1200, h: 700 }, &[LAPTOP, RIGHT], 0, 0), None);
     }
 
     #[test]
     fn title_bar_above_the_screen_counts_as_lost() {
         // Only the bottom of the window shows: it cannot be grabbed.
-        let got = fit(Rect { x: 100, y: -600, w: 1000, h: 700 }, &[LAPTOP], 0).unwrap();
+        let got = fit(Rect { x: 100, y: -600, w: 1000, h: 700 }, &[LAPTOP], 0, 0).unwrap();
         assert_eq!((got.x, got.y), (183, 14));
     }
 
     #[test]
     fn too_big_for_its_screen_is_shrunk_on_that_screen() {
-        let got = fit(Rect { x: 1400, y: 0, w: 3000, h: 1600 }, &[LAPTOP, RIGHT], 0).unwrap();
+        let got = fit(Rect { x: 1400, y: 0, w: 3000, h: 1600 }, &[LAPTOP, RIGHT], 0, 0).unwrap();
         assert_eq!(got, RIGHT);
+    }
+
+    #[test]
+    fn a_window_snapped_to_half_the_screen_stays() {
+        // What Windows gives a snapped window: 7 px (11 at 150 percent) of border left, right and below.
+        for (area, half, edge, border) in [
+            (Rect { x: 0, y: 0, w: 1920, h: 1040 }, 960, 7, 16),
+            (Rect { x: 0, y: 0, w: 2880, h: 1728 }, 1440, 11, 24),
+        ] {
+            for x in [0, half] {
+                let win = Rect { x: x - edge, y: 0, w: (half + 2 * edge) as u32, h: area.h + edge as u32 };
+                assert!(fit(win, &[area], 0, 0).is_some(), "without the border it was moved to the centre");
+                assert_eq!(fit(win, &[area], 0, border), None);
+            }
+        }
+        // As far out as that and more is still too big, and off the screen is still lost.
+        assert!(fit(Rect { x: 0, y: 0, w: 1960, h: 1040 }, &[Rect { x: 0, y: 0, w: 1920, h: 1040 }], 0, 16).is_some());
+        assert!(fit(Rect { x: -967, y: 0, w: 974, h: 1047 }, &[Rect { x: 0, y: 0, w: 1920, h: 1040 }], 0, 16).is_some());
     }
 
     #[test]
@@ -258,6 +310,6 @@ mod tests {
 
     #[test]
     fn no_monitors_means_no_change() {
-        assert_eq!(fit(Rect { x: 0, y: 0, w: 10, h: 10 }, &[], 0), None);
+        assert_eq!(fit(Rect { x: 0, y: 0, w: 10, h: 10 }, &[], 0, 0), None);
     }
 }

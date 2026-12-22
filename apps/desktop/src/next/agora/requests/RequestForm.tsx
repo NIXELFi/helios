@@ -10,10 +10,11 @@ import { normalizeVendor } from "../../../modules/purchasing/finance/importers";
 import type { NewRow } from "../../../modules/purchasing/lib/paste";
 import type { AgoraServices } from "../services";
 import { act, errText, say } from "../act";
-import type { Ui } from "../ui";
+import { draftFor, keepDraft, partDraft } from "../drafts";
+import { setUi, type Ui } from "../ui";
 import { ids, useLost } from "../lost";
 import { putBack, writeParts, wroteBy, type Back } from "../undo";
-import { patchBack } from "../../../modules/purchasing/lib/partCells";
+import { patchBack, withTotal } from "../../../modules/purchasing/lib/partCells";
 import { Slip, type SlipData } from "../parts/bits";
 import { BudgetPick, Field, MoneyText } from "../parts/fields";
 import { nowText } from "../model/words";
@@ -251,6 +252,9 @@ const isWas = (v: string | null): string => (v && v.trim() ? v : "empty");
 export const NOT_SAVED = "Could not look first, so nothing was saved.";
 const PICK = "Say which one stays first";
 
+/** What was typed over a part and not saved: with what the typing began from. */
+interface PartDraft { base: Draft; d: Draft }
+
 /** The fields of a part that exists. On one that waits for votes, the change says it restarts them. */
 export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item; onClose: () => void }) {
   // What is known of the part: the list's row, or what the look before a save answered when that is newer.
@@ -258,8 +262,11 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
   const [seen, setSeen] = useState({ item, approvals: a.pur.approvals });
   if (from !== item) { setFrom(item); setSeen({ item, approvals: a.pur.approvals }); }
   const live = from !== item ? { item, approvals: a.pur.approvals } : seen;
-  const [base0, setBase] = useState<Draft>(() => draftOf(item));
-  const [d0, setD] = useState<Draft>(base0);
+  // Another part was looked at in between: what was typed here is still there.
+  const own = partDraft(item.id);
+  const [kept] = useState(() => draftFor<PartDraft>(own));
+  const [base0, setBase] = useState<Draft>(() => kept?.base ?? draftOf(item));
+  const [d0, setD] = useState<Draft>(kept?.d ?? base0);
   const followed = followDraft(base0, d0, draftOf(live.item));
   if (followed.moved) { setBase(followed.base); setD(followed.d); }
   const { base, d, clash } = followed;
@@ -267,8 +274,13 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { first.current?.focus(); }, []);
-  const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setProblem(null); };
+  // Come back to through the list: the keys stay there.
+  useEffect(() => { if (!kept) first.current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Typing in it opens it for good: typed back to what it was, the fields stay.
+  const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setProblem(null); setUi({ edit: item.id }); };
+  const close = () => { keepDraft(own, null); if (alive.current) onClose(); };
   let patch: Record<string, unknown> = {};
   try { patch = patchOfDraft(base, d, a.pur.vendors); } catch { /* checked below */ }
   const keys = Object.keys(patch);
@@ -276,11 +288,12 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
   const votes = votesOf(live);
   const voted = keys.some((k) => VOTED_FIELDS.has(k));
   const restarts = votes > 0 && voted;
-  useBusy(`agora:edit:${item.id}`, keys.length ? "A request has changes that are not saved" : null);
+  const changed = keys.length > 0 || !!draftProblem(d);
+  useEffect(() => { keepDraft(own, changed ? { base, d } satisfies PartDraft : null); }, [own, changed, JSON.stringify(base), JSON.stringify(d)]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     const bad = draftProblem(d);
     if (bad) { setProblem(bad); return; }
-    if (!keys.length) { onClose(); return; }
+    if (!keys.length) { close(); return; }
     if (clash.length || busy) return;
     setBusy(true);
     setError(null);
@@ -304,15 +317,15 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
       setError(now.clash.length ? "It changed just now. Nothing was saved." : "A vote came in just now. Nothing was saved.");
       return;
     }
-    const sent = patchOfDraft(now.base, now.d, a.pur.vendors);
-    if (!Object.keys(sent).length) { setBusy(false); say(`${fresh.item.title} has that already.`); onClose(); return; }
+    const sent = withTotal(fresh.item, patchOfDraft(now.base, now.d, a.pur.vendors));
+    if (!Object.keys(sent).length) { setBusy(false); say(`${fresh.item.title} has that already.`); close(); return; }
     const back: Back = { item: fresh.item, patch: patchBack(fresh.item, sent), wrote: sent };
     const drops = more > 0 && Object.keys(sent).some((k) => VOTED_FIELDS.has(k));
     const r = await act(item.id, async () => { back.wrote = wroteBy(sent, await updateItem(a.client, item.id, sent)); }, { quiet: true });
     setBusy(false);
-    if (r !== true) { setError(r); return; }
+    if (r !== true) { setError(r); if (!alive.current) say(`${fresh.item.title}: ${r}`, "error"); return; }
     say(`Saved ${now.d.title.trim()}.${drops ? " Its votes start over." : ""}`, "plain", drops ? undefined : { label: "Undo", run: () => void putBack([back], writeParts) });
-    onClose();
+    close();
   };
   const commit = <Button key="s" kind={restarts ? "plain" : "filled"} busy={busy} why={a.off ?? (keys.length ? (clash.length ? PICK : null) : "Nothing changed")} onClick={() => void save().catch((e) => { setBusy(false); setError(errText(e)); })}>{restarts ? "Save and restart the votes" : "Save"}</Button>;
   return (
@@ -325,12 +338,12 @@ export function EditRequest({ a, item, onClose }: { a: AgoraServices; item: Item
         ))}
         {restarts && <p className="nx-b5">Changing this restarts approval, {votes} of {a.rule.required} so far.</p>}
         {error && <p className="nx-danger" role="alert">{error}</p>}
-        <div className="nx-actions">{buttonOrder(commit, <Button key="c" onClick={onClose}>{keys.length ? "Cancel" : "Close"}</Button>)}</div>
+        <div className="nx-actions">{buttonOrder(commit, <Button key="c" onClick={close}>{keys.length ? "Cancel" : "Close"}</Button>)}</div>
       </div>
     }>
       <Stage className="nx-ag-stage" label="Request"><Slip d={{ ...slipOfDraft(d), foot: item.code }} /></Stage>
-      <div className="nx-ag-head nx-ag-formhead"><h2 className="nx-h-obj">Edit</h2><ToolButton icon={IconX} label="Close" onClick={onClose} /></div>
-      <div className="nx-ag-body nx-ag-fields" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else if (modEnter(e)) { if (!busy && !a.off && keys.length && !clash.length && !restarts) void save(); } }}>
+      <div className="nx-ag-head nx-ag-formhead"><h2 className="nx-h-obj">Edit</h2><ToolButton icon={IconX} label="Close" onClick={close} /></div>
+      <div className="nx-ag-body nx-ag-fields" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } else if (modEnter(e)) { if (!busy && !a.off && keys.length && !clash.length && !restarts) void save(); } }}>
         <Fields a={a} d={d} set={set} problem={problem} fixedTeam first={first} />
       </div>
     </Inspector>

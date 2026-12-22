@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModuleId } from "./ModulePicker";
 import { useUpdater } from "../lib/use-updater";
+import { signOutHere } from "@helios/auth";
 import { useHeliosAuth, useConnection, useMyRole, userDisplayName, userSubteam } from "../auth/AuthShell";
 import { useMyDisplayRole } from "../auth/useMyDisplayRole";
 import { useHeliosPresence } from "./useHeliosPresence";
@@ -433,13 +434,7 @@ export function useShellServices() {
   }
 
   async function handleSignOut() {
-    if (!client) return;
-    try {
-      await client.auth.signOut();
-    } catch {
-      // Network failure here is benign — onAuthStateChange will still fire
-      // SIGNED_OUT locally and the UI updates.
-    }
+    if (client) await signOutHere(client);
   }
 
   async function handleDisconnect() {

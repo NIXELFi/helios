@@ -5,7 +5,7 @@ import {
   addItems, addTracking, can, decide, deleteView, detectCarrier, importItems, itemCost, recordOrder,
   deleteItems, moveItems, saveView, setCarSubteam, setStatus, subteamsOfCar, undoOrder, updateItem, type Item, type Priority, type Status, type Subteam,
 } from "../lib/api";
-import { MONEY, NUMERIC, PART_COLUMNS, cellInput, cellText, cellValue, fillPatch, toPatch, type PartColumn } from "../lib/partCells";
+import { MONEY, NUMERIC, PART_COLUMNS, cellInput, cellText, cellValue, fillPatch, toPatch, totalBy, withTotal, type PartColumn } from "../lib/partCells";
 import { canEditPart, statusOptions as statusOptionsFor, whyNotEdit } from "../lib/partRules";
 import { groupNewRows, planPaste, sendPatches } from "../lib/partPaste";
 import { partsAsRows } from "../lib/orders";
@@ -163,9 +163,11 @@ export function PartsView({
   function save(i: Item, key: string, raw: string) {
     const patch = toPatch(key, raw);
     if (!patch) { flash(`"${raw.trim()}" isn't a valid ${COLS.find((c) => c.key === key)?.label.toLowerCase() ?? "value"}. Nothing was changed.`, true); return; }
-    savedPatch.current.set(i.id, { ...savedPatch.current.get(i.id), ...patch });
+    // what was just typed in another cell of this row may not be in `i` yet
+    const at = { ...i, ...savedPatch.current.get(i.id) } as Item, sent = withTotal(at, patch);
+    savedPatch.current.set(i.id, { ...savedPatch.current.get(i.id), ...sent, ...totalBy(at, sent) });
     // a refused save leaves nothing for a fill to copy
-    const p = run("", async () => { try { await updateItem(client, i.id, patch); } catch (e) { savedPatch.current.delete(i.id); throw e; } });
+    const p = run("", async () => { try { await updateItem(client, i.id, sent); } catch (e) { savedPatch.current.delete(i.id); throw e; } });
     pendingSave.current = p;
     return p;
   }
@@ -262,7 +264,7 @@ export function PartsView({
       if (!canEdit(target)) { skipped++; continue; }
       const patch: Record<string, unknown> = {};
       for (let k = c0; k <= c1; k++) Object.assign(patch, fillPatch(from, cols[k]!.key) ?? {});
-      if (Object.keys(patch).length) updates.push({ id: target.id, patch });
+      if (Object.keys(patch).length) updates.push({ id: target.id, patch: withTotal({ ...target, ...savedPatch.current.get(target.id) } as Item, patch) });
     }
     if (!updates.length) { if (skipped) flash(`You can't edit ${skipped === 1 ? "that part" : "those parts"} (approved already, or another subteam's).`, true); return; }
     flash(`Filling ${updates.length} row${updates.length === 1 ? "" : "s"}...`);
@@ -343,7 +345,7 @@ export function PartsView({
     const missed = misses.length ? `${misses.length} value${misses.length === 1 ? "" : "s"} left out (${misses.slice(0, 3).map((m) => `${m.item?.code ?? ""}${m.column ? ` ${m.column}` : ""}: ${m.why.toLowerCase()}`).join("; ")}${misses.length > 3 ? "; ..." : ""}).` : "";
     if (patches.length) {
       void (async () => {
-        const { done, error } = await sendPatches(client, patches);
+        const { done, error } = await sendPatches(client, patches.map((p) => ({ ...p, patch: withTotal(p.item, p.patch) })));
         await reload();
         if (error) flash(`Updated ${done} of ${patches.length} rows, then ${error}`, true);
         else flash(`Updated ${done} row${done === 1 ? "" : "s"}.${missed ? ` ${missed}` : ""}`, !!missed);

@@ -11,7 +11,7 @@ import { nameList, reachedBy, sees, told } from "./model/people";
 import { backOf } from "./model/follow";
 import { whyNotCreate, whyNotDelete, whyNotEdit, type Rights } from "./model/rules";
 import { DUPLICATE_MAX, duplicatePlan, duplicateUndoWhyNot } from "./model/duplicate";
-import { keepDone, useUi, type ReachSpec } from "./state";
+import { dropNudge, flushNudge, keepDone, useUi, type ReachSpec, type Trial } from "./state";
 
 /*
  * Every change to a task goes through here, so one rule holds everywhere: what
@@ -200,10 +200,10 @@ async function save(entries: Entry[], o: ChangeOpts, names: string[]): Promise<b
     else if (e.patch.status) keepDone(e.id, false);
   }
   const before = entries.map((e) => ({ id: e.id, patch: inverse(taskOf(e.id)!, e.patch) }));
-  const co = coOwnersMoved(entries);
+  const co = sharersMoved(entries);
   const run = write(entries);
   const command = pm().undoStack[pm().undoStack.length - 1];
-  if (co.length && command) coOf.set(command, co);
+  if (co.length && command) sharersOf.set(command, co);
   if (!o.quiet) {
     ui().say({
       text: names.length ? `${o.done} ${told(names)}` : o.done,
@@ -222,23 +222,36 @@ async function save(entries: Entry[], o: ChangeOpts, names: string[]): Promise<b
 
 /*
  * A co-owner who is made the owner stops being a co-owner, on the server too. Putting
- * the old owner back would take them off the task, so undo adds them again.
+ * the old owner back would take them off the task, so undo adds them again. The same
+ * for a subteam that shared a task and is made the one that leads it.
  */
-interface CoOwner { id: string; user: string }
-const coOf = new WeakMap<object, CoOwner[]>();
-const coOwnersMoved = (entries: readonly Entry[]): CoOwner[] => entries.flatMap((e) => {
+type Sharer = { id: string; user: string } | { id: string; team: string };
+const sharersOf = new WeakMap<object, Sharer[]>();
+const sharersMoved = (entries: readonly Entry[]): Sharer[] => entries.flatMap((e) => {
   const t = taskOf(e.id);
+  if (!t) return [];
+  const out: Sharer[] = [];
   const to = e.patch.owner_id;
-  return t && to && to !== t.owner_id && ownerIds(t).includes(to) ? [{ id: e.id, user: to }] : [];
+  if (to && to !== t.owner_id && ownerIds(t).includes(to)) out.push({ id: e.id, user: to });
+  const team = e.patch.subteam_id;
+  if (team && team !== t.subteam_id && (t.subteams ?? []).some((s) => s.id === team)) out.push({ id: e.id, team });
+  return out;
 });
-/** Null, or why somebody is still missing. Call it when the old owner is back. */
-async function coOwnersBack(list: readonly CoOwner[], undone: (id: string) => boolean): Promise<string | null> {
-  for (const { id, user } of list) {
-    const t = taskOf(id);
-    if (!t || !undone(id) || ownerIds(t).includes(user)) continue;
-    if (!(await pm().addTaskOwner(id, user))) return `Undone, but ${personName(user)} is not on ${t.title} any more. ${said()}`;
+/** Null, or who is still missing and why. Call it when the old owner or subteam is back. */
+async function sharersBack(list: readonly Sharer[], undone: (id: string) => boolean): Promise<string | null> {
+  const bad: string[] = [];
+  for (const x of list) {
+    const t = taskOf(x.id);
+    if (!t || !undone(x.id)) continue;
+    if ("user" in x) {
+      if (ownerIds(t).includes(x.user)) continue;
+      if (!(await pm().addTaskOwner(x.id, x.user))) bad.push(`Undone, but ${personName(x.user)} is not on ${t.title} any more. ${said()}`);
+    } else {
+      if ((t.subteams ?? []).some((s) => s.id === x.team)) continue;
+      if (!(await pm().addTaskSubteam(x.id, x.team))) bad.push(`Undone, but ${pm().subteams.find((s) => s.id === x.team)?.name ?? "the other subteam"} no longer shares ${t.title}. ${said()}`);
+    }
   }
-  return null;
+  return bad.length ? `${bad[0]}${bad.length > 1 ? ` ${bad.length - 1} more did not come back either.` : ""}` : null;
 }
 
 function inverse(t: TaskRow, patch: Partial<TaskRow>): Partial<TaskRow> {
@@ -258,12 +271,12 @@ export function remember(entries: Entry[]): { wrote: () => void; undo: () => Pro
     const t = taskOf(e.id);
     return t ? [{ id: e.id, patch: inverse(t, e.patch) }] : [];
   });
-  const co = coOwnersMoved(entries);
+  const co = sharersMoved(entries);
   let command: PmCommand | null = null;
   return {
     wrote: () => {
       command = pm().undoStack[pm().undoStack.length - 1] ?? null;
-      if (co.length && command) coOf.set(command, co);
+      if (co.length && command) sharersOf.set(command, co);
     },
     undo: async () => {
       if (offlineNow()) return "Not undone. The server cannot be reached.";
@@ -278,9 +291,9 @@ export function remember(entries: Entry[]): { wrote: () => void; undo: () => Pro
       if (named) {
         const { applied, skipped, saved } = pm().replay("undo", named);
         if (!applied) return "Changed since, so it was left alone.";
-        return (await saved) ? coOwnersBack(co, (id) => !skipped.some((s) => s.id === id)) : `Not undone. ${said()}`;
+        return (await saved) ? sharersBack(co, (id) => !skipped.some((s) => s.id === id)) : `Not undone. ${said()}`;
       }
-      return (await pm().applyTaskPatches(still, { withHistory: false })) ? coOwnersBack(co, (id) => still.some((s) => s.id === id)) : `Not undone. ${said()}`;
+      return (await pm().applyTaskPatches(still, { withHistory: false })) ? sharersBack(co, (id) => still.some((s) => s.id === id)) : `Not undone. ${said()}`;
     },
   };
 }
@@ -335,7 +348,7 @@ export async function undoThing(u: ThingUndo): Promise<void> {
   }
 }
 
-function undoChange(entries: Entry[], before: Entry[], command: unknown, co: readonly CoOwner[]) {
+function undoChange(entries: Entry[], before: Entry[], command: unknown, co: readonly Sharer[]) {
   const go = async (): Promise<void | string> => {
     if (!ready()) return "The server cannot be reached. Nothing was changed.";
     for (const e of before) keepDone(e.id, false);
@@ -349,7 +362,7 @@ function undoChange(entries: Entry[], before: Entry[], command: unknown, co: rea
     if (still.length === 0) return "Changed since, so it was left alone.";
     ui().say({ text: "Changing back." });
     if (!(await pm().applyTaskPatches(still, { withHistory: false }))) return notUndone();
-    const missing = await coOwnersBack(co, (id) => still.some((s) => s.id === id));
+    const missing = await sharersBack(co, (id) => still.some((s) => s.id === id));
     if (missing) return refuse(missing);
     ui().say({ text: "Undone." });
   };
@@ -375,18 +388,18 @@ function notUndone(): string {
 }
 /** Undone is said when the server said so. Until then the note says it is under way and offers nothing. */
 async function replayed(dir: "undo" | "redo", cmd: PmCommand): Promise<void | string> {
-  const co = coOf.get(cmd) ?? [];
+  const co = sharersOf.get(cmd) ?? [];
   const { applied, skipped, saved } = pm().replay(dir, cmd);
   // What was replayed is a new command: it takes along who has to be put back.
   const next = (dir === "undo" ? pm().redoStack : pm().undoStack).at(-1);
-  if (applied && co.length && next) coOf.set(next, co);
+  if (applied && co.length && next) sharersOf.set(next, co);
   if (applied) {
     ui().say({ text: dir === "undo" ? "Changing back." : "Changing again." });
     if (!(await saved)) {
       ui().say(null);
       return `${dir === "undo" ? "Not undone." : "Not done again."} ${said()}`;
     }
-    const missing = dir === "undo" ? await coOwnersBack(co, (id) => !skipped.some((s) => s.id === id)) : null;
+    const missing = dir === "undo" ? await sharersBack(co, (id) => !skipped.some((s) => s.id === id)) : null;
     if (missing) return refuse(missing);
   }
   report(dir === "undo" ? "Undone." : "Done again.", applied, skipped);
@@ -484,25 +497,51 @@ export function setField(tasks: readonly TaskRow[], patch: Partial<TaskRow>, wor
   change(tasks.map((t) => ({ id: t.id, patch })), { ...w, ...words });
 }
 
+/** Puts a trial up. What comes back takes down that one and no other: by then another task's may be up. */
+function putTrial(t: Trial): () => void {
+  ui().setTrial(t);
+  return () => {
+    if (ui().trial === t) ui().setTrial(null);
+  };
+}
+
+const MOVE = "Move it";
+/**
+ * `task` is the task as it was when the dates were begun (a drag, the keys, the Dates box). Only an end
+ * that was moved is sent: the other may have been changed by somebody meanwhile.
+ */
 export function setDates(task: TaskRow, start: string | null, due: string | null, w: Where & { cascade?: boolean } = {}): void {
-  if (start === task.start_date && due === task.due_date) return ui().setTrial(null);
+  // Moved with the keys a moment ago: another task's is sent first, this one's is what this replaces.
+  if (!dropNudge(task.id)) flushNudge();
+  // A question about its dates that is still open asks about older ones.
+  if (ui().reach?.id === `change:${task.id}:${MOVE}`) ui().closeReach();
+  const off = () => {
+    if (ui().trial?.id === task.id) ui().setTrial(null);
+  };
+  if (start === task.start_date && due === task.due_date) return off();
   if (start && due && due < start) {
-    ui().setTrial(null);
+    off();
     return refuse("It cannot be due before it starts.");
   }
   const patch: Partial<TaskRow> = {};
   if (start !== task.start_date) patch.start_date = start;
   if (due !== task.due_date) patch.due_date = due;
+  const now = { ...(taskOf(task.id) ?? task), ...patch };
+  if (now.start_date && now.due_date && now.due_date < now.start_date) {
+    off();
+    return refuse("Not moved. Its dates were changed meanwhile, and now it would be due before it starts.");
+  }
+  const words = spanText(now.start_date, now.due_date);
   // Until the line is answered the bar stays where it was dropped, and nothing is saved.
-  ui().setTrial({ id: task.id, start, due, ghosts: [], live: false });
+  const clear = putTrial({ id: task.id, start: now.start_date, due: now.due_date, ghosts: [], live: false, base: task });
   change([{ id: task.id, patch }], {
     where: w.where,
-    commit: "Move it",
-    sentence: () => <>Move <b className="nx-b6">{task.title}</b> to {spanText(start, due)}.</>,
-    done: `${task.title}: ${spanText(start, due)}.`,
-    cancelled: () => ui().setTrial(null),
+    commit: MOVE,
+    sentence: () => <>Move <b className="nx-b6">{task.title}</b> to {words}.</>,
+    done: `${task.title}: ${words}.`,
+    cancelled: clear,
     then: () => {
-      ui().setTrial(null);
+      clear();
       if (w.cascade !== false && patch.due_date) tooEarly(task.id);
     },
   });
@@ -539,8 +578,7 @@ export function tooEarly(taskId: string, asked: ReadonlySet<string> = new Set())
   const mine = all.filter(({ t }) => ownerIds(t).length === 0 || ownerIds(t).every((id) => id === me()));
   const theirs = all.filter((x) => !mine.includes(x));
   const past = pastMilestone(shifts, dayOf());
-  ui().setTrial({ id: taskId, start: task.start_date, due: task.due_date, ghosts: shifts, live: false });
-  const clear = () => ui().setTrial(null);
+  const clear = putTrial({ id: taskId, start: task.start_date, due: task.due_date, ghosts: shifts, live: false });
   const shift = (list: typeof all) => list.map(({ s }) => ({ id: s.id, patch: { start_date: s.start, ...(s.due ? { due_date: s.due } : {}) } as Partial<TaskRow> }));
   const names = [...new Set(theirs.flatMap(({ t }) => ownerIds(t)).filter((id) => id !== me()))].map(personName);
   // One question per person, on the first of theirs: a comment lands on one task.

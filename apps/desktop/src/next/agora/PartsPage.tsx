@@ -5,7 +5,7 @@ import {
   type DataListHandle, type ListGroup, type MenuItem, type Selection,
 } from "../kit";
 import { ModuleBar, useFocusOnShow, useModuleKeys } from "../shell";
-import { itemCost, type Item } from "../../modules/purchasing/lib/api";
+import { type Item } from "../../modules/purchasing/lib/api";
 import { NO_FILTER, WAITING_LABEL, filterApprovals, isFiltered, sanitizeFilter, type ApprovalFilter } from "../../modules/purchasing/lib/approvalFilter";
 import { groupOrders, partsAsRows } from "../../modules/purchasing/lib/orders";
 import { statusOptions } from "../../modules/purchasing/lib/partRules";
@@ -22,9 +22,10 @@ import { TimeSteps } from "./parts/TimeSteps";
 import { ArrivalStrip } from "./order/ArrivalStrip";
 import { copyText, partMenu } from "./verbs";
 import { setUi, useUi } from "./ui";
-import { requestGroups, sumCost, daysLate } from "./model/words";
+import { costText, requestGroups, sumCost, daysLate } from "./model/words";
 import { BallotMark, Slip } from "./parts/bits";
 import { say } from "./act";
+import { partDraft, useDrafts } from "./drafts";
 import { useCurrentCar } from "../system/car/store";
 import { ballotNow, clearMarks, cycleMark, pruneMarks, segmentsOf, sendBallot, setMark, useBallot, whyNotVote, retryMark, lineKey } from "./votes/ballot";
 
@@ -252,7 +253,7 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
       error={notSent} onClose={() => { setSending(false); setNotSent(null); }} onCommit={(t) => void send(t)}
     >
       <ul className="nx-ag-sum nx-scroll">
-        {marked.map((i) => <li key={i.id}><BallotMark mark={ballot.marks.get(i.id)} /><span className="nx-cut">{i.title}</span><span className="nx-q nx-num">{moneyText(itemCost(i))}</span></li>)}
+        {marked.map((i) => <li key={i.id}><BallotMark mark={ballot.marks.get(i.id)} /><span className="nx-cut">{i.title}</span><span className="nx-q nx-num">{costText(i) || "No price"}</span></li>)}
       </ul>
       {hiddenMarks > 0 && <p className="nx-b5">{plural(hiddenMarks, "more mark")} on requests the filter hides {hiddenMarks === 1 ? "is" : "are"} sent too{hiddenNo ? `, ${hiddenNo} of them ${hiddenNo === 1 ? "a decline" : "declines"}` : ""}.</p>}
       <p className="nx-q nx-s12 nx-ag-ballotnote">Whoever asked is told. A vote cannot be taken back after this.</p>
@@ -318,10 +319,13 @@ export function PartsPage({ a, place, go, cold, stale, shown, setShown, onNew }:
     return of ?? a.pur.projects.find((p) => a.pur.carSubteams.some((c) => c.project_id === p.id && c.subteam_id === homeTeam))?.id ?? a.pur.projects[0]?.id ?? null;
   }, [homeTeam, onCar]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // One with something typed and not saved comes back as it was left.
+  const drafts = useDrafts();
   const editing = ui.edit ? a.byId.get(ui.edit) : null;
+  const left = !editing && one && drafts.has(partDraft(one.id)) ? one : editing;
   const insp = formOpen && a.can.ask.length
     ? <NewRequest key={ui.seed ? JSON.stringify(ui.seed) : "new"} a={a} seed={ui.seed} home={{ car: homeCar, team: homeTeam }} onDraft={setDraft} onClose={() => { setUi({ seed: null }); go({ ...place, form: false }, { replace: true }); }} onDone={(id) => { setUi({ seed: null }); lastSel.current = undefined; go({ ...place, form: false, sel: id ?? undefined }, { replace: true }); }} />
-    : editing ? <EditRequest key={editing.id} a={a} item={editing} onClose={() => setUi({ edit: null })} />
+    : left ? <EditRequest key={left.id} a={a} item={left} onClose={() => setUi({ edit: null })} />
     : many.length > 1 ? <BulkPane a={a} items={many} at={kind} go={goTo} />
     : one ? <PartPane key={one.id} a={a} item={one} at={kind} hand={sel.hand} go={goTo} order={order} away={away.includes(one.id)} onMarked={() => listRef.current?.focus()} onAway={(i) => setAway([...away.filter((x) => x !== i.id), i.id].slice(-200))} />
     : undefined;

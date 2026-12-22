@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { TaskRow } from "@helios/pm-ui";
+import type { GcalEvent } from "@pm/lib/useGcalEvents";
+import { dayIso, dayNumber } from "@pm/lib/taskGraph";
+import { gcalDays } from "../model/calendar";
 import { placeChips } from "../views/CalendarChips";
 import { STATUS_WORD, TYPE_WORD } from "@pm/lib/labels";
 import { recalledView } from "../place";
@@ -64,4 +67,29 @@ describe("first open and colour", () => {
     expect(tones(T("a", { status: "done", priority: "critical" }), "priority", "status")).toEqual({ tone: "var(--nx-glyph)", edge: "var(--nx-ok)" });
   });
 
+});
+
+describe("the days a Google event covers", () => {
+  const G = (startsAt: Date, endsAt: Date | null, allDay = false) => ({ startsAt, endsAt, allDay }) as GcalEvent;
+  const on = (g: GcalEvent, from = "2026-01-01", to = "2027-12-31") => gcalDays(g, dayNumber(from), dayNumber(to)).map(dayIso);
+  test("three days, with hours", () => {
+    expect(on(G(new Date(2026, 11, 4, 9), new Date(2026, 11, 6, 17)))).toEqual(["2026-12-04", "2026-12-05", "2026-12-06"]);
+  });
+  test("all day: its end is the day after the last", () => {
+    expect(on(G(new Date(2026, 11, 4), new Date(2026, 11, 7), true))).toEqual(["2026-12-04", "2026-12-05", "2026-12-06"]);
+  });
+  test("one that ends at midnight does not reach into the next day", () => {
+    expect(on(G(new Date(2026, 11, 4, 20), new Date(2026, 11, 5)))).toEqual(["2026-12-04"]);
+  });
+  test("no end, or an end that is not after its start, is one day", () => {
+    expect(on(G(new Date(2026, 11, 4), null))).toEqual(["2026-12-04"]);
+    expect(on(G(new Date(2026, 11, 4), new Date(2026, 11, 4)))).toEqual(["2026-12-04"]);
+  });
+  test("over the end of a month, and over the clock changes", () => {
+    expect(on(G(new Date(2026, 9, 31, 12), new Date(2026, 10, 2, 12)))).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
+    expect(on(G(new Date(2026, 2, 7), new Date(2026, 2, 10), true))).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
+  });
+  test("only the days asked about", () => {
+    expect(on(G(new Date(2026, 11, 1), new Date(2026, 11, 31)), "2026-12-05", "2026-12-06")).toEqual(["2026-12-05", "2026-12-06"]);
+  });
 });
