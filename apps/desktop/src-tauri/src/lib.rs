@@ -422,6 +422,7 @@ pub fn run() {
             quit::quit_settle,
             set_window_background,
             commands::load_csv::load_csv,
+            commands::paddock::paddock_scan_folder,
             commands::restart::helios_relaunch,
             commands::scan_folder::file_sha256,
             commands::idle::system_idle_secs,

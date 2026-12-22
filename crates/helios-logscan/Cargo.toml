@@ -1,0 +1,13 @@
+[package]
+name = "helios-logscan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+csv = { workspace = true }
+flate2 = "1"
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -75,7 +75,7 @@ describe("the look", () => {
     expect(logs.closest(".nx")).toBeNull();
     expect(logs.closest(".nx-legacy")).not.toBeNull();
     const nav = screen.getByRole("navigation", { name: "Helios" });
-    expect([...nav.querySelectorAll("[data-module]")].slice(0, 10).map((b) => b.textContent)).toEqual(["Today", "Projects", "Agora", "Logs", "Vault", "CFD", "Sim", "Amethyst", "Games", "Tools"]);
+    expect([...nav.querySelectorAll("[data-module]")].slice(0, 12).map((b) => b.textContent)).toEqual(["Today", "Projects", "Agora", "Logs", "Vault", "CFD", "Paddock", "Setup", "Sim", "Amethyst", "Games", "Tools"]);
     expect(within(nav).getByText("Logs").closest("button")).toHaveAttribute("aria-current", "page");
     expect(logsMounts).toHaveBeenCalledTimes(1);
   });

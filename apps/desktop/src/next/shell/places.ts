@@ -1,5 +1,5 @@
 import {
-  IconArchive, IconChartLine, IconClipboardList, IconDeviceGamepad2, IconDiamond, IconEngine, IconHome, IconPackage,
+  IconAdjustments, IconArchive, IconChartLine, IconClipboardList, IconDeviceGamepad2, IconDiamond, IconEngine, IconFlag, IconHome, IconPackage,
   IconShieldLock, IconShoppingBag, IconSteeringWheel, type TablerIcon,
 } from "@tabler/icons-react";
 import type { ShellPlace } from "../../shell/useShellServices";
@@ -20,6 +20,8 @@ export const PLACES: readonly PlaceInfo[] = [
   { id: "logs", label: "Logs", icon: IconChartLine, also: "telemetry data" },
   { id: "vault", label: "Vault", icon: IconArchive, also: "CAD files PDM" },
   { id: "cfd", label: "CFD", icon: IconEngine, also: "engine simulation" },
+  { id: "paddock", label: "Paddock", icon: IconFlag, also: "testing mileage tires parts reliability" },
+  { id: "setup", label: "Setup", icon: IconAdjustments, also: "setup sheet ride roll" },
   { id: "sim", label: "Sim", icon: IconSteeringWheel, also: "simulator driving" },
   { id: "amethyst", label: "Amethyst", icon: IconDiamond, also: "notes wiki" },
   { id: "games", label: "Games", icon: IconDeviceGamepad2 },

@@ -55,7 +55,7 @@ describe("help content holds together", () => {
   });
 
   it("every place has its own page", () => {
-    for (const m of ["today", "pm", "agora", "logs", "vault", "cfd", "sim", "amethyst", "games", "marketplace", "org"] as const) {
+    for (const m of ["today", "pm", "agora", "logs", "vault", "cfd", "paddock", "setup", "sim", "amethyst", "games", "marketplace", "org"] as const) {
       expect(topicsOf(m).length, m).toBeGreaterThan(0);
       expect(topicsOf(m)[0]!.kind, m).toBe("place");
     }

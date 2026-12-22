@@ -2189,6 +2189,7 @@ dependencies = [
  "helios-arrow",
  "helios-core",
  "helios-csv",
+ "helios-logscan",
  "pdm-sw-parser",
  "plugin-host",
  "rayon",
@@ -2213,6 +2214,18 @@ dependencies = [
  "windows",
  "windows-core 0.61.2",
  "winreg 0.52.0",
+]
+
+[[package]]
+name = "helios-logscan"
+version = "6.12.1"
+dependencies = [
+ "base64 0.22.1",
+ "csv",
+ "flate2",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

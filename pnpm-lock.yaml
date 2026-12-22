@@ -41,12 +41,18 @@ importers:
       '@helios/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      '@helios/paddock':
+        specifier: workspace:*
+        version: link:../../packages/paddock
       '@helios/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
       '@helios/pm-ui':
         specifier: workspace:*
         version: link:../../packages/pm-ui
+      '@helios/setup':
+        specifier: workspace:*
+        version: link:../../packages/setup
       '@helios/store':
         specifier: workspace:*
         version: link:../../packages/store
@@ -304,6 +310,34 @@ importers:
         specifier: ^2.0.0
         version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
 
+  packages/paddock:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2.0.0
+        version: 2.11.0
+      '@tauri-apps/plugin-dialog':
+        specifier: ^2.0.0
+        version: 2.7.1
+      dexie:
+        specifier: ^3.2.7
+        version: 3.2.7
+      dexie-react-hooks:
+        specifier: ^1.1.7
+        version: 1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1)
+      react:
+        specifier: ^18.3.0
+        version: 18.3.1
+    devDependencies:
+      '@types/react':
+        specifier: ^18.3.0
+        version: 18.3.28
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.0.0
+        version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
+
   packages/plugin-sdk:
     devDependencies:
       typescript:
@@ -337,6 +371,31 @@ importers:
       jsdom:
         specifier: ^25.0.0
         version: 25.0.1
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.0.0
+        version: 2.1.9(@types/node@25.6.0)(jsdom@25.0.1)
+
+  packages/setup:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2.0.0
+        version: 2.11.0
+      dexie:
+        specifier: ^3.2.7
+        version: 3.2.7
+      dexie-react-hooks:
+        specifier: ^1.1.7
+        version: 1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1)
+      react:
+        specifier: ^18.3.0
+        version: 18.3.1
+    devDependencies:
+      '@types/react':
+        specifier: ^18.3.0
+        version: 18.3.28
       typescript:
         specifier: ^5.4.0
         version: 5.9.3
@@ -1663,6 +1722,17 @@ packages:
   dequal@2.0.3:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
     engines: {node: '>=6'}
+
+  dexie-react-hooks@1.1.7:
+    resolution: {integrity: sha512-Lwv5W0Hk+uOW3kGnsU9GZoR1er1B7WQ5DSdonoNG+focTNeJbHW6vi6nBoX534VKI3/uwHebYzSw1fwY6a7mTw==}
+    peerDependencies:
+      '@types/react': '>=16'
+      dexie: ^3.2 || ^4.0.1-alpha
+      react: '>=16'
+
+  dexie@3.2.7:
+    resolution: {integrity: sha512-2a+BXvVhY5op+smDRLxeBAivE7YcYaneXJ1la3HOkUfX9zKkE/AJ8CNgjiXbtXepFyFmJNGSbmjOwqbT749r/w==}
+    engines: {node: '>=6.0'}
 
   didyoumean@1.2.2:
     resolution: {integrity: sha512-gxtyfqMg7GKyhQmb056K7M3xszy/myH8w+B4RT+QXBQsvAOdc3XymqDDPHx1BgPgsdAA5SIifona89YtRATDzw==}
@@ -3635,6 +3705,14 @@ snapshots:
   delayed-stream@1.0.0: {}
 
   dequal@2.0.3: {}
+
+  dexie-react-hooks@1.1.7(@types/react@18.3.28)(dexie@3.2.7)(react@18.3.1):
+    dependencies:
+      '@types/react': 18.3.28
+      dexie: 3.2.7
+      react: 18.3.1
+
+  dexie@3.2.7: {}
 
   didyoumean@1.2.2: {}
 

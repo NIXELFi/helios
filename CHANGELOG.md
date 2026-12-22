@@ -27,6 +27,11 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Paddock**: a new module that tracks testing. Pick a testing folder and Helios reads the logs for the distance and engine hours of each test day, counting copies of a log once. Distance comes from one corrected speed made from GPS, all four wheels, the gearbox and the IMU, so lock-ups, wheelspin, slides and lost GPS do not distort it; each test day and run shows which sensors were used and which are not working. Tires have serial numbers, tread readings, a wear rate and the distance left; parts collect mileage, engine hours and load cycles (braking, turning, power and roll bar twist, counted from the logs) against their service life or a fatigue curve; roll bar parts count only the days the setup sheet says the bar was connected, unless you overrule it; problems and fixes give the distance between failures. "Present" shows the results full screen.
+- **Paddock, Loading cycles**: a workspace for counting loads. Pick a damper, axle roll, spring, drop link, tire, g or the stress at a place on a part, and see its rainflow plot, how often each size came, its frequency content and the ten biggest cycles as they happened. Give it a stress and a material and it adds up the life used, with the steady load counted by Goodman or Smith-Watson-Topper. Forces follow each day's setup sheet. Helios now keeps each run's driving with its record, so a new question needs no log read again. A test day shows how the car compared with its setup sheet, and Paddock files carry the sheets, analyses and load histories.
+- **Setup**: every version of the car's setup side by side, with what changed since the version before. Copy and paste cells to and from Excel. Drivers rate each setup and pin notes on the course. Ride and roll works out roll, pitch, ride and the gap to the ground; a study tries spring and geometry combinations against your targets. Simulator runs link to the setup they were driven on, and courses are checked against the FSAE autocross rules.
+
 ## [6.12.1] - 2026-12-17
 
 ### Fixed

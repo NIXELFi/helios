@@ -143,7 +143,7 @@ export function useShellServices() {
       // Settings → General → "Open Helios on". "Last used" falls back to PM
       // when the remembered module is gated (org-only) or unknown.
       const wanted = prefs.landing === "last" ? prefs.lastModule : prefs.landing;
-      const openable = new Set<ShellPlace>(["pm", "agora", "logs", "vault", "cfd", "sim", "games", "amethyst", "marketplace"]);
+      const openable = new Set<ShellPlace>(["pm", "agora", "logs", "vault", "cfd", "paddock", "setup", "sim", "games", "amethyst", "marketplace"]);
       if (next) openable.add("today");
       home = wanted && openable.has(wanted as ShellPlace) ? (wanted as ShellPlace) : "pm";
       // "The team's home screen" is PM in the classic look and Today in the new one.

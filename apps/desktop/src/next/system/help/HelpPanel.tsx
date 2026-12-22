@@ -28,7 +28,7 @@ const NEW_PAGE = "whats-new";
 const isWiki = (id: string) => WIKI_INDEX.some((w) => w.slug === id);
 /** Pages of the first Help, so links to them still land. */
 const OLD: Record<string, string> = { marks: "vault-marks", checkout: "vault-checkout", two: "vault-two", plan: "pm-timeline", run: "logs", buy: "agora-request", away: "offline" };
-const MODULES: readonly ShellPlace[] = ["today", "pm", "agora", "logs", "vault", "cfd", "sim", "amethyst", "games", "marketplace", "org"];
+const MODULES: readonly ShellPlace[] = ["today", "pm", "agora", "logs", "vault", "cfd", "paddock", "setup", "sim", "amethyst", "games", "marketplace", "org"];
 
 const KIND_ICON: Record<HelpTopic["kind"], TablerIcon> = { start: IconBulb, task: IconChecklist, idea: IconQuestionMark, place: IconHelp };
 const iconOf = (t: HelpTopic): TablerIcon => (t.kind === "place" && t.module !== "general" && t.module !== "search" && t.module !== "shell" ? placeInfo(t.module).icon : KIND_ICON[t.kind]);

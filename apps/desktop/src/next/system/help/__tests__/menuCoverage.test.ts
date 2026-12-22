@@ -16,12 +16,12 @@ import { explainAction } from "../registry";
 
 const ROOT = join(__dirname, "..", "..", "..");
 const DIR_MODULE: Record<string, HelpModule | "*"> = {
-  today: "today", projects: "pm", agora: "agora", logs: "logs", vault: "vault", cfd: "cfd", sim: "sim", notes: "amethyst", games: "games",
+  today: "today", projects: "pm", agora: "agora", logs: "logs", vault: "vault", cfd: "cfd", paddock: "paddock", setup: "setup", sim: "sim", notes: "amethyst", games: "games",
   market: "marketplace", admin: "org", search: "search", shell: "shell", system: "shell",
   // The kit's own menus are drawn in every place: their words must mean the same everywhere.
   kit: "*",
 };
-const EVERY: HelpModule[] = ["today", "pm", "agora", "logs", "vault", "cfd", "sim", "amethyst", "games", "marketplace", "org", "search", "shell"];
+const EVERY: HelpModule[] = ["today", "pm", "agora", "logs", "vault", "cfd", "paddock", "setup", "sim", "amethyst", "games", "marketplace", "org", "search", "shell"];
 // The gallery is a page for developers; styles hold no code.
 const SKIP_DIRS = new Set(["__tests__", "gallery", "styles"]);
 
@@ -70,6 +70,9 @@ const VALUE_LABELS = new Set<string>([
   "logs/model.ts|x.label",
   // notes: folder names
   "notes/View.tsx|d.split(\"/\").pop()!",
+  // paddock: car names
+  "paddock/Day.tsx|hub.car || \"Season\"",
+  "paddock/menus.ts|c",
   // projects: people, subteams, milestones, colour words
   "projects/View.tsx|x.name",
   "projects/parts/FilterBar.tsx|label",
@@ -82,6 +85,10 @@ const VALUE_LABELS = new Set<string>([
   "projects/views/Gantt.tsx|outlineWord(p)",
   "projects/views/Graph.tsx|fillWord(p)",
   "projects/views/Graph.tsx|outlineWord(p)",
+  // setup: car, car model and course names
+  "setup/Course.tsx|m.name || \"No name\"",
+  "setup/View.tsx|m.name || \"No name\"",
+  "setup/menus.ts|v.name || \"No name\"",
   // system: the team's cars
   "system/car/CarSwitch.tsx|c.name",
   // sim: drivers, devices, models, courses, lap times
