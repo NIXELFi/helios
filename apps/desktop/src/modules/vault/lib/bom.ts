@@ -13,7 +13,19 @@ export interface BomGraph {
   files: Map<string, { name: string; massGrams: number | null }>;
   /** Map of fileId → list of direct children.
    *  childFileId is null when the ref is unresolved (file deleted or not in vault). */
-  refs: Map<string, { childFileId: string | null; childPathHint: string }[]>;
+  refs: Map<string, BomRef[]>;
+  /** Assemblies holding parts that were made inside them and are no file of the vault. */
+  virtualParts?: ReadonlyMap<string, number>;
+}
+
+/** One referenced file of an assembly. */
+export interface BomRef {
+  childFileId: string | null;
+  childPathHint: string;
+  /** How many of it. 0: only suppressed, or only in another configuration, so it is
+   *  not in the BOM. Null: not counted when the version was recorded, so at least one.
+   *  Absent: this entry is one piece. */
+  quantity?: number | null;
 }
 
 /** One node in the indented BOM tree. */
@@ -29,6 +41,10 @@ export interface BomNode {
   pathHint?: string;
   /** How many times this exact file appears under this parent. */
   quantity: number;
+  /** How many is not known: quantity is the least it can be. */
+  atLeast?: true;
+  /** Parts made inside it, which are no files, are missing from children. */
+  virtualInside?: true;
   massGrams: number | null;
   children: BomNode[];
 }
@@ -39,6 +55,8 @@ export interface FlatBomRow {
   name: string;
   /** Total quantity across the entire assembly (qty × parent multiplicity). */
   totalQty: number;
+  /** It, or something it stands in, was not counted: totalQty is the least it can be. */
+  atLeast?: true;
   massGrams: number | null;
   /** totalQty × massGrams, or null when massGrams is null. */
   extMassGrams: number | null;
@@ -56,6 +74,10 @@ export interface BomTotals {
   totalInstances: number;
   /** Count of distinct parts whose mass is unknown/null. */
   missingMassCount: number;
+  /** Something was not counted: totalInstances is a lower bound. */
+  piecesAtLeast?: true;
+  /** The same for totalMass, also when a sub-assembly has parts that are no files. */
+  massAtLeast?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,7 +117,7 @@ function csvCell(s: string): string {
  * no children are emitted for that node (it appears as a leaf).
  *
  * Duplicate children under the same parent are collapsed into a single BomNode
- * with quantity = number of occurrences.
+ * with quantity = the sum of theirs.
  */
 export function buildBomTree(
   rootFileId: string,
@@ -113,27 +135,33 @@ function _buildChildren(
 
   // Group child refs by childFileId (resolved) or childPathHint (unresolved).
   // Key: `id:<fileId>` for resolved refs, `hint:<pathHint>` for unresolved.
-  const grouped = new Map<string, { childFileId: string | null; childPathHint: string; count: number }>();
+  const grouped = new Map<string, { childFileId: string | null; childPathHint: string; count: number; unknown: boolean }>();
 
   for (const ref of childRefs) {
     const key = ref.childFileId != null
       ? `id:${ref.childFileId}`
       : `hint:${ref.childPathHint}`;
     const existing = grouped.get(key);
+    const unknown = ref.quantity === null;
+    const count = ref.quantity ?? 1;
     if (existing) {
-      existing.count += 1;
+      existing.count += count;
+      existing.unknown ||= unknown;
     } else {
       grouped.set(key, {
         childFileId: ref.childFileId,
         childPathHint: ref.childPathHint,
-        count: 1,
+        count,
+        unknown,
       });
     }
   }
 
   const nodes: BomNode[] = [];
 
-  for (const { childFileId, childPathHint, count } of grouped.values()) {
+  for (const { childFileId, childPathHint, count, unknown } of grouped.values()) {
+    if (count === 0) continue;
+    const low = unknown ? { atLeast: true as const } : {};
     if (childFileId === null) {
       // Unresolved reference — leaf node with name from path hint. Carry the
       // full hint so flattenBom can group by the SAME key buildBomTree used
@@ -143,6 +171,7 @@ function _buildChildren(
         name: basenameFromHint(childPathHint),
         pathHint: childPathHint,
         quantity: count,
+        ...low,
         massGrams: null,
         children: [],
       });
@@ -169,12 +198,27 @@ function _buildChildren(
       fileId: childFileId,
       name,
       quantity: count,
+      ...low,
+      ...(graph.virtualParts?.get(childFileId) ? { virtualInside: true as const } : {}),
       massGrams,
       children,
     });
   }
 
   return nodes;
+}
+
+/** The assembly itself as a node: for assemblyMasses, which needs to know what it holds itself. */
+export function bomRoot(rootFileId: string, graph: BomGraph, children: BomNode[] = buildBomTree(rootFileId, graph)): BomNode {
+  const f = graph.files?.get(rootFileId);
+  return {
+    fileId: rootFileId,
+    name: f?.name ?? "",
+    quantity: 1,
+    ...(graph.virtualParts?.get(rootFileId) ? { virtualInside: true as const } : {}),
+    massGrams: f?.massGrams ?? null,
+    children,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -193,11 +237,12 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
   // `hint:<pathHint>` for unresolved ones. Keying unresolved rows by the full
   // path hint (not the basename) keeps two distinct broken refs that happen to
   // share a basename as separate rows, matching the tree grouping.
-  const accum = new Map<string, { name: string; fileId: string | null; totalQty: number; massGrams: number | null; isAssembly: boolean }>();
+  const accum = new Map<string, { name: string; fileId: string | null; totalQty: number; atLeast: boolean; massGrams: number | null; isAssembly: boolean }>();
 
-  function walk(nodes: BomNode[], parentMultiplier: number): void {
+  function walk(nodes: BomNode[], parentMultiplier: number, parentLow: boolean): void {
     for (const node of nodes) {
       const qty = node.quantity * parentMultiplier;
+      const atLeast = parentLow || !!node.atLeast;
       const key = node.fileId != null
         ? `id:${node.fileId}`
         : `hint:${node.pathHint ?? node.name}`;
@@ -212,11 +257,13 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
       const existing = accum.get(key);
       if (existing) {
         existing.totalQty += qty;
+        existing.atLeast ||= atLeast;
       } else {
         accum.set(key, {
           name: node.name,
           fileId: node.fileId,
           totalQty: qty,
+          atLeast,
           massGrams: effectiveMass,
           isAssembly,
         });
@@ -224,17 +271,18 @@ export function flattenBom(tree: BomNode[]): FlatBomRow[] {
 
       // Recurse into sub-assemblies; pass the multiplied qty downward.
       if (isAssembly) {
-        walk(node.children, qty);
+        walk(node.children, qty, atLeast);
       }
     }
   }
 
-  walk(tree, 1);
+  walk(tree, 1, false);
 
   return Array.from(accum.values()).map((r) => ({
     fileId: r.fileId,
     name: r.name,
     totalQty: r.totalQty,
+    ...(r.atLeast ? { atLeast: true as const } : {}),
     massGrams: r.massGrams,
     extMassGrams: r.massGrams != null ? r.totalQty * r.massGrams : null,
     ...(r.isAssembly ? { isAssembly: true } : {}),
@@ -250,37 +298,43 @@ export interface AssemblyMass {
   grams: number;
   /** Parts inside (counted once each) with no mass: then grams is a lower bound. */
   missing: number;
+  /** How many of something inside is not known, or a part was made inside it: a lower bound too. */
+  atLeast?: true;
   /** grams is the assembly's own Mass property, used because its parts are incomplete. */
   own?: boolean;
 }
 
 /**
  * The mass of one of every assembly in the tree, rolled up from its parts
- * (quantities included). Where some parts have no mass and the assembly has a
+ * (quantities included). Where some parts have no mass, or how many there are is not
+ * known, and the assembly has a
  * Mass property of its own (SOLIDWORKS computed it at the last save) at least
  * as large as the parts that have one, that is used instead. Pure.
  */
 export function assemblyMasses(tree: readonly BomNode[]): Map<string, AssemblyMass> {
   const out = new Map<string, AssemblyMass>();
   /** Returns the grams of one, and the parts inside with no mass. */
-  const visit = (n: BomNode): { grams: number; missing: Set<string> } => {
+  const visit = (n: BomNode): { grams: number; missing: Set<string>; low: boolean } => {
     let grams = 0;
+    let low = !!n.virtualInside;
     const missing = new Set<string>();
     for (const c of n.children) {
+      low ||= !!c.atLeast;
       if (c.children.length) {
         const sub = visit(c);
         grams += sub.grams * c.quantity;
+        low ||= sub.low;
         for (const k of sub.missing) missing.add(k);
       } else if (c.massGrams == null) missing.add(c.fileId ?? c.pathHint ?? c.name);
       else grams += c.massGrams * c.quantity;
     }
     // Its own (SOLIDWORKS) mass only when it is no less than the parts known: lower is stale.
-    if (missing.size && n.massGrams != null && n.massGrams > 0 && n.massGrams >= grams) {
+    if ((missing.size || low) && n.massGrams != null && n.massGrams > 0 && n.massGrams >= grams) {
       if (n.fileId) out.set(n.fileId, { grams: n.massGrams, missing: 0, own: true });
-      return { grams: n.massGrams, missing: new Set() };
+      return { grams: n.massGrams, missing: new Set(), low: false };
     }
-    if (n.fileId) out.set(n.fileId, { grams, missing: missing.size });
-    return { grams, missing };
+    if (n.fileId) out.set(n.fileId, { grams, missing: missing.size, ...(low ? { atLeast: true as const } : {}) });
+    return { grams, missing, low };
   };
   for (const n of tree) if (n.children.length) visit(n);
   return out;
@@ -293,6 +347,8 @@ export interface BomCsvExtras {
   /** From assemblyMasses: the mass written for a sub-assembly row. */
   assemblyMass?: ReadonlyMap<string, AssemblyMass>;
 }
+
+const holdsVirtual = (nodes: readonly BomNode[]): boolean => nodes.some((n) => n.virtualInside || holdsVirtual(n.children));
 
 /**
  * Compute summary statistics from a flattened BOM.
@@ -318,6 +374,7 @@ export function bomTotals(tree: BomNode[]): BomTotals {
     distinctParts: flat.length,
     totalInstances,
     missingMassCount,
+    ...(flat.some((r) => r.atLeast) ? { piecesAtLeast: true as const, massAtLeast: true as const } : holdsVirtual(tree) ? { massAtLeast: true as const } : {}),
   };
 }
 
@@ -340,14 +397,15 @@ export function bomToCsv(rows: FlatBomRow[], more: BomCsvExtras = {}): string {
     const v = withVersion && r.fileId ? more.versionOf!(r.fileId) : null;
     // A sub-assembly's parts are rows too: its mass has a column of its own,
     // so Ext Mass still adds up to the whole. ">=" marks a lower bound.
+    const least = r.atLeast ? ">=" : "";
     const asm = withAsm && r.isAssembly && r.fileId ? more.assemblyMass!.get(r.fileId) : undefined;
     const cells = [
       csvCell(r.name),
-      String(r.totalQty),
+      `${least}${r.totalQty}`,
       ...(withVersion ? [v?.version != null ? String(v.version) : "", csvCell(v?.revision ?? "")] : []),
       r.massGrams != null ? String(r.massGrams) : "",
-      r.extMassGrams != null ? String(r.extMassGrams) : "",
-      ...(withAsm ? [asm && (asm.grams > 0 || !asm.missing) ? csvCell(`${asm.missing ? ">=" : ""}${asm.grams}`) : ""] : []),
+      r.extMassGrams != null ? `${least}${r.extMassGrams}` : "",
+      ...(withAsm ? [asm && (asm.grams > 0 || !asm.missing) ? csvCell(`${asm.missing || asm.atLeast ? ">=" : ""}${asm.grams}`) : ""] : []),
     ];
     return cells.join(",");
   });

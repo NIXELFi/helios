@@ -89,10 +89,11 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
 
   const connect = () => {
     if (disposed) return;
-    teardown();
     // Status from a channel we already replaced (the CLOSED our own
-    // removeChannel fires, a late error) is not news.
+    // removeChannel fires, a late error) is not news. Counted first: that
+    // CLOSED can come before removeChannel returns.
     const gen = ++generation;
+    teardown();
     const ch = opts.build(c.channel!(gen === 1 ? opts.name : `${opts.name}:${gen}`) as Channel);
     current = ch.subscribe((status: string, err?: unknown) => {
       if (disposed || gen !== generation) return;
@@ -113,7 +114,8 @@ export function keepChannel(clientIn: unknown, opts: KeepChannelOptions): () => 
         joined = true;
         return;
       }
-      if (status !== "CHANNEL_ERROR" && status !== "TIMED_OUT") return;
+      // CLOSED here is the server's doing, and realtime-js does not join a closed channel again.
+      if (status !== "CHANNEL_ERROR" && status !== "TIMED_OUT" && status !== "CLOSED") return;
       const why = [status, describeErr(err)].filter(Boolean).join(" ");
       if (downSince === null) {
         downSince = Date.now();

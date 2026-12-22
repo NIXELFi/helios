@@ -1,0 +1,13 @@
+[
+  { "name": "a new price works the total out", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "unit_price_cents": 700 }, "total": 1500 },
+  { "name": "clearing the price clears the total that came from it", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "unit_price_cents": null }, "total": null },
+  { "name": "clearing the quantity clears it too", "from": { "quantity": 2, "unit": 500, "tax": null, "total": 1000 }, "patch": { "quantity": null }, "total": null },
+  { "name": "clearing both clears it", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "quantity": null, "unit_price_cents": null }, "total": null },
+  { "name": "clearing everything clears it", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "quantity": null, "unit_price_cents": null, "tax_shipping_cents": null }, "total": null },
+  { "name": "clearing only the tax works the total out", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "tax_shipping_cents": null }, "total": 1000 },
+  { "name": "a total typed by hand is kept", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 4500 }, "patch": { "unit_price_cents": null }, "total": 4500 },
+  { "name": "a quoted total with no price is kept", "from": { "quantity": 2, "unit": null, "tax": null, "total": 4500 }, "patch": { "quantity": null }, "total": 4500 },
+  { "name": "no total stays no total", "from": { "quantity": 2, "unit": 500, "tax": null, "total": null }, "patch": { "unit_price_cents": null }, "total": null },
+  { "name": "a total in the same change wins", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "unit_price_cents": null, "total_estimate_cents": 900 }, "total": 900 },
+  { "name": "other fields leave the total alone", "from": { "quantity": 2, "unit": 500, "tax": 100, "total": 1100 }, "patch": { "notes": "x" }, "total": 1100 }
+]

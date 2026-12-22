@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { Command, DataList, Empty, ErrorBlock, FileName, LoadingRows, NO_SELECTION, Popup, coldSelection, plural, type Column, type DataListHandle, type Selection } from "../kit";
-import { assemblyMasses, bomToCsv, bomTotals, buildBomTree, flattenBom, type AssemblyMass, type BomNode, type FlatBomRow } from "../../modules/vault/lib/bom";
+import { assemblyMasses, bomRoot, bomToCsv, bomTotals, buildBomTree, flattenBom, type AssemblyMass, type BomNode, type FlatBomRow } from "../../modules/vault/lib/bom";
 import { formatMass } from "../../modules/vault/lib/massStats";
 import { useVaultBom } from "../../modules/vault/data/useVaultBom";
 import { useBrowser } from "./ctx";
@@ -12,6 +12,7 @@ import { getsOf, hereMenu, rowMenu } from "./menus";
 import { byName, type Row } from "./rows";
 import { insideVault } from "./services/verbs";
 import { useRowJobs } from "./services/jobs";
+import { useReading } from "./useReading";
 
 interface Item {
   key: string;
@@ -67,8 +68,18 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
   const tree = useMemo(() => (bom.data && rootId ? buildBomTree(rootId, bom.data) : []), [bom.data, rootId]);
   const totals = useMemo(() => bomTotals(tree), [tree]);
   const parts = useMemo(() => flattenBom(tree), [tree]);
+  // The one shown and those inside it: a version of a moment ago may have no references yet.
+  const unread = useMemo(() => {
+    if (!bom.data || !rootId) return [];
+    const inside = parts.flatMap((p) => (p.fileId ? [p.fileId] : []));
+    return [...new Set([rootId, ...inside])].flatMap((id) => {
+      const f = v.fileById.get(id);
+      return f?.latest && isAssembly(f.name) && !bom.data!.refs.get(id)?.length ? [f.latest] : [];
+    });
+  }, [bom.data, rootId, parts, v.fileById]);
+  const reading = useReading(unread, refetch);
   // Every assembly's mass, the open one's too (its own Mass property is the fallback, as for the rest).
-  const asmMass = useMemo(() => (rootId && tree.length ? assemblyMasses([{ fileId: rootId, name: "", quantity: 1, massGrams: bom.data?.files?.get(rootId)?.massGrams ?? null, children: tree }]) : new Map<string, AssemblyMass>()), [tree, rootId, bom.data]);
+  const asmMass = useMemo(() => (rootId && bom.data && tree.length ? assemblyMasses([bomRoot(rootId, bom.data, tree)]) : new Map<string, AssemblyMass>()), [tree, rootId, bom.data]);
   const rootMass = rootId ? asmMass.get(rootId) : undefined;
   // Everything in it (and itself) that is older here or not here, through the Get every multi-select Get uses:
   // the sync panel with Stop, a plan above twenty, and nothing edited, checked out or open is written over.
@@ -97,7 +108,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
         if (n.children.length && open.has(key)) walk(n.children, level + 1, key);
       });
     };
-    if (flat) parts.forEach((p: FlatBomRow, i) => out.push({ key: `p/${p.fileId ?? i}`, level: 0, node: { fileId: p.fileId, name: p.name, quantity: p.totalQty, massGrams: p.massGrams, children: [] }, row: rowOf(p.fileId) }));
+    if (flat) parts.forEach((p: FlatBomRow, i) => out.push({ key: `p/${p.fileId ?? i}`, level: 0, node: { fileId: p.fileId, name: p.name, quantity: p.totalQty, atLeast: p.atLeast, massGrams: p.massGrams, children: [] }, row: rowOf(p.fileId) }));
     else walk(tree, 0, "");
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,9 +154,9 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
   // Short of room, "Checked out" goes first, then "On this computer": what it holds, its version and weight stay.
   const columns = useMemo<Column<Item>[]>(() => [
     { id: "name", head: "Name", width: "flex", min: 200, cell: (i, row) => <><span className="nx-vault-mini">{i.row ? <RowPicture row={i.row} mini /> : null}</span>{i.row ? <FileName name={i.node.name} row={row} /> : <span className="nx-q nx-cut" data-tip={i.node.pathHint}>{i.node.name}, not in the vault</span>}</> },
-    { id: "qty", head: "Pieces", width: 56, winWidth: 64, align: "end", cell: (i) => <span className="nx-num">{i.node.quantity}</span> },
+    { id: "qty", head: "Pieces", width: 56, winWidth: 64, align: "end", cell: (i) => (i.node.atLeast ? <span className="nx-num" data-tip={UNCOUNTED}>≥ {i.node.quantity}</span> : <span className="nx-num">{i.node.quantity}</span>) },
     { id: "version", head: "Version", width: 92, winWidth: 104, hideBelow: 560, cell: (i) => <VersionCell row={i.row} /> },
-    { id: "mass", head: flat ? "Mass, all" : "Mass, each", width: 92, winWidth: 102, align: "end", hideBelow: 520, cell: (i) => <MassCell node={i.node} asm={i.node.fileId ? asmMass.get(i.node.fileId) : undefined} times={flat ? i.node.quantity : 1} /> },
+    { id: "mass", head: flat ? "Mass, all" : "Mass, each", width: 92, winWidth: 102, align: "end", hideBelow: 520, cell: (i) => <MassCell node={i.node} asm={i.node.fileId ? asmMass.get(i.node.fileId) : undefined} times={flat ? i.node.quantity : 1} all={flat} /> },
     { id: "here", head: "On this computer", width: 150, winWidth: 168, hideBelow: 700, cell: (i) => (i.row ? <HereCell row={i.row} job={jobFiles.get(i.row.id) ?? null} /> : null) },
     { id: "with", head: "Checked out", width: 120, winWidth: 134, hideBelow: 880, cell: (i) => (i.row ? <WithCell row={i.row} nameOf={v.nameOf} /> : null) },
   ], [flat, jobFiles, v.nameOf, asmMass]);
@@ -177,7 +188,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
       <div className="nx-vault-asmbar">
         <Popup label="Assembly" value={rootId} options={opts} onChange={(id) => { setRoot(id); b.openFile(id); }} width={280} />
         <span className="nx-q nx-cut">
-          {bom.data && rootFile ? (tree.length ? [plural(totals.distinctParts, "part"), plural(totals.totalInstances, "piece"), rootMass && rootMass.grams > 0 ? `${rootMass.missing ? "at least " : ""}${formatMass(rootMass.grams)}${rootMass.own ? " (its Mass property)" : ""}` : null, rootMass?.missing ? `${rootMass.missing} without a mass` : null].filter(Boolean).join(", ") : "") : ""}
+          {bom.data && rootFile ? (tree.length ? [plural(totals.distinctParts, "part"), `${totals.piecesAtLeast ? "at least " : ""}${plural(totals.totalInstances, "piece")}`, rootMass && rootMass.grams > 0 ? `${rootMass.missing || rootMass.atLeast ? "at least " : ""}${formatMass(rootMass.grams)}${rootMass.own ? " (its Mass property)" : ""}` : null, rootMass?.missing ? `${rootMass.missing} without a mass` : null].filter(Boolean).join(", ") : "") : ""}
         </span>
         <span className="nx-gcmd">
           {tree.length > 0 && <Command onClick={() => setFlat(!flat)}>{flat ? "As a tree" : "As a parts list"}</Command>}
@@ -199,7 +210,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
             columns={columns}
             getId={(i) => i.key}
             getLabel={(i) => i.node.name}
-            describe={(i) => `${plural(i.node.quantity, "piece")}${i.row ? "" : ", not in the vault"}`}
+            describe={(i) => `${i.node.atLeast ? "at least " : ""}${plural(i.node.quantity, "piece")}${i.row ? "" : ", not in the vault"}`}
             tree={flat ? undefined : { level: (i) => i.level, expanded: (i) => (i.node.children.length ? open.has(i.key) : undefined), onToggle: (i, on) => { const n = new Set(open); if (on) n.add(i.key); else n.delete(i.key); setOpen(n); } }}
             selection={sel}
             onSelect={(s) => {
@@ -212,7 +223,7 @@ export const AssemblyPane = forwardRef(function AssemblyPane({ inPlace, onPeek, 
             onPeek={(i) => i.row && onPeek()}
             menu={(i, keys) => (i.row ? rowMenu(b, i.row, new Set(items.flatMap((x) => (x.row && (x.key === i.key || (keys.has(i.key) && keys.has(x.key))) ? [x.row.id] : [])))) : [])}
             backgroundMenu={() => hereMenu(b)}
-            empty={<Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
+            empty={rootId && bom.data.refs.get(rootId)?.length ? <Empty note="Parts that are suppressed, or only in another configuration, are left out.">Nothing stands in it as it was saved.</Empty> : rootFile?.latest && reading.has(rootFile.latest.id) ? <Empty note="It was checked in a moment ago.">Reading what is in it.</Empty> : <Empty note="They are recorded when an assembly is checked in from Helios.">References not recorded for {rootFile?.name ?? "this assembly"}.</Empty>}
           />
         )}
     </div>
@@ -236,14 +247,19 @@ function VersionCell({ row }: { row: Row | null }) {
   );
 }
 
+/** Why a number is a lower bound. */
+const UNCOUNTED = "At least. How many there are was not counted when this was checked in.";
+
 /** A part's mass; a sub-assembly's from its parts, marked when that is a lower bound. */
-function MassCell({ node, asm, times }: { node: BomNode; asm: AssemblyMass | undefined; times: number }) {
+function MassCell({ node, asm, times, all }: { node: BomNode; asm: AssemblyMass | undefined; times: number; /** The mass of all of them, not of one. */ all: boolean }) {
   if (asm) {
     if (asm.grams <= 0 && asm.missing) return <span className="nx-q" data-tip={`${plural(asm.missing, "part")} inside without a mass`}>No mass</span>;
-    const tip = asm.own ? "From the assembly's own Mass property: some parts inside have none" : asm.missing ? `At least: ${plural(asm.missing, "part")} inside without a mass` : "The total of the parts inside";
-    return <span className="nx-num" data-tip={tip}>{asm.missing ? "≥ " : ""}{formatMass(asm.grams * times)}</span>;
+    const tip = asm.own ? "From the assembly's own Mass property: some parts inside have none" : asm.missing ? `At least: ${plural(asm.missing, "part")} inside without a mass` : asm.atLeast ? "At least: not everything inside could be counted" : "The total of the parts inside";
+    const low = asm.missing || asm.atLeast || (all && node.atLeast);
+    return <span className="nx-num" data-tip={tip}>{low ? "≥ " : ""}{formatMass(asm.grams * times)}</span>;
   }
-  return <span className="nx-q nx-num">{node.massGrams !== null && !node.children.length ? formatMass(node.massGrams * times) : ""}</span>;
+  if (node.massGrams === null || node.children.length) return <span className="nx-q nx-num" />;
+  return <span className="nx-q nx-num" data-tip={all && node.atLeast ? UNCOUNTED : undefined}>{all && node.atLeast ? "≥ " : ""}{formatMass(node.massGrams * times)}</span>;
 }
 
 /** Keys of the parents that must be open for this file to be drawn. Null: it is not in there. Pure. */

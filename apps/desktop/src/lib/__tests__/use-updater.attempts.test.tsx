@@ -7,7 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const check = vi.fn();
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string) => { invoked.push(cmd); return Promise.resolve(); } }));
+const invoked: string[] = [];
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "6.7.0" }));
 
 import { useUpdater } from "../use-updater";
@@ -38,6 +39,15 @@ describe("useUpdater install attempts", () => {
     // On Windows the process exits inside downloadAndInstall, so the record
     // must already be there by then.
     expect(seenDuringInstall).toBe(1);
+  });
+
+  it("keeps the window's place first, by Helios's own command", async () => {
+    invoked.length = 0;
+    let before: string[] = [];
+    const { result } = await available(async () => { before = [...invoked]; });
+    await act(async () => { await result.current.installAndRelaunch(); });
+    expect(before).toContain("keep_window_place");
+    expect(invoked.some((c) => c.startsWith("plugin:window-state"))).toBe(false);
   });
 
   it("takes the record back when the download fails", async () => {

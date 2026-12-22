@@ -41,7 +41,7 @@ export type Ask =
   | { kind: "revision"; fileId: FileId }
   /** One number, or each its next, on the newest version of several. */
   | { kind: "revisions"; ids: readonly FileId[] }
-  | { kind: "deleteHeld"; ids: readonly FileId[]; folder?: Folder; held: { file: VaultFile; who: string }[]; /** Mine and edited: an undo offers these back. */ kept?: readonly FileId[] };
+  | { kind: "deleteHeld"; ids: readonly FileId[]; folder?: Folder; held: { file: Pick<VaultFile, "id" | "name">; who: string }[]; /** Mine and edited: an undo offers these back. */ kept?: readonly FileId[] };
 
 export interface Browser {
   v: VaultServices;
@@ -87,6 +87,8 @@ export interface Browser {
   setNotes: (on: boolean) => void;
   pins: readonly FolderId[];
   setPin: (id: FolderId, on: boolean) => void;
+  /** What is selected at this moment, for whoever waited since. Absent in tests. */
+  selNow?: () => ReadonlySet<string>;
   /** The assemblies that use a file now (a server read). Absent in tests: a delete then always asks. */
   whereUsed?: (id: FileId) => Promise<readonly { parentFileId: FileId }[]>;
   /** Open the Assembly view on this assembly. Absent in tests. */

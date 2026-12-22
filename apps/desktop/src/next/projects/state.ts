@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { TaskRow } from "@helios/pm-ui";
 import { create } from "zustand";
 import { NO_SELECTION, dropNote, readStored, stackNote, writeStored, type NoteSpec, type Selection } from "../kit";
 import { NO_FILTER, type GroupBy, type Only, type SortId, type TaskFilter } from "./model/tasks";
@@ -28,6 +29,8 @@ export interface Trial {
   /** Where what waits on it would have to go. */
   ghosts: { id: string; start: string; due: string | null }[];
   live: boolean;
+  /** The task as it was when this was begun: only what differs from it is a change. */
+  base?: TaskRow;
 }
 
 export interface NewTaskDefaults {
@@ -341,7 +344,34 @@ export function keepDone(id: string, on: boolean): void {
   useUi.setState({ keepDone: next });
 }
 
+/* Dates moved with the keys are sent when the keys rest. Until then they wait here, so that whatever comes between can send them first. */
+let nudged: { id: string; save: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+export function holdNudge(id: string, save: () => void, ms = 700): void {
+  if (nudged?.id === id) dropHeld();
+  else flushNudge();
+  nudged = { id, save, timer: setTimeout(flushNudge, ms) };
+}
+function dropHeld(): string | null {
+  const id = nudged?.id ?? null;
+  clearTimeout(nudged?.timer);
+  nudged = null;
+  return id;
+}
+/** Send what waits now. */
+export function flushNudge(): void {
+  const save = nudged?.save;
+  dropHeld();
+  save?.();
+}
+/** Not wanted, or taken over by another change to that task. With an id, only that task's. */
+export function dropNudge(id?: string): boolean {
+  if (!nudged || (id !== undefined && nudged.id !== id)) return false;
+  dropHeld();
+  return true;
+}
+
 export function resetProjectsUi(): void {
+  dropNudge();
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
   filterUser = null;

@@ -44,6 +44,13 @@ fn read_sw_refs(path: &str) -> Result<Vec<String>, String> {
     Ok(refs.into_iter().map(|r| r.path).collect())
 }
 
+/// The same references with how many of each an assembly holds, for `pdm_record_refs_v2`.
+/// Fails where [`read_sw_refs`] fails, for the same reason.
+fn read_sw_ref_counts(path: &str) -> Result<pdm_sw_parser::RefCounts, String> {
+    let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    pdm_sw_parser::parse_ref_counts(&bytes).map_err(|e| format!("parse_refs_failed {path}: {e}"))
+}
+
 #[tauri::command]
 pub async fn parse_sw_properties(path: String) -> Result<Vec<pdm_sw_parser::SwProperty>, String> {
     tauri::async_runtime::spawn_blocking(move || read_sw_properties(&path))
@@ -54,6 +61,13 @@ pub async fn parse_sw_properties(path: String) -> Result<Vec<pdm_sw_parser::SwPr
 #[tauri::command]
 pub async fn parse_sw_refs(path: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || read_sw_refs(&path))
+        .await
+        .map_err(|e| format!("parse task panicked: {e}"))?
+}
+
+#[tauri::command]
+pub async fn parse_sw_ref_counts(path: String) -> Result<pdm_sw_parser::RefCounts, String> {
+    tauri::async_runtime::spawn_blocking(move || read_sw_ref_counts(&path))
         .await
         .map_err(|e| format!("parse task panicked: {e}"))?
 }
@@ -88,6 +102,11 @@ mod tests {
         let refs = read_sw_refs(&path).unwrap();
         assert!(refs.iter().any(|p| p.ends_with("frame-rail.sldprt")));
         assert!(refs.iter().any(|p| p.ends_with("m6-bolt.sldprt")));
+        // What cannot be counted is not known, and is named all the same.
+        let counts = read_sw_ref_counts(&path).unwrap();
+        assert_eq!(counts.refs.iter().map(|r| r.path.clone()).collect::<Vec<_>>(), refs);
+        assert!(counts.refs.iter().all(|r| r.quantity.is_none()));
+        assert_eq!(serde_json::to_value(&counts).unwrap()["virtualParts"], serde_json::Value::Null);
         let _ = fs::remove_file(&path);
     }
 
@@ -102,6 +121,7 @@ mod tests {
 
         let err = read_sw_refs(&p.to_string_lossy()).unwrap_err();
         assert!(err.contains("parse_refs_failed"), "got: {err}");
+        assert!(read_sw_ref_counts(&p.to_string_lossy()).is_err());
         let _ = fs::remove_file(&p);
     }
 

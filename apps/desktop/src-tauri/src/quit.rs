@@ -5,9 +5,10 @@
 //!
 //! The page must answer within [`ANSWER_WAIT`]. A page that is hung, gone or
 //! still loading does not keep Helios open: no answer is a quit. A second Quit
-//! while the newest question is up quits at once; a page that reloads drops
-//! its question. The updater's restart never comes here (it exits inside the
-//! install, or through `helios_relaunch`).
+//! before the page has answered is the same Quit; one while the newest
+//! question is up quits at once; a page that reloads drops its question. The
+//! updater's restart never comes here (it exits inside the install, or through
+//! `helios_relaunch`).
 //!
 //! The decisions are [`QuitState`], pure and tested; the rest carries them out.
 
@@ -48,6 +49,11 @@ impl QuitState {
             // Leaving already, or the second Quit while the question is up.
             self.leaving = true;
             return Act::Quit;
+        }
+        if self.asked > self.answered {
+            // The page has the question and has not said a word yet. Another one
+            // would put up a second dialog; its timer still quits a page that is hung.
+            return Act::Nothing;
         }
         self.showing = None;
         self.asked += 1;
@@ -131,8 +137,10 @@ fn act(app: &AppHandle, a: Act) {
             let _ = std::thread::Builder::new().name("helios-quit-ask".into()).spawn(move || {
                 std::thread::sleep(ANSWER_WAIT);
                 // No answer: the page is hung or not there. Helios still quits.
-                let a = with(|s| s.timed_out(seq));
-                act(&app, a);
+                if with(|s| s.timed_out(seq)) == Act::Quit {
+                    crate::window_place::save_from_elsewhere(&app);
+                    crate::bridge::leave_when_idle(&app, |app| app.exit(0));
+                }
             });
         }
     }
@@ -144,7 +152,7 @@ pub fn ask(app: &AppHandle) {
     act(app, a);
 }
 
-/// Leave: the window's place is kept, writes under way may finish (bridge).
+/// Leave, from the main thread: the window's place is kept, writes under way may finish (bridge).
 fn go(app: &AppHandle) {
     crate::window_place::save(app);
     crate::bridge::leave_when_idle(app, |app| app.exit(0));
@@ -205,6 +213,19 @@ mod tests {
         s.press();
         s.answer(1, true);
         assert_eq!(s.press(), Act::Quit);
+    }
+
+    #[test]
+    fn two_quick_quits_are_one_question() {
+        let mut s = QuitState::default();
+        assert_eq!(s.press(), Act::Ask(1));
+        assert_eq!(s.press(), Act::Nothing);
+        assert_eq!(s.answer(1, true), Act::Show);
+        assert_eq!(s.settle(1, false), Act::Nothing);
+        // After Cancel it asks again, and a page that does not answer is still quit.
+        assert_eq!(s.press(), Act::Ask(2));
+        assert_eq!(s.press(), Act::Nothing);
+        assert_eq!(s.timed_out(2), Act::Quit);
     }
 
     #[test]

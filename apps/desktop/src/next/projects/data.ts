@@ -57,6 +57,8 @@ export interface Work {
   byId: ReadonlyMap<string, TaskRow>;
   /** In scope, open (or just ticked, or done when asked for), before the filter. */
   base: TaskRow[];
+  /** Nothing in base, only because what is in scope is done and done is not shown. */
+  allDone: boolean;
   /** Base after the filter. */
   shown: TaskRow[];
   /** Shown but faded: they pass everything but the subteam and type chips, and "dim others" is on. */
@@ -103,6 +105,7 @@ export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
     () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && visibleStatus(t)),
     [tasks, scope, uid, today, primaryOnly, visibleStatus],
   );
+  const allDone = useMemo(() => base.length === 0 && tasks.some((t) => inScope(t, scope, uid, today, primaryOnly)), [base, tasks, scope, uid, today, primaryOnly]);
   const shown = useMemo(() => base.filter((t) => passesFilter(t, filter, today, longest)), [base, filter, today, longest]);
   const dimmed = useMemo<ReadonlySet<string>>(
     () => (filter.dim && (filter.team.length > 0 || filter.type.length > 0) ? new Set(shown.filter((t) => !matchesScopeChips(t, filter)).map((t) => t.id)) : new Set()),
@@ -123,7 +126,7 @@ export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
     return loadByPerson(base, users, members, today);
   }, [subteam, users, base, today]);
 
-  return { today, scope, subteam, byId, base, shown, dimmed, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
+  return { today, scope, subteam, byId, base, allDone, shown, dimmed, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
 }
 
 /** People for an owner field: this subteam's first, then everyone. Ranked, never filtered. */

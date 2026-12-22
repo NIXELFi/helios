@@ -6,6 +6,7 @@ import { statusOptions, whyNotDelete, whyNotEdit } from "../partRules";
 import { rowProblems } from "../pasteImport";
 import { groupOrders, orderStatusText, partsAsRows } from "../orders";
 import { changedTxnFields, formOfTxn, splitProblem } from "../../finance/txnForm";
+import { projectedBankBalance, type Account, type BalanceEntry, type Txn } from "../../finance/ledger";
 import { paysIntoLedger, reimbursementProblem } from "../../finance/reimburse";
 
 const item = (id: string, p: Partial<Item> = {}): Item => ({
@@ -88,6 +89,20 @@ describe("the ledger and paying people", () => {
     expect(changedTxnFields(t, base, { ...base, notes: "n" })).toEqual({ notes: "n" });
     expect(changedTxnFields(t, base, { ...base, amount: "6.00" })).toMatchObject({ amount_cents: 600 });
     expect(() => changedTxnFields(t, base, { ...base, amount: "x" })).toThrow();
+  });
+  it("a new date takes the bank's date along when the two were one, and only then", () => {
+    const line = t as Txn;
+    const at = (post_date: string | null) => { const x = { ...line, date: "2026-11-02", post_date }; return changedTxnFields(x, formOfTxn(x), { ...formOfTxn(x), date: "2026-11-20" }); };
+    expect(at("2026-11-02")).toEqual({ date: "2026-11-20", post_date: "2026-11-20" });
+    expect(at("2026-11-04")).toEqual({ date: "2026-11-20" });
+    expect(at(null)).toEqual({ date: "2026-11-20" });
+    const x = { ...line, date: "2026-11-02", post_date: "2026-11-02" };
+    expect(changedTxnFields(x, formOfTxn(x), { ...formOfTxn(x), notes: "n" })).toEqual({ notes: "n" });
+    // the bank's balance follows: 5 dollars entered on the 10th, moved past it
+    const entry = { id: 1, account_id: x.account_id, as_of: "2026-11-01", balance_cents: 0, measure: "balance", confirmed: true } as BalanceEntry;
+    const on = (y: Txn) => projectedBankBalance([y], [entry], { id: x.account_id } as Account, "2026-11-10").balance;
+    expect(on(x)).toBe(x.amount_cents);
+    expect(on({ ...x, ...at("2026-11-02") } as Txn)).toBe(0);
   });
   it("a split adds up or is not saved", () => {
     const s = (n: number, subteam_id = "s") => ({ project_id: null, subteam_id, amount_cents: n });

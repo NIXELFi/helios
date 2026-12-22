@@ -37,7 +37,7 @@ function FilterTicks({ field, name, none, ticks, others }: { field: "status" | "
   return <Ticks name={name} none={none} ticks={ticks} picked={picked} onToggle={(id) => set({ [field]: toggle(picked, id) })} onNone={() => set({ [field]: [] })} foot={others && picked.length > 0 ? <Others /> : undefined} />;
 }
 
-function DueRange() {
+export function DueRange() {
   const from = useUi((s) => s.filter.from);
   const to = useUi((s) => s.filter.to);
   const set = useUi((s) => s.pickFilter);
