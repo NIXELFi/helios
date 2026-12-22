@@ -60,6 +60,13 @@ follow [semver](https://semver.org/).
 - **A window snapped to half the screen starts there again** instead of in the middle.
 - **Installing an update no longer risks freezing the window**, and a maximised window comes back maximised after it.
 - **Pressing Quit twice quickly asks once.**
+- **A card on the Projects board no longer goes to a subsystem of another subteam.** Its own subteam's subsystems, the shared ones and "No subsystem" work as before.
+- **A subteam's calendar shows its own events and the whole team's**, by day and in the year too, not only as spans.
+- **The year calendar no longer counts a task with only a start date as due that day.**
+- **Google events over several days show on each day** instead of the first one only. One that ends at midnight stops the day before.
+- **A list where all tasks are done keeps its filters.** It said there was nothing here; Show all now brings the done tasks back.
+- **Subteams and subsystems are said to be added, saved or removed only when they are.** A refusal keeps the sheet open, with what was typed and the reason.
+- **"Show what's in it" works from Checked out.** It opens the assembly at once, in its folder.
 
 ## [6.12.1] - 2026-12-17
 

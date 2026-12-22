@@ -1,7 +1,7 @@
 /** Projects as it stands in the window, with the frame around it stubbed: what the keys, a drag and a change of screen do. */
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { TaskRow, User } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
 import { dayIso, dayNumber } from "@pm/lib/taskGraph";
@@ -194,4 +194,23 @@ test("a bar dragged by its end in the Calendar sends the end alone", async () =>
   act(() => put("a", { [last ? "due_date" : "start_date"]: day(last ? 2 : -2) }));
   await act(async () => { ptr(window, "pointerup", (dow + (last ? -1 : 1)) * 100 + 50); });
   expect(update.mock.calls).toEqual([["a", last ? { start_date: day(-1) } : { due_date: day(1) }]]);
+});
+
+describe("a list where all is done", () => {
+  const MINE = { scope: "mine", view: "table" } as PmPlace;
+  const hideDone = () => act(() => useUi.getState().pickFilter({ done: false }));
+  test("keeps its filters, and Show all shows what is done", async () => {
+    draw(MINE, [T("a", ME, { status: "done" })]);
+    hideDone();
+    expect(screen.queryByText("No task has your name on it.")).toBeNull();
+    expect(document.querySelector('[data-t="filter-bar"]')).toBeTruthy();
+    await act(async () => { fireEvent.click(document.querySelector('[data-t="empty-show-all"]')!); });
+    expect(useUi.getState().filter.done).toBe(true);
+    expect(screen.getAllByText("Task a").length).toBeGreaterThan(0);
+  });
+  test("with nothing at all it is empty, as before", () => {
+    draw(MINE, [T("a", LU, { status: "done" })]);
+    hideDone();
+    expect(screen.getByText("No task has your name on it.")).toBeTruthy();
+  });
 });

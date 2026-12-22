@@ -475,7 +475,12 @@ function BrowserView({ v }: { v: VaultServices }) {
     plan, setPlan: useCallback((p: Plan | null) => { setPlan(p); if (p) { setInsp(true); setLine(null); } }, [setInsp]),
     scrub, setScrub, viewer, openViewer, say, get: getFiles, checkOut, pickRows, filesOf, rowById: (id) => rows?.byId.get(id), notes, setNotes, pins,
     setPin: (id, on) => setPins(on ? [...pins.filter((x) => x !== id), id] : pins.filter((x) => x !== id)),
-    showAssembly: (id) => { setAsmAsk({ id }); setView("assembly"); },
+    showAssembly: (id) => {
+      // Checked out and Deleted have no Assembly view: it opens in the file's folder.
+      if (!LISTS.has(placeRef.current.kind)) openFile(id);
+      setAsmAsk({ id });
+      setView("assembly");
+    },
     selNow: () => selNow.current.ids,
     whereUsed: (id) => fetchWhereUsed(contextClient, id),
   };

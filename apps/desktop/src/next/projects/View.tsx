@@ -554,8 +554,8 @@ function Projects() {
     projects.length > 1 ? seasonName : "",
     stale,
   ].filter(Boolean).join(", ");
-  const emptyScope = work && w.base.length === 0 && !w.filtering;
-  const hiddenByFilter = work && w.shown.length === 0 && w.base.length > 0;
+  const emptyScope = work && w.base.length === 0 && !w.filtering && !w.allDone;
+  const hiddenByFilter = work && w.shown.length === 0 && (w.base.length > 0 || w.allDone);
   const foot = (
     <>
       <ReachHost where="foot" only={!prefs.details} />
@@ -597,7 +597,7 @@ function Projects() {
       default:
     }
     if (emptyScope) return <EmptyScope scope={scope} name={title} unowned={mine[0] ? tasks.filter((t) => isOpen(t) && t.subteam_id === mine[0]!.id && !t.owner_id && (t.owners ?? []).length === 0).length : 0} teamName={mine[0]?.name ?? null} onShow={() => { setScope({ kind: "subteam", id: mine[0]!.id }); useUi.getState().setFilter({ who: "-" }); }} why={noCreate} onNew={() => newTask()} />;
-    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={ui.pickClear}>Show all</Button>}>No task here passes the filters.</Empty>;
+    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={() => { ui.pickClear(); if (w.allDone) { ui.pickFilter({ done: true }); setPrefs({ doneOpen: true }); } }}>Show all</Button>}>{w.allDone && !w.filtering ? "Everything here is done." : "No task here passes the filters."}</Empty>;
     if (view === "table") return <Table ref={list} work={w} groups={groups} onOpenTask={openTask} onGoTo={goToTeamOf} />;
     if (view === "board") return <Board work={w} groups={groups} by={by} onOpenTask={openTask} onGoTo={goToTeamOf} defaults={newTaskDefaults} />;
     if (view === "timeline") return <Timeline ref={tl} work={w} groups={groups} teams={carRows} tableWidth={tableW} onOpenTask={openTask} onOpenTeam={(id) => setScope({ kind: "subteam", id })} onGoTo={goToTeamOf} onMilestone={onMilestone} />;

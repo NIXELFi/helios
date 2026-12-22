@@ -550,11 +550,11 @@ interface PmState {
   }) => void;
 
   // Subteam mutations
-  addSubteam: (subteam: Subteam) => void;
-  updateSubteam: (id: string, patch: Partial<Subteam>) => void;
+  addSubteam: (subteam: Subteam) => Promise<boolean>;
+  updateSubteam: (id: string, patch: Partial<Subteam>) => Promise<boolean>;
   // Non-destructive: sole-membership tasks are REASSIGNED to `fallbackId`
   // instead of being deleted. The caller (Sidebar) must pass a fallback subteam.
-  deleteSubteam: (id: string, fallbackId: string) => void;
+  deleteSubteam: (id: string, fallbackId: string) => Promise<boolean>;
   // Set (or clear with null) a subteam's display icon. Persisted server-wide via
   // the capability-gated `pm.set_subteam_icon` RPC (any lead/exec/owner); null
   // reverts to the auto-derived glyph.
@@ -1233,7 +1233,7 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { code: subteam.code },
         }),
       }));
-      persist((c) => db.insertSubteam(c, subteam), snapBack(snap));
+      return persist((c) => db.insertSubteam(c, subteam), snapBack(snap));
     },
 
     addSubsystem: (subsystem) => {
@@ -1273,7 +1273,7 @@ export const usePmStore = create<PmState>((set, get) => {
 
     updateSubteam: (id, patch) => {
       const current = get().subteams.find((x) => x.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const snap = { subteams: get().subteams, tasks: get().tasks, activity: get().activity };
       set((s) => {
         const next: Subteam = { ...current, ...patch };
@@ -1291,7 +1291,7 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.patchSubteam(c, id, patch), snapBack(snap));
+      return persist((c) => db.patchSubteam(c, id, patch), snapBack(snap));
     },
 
     setSubteamIcon: (id, icon) => {
@@ -1319,14 +1319,14 @@ export const usePmStore = create<PmState>((set, get) => {
 
     deleteSubteam: (id, fallbackId) => {
       const removed = get().subteams.find((x) => x.id === id);
-      if (!removed) return;
+      if (!removed) return NOT_SAVED;
       // The fallback must be a real, DIFFERENT subteam — sole-membership tasks
       // are re-homed onto it so they're never left orphaned (or deleted).
-      if (fallbackId === id) return;
+      if (fallbackId === id) return NOT_SAVED;
       const fallback =
         get().subteams.find((x) => x.id === fallbackId) ??
         get().baselineOrg.subteams.find((x) => x.id === fallbackId);
-      if (!fallback) return;
+      if (!fallback) return NOT_SAVED;
       const snap = {
         subteams: get().subteams,
         subsystems: get().subsystems,
@@ -1435,7 +1435,7 @@ export const usePmStore = create<PmState>((set, get) => {
       // fallback primary (set_task_primary_subteam) THEN drop the doomed
       // membership, so the task always retains exactly one membership. Co-owned
       // tasks promote a survivor / demember as before. No task is ever deleted.
-      persist(
+      return persist(
         (c) =>
           inOrder(
             [

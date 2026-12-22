@@ -11,7 +11,7 @@ import { Icon, OS, ToolButton, click, contextClick, cx, firstName, openContextMe
 import { getRights, personName, setDates } from "../actions";
 import { useScoped, type Work } from "../data";
 import { goodDate, isLate, ownerIds } from "../model/tasks";
-import { occurrences, sunday } from "../model/calendar";
+import { gcalDays, occurrences, sunday } from "../model/calendar";
 import { CalendarChips } from "./CalendarChips";
 import { toneStyle, tones } from "../parts/tint";
 import { Bar, KeyButton, KeyGroup, KeyRow, Pick } from "../parts/Bar";
@@ -57,7 +57,10 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
   const setPrefs = useUi((s) => s.setPrefs);
   const trial = useUi((s) => s.trial);
   const setTrial = useUi((s) => s.setTrial);
-  const events = usePmStore((s) => s.events);
+  const allEvents = usePmStore((s) => s.events);
+  // In a subteam: its own events and the whole team's, in every mode.
+  const teamId = work.scope.kind === "subteam" ? work.scope.id : null;
+  const events = useMemo(() => (teamId ? allEvents.filter((e) => e.all_subteams || e.subteam_ids.includes(teamId)) : allEvents), [allEvents, teamId]);
   const milestones = usePmStore((s) => s.milestones);
   const { today, byId } = work;
   const [box, size] = useSize<HTMLDivElement>();
@@ -98,20 +101,15 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
   const rows = useMemo(() => {
     // Not on screen: nothing to lay out, and nothing drawn twice.
     if (chips || mode === "year") return [];
-    const scopeIds = work.scope.kind === "subteam" ? work.scope.id : null;
     return Array.from({ length: n }, (_, w) => {
       const a = first + w * 7;
       const b = a + 6;
       const marks: Mark[][] = Array.from({ length: 7 }, () => []);
       for (const e of showEvents ? events : []) {
-        if (scopeIds && !e.all_subteams && !e.subteam_ids.includes(scopeIds)) continue;
         for (const d of occurrences(e, a, b)) marks[d - a]!.push({ key: `e:${e.id}`, kind: "event", e });
       }
       for (const g of showGcal ? gcal : []) {
-        const s = dayNumber(local(g.startsAt));
-        // An all day event of several days fills each of them; its end is the day after the last.
-        const end = g.endsAt ? dayNumber(local(g.allDay ? new Date(g.endsAt.getTime() - 1) : g.endsAt)) : s;
-        for (let d = Math.max(s, a); d <= Math.min(Math.max(s, end), b); d++) marks[d - a]!.push({ key: `g:${g.uid}:${s}`, kind: "gcal", g });
+        for (const d of gcalDays(g, a, b)) marks[d - a]!.push({ key: `g:${g.uid}:${g.startsAt.getTime()}`, kind: "gcal", g });
       }
       const flags: Milestone[][] = Array.from({ length: 7 }, () => []);
       for (const m of showMilestones ? milestones : []) {
@@ -161,7 +159,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
       });
       return { a, segs, marks, set, flags, over };
     });
-  }, [n, first, spans, events, gcal, milestones, maxLanes, work.scope, showEvents, showGcal, showMilestones, chips, mode]);
+  }, [n, first, spans, events, gcal, milestones, maxLanes, showEvents, showGcal, showMilestones, chips, mode]);
 
   const order = useMemo(() => [...spans].sort((p, q) => p.s - q.s || p.d - q.d).filter((x) => x.d >= first && x.s <= last).map((x) => x.t.id).concat(undated.map((t) => t.id)), [spans, undated, first, last]);
   const labels = order.map((id) => byId.get(id)?.title ?? "");
@@ -337,7 +335,7 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
         )}
       </Bar>
       {mode === "year" ? (
-        <Year year={Number(dayIso(now).slice(0, 4)) + years} now={now} spans={spans} events={showEvents ? events : []} milestones={showMilestones ? milestones : []} gcal={showGcal ? gcal : []} onDay={(d) => { setMonths(monthsBetween(now, d)); setPrefs({ calendarMode: "month" }); }} />
+        <Year year={Number(dayIso(now).slice(0, 4)) + years} now={now} tasks={tasks} events={showEvents ? events : []} milestones={showMilestones ? milestones : []} gcal={showGcal ? gcal : []} onDay={(d) => { setMonths(monthsBetween(now, d)); setPrefs({ calendarMode: "month" }); }} />
       ) : null}
       {chips && <CalendarChips work={work} tasks={tasks} first={first} rows={n} mode={mode as "week" | "month"} inMonth={inMonth} colors={col} sort={sort} events={showEvents ? events : []} gcal={showGcal ? gcal : []} milestones={showMilestones ? milestones : []} external={external} newOn={newOn} onOpenTask={onOpenTask} />}
       <div
@@ -459,9 +457,6 @@ export const Calendar = memo(function Calendar({ work, tasks, gcal, defaults, on
 });
 const wheelAt = { current: 0 };
 
-
-const local = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
 function DayList({ day, tasks, marks, onPick }: { day: string; tasks: readonly TaskRow[]; marks: readonly Mark[]; onPick: (t: TaskRow) => void }) {
   return (
     <div className="nx-pj-daylist">
@@ -499,19 +494,19 @@ function monthsBetween(from: number, to: number): number {
 }
 
 /** The whole year at a glance: a small month each, a dot for each day with work due, a flag for a milestone. Press a day to open its month. */
-function Year({ year, now, spans, events, milestones, gcal, onDay }: { year: number; now: number; spans: { t: TaskRow; s: number; d: number }[]; events: readonly CalendarEvent[]; milestones: readonly Milestone[]; gcal: readonly GcalEvent[]; onDay: (d: number) => void }) {
+function Year({ year, now, tasks, events, milestones, gcal, onDay }: { year: number; now: number; tasks: readonly TaskRow[]; events: readonly CalendarEvent[]; milestones: readonly Milestone[]; gcal: readonly GcalEvent[]; onDay: (d: number) => void }) {
   const due = useMemo(() => {
     const m = new Map<number, number>();
-    for (const x of spans) m.set(x.d, (m.get(x.d) ?? 0) + 1);
+    for (const t of tasks) if (goodDate(t.due_date)) m.set(dayNumber(t.due_date), (m.get(dayNumber(t.due_date)) ?? 0) + 1);
     return m;
-  }, [spans]);
+  }, [tasks]);
   const flags = useMemo(() => new Set(milestones.filter((m) => goodDate(m.target_date)).map((m) => dayNumber(m.target_date))), [milestones]);
   const first = dayNumber(`${year}-01-01`);
   const last = dayNumber(`${year}-12-31`);
   const evs = useMemo(() => {
     const set = new Set<number>();
     for (const e of events) for (const d of occurrences(e, first, last)) set.add(d);
-    for (const g of gcal) set.add(dayNumber(local(g.startsAt)));
+    for (const g of gcal) for (const d of gcalDays(g, first, last)) set.add(d);
     return set;
   }, [events, gcal, first, last]);
   return (
