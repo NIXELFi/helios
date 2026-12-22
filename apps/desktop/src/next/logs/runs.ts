@@ -113,7 +113,8 @@ export async function findRun(id: string): Promise<void> {
   if (typeof got !== "string") return;
   const { opened } = await logs.add([got]);
   showOpened(opened);
-  if (opened.length) logs.remove(id);
+  // The same file again is the same run.
+  if (opened.length && !opened.some((s) => s.id === id)) logs.remove(id);
 }
 
 /** One that is remembered but was not read yet. */

@@ -4,10 +4,9 @@ import type { Approval, Item } from "../../../modules/purchasing/lib/api";
 
 const api = vi.hoisted(() => ({ updateItem: vi.fn(), addItems: vi.fn() }));
 vi.mock("../../../modules/purchasing/lib/api", async (orig) => ({ ...(await orig<object>()), ...api }));
-const busy = vi.hoisted(() => ({ text: null as string | null }));
-vi.mock("../../shell", async (orig) => ({ ...(await orig<object>()), useBusy: (_: string, t: string | null) => { busy.text = t; } }));
 
 import { EditRequest, NewRequest, followDraft, patchOfDraft } from "../requests/RequestForm";
+import { draftFor, resetDrafts } from "../drafts";
 import { resetAct, useAgoraNote } from "../act";
 import { putAgora, type AgoraServices } from "../services";
 import { renderHook } from "@testing-library/react";
@@ -30,7 +29,7 @@ const type = (label: string, v: string) => fireEvent.change(screen.getByLabelTex
 const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
 const press = async (name: string | RegExp) => { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); };
 
-beforeEach(() => { server = { items: [item()], approvals: [] }; api.updateItem.mockReset(); api.updateItem.mockResolvedValue({}); read.mockClear(); resetAct(); putAgora(svc()); });
+beforeEach(() => { server = { items: [item()], approvals: [] }; api.updateItem.mockReset(); api.updateItem.mockResolvedValue({}); read.mockClear(); resetAct(); resetDrafts(); putAgora(svc()); });
 afterEach(cleanup);
 
 describe("editing a part somebody else changes meanwhile", () => {
@@ -39,7 +38,7 @@ describe("editing a part somebody else changes meanwhile", () => {
     server = { items: [item(moved)], approvals: [vote] };
     r.rerender(el());
     expect(screen.queryByText(/restarts approval/)).toBeNull();
-    expect(busy.text).toBeNull();
+    expect(draftFor("part:a")).toBeUndefined();
     expect(value("Quantity")).toBe("12");
     expect(value("Each")).toBe("99.00");
     type("Why", "For the dyno");
@@ -66,7 +65,7 @@ describe("editing a part somebody else changes meanwhile", () => {
     r.rerender(el());
     await press("Keep theirs");
     expect(value("Each")).toBe("99.00");
-    expect(busy.text).toBeNull();
+    expect(draftFor("part:a")).toBeUndefined();
   });
   it("looks once more before it sends: a vote or a price the list did not show yet stops it", async () => {
     render(el());

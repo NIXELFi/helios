@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 import { centsToInput, fmtCents, parseCents } from "../../lib/money";
 import { Button, Card, Empty, useConfirm } from "../../components/ui";
 import {
-  addReimbursement, attachReceiptsOrUndo, decideReimbursement, deleteReceipt, deleteReimbursement, recordReimbursementPayment, updateReimbursement, uploadReceipts,
+  addReimbursement, attachReceiptsOrUndo, decideReimbursement, deleteReceipt, deleteReimbursement, recordReimbursementPayment, updateReimbursement,
   type ReimbursementWithReceipts,
 } from "../api";
 import { LEDGER_HINT, LEDGER_LABEL, owedByPerson, paysIntoLedger } from "../reimburse";
 import { today } from "../../lib/dates";
 import { PAID_WITH_LABEL, type PaidWith } from "../ledger";
-import { Badge, attempt, input, shortDate, whereLabel, type FinanceProps } from "./shared";
+import { Badge, attempt, input, shortDate, whereLabel, type FinanceProps, sendReceipts } from "./shared";
 import { ReceiptList, ReceiptPicker, removeReceiptQuestion } from "./Receipts";
 
 /** Execs: everyone the team owes money, per person, with receipts; review requests; pay by check or in cash; delete mistakes. */
@@ -167,7 +167,7 @@ function Row({ r, client, reload, flash, openTxn, picked, toggle, where }: Pick<
             onDelete={paid ? undefined : (x) => void ask(removeReceiptQuestion(x)).then((ok) => ok && attempt(flash, reload, "Receipt removed.", () => deleteReceipt(client, x)))} />
           {!paid && <ReceiptPicker compact files={files} setFiles={setFiles} />}
         </div>
-        {files.length > 0 && <div className="mt-1"><Button onClick={() => void attempt(flash, reload, "Receipts added.", async () => { await uploadReceipts(client, r.id, files); setFiles([]); })}>Upload {files.length}</Button></div>}
+        {files.length > 0 && <div className="mt-1"><Button onClick={() => void attempt(flash, reload, "Receipts added.", () => sendReceipts(client, r.id, files, setFiles, reload))}>Upload {files.length}</Button></div>}
       </td>
       <td className="w-40 p-2 text-xs">
         {paid ? <>

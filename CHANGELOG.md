@@ -49,6 +49,12 @@ follow [semver](https://semver.org/).
 - **The delete question no longer opens over another file.** If you pick something else while Helios is still checking where a part is used, it leaves a note with "Delete..." instead.
 - **The property filter in the Vault no longer hangs on "reading"** after you leave another page that was loading the same properties.
 - **Assemblies: repeated parts are counted.** Four of the same bolt were listed as one, so piece counts, masses and the saved parts list came out too low. Helios now counts every instance that is not suppressed. Suppressed parts are left out of the list. An assembly checked in before this says "at least" until it is checked in again, or until an admin presses "Read references" in the vault's settings.
+- **Agora: what you typed stays when you look at another row.** Unsaved changes to a ledger line or a request were dropped as soon as another one was picked. They are kept now, the row says "Not saved yet", and Quit still asks about them.
+- **Agora: withdrawing a reimbursement an exec already looked at no longer deletes its receipts.** The request stood, but the receipts were gone.
+- **Agora: receipts are not sent twice.** When one of several failed, pressing Send again sent the earlier ones once more. Only what did not arrive stays in the list now, and a file of the wrong kind is named before anything is sent.
+- **Opening a .helios file starts Helios with that file.** With Helios closed, the file was lost in the new look.
+- **Logs: finding a run again at the same place keeps it** instead of taking it off the list.
+- **Sim: a teammate's lap that was only half fetched is fetched again** when you open it. It used to stay broken.
 
 ## [6.12.1] - 2026-12-17
 

@@ -33,43 +33,41 @@ export async function processBundlePaths(paths: string[]): Promise<PerFileResult
   );
 }
 
+/** Files the system asks Helios to open. Rust keeps them until they are taken
+ *  here, and its event only says that there are some, so one that comes before
+ *  anybody listens is not lost and none is opened twice. Returns the way out. */
+export function listenOpenFiles(onPaths: (paths: string[]) => void): () => void {
+  let off = false;
+  let un: (() => void) | undefined;
+  const take = () => {
+    invoke<string[] | null>("get_pending_open_files").then((paths) => { if (paths?.length) onPaths(paths); }, () => {});
+  };
+  listen(EVENT_NAME, take).then((u) => {
+    // Torn down before the handle came back: detach now, and leave the files
+    // to whoever listens next.
+    if (off) { u(); return; }
+    un = u;
+    take();
+  }).catch(() => {});
+  return () => { off = true; un?.(); };
+}
+
 /** Subscribes to OS-launched file opens (.helios files via the Tauri single-
  *  instance handler), reads + parses each, and surfaces the aggregated
  *  per-file result to the consumer. The consumer decides what to do (open a
- *  ConfirmDialog, run mergeImported on confirm, etc.).
- *
- *  Race mitigation: at mount, we ALSO call invoke("get_pending_open_files")
- *  to drain any first-launch paths that the on_page_load emit might have
- *  raced past us on. */
+ *  ConfirmDialog, run mergeImported on confirm, etc.). */
 export function useFileOpener({ onPending }: UseFileOpenerProps) {
   useEffect(() => {
     let cancelled = false;
-    let unlisten: (() => void) | undefined;
 
-    async function processPaths(paths: string[]) {
-      if (paths.length === 0) return;
+    const stop = listenOpenFiles(async (paths) => {
       const perFile = await processBundlePaths(paths);
       if (!cancelled) onPending(perFile);
-    }
-
-    listen<string[]>(EVENT_NAME, (event) => {
-      void processPaths(event.payload);
-    }).then((u) => {
-      // If the effect was torn down before the listener handle came back,
-      // detach immediately so we don't orphan the subscription.
-      if (cancelled) { u(); return; }
-      unlisten = u;
     });
-
-    // Belt-and-suspenders: drain any pending paths the Rust side queued
-    // before we attached the listener. Empty array is a no-op.
-    invoke<string[]>("get_pending_open_files")
-      .then((paths) => { if (!cancelled) void processPaths(paths); })
-      .catch(() => {});
 
     return () => {
       cancelled = true;
-      unlisten?.();
+      stop();
     };
   }, [onPending]);
 }

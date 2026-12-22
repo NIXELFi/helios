@@ -18,6 +18,7 @@ import { Frame } from "../parts/Frame";
 import { BulkPane, PartPane } from "../requests/PartPane";
 import { EditRequest, addedAs } from "../requests/RequestForm";
 import { act, say } from "../act";
+import { partDraft, useDrafts } from "../drafts";
 import { needsLine, partMenu, putStatus } from "../verbs";
 import { setUi, useUi } from "../ui";
 import { drawnColumns, saysNothing, sheetColumns } from "./columns";
@@ -41,6 +42,7 @@ type Line = { kind: "head"; id: string; label: string; n: number; cents: number;
 /** Every part as a sheet: edit in place, copy and fill blocks, paste over rows, new rows at the foot. */
 export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageProps & { onNew: () => void }) {
   const ui = useUi();
+  const drafts = useDrafts();
   const { pur } = a;
   const prefs = useMemo(() => readStored<Prefs>(PREFS, {}) ?? {}, []);
   const [car, setCarRaw] = useState<string | null>(() => { try { const p = localStorage.getItem(PROJECT); return p && pur.projects.some((x) => x.id === p) ? p : null; } catch { return null; } });
@@ -521,7 +523,9 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
   const one = active ? rows[active[0]] : place.sel ? a.byId.get(place.sel) : undefined;
   const bulk = picked.size > 1 ? rows.filter((x) => picked.has(x.id)) : [];
   const editing = ui.edit ? a.byId.get(ui.edit) : null;
-  const insp = editing ? <EditRequest key={editing.id} a={a} item={editing} onClose={() => setUi({ edit: null })} />
+  // One with something typed and not saved comes back as it was left.
+  const left = !editing && bulk.length < 2 && one && drafts.has(partDraft(one.id)) ? one : editing;
+  const insp = left ? <EditRequest key={left.id} a={a} item={left} onClose={() => setUi({ edit: null })} />
     : bulk.length > 1 ? <BulkPane a={a} items={bulk} at="all" go={goTo} />
     : one ? <PartPane key={one.id} a={a} item={one} at="all" hand={!!range || picked.size > 0} go={goTo} />
     : undefined;
@@ -600,7 +604,7 @@ export function SheetPage({ a, place, go, stale, shown, setShown, onNew }: PageP
                       const can_ = canEditPart(a.caps, i);
                       return (
                         <div key={i.id} role="row" data-part={i.id} aria-rowindex={l.r + 1} className={`nx-ag-grow${picked.has(i.id) ? " nx-sel" : ""}${i.status === "CANCELLED" || i.status === "HAVE" || i.status === "DENIED" ? " nx-faded" : ""}`} style={{ transform: `translateY(${y}px)`, gridTemplateColumns: template, width }}>
-                          <span className="nx-ag-st0 nx-q" data-rowhead={i.id} role="rowheader">{i.code.replace(/^[A-Z]+-/, "")}</span>
+                          <span className="nx-ag-st0 nx-q" data-rowhead={i.id} role="rowheader">{drafts.has(partDraft(i.id)) && <i className="nx-ag-dot" role="img" aria-label="Not saved yet" data-tip="Not saved yet" />}{i.code.replace(/^[A-Z]+-/, "")}</span>
                           {cols.map((c, ci) => <Cell key={c.key} i={i} col={c} r={l.r} c={ci} on={inRange(range, l.r, ci)} act={!!active && active[0] === l.r && active[1] === ci} fill={fillTo !== null && !!bounds && l.r > bounds.r1 && l.r <= fillTo && ci >= bounds.c0 && ci <= bounds.c1} corner={!!bounds && fillTo === null && l.r === bounds.r1 && ci === bounds.c1 && !edit} edit={edit && edit.r === l.r && edit.c === ci ? edit : null} setEdit={setEdit} endEdit={endEdit} after={(d) => move(l.r + d[0], ci + d[1])} pending={p?.patch} can={can_} />)}
                           <span className="nx-ag-gc" role="gridcell">{(() => { const t = teamOf.get(i.item_allocations[0]?.subteam_id ?? ""); return t ? <><SubteamGlyph code={t.code} size={14} /><span className="nx-cut">{t.name}</span></> : null; })()}</span>
                           <span className="nx-ag-gc nx-q" role="gridcell"><span className="nx-cut">{i.requester_name}</span></span>

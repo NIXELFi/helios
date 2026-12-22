@@ -17,6 +17,7 @@ import { Slip, type SlipData } from "../parts/bits";
 import { CentsField, Field, MoneyText, teamOptions } from "../parts/fields";
 import { openDocument } from "../parts/receipts";
 import { leftWords, signedMoney } from "../model/words";
+import { draftFor, keepDraft, lineDraft } from "../drafts";
 import { ids, useLost } from "../lost";
 import { sameSplit, sameValue, undoLink, undoSplit, undoTxn } from "../undo";
 import { EvidenceRow } from "./Evidence";
@@ -47,6 +48,11 @@ export function txnSlip(t: Txn, a: AgoraServices): SlipData {
   };
 }
 
+/** What was typed over a line and not saved: with what it started from. */
+interface LineDraft { base: TxnForm; form: TxnForm; from: Txn; split: TxnAllocation[]; splitBase: string; splitFrom: string }
+/** Null when nothing in it differs any more. */
+const typed = (d: LineDraft): LineDraft | null => (JSON.stringify(d.form) !== JSON.stringify(d.base) || JSON.stringify(d.split) !== d.splitBase ? d : null);
+
 /** One line of the ledger: what it was, whose it is, the papers behind it. */
 export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices; t: Txn; evidence: Evidence[]; hand: boolean; onGone: () => void; go: { part: (id: string) => void } }) {
   const why = a.off ?? (a.can.editBooks ? null : "You can look at the books, not change them");
@@ -54,23 +60,31 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
   const key = `t:${t.id}`;
   const busy = saving.has(key);
   // Follows the server until something is typed; Save sends only what changed since.
-  const [base, setBase] = useState(() => formOfTxn(t));
-  const [form, setForm] = useState<TxnForm>(base);
+  // Another line was looked at in between: what was typed here is still there.
+  const own = lineDraft(t.id);
+  const [kept] = useState(() => draftFor<LineDraft>(own));
+  const [base, setBase] = useState(() => kept?.base ?? formOfTxn(t));
+  const [form, setForm] = useState<TxnForm>(kept?.form ?? base);
   // The row `base` was read from. The list moves on by itself while something is typed.
-  const [from, setFrom] = useState<Txn>(t);
-  const [split, setSplit] = useState<TxnAllocation[]>(() => splitOfTxn(t));
-  const [splitBase, setSplitBase] = useState(() => JSON.stringify(splitOfTxn(t)));
+  const [from, setFrom] = useState<Txn>(kept?.from ?? t);
+  const [split, setSplit] = useState<TxnAllocation[]>(() => kept?.split ?? splitOfTxn(t));
+  const [splitBase, setSplitBase] = useState(() => kept?.splitBase ?? JSON.stringify(splitOfTxn(t)));
   const server = formOfTxn(t);
   if (JSON.stringify(server) !== JSON.stringify(base) && JSON.stringify(form) === JSON.stringify(base)) { setBase(server); setForm(server); setFrom(t); }
   const serverSplit = JSON.stringify(splitOfTxn(t));
   // `splitFrom` stays with a split being edited; it moves only when the split does.
-  const [splitFrom, setSplitFrom] = useState(splitBase);
+  const [splitFrom, setSplitFrom] = useState(kept?.splitFrom ?? splitBase);
   if (serverSplit !== splitBase) { setSplitBase(serverSplit); if (JSON.stringify(split) === splitBase) { setSplit(splitOfTxn(t)); setSplitFrom(serverSplit); } }
   // Not being edited, or put back: started from what is there.
   if (JSON.stringify(split) === splitBase && splitFrom !== splitBase) setSplitFrom(splitBase);
   const dirty = JSON.stringify(form) !== JSON.stringify(base);
   const splitDirty = JSON.stringify(split) !== splitBase;
-  useBusy(`agora:txn:${t.id}`, dirty || splitDirty ? "A ledger line has changes that are not saved" : null);
+  useEffect(() => { keepDraft(own, typed({ base, form, from, split, splitBase, splitFrom })); }, [own, base, form, from, split, splitBase, splitFrom]);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  /** A save that came back when another line is up: only what is kept knows of it. */
+  const settle = (p: Partial<LineDraft>) => { const d = draftFor<LineDraft>(own); if (d && !alive.current) keepDraft(own, typed({ ...d, ...p })); };
+  const failed = (why: string) => { if (alive.current) setError(why); else say(`${t.vendor || t.description}: ${why}`, "error"); };
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -93,9 +107,11 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
       if (Object.keys(fields!).some((k) => !sameValue(now[k], was[k]) && !sameValue(now[k], (fields as Record<string, unknown>)[k]))) throw new Refused(MOVED);
       await updateTxn(a.client, t.id, fields!);
     }, { quiet: true });
-    if (r !== true) { setError(r); return; }
+    if (r !== true) { failed(r); return; }
+    const saved = { ...from, ...fields } as Txn;
     setBase(form);
-    setFrom({ ...from, ...fields } as Txn);
+    setFrom(saved);
+    settle({ base: form, from: saved });
     if (fields.amount_cents !== undefined && old && old !== Math.abs(fields.amount_cents) && t.kind !== "transfer") say(`Saved. The split still adds up to ${moneyText(old)}. Fix it so the budgets match.`, "error");
     else say("Saved.", "plain", { label: "Undo", run: () => void undoTxn(a, t, fields!) });
   };
@@ -110,8 +126,10 @@ export function TxnPane({ a, t, evidence, hand, onGone, go }: { a: AgoraServices
       if (!sameSplit(now.txn_allocations, from) && !sameSplit(now.txn_allocations, rows)) throw new Refused(MOVED);
       await setAllocations(a.client, t.id, rows);
     }, { quiet: true });
-    if (r !== true) { setError(r); return; }
+    if (r !== true) { failed(r); return; }
     setSplitFrom(JSON.stringify(rows));
+    // As the server lists them now: a share of nothing was not sent.
+    settle({ split: rows, splitBase: JSON.stringify(rows), splitFrom: JSON.stringify(rows) });
     say(rows.length ? "Split saved." : "Split cleared.", "plain", { label: "Undo", run: () => void undoSplit(a, t, rows, basis) });
   };
   const attach = (e: Evidence, on: boolean) => void act(`${key}:${e.id}`, () => (e.item_id ? linkItem(a.client, e.item_id, on ? t.id : null) : linkEvidence(a.client, e.id, on ? t.id : null)), {

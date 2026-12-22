@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { SupabaseClient } from "@helios/auth";
 import type { PurchasingData } from "../../lib/usePurchasing";
 import type { FinanceData } from "../useFinance";
+import { uploadReceipts } from "../api";
 import type { Account, TxnAllocation } from "../ledger";
 import { fmtCents } from "../../lib/money";
 
@@ -19,6 +20,16 @@ export interface FinanceProps {
 export async function attempt(flash: FinanceProps["flash"], reload: () => Promise<void>, label: string, fn: () => Promise<unknown>): Promise<boolean> {
   try { await fn(); await reload(); if (label) flash(label); return true; }
   catch (e) { flash(e instanceof Error ? e.message : String(e), true); return false; }
+}
+
+/** More receipts for a request. After a failure those that arrived are shown, and are not sent again. */
+export async function sendReceipts(client: SupabaseClient, id: number, files: File[], setFiles: Dispatch<SetStateAction<File[]>>, reload: () => Promise<void>): Promise<void> {
+  try {
+    await uploadReceipts(client, id, files, (f) => setFiles((xs) => xs.filter((x) => x !== f)));
+  } catch (e) {
+    await reload();
+    throw e;
+  }
 }
 
 /** "SDM27 Data AQ", "Team Operations", "" */

@@ -16,7 +16,23 @@ mod quit;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
-pub struct PendingOpenFiles(pub Mutex<Vec<String>>);
+/// Files the system asked Helios to open. They wait here until a page that
+/// listens takes them (`get_pending_open_files`); the event is only a nudge.
+/// Sent with the event, one that came before the page listened was lost.
+#[derive(Default)]
+pub struct PendingOpenFiles(Mutex<Vec<String>>);
+
+impl PendingOpenFiles {
+    fn add(&self, paths: Vec<String>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    }
+    /// All of them, once.
+    fn take(&self) -> Vec<String> {
+        // Recover from a poisoned mutex instead of crashing the IPC command:
+        // any panic in a holder is non-fatal, the queue is just a Vec<String>.
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
 
 /// Settings → General → "When I close the window". `true` (default) hides the
 /// window to the tray so the SOLIDWORKS bridge stays live; `false` lets the
@@ -181,11 +197,7 @@ fn provision_sw_addin(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_pending_open_files(state: tauri::State<'_, PendingOpenFiles>) -> Vec<String> {
-    // Recover from a poisoned mutex instead of crashing the IPC command —
-    // any panic in a holder is non-fatal; the queue is just a Vec<String>.
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    let drained: Vec<String> = guard.drain(..).collect();
-    drained
+    state.take()
 }
 
 fn extract_helios_paths<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
@@ -198,8 +210,8 @@ fn extract_helios_paths<I: IntoIterator<Item = String>>(args: I) -> Vec<String> 
 }
 
 pub fn run() {
-    let first_launch_paths: Vec<String> = extract_helios_paths(std::env::args().skip(1));
-    let pending = PendingOpenFiles(Mutex::new(first_launch_paths));
+    let pending = PendingOpenFiles::default();
+    pending.add(extract_helios_paths(std::env::args().skip(1)));
 
     // Shared state for the SOLIDWORKS add-in bridge. Started in `.setup` once the
     // app is up; the frontend feeds it the session + vault snapshot over IPC.
@@ -214,27 +226,20 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let helios_paths: Vec<String> = extract_helios_paths(argv.into_iter().skip(1));
             if !helios_paths.is_empty() {
+                // Kept first, whether or not the page is there yet to take them.
+                if let Some(state) = app.try_state::<PendingOpenFiles>() {
+                    state.add(helios_paths);
+                }
                 if let Some(window) = app.get_webview_window("main") {
-                    // Common path: window exists, emit directly to it (window-
-                    // scoped, not app.emit which broadcasts to every window).
                     // show() first: the window may be HIDDEN (closed-to-tray /
                     // --hidden autostart), and focus/unminimize on a hidden
                     // window is a no-op — the relaunch would appear to do
                     // nothing.
-                    let _ = window.emit("helios://open-files", &helios_paths);
+                    let _ = window.emit("helios://open-files", ());
                     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
                     window_place::show(&window);
                     let _ = window.unminimize();
                     let _ = window.set_focus();
-                } else if let Some(state) = app.try_state::<PendingOpenFiles>() {
-                    // Edge case: a 2nd launch arrived before this 1st instance
-                    // finished booting. Queue the paths into PendingOpenFiles
-                    // so on_page_load drains them when the window is ready.
-                    state
-                        .0
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .extend(helios_paths);
                 }
             } else {
                 // No .helios paths in argv — the user launched Helios (Start
@@ -407,13 +412,6 @@ pub fn run() {
                 // A quit question the old page showed went with it.
                 quit::page_loaded();
             }
-            let state = app.state::<PendingOpenFiles>();
-            let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.is_empty() {
-                return;
-            }
-            let drained: Vec<String> = guard.drain(..).collect();
-            let _ = window.emit("helios://open-files", drained);
         })
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
@@ -510,4 +508,18 @@ pub fn run() {
                 show_main(_app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_to_open_waits_until_it_is_taken_and_is_given_once() {
+        let q = PendingOpenFiles::default();
+        q.add(extract_helios_paths(["Helios.exe", "C:/a.helios", "C:/b.csv"].map(String::from)));
+        q.add(extract_helios_paths(["C:/c.HELIOS".to_string()]));
+        assert_eq!(q.take(), ["C:/a.helios", "C:/c.HELIOS"]);
+        assert!(q.take().is_empty());
+    }
 }
