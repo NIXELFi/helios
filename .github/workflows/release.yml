@@ -165,9 +165,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Verify versions match the tag
+        # Set in the command: GitHub ignores an `env:` entry for its own GITHUB_*
+        # variables, so a run started by hand compared with the branch's name.
+        shell: bash
         env:
-          GITHUB_REF_NAME: ${{ steps.version.outputs.tag }}
-        run: node scripts/check-versions.mjs
+          TAG: ${{ steps.version.outputs.tag }}
+        run: GITHUB_REF_NAME="$TAG" node scripts/check-versions.mjs
 
       # The C# binaries (HeliosVault.dll add-in, HeliosShell.dll + SharpShell.dll
       # Explorer ext, HeliosSwReadonly.exe helper) are NOT built here — they ship
