@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Profiler } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { Vault } from "../../data/types";
 
 const rpc = vi.fn();
 // One object: the real hook returns a stable client, and the load effect depends on it.
-const client = { rpc };
+let client = { rpc };
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => client }));
 vi.mock("../../data/vault-files-context", () => ({
   useVaultFiles: () => ({
@@ -54,6 +55,55 @@ describe("AssemblyAlertSettings", () => {
       ["assembly_alert_set", { p_vault_id: "v27", p_enabled: true, p_file_id: "asm27", p_webhook_url: URL }],
     ]);
     expect(input.value).toBe("");
+  });
+
+  it("keeps a tick made the moment the form appears", async () => {
+    stubGet({ enabled: false, file_id: null, file_name: null, has_webhook: false });
+    let ticked = false;
+    // Told of the form as it is put on screen, before React runs its effects.
+    const tick = () => {
+      const box = screen.queryByRole("checkbox");
+      if (!box || ticked) return;
+      ticked = true;
+      box.click();
+    };
+    render(<Profiler id="form" onRender={tick}><AssemblyAlertSettings vault={VAULT} /></Profiler>);
+    await screen.findByText("SDM27-Master-Assembly.SLDASM");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    expect(setCalls()[0]![1]).toMatchObject({ p_enabled: true, p_file_id: "asm27" });
+  });
+
+  it("keeps unsaved edits when the spotlight changes or the settings are read again", async () => {
+    stubGet({ enabled: false, file_id: null, file_name: null, has_webhook: false });
+    const { rerender } = render(<AssemblyAlertSettings vault={VAULT} />);
+    fireEvent.click(await screen.findByRole("checkbox"));
+    const other = { ...VAULT, spotlight_file_id: "sub27" } as Vault;
+    rerender(<AssemblyAlertSettings vault={other} />);
+    // The file was not touched, so it still follows the spotlight.
+    expect(screen.getByText("Front-Suspension.SLDASM")).toBeTruthy();
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    client = { rpc };
+    rerender(<AssemblyAlertSettings vault={other} />);
+    expect(((await screen.findByRole("checkbox")) as HTMLInputElement).checked).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows what was saved when it cannot be read back, and keeps an edit made during the save", async () => {
+    let done = () => {};
+    let reads = 0;
+    rpc.mockImplementation((name: string) => {
+      if (name === "assembly_alert_set") return new Promise((r) => { done = () => r({ data: null, error: null }); });
+      return Promise.resolve(reads++ ? { data: null, error: { message: "offline" } } : { data: [{ enabled: false, file_id: "asm27", file_name: "SDM27-Master-Assembly.SLDASM", has_webhook: false }], error: null });
+    });
+    render(<AssemblyAlertSettings vault={VAULT} />);
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.change(screen.getByPlaceholderText("https://hooks.slack.com/..."), { target: { value: URL } });
+    done();
+    expect((await screen.findByRole("alert")).textContent).toContain("offline");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Slack webhook URL") as HTMLInputElement).value).toBe(URL);
   });
 
   it("sends a null webhook when the field is empty, keeping the saved one", async () => {
