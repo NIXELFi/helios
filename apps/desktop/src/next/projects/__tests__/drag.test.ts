@@ -72,6 +72,12 @@ describe("board drop rules", () => {
     expect(boardDropWhy({ set: { status: "done" } }, ["a"], "status", new Set(["a"]))).toBeNull();
     expect(boardDropWhy({ set: { owner_id: "me" } }, ["a"], "person", new Set(["a"]))).toMatch(/another subteam/);
   });
+  test("a card goes to a subsystem of its own subteam, or one shared with it, and to none", () => {
+    const fits = (_id: string, sub: string) => sub === "own" || sub === "shared";
+    const why = (sub: string | null) => boardDropWhy({ set: { subsystem_id: sub } }, ["a"], "subsystem", new Set(), fits);
+    expect([why("own"), why("shared"), why(null)]).toEqual([null, null, null]);
+    expect(why("foreign")).toBe("That subsystem belongs to another subteam.");
+  });
 });
 
 describe("a drop is a change like any other", () => {

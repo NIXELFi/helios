@@ -80,9 +80,11 @@ describe("<SettingsScreen>", () => {
     expect(c.auth.signOut).toHaveBeenCalled();
   });
 
-  it("H5: a failed sign-out is caught and surfaced, not left unhandled", async () => {
+  it("H5: a sign-out the server did not hear of still signs out here", async () => {
     const c = mockClient("editor");
     (c.auth.signOut as any) = vi.fn().mockRejectedValue(new Error("network down"));
+    const forget = vi.fn(async () => {});
+    (c.auth as any)._removeSession = forget;
     render(
       <SupabaseAuthProvider client={c}>
         <SettingsScreen />
@@ -90,7 +92,9 @@ describe("<SettingsScreen>", () => {
     );
     const btn = await screen.findByRole("button", { name: /sign out/i });
     await act(async () => { fireEvent.click(btn); });
-    expect(await screen.findByText(/network down/i)).toBeInTheDocument();
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/network down/i)).toBeNull();
+    expect(btn).toBeEnabled();
   });
 
   it("H5: Auto/Manual toggle exposes aria-pressed reflecting the active mode", async () => {

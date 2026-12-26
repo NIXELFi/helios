@@ -173,7 +173,7 @@ function Pane({ a, r, hand, why, line, setLine, menu, openTxn }: { a: AgoraServi
         {error && !mine && <p className="nx-danger" role="alert">{error}</p>}
         <Section title="Receipts" count={r.reimbursement_receipts.length || undefined} className="nx-ag-sec">
           <ReceiptRows client={a.client} receipts={r.reimbursement_receipts} off={why} onRemove={r.status === "paid" || why ? undefined : setGone} />
-          {open && !why && <div className="nx-ag-recadd"><FilePick compact files={files} setFiles={setFiles} />{files.length > 0 && <Button small busy={busy} onClick={() => void run(() => uploadReceipts(a.client, r.id, files), "Added.").then((ok) => ok && setFiles([]))}>Send {plural(files.length, "file")}</Button>}</div>}
+          {open && !why && <div className="nx-ag-recadd"><FilePick compact files={files} setFiles={setFiles} />{files.length > 0 && <Button small busy={busy} onClick={() => void run(() => uploadReceipts(a.client, r.id, files, (f) => setFiles((xs) => xs.filter((x) => x !== f))), "Added.")}>Send {plural(files.length, "file")}</Button>}</div>}
         </Section>
         <Facts rows={[
           ["Paid by", <span key="p" className="nx-ag-sub"><Face name={r.person_name || "?"} size={18} />{r.person_name}</span>],

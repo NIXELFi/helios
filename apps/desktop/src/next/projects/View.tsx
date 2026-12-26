@@ -10,7 +10,9 @@ import { useOnline } from "../today/data/useNow";
 import { Button, Command, Empty, ErrorBlock, Inspector, KEYS, LoadingRows, NO_SELECTION, NoteBar, OS, PaneEdge, dropNote, pressUndo, SubteamGlyph, ToolButton, closeFloat, coldSelection, handSelection, only, openMenu, plural, staleText, useMedia, usePaneSize, type DataListHandle, type MenuItem } from "../kit";
 import { ModuleBar, ModulePlaces, Place, PlaceHead, useCommands, useFocusOnShow, useModuleActive, useModuleKeys, useModulePlace } from "../shell";
 import { landOnWork } from "./parts/keys";
-import { askDelete, offlineNow, ready, toggleDone, undoPm } from "./actions";
+import { askDelete, offlineNow, personName, ready, toggleDone, undoPm } from "./actions";
+import { taskCsvRows } from "./model/csv";
+import { saveCsv, toCsv } from "../../modules/purchasing/finance/api";
 import { useMySubteams, useRights, useWork } from "./data";
 import { useHeldGroups } from "./held";
 import { GROUP_WORD, SORT_WORD, isOpen, type GroupBy, type SortId } from "./model/tasks";
@@ -26,7 +28,7 @@ import { DeadlinesSheet, DeleteDialog, NewTaskSheet, RemoveSubteamSheet, SeasonS
 import { TaskPane } from "./parts/TaskPane";
 import { EventPane, GcalPane, MilestonePane } from "./parts/ThingPane";
 import { VIEW_IDS, loadViewOrder, saveViewOrder, VIEW_WORD, hasPane, isTaskView, migratePlace, normalizeView, recalledView, rememberView, scopeKeyOf, type PmPlace, type Scope, type View } from "./place";
-import { DEFAULT_TABLE_COLUMNS, groupByOf, groupShut, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
+import { DEFAULT_TABLE_COLUMNS, dropNudge, flushNudge, groupByOf, groupShut, keepFilterFor, useUi, TABLE_COLUMNS, type NewTaskDefaults } from "./state";
 import { Pick } from "./parts/Bar";
 import { Board } from "./views/Board";
 import { Calendar } from "./views/Calendar";
@@ -113,6 +115,9 @@ function Projects() {
   const title = scope.kind === "mine" ? "Mine" : scope.kind === "late" ? "Late, everyone" : scope.kind === "car" ? "All subteams" : (subteam?.name ?? "Projects");
 
   const ui = useUi();
+  // This account's kept filter, before anything below sets one for a link.
+  const filterUid = usePmStore((s) => s.currentUserId);
+  useEffect(() => keepFilterFor(filterUid), [filterUid]);
   const { prefs, setPrefs, selection, select, trial, thing } = ui;
   const by: GroupBy = groupByOf(view, prefs);
   const w = useWork(scope, by, view === "table");
@@ -125,6 +130,8 @@ function Projects() {
   const moveTo = useCallback((next: PmPlace) => {
     // A filter's choices do not stay open over another screen.
     closeFloat(false);
+    // Dates just moved with the keys are saved, not lost with the screen.
+    flushNudge();
     // A question left half way does not come back over another screen.
     if (useUi.getState().reach?.id.startsWith("ask:")) useUi.setState({ reach: null });
     useUi.getState().closeReach();
@@ -256,6 +263,7 @@ function Projects() {
   useEffect(() => {
     if (season.current === activeId) return;
     season.current = activeId;
+    dropNudge();
     useUi.setState({ selection: NO_SELECTION, thing: null, reach: null, trial: null, note: null });
   }, [activeId]);
 
@@ -370,6 +378,11 @@ function Projects() {
     "Mod+R": () => ws.refresh(),
     F5: () => ws.refresh(),
     Escape: () => {
+      // Dates still moving under the keys: they are not sent, and a question about them is off too.
+      if (trial?.live && dropNudge(trial.id)) {
+        if (ui.reach?.id.startsWith(`change:${trial.id}:`)) ui.closeReach();
+        return ui.setTrial(null);
+      }
       if (ui.reach) return ui.closeReach();
       if (trial) return ui.setTrial(null);
       if (selection.ids.size === 0) return false;
@@ -432,6 +445,22 @@ function Projects() {
         <Pick name="Order" testId="sort-by" on={prefs.sort !== "due" || prefs.dir === "desc"} value={sortWord} items={sortItems} />
       </>
     ) : null;
+  /** The tasks this view lists, in its order (folded groups too), to a CSV file. */
+  const listed = (): TaskRow[] => {
+    const seen = new Set<string>();
+    return groups.flatMap((g) => g.tasks).filter((t) => !seen.has(t.id) && !!seen.add(t.id));
+  };
+  const csvWhy = !work ? "Only a list of tasks is saved" : groups.some((g) => g.tasks.length) ? null : "No tasks are listed";
+  const saveListCsv = async () => {
+    const tasks = listed();
+    const byId = new Map(usePmStore.getState().tasks.map((t) => [t.id, t.title]));
+    const csv = toCsv(taskCsvRows(tasks, personName, (id) => byId.get(id)));
+    try {
+      if (await saveCsv(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "tasks"} ${w.today}.csv`, csv)) useUi.getState().say({ text: `Saved ${plural(tasks.length, "task")}.` });
+    } catch (e) {
+      useUi.getState().say({ text: `The file could not be saved. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
+    }
+  };
   /** The rest, behind the three dots as in the other modules. */
   const more = (): MenuItem[] => [
     view === "table" && { label: "Select all", keys: "Mod+A", run: () => order[0] && select({ ids: new Set(order), anchor: order[0], lead: order[0], hand: true }) },
@@ -442,6 +471,7 @@ function Projects() {
     { label: "New event...", why: whyNotEvent(rights), run: () => { setPrefs({ details: true }); ui.showThing({ kind: "newEvent", date: w.today }); } },
     { label: "New milestone...", why: whyNotMilestone(rights), run: () => { setPrefs({ details: true }); ui.showThing({ kind: "newMilestone", date: w.today }); } },
     { label: "Copy deadlines...", run: () => ui.showSheet({ kind: "deadlines" }) },
+    { label: "Save as CSV...", why: csvWhy, run: () => void saveListCsv() },
     "-",
     { label: "Read everything again", keys: KEYS.refresh, run: ws.refresh },
   ];
@@ -452,10 +482,11 @@ function Projects() {
     { id: "pm:mine", title: "Go to Mine", also: "my tasks work", module: "pm", run: () => setScope({ kind: "mine" }) },
     { id: "pm:late", title: "Go to Late, everyone", also: "overdue", module: "pm", run: () => setScope({ kind: "late" }) },
     { id: "pm:deadlines", title: "Copy deadlines...", also: "report overdue export", module: "pm", run: () => useUi.getState().showSheet({ kind: "deadlines" }) },
+    { id: "pm:csv", title: "Save the task list as CSV...", also: "export spreadsheet excel download", module: "pm", why: csvWhy, run: () => void saveListCsv() },
     ...VIEW_IDS.map((v) => ({ id: `pm:${v}`, title: `Show ${VIEW_WORD[v].toLowerCase()}`, also: v === "gantt" ? "bars plan" : v === "timeline" ? "plan chain season" : v === "table" ? "list tasks" : v === "productivity" ? "progress statistics velocity" : v === "board" ? "kanban columns" : v === "calendar" ? "month events deadlines" : undefined, module: "pm" as const, run: () => setView(v) })),
     task && { id: "pm:done", title: task.status === "done" ? "Mark not done" : "Mark done", fact: task.title, keys: "Mod+Enter", module: "pm", run: () => toggleDone([task]) },
     task && { id: "pm:delete", title: "Delete...", fact: task.title, module: "pm", run: () => askDelete([task]) },
-  ], [noCreate, newTask, setScope, setView, task]);
+  ], [noCreate, newTask, setScope, setView, task, csvWhy, groups, title, w.today]);
 
   /* ---------- sidebar ---------- */
   // Classic lets each person reorder the Views list and keeps it in `helios:viewOrder`; both looks read it.
@@ -523,8 +554,8 @@ function Projects() {
     projects.length > 1 ? seasonName : "",
     stale,
   ].filter(Boolean).join(", ");
-  const emptyScope = work && w.base.length === 0 && !w.filtering;
-  const hiddenByFilter = work && w.shown.length === 0 && w.base.length > 0;
+  const emptyScope = work && w.base.length === 0 && !w.filtering && !w.allDone;
+  const hiddenByFilter = work && w.shown.length === 0 && (w.base.length > 0 || w.allDone);
   const foot = (
     <>
       <ReachHost where="foot" only={!prefs.details} />
@@ -566,7 +597,7 @@ function Projects() {
       default:
     }
     if (emptyScope) return <EmptyScope scope={scope} name={title} unowned={mine[0] ? tasks.filter((t) => isOpen(t) && t.subteam_id === mine[0]!.id && !t.owner_id && (t.owners ?? []).length === 0).length : 0} teamName={mine[0]?.name ?? null} onShow={() => { setScope({ kind: "subteam", id: mine[0]!.id }); useUi.getState().setFilter({ who: "-" }); }} why={noCreate} onNew={() => newTask()} />;
-    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={ui.clearFilter}>Show all</Button>}>No task here passes the filters.</Empty>;
+    if (hiddenByFilter) return <Empty action={<Button testId="empty-show-all" onClick={() => { ui.pickClear(); if (w.allDone) { ui.pickFilter({ done: true }); setPrefs({ doneOpen: true }); } }}>Show all</Button>}>{w.allDone && !w.filtering ? "Everything here is done." : "No task here passes the filters."}</Empty>;
     if (view === "table") return <Table ref={list} work={w} groups={groups} onOpenTask={openTask} onGoTo={goToTeamOf} />;
     if (view === "board") return <Board work={w} groups={groups} by={by} onOpenTask={openTask} onGoTo={goToTeamOf} defaults={newTaskDefaults} />;
     if (view === "timeline") return <Timeline ref={tl} work={w} groups={groups} teams={carRows} tableWidth={tableW} onOpenTask={openTask} onOpenTeam={(id) => setScope({ kind: "subteam", id })} onGoTo={goToTeamOf} onMilestone={onMilestone} />;

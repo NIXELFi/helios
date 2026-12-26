@@ -13,6 +13,7 @@ import {
   GEN_KEEP_BEST, GEN_KEEP_RECENT, KEEP_BEST, KEEP_RECENT,
   rowStamp, rowToRun, telemetryToKeep, thinCsv,
 } from "../share";
+import { mergeRuns } from "../mergeRuns";
 import { isRankable, runBest, type SimRun } from "../../api";
 
 function localRun(over: Partial<SimRun> & { runId: string }): SimRun {
@@ -343,5 +344,17 @@ describe("rowStamp and sector cones (5.12.3)", () => {
     const local = rowStamp({ ...base, laps_detail: [{ lap: 1, sectors: [20, 20], sectorCones: [0, 1] }] });
     expect(local).not.toBe(server);
     expect(rowStamp({ ...base, laps_detail: [{ lap: 1, sectors: [20, 20], sectorCones: [0, 1] }] })).toBe(local);
+  });
+});
+
+describe("one list of local and shared runs", () => {
+  const shared = (runId: string, telemetryObject: string | null) => localRun({ runId, remote: true, dir: "", telemetryPath: "", telemetryBytes: 0, telemetryObject });
+  it("shows the local copy of a run that is in both", () => {
+    expect(mergeRuns([localRun({ runId: "a" })], [shared("a", "u/a.csv.gz"), shared("b", null)]).map((r) => [r.runId, !!r.remote])).toEqual([["a", false], ["b", true]]);
+  });
+  it("a local copy without its telemetry is fetched again when the team has it", () => {
+    const cut = localRun({ runId: "a", telemetryBytes: 0 });
+    expect(mergeRuns([cut], [shared("a", "u/a.csv.gz")])[0]!.remote).toBe(true);
+    expect(mergeRuns([cut], [shared("a", null)])[0]!.remote).toBeUndefined();
   });
 });

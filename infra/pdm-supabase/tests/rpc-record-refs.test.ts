@@ -169,3 +169,73 @@ describe("pdm.record_refs()", () => {
     expect(rows).toHaveLength(2);
   });
 });
+
+describe("how many of each (20261222000400)", () => {
+  beforeEach(async () => { await resetAuthUsers(); });
+  afterEach(async () => { await resetAuthUsers(); });
+
+  async function assembly() {
+    const admin = await createTestUser(uniqueEmail("admin"));
+    await setRole(admin.id, "admin");
+    const editor = await createTestUser(uniqueEmail("editor"));
+    await setRole(editor.id, "editor");
+    const { vaultId, folderId } = await seedVault(admin.id);
+    const childId = await addFile(vaultId, folderId, "bolt.sldprt");
+    const parentId = await addFile(vaultId, folderId, "asm.sldasm");
+    const c = await signInAs(editor.email!);
+    await checkIn(c, editor.id, childId, "a".repeat(64));
+    const ver = await checkIn(c, editor.id, parentId, "b".repeat(64));
+    const counts = async (v = ver) => {
+      const { data } = await serviceClient().from("refs").select("child_path_hint,quantity,child_file_id").eq("parent_version_id", v).order("child_path_hint");
+      return data!;
+    };
+    const v2 = (p_children: object[]) => c.rpc("pdm_record_refs_v2", { p_parent_version_id: ver, p_children });
+    return { c, editor, childId, parentId, ver, counts, v2 };
+  }
+  const COUNTED = { counted: true, virtual_parts: 1 };
+
+  it("v2 writes the counts, 0 and unknown kept apart", async () => {
+    const { v2, counts, childId } = await assembly();
+    const { data, error } = await v2([{ name: "bolt.sldprt", quantity: 4 }, { name: "cover.sldprt", quantity: 0 }, { name: "plug.sldprt", quantity: null }, COUNTED]);
+    expect(error).toBeNull();
+    expect(data).toBe(3);
+    expect(await counts()).toEqual([
+      { child_path_hint: "bolt.sldprt", quantity: 4, child_file_id: childId },
+      { child_path_hint: "cover.sldprt", quantity: 0, child_file_id: null },
+      { child_path_hint: "plug.sldprt", quantity: null, child_file_id: null },
+    ]);
+  });
+
+  it("the old RPC and a server read without counts keep what is known", async () => {
+    const { c, ver, v2, counts } = await assembly();
+    await v2([{ name: "bolt.sldprt", quantity: 4 }, COUNTED]);
+    await c.rpc("pdm_record_refs", { p_parent_version_id: ver, p_child_hints: ["bolt.sldprt"] });
+    expect((await counts())[0].quantity).toBe(4);
+    const { error } = await serviceClient().rpc("store_refs", { p_version_id: ver, p_status: "ok", p_contains: [{ name: "bolt.sldprt", id: null }], p_context: [] });
+    expect(error).toBeNull();
+    expect((await counts())[0].quantity).toBe(4);
+  });
+
+  it("a failed recount leaves the reading alone, and restore_version copies the counts", async () => {
+    const { c, editor, parentId, ver, counts } = await assembly();
+    const svc = serviceClient();
+    await svc.rpc("store_refs", { p_version_id: ver, p_status: "ok", p_contains: [{ name: "bolt.sldprt", id: null, quantity: 3 }, COUNTED], p_context: [] });
+    await svc.rpc("store_refs", { p_version_id: ver, p_status: "failed", p_contains: [], p_context: [] });
+    const { data: read } = await svc.from("ref_reads").select("status,tries,virtual_parts").eq("version_id", ver).single();
+    expect(read).toEqual({ status: "ok", tries: 2, virtual_parts: 1 });
+    await checkIn(c, editor.id, parentId, "c".repeat(64));
+    await c.from("locks").insert({ file_id: parentId, user_id: editor.id });
+    const { data: back, error } = await c.rpc("pdm_restore_version", { p_file_id: parentId, p_version_id: ver });
+    expect(error).toBeNull();
+    expect((await counts((back as any).id))[0].quantity).toBe(3);
+  });
+
+  it("refuses somebody who did not check it in", async () => {
+    const { ver } = await assembly();
+    const other = await createTestUser(uniqueEmail("other"));
+    await setRole(other.id, "editor");
+    const oc = await signInAs(other.email!);
+    const { error } = await oc.rpc("pdm_record_refs_v2", { p_parent_version_id: ver, p_children: [] });
+    expect(error?.message).toMatch(/not authorized/i);
+  });
+});

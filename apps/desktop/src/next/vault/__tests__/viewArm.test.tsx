@@ -7,8 +7,9 @@ import { afterEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ place: null as unknown, go: (() => {}) as (p: unknown) => void, list: null as null | { groups: { command?: unknown }[] }, plan: null as unknown }));
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => ({}), useUser: () => ({ id: "me" }) }));
 vi.mock("../../shell", async (o) => ({ ...(await o() as object), ModuleBar: () => null, useModuleActive: () => true, useModuleKeys: () => {}, useCommands: () => {}, useFocusOnShow: () => {}, useShell: () => ({ open: () => {}, openSearch: () => {} }), useModulePlace: () => { const [p, go] = useState(h.place); h.go = go; return [p, go, false]; } }));
+vi.mock("../AssemblyPane", async () => { const { forwardRef } = await import("react"); return { AssemblyPane: forwardRef((p: { ask?: { id: string } | null }) => <div>what is in {p.ask?.id ?? "nothing"}</div>) }; });
 vi.mock("../ListPane", async () => { const { forwardRef } = await import("react"); return { ListPane: forwardRef((p: never) => { h.list = p; return null; }) }; });
-vi.mock("../FileInspector", () => ({ FileInspector: ({ file }: { file: { name: string } }) => <div><span>details of {file.name}</span><button data-t="file-checkout">Check out</button></div>, LocalInspector: () => null, MiniOf: () => null }));
+vi.mock("../FileInspector", () => ({ FileInspector: ({ file }: { file: { name: string } }) => <div><Menu /><span>details of {file.name}</span><button data-t="file-checkout">Check out</button></div>, LocalInspector: () => null, MiniOf: () => null }));
 vi.mock("../FolderInspector", () => ({ FolderInspector: () => null }));
 vi.mock("../PlanInspector", () => ({ PlanInspector: ({ plan, files }: { plan: unknown; files: { name: string }[] }) => { h.plan = plan; return <div>several: {files.map((f) => f.name).join(", ")}</div>; } }));
 vi.mock("../VersionStrip", () => ({ DayStrip: () => null, VersionStrip: () => null, HERE: "here" }));
@@ -20,16 +21,19 @@ vi.mock("../SyncSwitch", () => ({ SyncSwitch: () => null }));
 // Floating things need the frame's host.
 vi.mock("../../kit", async (o) => ({ ...(await o<object>()), ConfirmDialog: (p: { title: string; confirm: string; list?: string[]; onConfirm: () => void; onClose: () => void }) => <div><h2>{p.title}</h2><p>{p.list?.join(", ")}</p><button onClick={p.onClose}>Cancel</button><button onClick={p.onConfirm}>{p.confirm}</button></div> }));
 vi.mock("../Lines", () => ({ Asks: () => null, DeleteLine: () => null, MoveLine: () => null, NameLine: () => null, movedNote: () => ({ text: "" }) }));
-vi.mock("../EveryonePane", () => ({ EVERYONE_BY: [], EVERYONE_SORT: [], EveryonePane: () => null, useEveryoneArranged: () => ({ by: "person", sort: { id: "age", dir: "desc" } }) }));
+vi.mock("../EveryonePane", () => ({ EVERYONE_BY: [], EVERYONE_SORT: [], EveryonePane: () => <Menu />, useEveryoneArranged: () => ({ by: "person", sort: { id: "age", dir: "desc" } }) }));
 vi.mock("../../../modules/vault/data/useVaultDropImport", () => ({ useVaultDropImport: () => ({ importing: false, results: [], total: 0, dragActive: false, hoverFolderId: null, clearResults: () => {} }) }));
 vi.mock("../../../modules/vault/data/useVaultRole", () => ({ useCanCreateVault: () => false }));
 
 import { View, clearButUndo, useNoteLife } from "../View";
+import { useBrowser } from "../ctx";
 import { checkOutAll } from "../menus";
 import { vaultStore, type VaultServices } from "../services/store";
 import type { FileState } from "../state";
 import type { VaultFile } from "../../../modules/vault/data/types";
 
+/** Stands in a pane: what a menu there would call. */
+function Menu() { const b = useBrowser(); return <button onClick={() => b.showAssembly!("b")}>Show it</button>; }
 const file = (id: string): VaultFile => ({ id, vault_id: "v", folder_id: null, name: `${id}.SLDPRT`, latest_version_id: "v4", created_at: "x", published_at: "x", created_by: "me", latest: { id: "v4", file_id: id, version_num: 4, sha256: "four", size_bytes: 10, author_id: null, comment: null, parent_version_id: null, revision: null, created_at: "2026-11-01" } });
 const behind: FileState = { here: "behind", who: "nobody", lock: null, draft: false, saved: "saved", local: { basename: "a", relativePath: "a", absolutePath: "/h/a", sha256: "three", sizeBytes: 1, readonly: true }, localNum: 3, baseNum: null };
 const verbs = { checkOut: vi.fn(), get: vi.fn(), move: vi.fn(async () => ({ moved: [], failed: [] })) };
@@ -121,4 +125,14 @@ it("a check out of several that throws says so, it is never silent", async () =>
   expect(say).toHaveBeenCalledTimes(1);
   expect(say.mock.calls[0]![0]).toMatchObject({ tone: "error" });
   expect(say.mock.calls[0]![0].text).toMatch(/^The check out stopped\./);
+});
+
+it.each([["Checked out", { kind: "everyone" }], ["a folder", { kind: "folder", folderId: null, file: "b" }]])("\"Show what's in it\" from %s opens the assembly there and then", async (_from, place) => {
+  put();
+  h.place = place;
+  render(<View />);
+  await settle();
+  await act(async () => fireEvent.click(screen.getByText("Show it")));
+  await settle();
+  expect(screen.getByText("what is in b")).toBeTruthy();
 });

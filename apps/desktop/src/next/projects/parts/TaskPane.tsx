@@ -11,6 +11,7 @@ import { isViolated, parentChoices, childChoices, wouldCreateCycle } from "@pm/l
 import { linkDisplay, normalizeUrl } from "@pm/lib/taskLinks";
 import { Button, Command, DateField, Face, Icon, KEYS, NumberField, OS, Section, SubteamGlyph, TaskRing, TextArea, TextField, ToolButton, cx, firstName, openMenu, openPopover, plural, useDraft, useFold } from "../../kit";
 import * as act from "../actions";
+import { reachedBy } from "../model/people";
 import { goodDate, isLate, isOpen, ownerIds, ringState } from "../model/tasks";
 import { whyNotCreate, whyNotDelete, whyNotEdit, whyNotSubsystem, type Rights } from "../model/rules";
 import { useUi } from "../state";
@@ -43,6 +44,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
   const clearFailed = usePmStore((s) => s.clearFailedWrite);
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const why = whyNotEdit(rights);
+  const asks = reachedBy([task], { title: "" }, rights.me).length > 0;
   const [more, setMore] = useFold("pm-more", false);
 
   const before = useMemo(() => deps.filter((d) => d.successor_id === task.id).map((d) => ({ d, t: byId.get(d.predecessor_id) })).filter((x): x is { d: (typeof deps)[number]; t: TaskRow } => !!x.t), [deps, byId, task.id]);
@@ -81,6 +83,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
             big
             required
             why={why}
+            asks={asks}
             onCommit={(title, done) => act.setField([task], { title }, { commit: "Rename it", done: `Renamed ${title}.`, sentence: () => <>Rename <b className="nx-b6">{task.title}</b> to {title}.</> }, { ...P, settled: done, cancelled: () => done(false) })}
           />
         </div>
@@ -173,6 +176,7 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
         label="Notes"
         placeholder="Notes"
         why={why}
+        asks={asks}
         onCommit={(text, done) => act.setField([task], { description: text || null }, { commit: "Save the notes", done: "Notes saved.", sentence: () => <>Save the notes on <b className="nx-b6">{task.title}</b>.</> }, { ...P, settled: done, cancelled: () => done(false) })}
       />
 
@@ -194,10 +198,10 @@ export const TaskPane = memo(function TaskPane({ task, today, rights, loop, onGo
 
       {(kids.length > 0 || !why) && (
       <Section title="Subtasks" count={kids.length || undefined} command={!why && (
-        <Command aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+        <Command aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
           { label: "New subtask...", why: whyNotCreate(rights), run: () => useUi.getState().showSheet({ kind: "newTask", defaults: { parentId: task.id, subteamId: task.subteam_id, subsystemId: task.subsystem_id } }) },
-          { label: "Existing task...", run: () => openTaskPick(e.currentTarget, { label: "Subtask", tasks: childChoices(tasks, task.id), nearSubteamId: task.subteam_id, onPick: (id) => { const t = id && byId.get(id); if (t) act.setField([t], { parent_task_id: task.id }, { commit: "Put it under", done: `${t.title} is part of ${task.title}.` }, P); } }) },
-        ], { align: "end", label: "Add a subtask" })}>Add...</Command>
+          { label: "Existing task...", run: () => openTaskPick(el, { label: "Subtask", tasks: childChoices(tasks, task.id), nearSubteamId: task.subteam_id, onPick: (id) => { const t = id && byId.get(id); if (t) act.setField([t], { parent_task_id: task.id }, { commit: "Put it under", done: `${t.title} is part of ${task.title}.` }, P); } }) },
+        ], { align: "end", label: "Add a subtask" }); }}>Add...</Command>
       )}>
         {kids.map((t) => (
           <div key={t.id} className="nx-pj-waitrow">
@@ -413,11 +417,11 @@ function MoreFields({ task, rights, why }: { task: TaskRow; rights: Rights; why:
               <TeamGlyph code={s.code} size={13} />
               <span className="nx-cut">{s.name}{s.id === task.subteam_id && teams.length > 1 ? <span className="nx-q">, leads</span> : null}</span>
               {!why && (
-                <button type="button" aria-label={`${s.name}, options`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+                <button type="button" aria-label={`${s.name}, options`} aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
                   s.id !== task.subteam_id && { label: `Let ${s.name} lead...`, run: () => act.leadBy(task, s.id, true) },
                   s.id !== task.subteam_id && { label: "Stop sharing", run: () => act.removeSubteam(task, s.id) },
-                  s.id === task.subteam_id && { label: "Move to another subteam...", run: () => openSubteamPick(e.currentTarget, { label: "Subteam", current: task.subteam_id, onPick: (id) => act.leadBy(task, id, false) }) },
-                ], { label: s.name })}><Icon as={IconChevronDown} size={12} /></button>
+                  s.id === task.subteam_id && { label: "Move to another subteam...", run: () => openSubteamPick(el, { label: "Subteam", current: task.subteam_id, onPick: (id) => act.leadBy(task, id, false) }) },
+                ], { label: s.name }); }}><Icon as={IconChevronDown} size={12} /></button>
               )}
             </span>
           ))}

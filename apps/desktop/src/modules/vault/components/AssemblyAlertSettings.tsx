@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Vault, VaultFile } from "../data/types";
 import { useAssemblyAlert } from "../data/useAssemblyAlert";
 import { useVaultFiles } from "../data/vault-files-context";
@@ -48,19 +48,17 @@ function AssemblyFilePicker({
 export function AssemblyAlertSettings({ vault }: { vault: Vault }) {
   const { data, loadError, saving, saveError, save } = useAssemblyAlert(vault.id);
   const { data: files } = useVaultFiles();
-  const [enabled, setEnabled] = useState(false);
-  const [fileId, setFileId] = useState<string | null>(null);
+  // Only what was changed here and not saved: null shows what was loaded, so
+  // reading it again never overwrites an edit.
+  const [enabledEdit, setEnabled] = useState<boolean | null>(null);
+  const [fileEdit, setFileId] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [picking, setPicking] = useState(false);
   const [saved, setSaved] = useState(false);
-
+  const enabled = enabledEdit ?? data?.enabled ?? false;
   // A car with no alert saved yet starts on its spotlight file, which is the
   // master assembly on every SDM vault.
-  useEffect(() => {
-    if (!data) return;
-    setEnabled(data.enabled);
-    setFileId(data.file_id ?? vault.spotlight_file_id ?? null);
-  }, [data, vault.spotlight_file_id]);
+  const fileId = fileEdit ?? data?.file_id ?? vault.spotlight_file_id ?? null;
 
   const fileName =
     (fileId && fileId === data?.file_id ? data.file_name : null) ??
@@ -78,7 +76,10 @@ export function AssemblyAlertSettings({ vault }: { vault: Vault }) {
     setSaved(false);
     const ok = await save({ enabled, fileId, webhookUrl });
     if (ok) {
-      setWebhookUrl("");
+      // An edit made during the save is still unsaved.
+      setEnabled((v) => (v === enabled ? null : v));
+      setFileId((v) => (v === fileId ? null : v));
+      setWebhookUrl((v) => (v === webhookUrl ? "" : v));
       setSaved(true);
     }
   }

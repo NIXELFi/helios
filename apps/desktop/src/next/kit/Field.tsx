@@ -396,10 +396,12 @@ export function readDate(text: string, now: Date = new Date()): string | null | 
   return undefined;
 }
 
-export function DateField({ value, onCommit, label, small, disabled, allowEmpty = true, min, why }: {
+export function DateField({ value, onCommit, onEnter, label, small, disabled, allowEmpty = true, min, why }: {
   /** `YYYY-MM-DD`, a local calendar day. */
   value: string | null;
   onCommit: (v: string | null) => void;
+  /** Enter, after what was typed is taken: the day the field now has. Not called while it is not a day. */
+  onEnter?: (v: string | null) => void;
   label: string;
   small?: boolean;
   disabled?: boolean;
@@ -420,14 +422,21 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
     setError(null);
     if (v !== (value ? value.slice(0, 10) : null)) onCommit(v);
   }, [onCommit, value]);
-  const commit = () => {
-    if (draft === null) return;
-    if (draft === full || draft === shown) return setDraft(null);
-    const v = readDate(draft);
-    if (v === undefined) return setError("Not a date");
-    if (v === null && !allowEmpty) return setDraft(null);
-    if (v && min && v < min) return setError(`Not before ${dateText(min)}`);
+  /** The day it has now, or undefined when what was typed is not one. */
+  const commit = (): string | null | undefined => {
+    const had = value ? value.slice(0, 10) : null;
+    if (draft === null) return had;
+    const v = draft === full || draft === shown ? had : readDate(draft);
+    if (v === null && !allowEmpty) {
+      setDraft(null);
+      return had;
+    }
+    if (v === undefined || (v !== had && v && min && v < min)) {
+      setError(v === undefined ? "Not a date" : `Not before ${dateText(min!)}`);
+      return undefined;
+    }
     put(v);
+    return v;
   };
   const off = disabled || !!why;
   return (
@@ -455,7 +464,12 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            commit();
+            const v = commit();
+            if (v === undefined || !onEnter) return;
+            // It may close what this is in, and that takes the focus away: it was committed already.
+            dropped.current = true;
+            onEnter(v);
+            dropped.current = false;
           } else if (e.key === "Escape" && (draft !== null || full)) {
             e.preventDefault();
             e.stopPropagation();
@@ -481,7 +495,13 @@ export function DateField({ value, onCommit, label, small, disabled, allowEmpty 
             onClick={(e) => {
               if (off) return;
               e.preventDefault();
-              openPopover(box.current!, (close) => <MonthGrid value={value?.slice(0, 10) ?? null} min={min ?? null} onPick={(v) => { put(v); close(); }} onClear={allowEmpty && value ? () => { put(null); close(); } : undefined} />, { label, width: 248, align: "start" });
+              // Back to the words, not to this button: there Enter goes on, here it would open the month again.
+              const take = (v: string | null, close: () => void) => {
+                put(v);
+                close();
+                box.current?.querySelector("input")?.focus({ preventScroll: true });
+              };
+              openPopover(box.current!, (close) => <MonthGrid value={value?.slice(0, 10) ?? null} min={min ?? null} onPick={(v) => take(v, close)} onClear={allowEmpty && value ? () => take(null, close) : undefined} />, { label, width: 248, align: "start" });
             }}
           >
             <Icon as={IconCalendar} size={14} />

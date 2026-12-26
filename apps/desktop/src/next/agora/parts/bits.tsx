@@ -23,6 +23,9 @@ export function Two({ a, b, strong }: { a: ReactNode; b?: ReactNode; strong?: bo
 export const SubteamChip = ({ s, note }: { s: Pick<Subteam, "code" | "name"> | undefined | null; note?: ReactNode }) =>
   s ? <span className="nx-ag-sub"><SubteamGlyph code={s.code} /><span className="nx-cut">{s.name}</span>{note && <span className="nx-q">{note}</span>}</span> : <span className="nx-q">No subteam</span>;
 
+/** In a row: something typed in its pane is kept there and was not sent. */
+export const NotSaved = () => <b className="nx-b5">Not saved yet</b>;
+
 /** Five dots: asked, approved, ordered, shipped, arrived. Declined ends in a cross. */
 export function Dots({ item, code }: { item: Item; code?: string | null }) {
   const n = Math.min(4, stepOf(item.status));

@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModuleId } from "./ModulePicker";
 import { useUpdater } from "../lib/use-updater";
+import { signOutHere } from "@helios/auth";
 import { useHeliosAuth, useConnection, useMyRole, userDisplayName, userSubteam } from "../auth/AuthShell";
 import { useMyDisplayRole } from "../auth/useMyDisplayRole";
 import { useHeliosPresence } from "./useHeliosPresence";
@@ -14,7 +15,12 @@ import { useBridgeSync } from "../modules/vault/data/useBridgeSync";
 import { useOrgAccess } from "./useOrgAccess";
 import { usePurchasingAlerts } from "../modules/purchasing/lib/usePurchasingAlerts";
 import type { SettingsTab } from "../components/SettingsDialog";
+/** Classic's tabs, and the panes only the new look has (classic opens General for those). */
+export type SettingsAsk = SettingsTab | "appearance" | "vault" | "account";
 import { getPrefs, usePrefs } from "../lib/prefs";
+import { applyTextSize, stepTextSize, textSizeKey } from "../lib/text-size";
+import { useQuitAsk } from "./quit-ask";
+import { IS_MAC } from "../lib/platform";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../lib/show-file";
 import { useOpenInLogs } from "../lib/open-in-logs";
 import { OPEN_AUTH_EVENT } from "../lib/open-auth";
@@ -28,6 +34,8 @@ import { useRefocusAfterFullScreen } from "./windowFocus";
 
 /** Everywhere the shell can be. Today exists only in the new look. */
 export type ShellPlace = ModuleId | "today";
+/** Places the classic look has no page for. */
+const NEXT_ONLY: ReadonlySet<ShellPlace> = new Set(["today", "paddock", "setup"]);
 
 /**
  * Everything the window owns that is not a module: auth gates, landing, the
@@ -52,10 +60,16 @@ export function useShellServices() {
   useEffect(() => {
     applyTheme(prefs.theme);
   }, [prefs.theme]);
+  // Quit asks about unsaved work first (src-tauri/src/quit.rs).
+  useQuitAsk();
+  // Text size (Settings, Appearance; Ctrl+= / Ctrl+- / Ctrl+0): the whole window is zoomed.
+  useEffect(() => {
+    void applyTextSize(prefs.textSize);
+  }, [prefs.textSize]);
   // Modules whose charts read colors at draw time remount on a theme change.
   const themeVersion = useThemeVersion();
   // App Settings dialog (Ctrl/Cmd+, · user pill · rail gear · Vault settings link).
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsAsk | null>(null);
   const updater = useUpdater();
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("dev");
@@ -133,7 +147,7 @@ export function useShellServices() {
       // when the remembered module is gated (org-only) or unknown.
       const wanted = prefs.landing === "last" ? prefs.lastModule : prefs.landing;
       const openable = new Set<ShellPlace>(["pm", "agora", "logs", "vault", "cfd", "sim", "games", "amethyst", "marketplace"]);
-      if (next) openable.add("today");
+      if (next) for (const p of NEXT_ONLY) openable.add(p);
       home = wanted && openable.has(wanted as ShellPlace) ? (wanted as ShellPlace) : "pm";
       // "The team's home screen" is PM in the classic look and Today in the new one.
       if (next && prefs.landing === "pm") home = "today";
@@ -143,9 +157,9 @@ export function useShellServices() {
     setVisited((prev) => (prev.has(home) ? prev : new Set(prev).add(home)));
   }, [landed, authLoading, pmEnabled, noOrgAccess, prefs.landing, prefs.lastModule, next]);
 
-  // Today exists only in the new look.
+  // Off a page that only the new look has.
   useEffect(() => {
-    if (next || active !== "today") return;
+    if (next || !NEXT_ONLY.has(active)) return;
     setActive("pm");
     setVisited((prev) => (prev.has("pm") ? prev : new Set(prev).add("pm")));
   }, [next, active]);
@@ -181,9 +195,15 @@ export function useShellServices() {
         e.preventDefault();
         setSettingsTab((t) => t ?? "general");
       }
+      const size = textSizeKey(e, IS_MAC);
+      if (size !== null) {
+        e.preventDefault();
+        const p = usePrefs.getState();
+        p.update({ textSize: stepTextSize(p.prefs.textSize, size) });
+      }
     }
     function onOpen(e: Event) {
-      const tab = (e as CustomEvent<SettingsTab | undefined>).detail;
+      const tab = (e as CustomEvent<SettingsAsk | undefined>).detail;
       setSettingsTab(tab ?? "general");
     }
     window.addEventListener("keydown", onKey);
@@ -416,13 +436,7 @@ export function useShellServices() {
   }
 
   async function handleSignOut() {
-    if (!client) return;
-    try {
-      await client.auth.signOut();
-    } catch {
-      // Network failure here is benign — onAuthStateChange will still fire
-      // SIGNED_OUT locally and the UI updates.
-    }
+    if (client) await signOutHere(client);
   }
 
   async function handleDisconnect() {

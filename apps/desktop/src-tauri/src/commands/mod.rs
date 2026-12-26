@@ -3,6 +3,7 @@ pub mod drag_out;
 pub mod idle;
 pub mod load_csv;
 pub mod open_url;
+pub mod paddock;
 pub mod parse_refs;
 pub mod part_mesh;
 pub mod part_preview;

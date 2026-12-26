@@ -9,7 +9,7 @@ import type { Work } from "../data";
 import { goodDate, isLate, ownerIds, type TaskGroup } from "../model/tasks";
 import { SCALES, barFor, monday, pack, routeEdge, spanOf, stepScale, ticks, weekends, type Axis, type Bar, type Route, type RowBox } from "../model/timeline";
 import { whyNotEdit } from "../model/rules";
-import { useUi, type Trial } from "../state";
+import { flushNudge, holdNudge, useUi, type Trial } from "../state";
 import { shortDay, spanText } from "../text";
 import { Due, FailedMark, Owner, RingButton } from "../parts/bits";
 import { listKey } from "../parts/keys";
@@ -180,6 +180,9 @@ export const Timeline = memo(forwardRef<TimelineHandle, TimelineProps>(function 
     else return select(click(useUi.getState().selection, order, t.id, mods));
     focus();
     if (whyNotEdit(getRights())) return;
+    // Moved with the keys a moment ago: that is saved before this begins.
+    flushNudge();
+    t = usePmStore.getState().tasks.find((x) => x.id === t.id) ?? t;
     const span = spanOf(t);
     if (!span) return;
     e.preventDefault();
@@ -233,10 +236,9 @@ export const Timeline = memo(forwardRef<TimelineHandle, TimelineProps>(function 
         return;
       }
       const tr = useUi.getState().trial;
-      if (!commit || !moved || !tr) return setTrial(null);
-      const cur = usePmStore.getState().tasks.find((x) => x.id === t.id);
-      if (!cur) return setTrial(null);
-      setDates(cur, tr.start, tr.due);
+      const here = usePmStore.getState().tasks.some((x) => x.id === t.id);
+      if (commit && moved && tr?.id === t.id && here) setDates(t, tr.start, tr.due);
+      else if (tr?.live) setTrial(null);
     };
     const onUp = () => stop(true);
     const onCancel = () => stop(false);
@@ -254,26 +256,24 @@ export const Timeline = memo(forwardRef<TimelineHandle, TimelineProps>(function 
   };
 
   // Option Shift arrows move the end a day, with Cmd or Ctrl the whole bar. Saved when the keys rest.
-  const settle = useRef<ReturnType<typeof setTimeout>>();
   const nudge = (days: number, whole: boolean) => {
     const id = selection.lead;
     const t = id && selection.hand ? byId.get(id) : null;
     if (!t || whyNotEdit(getRights())) return;
+    // Another task's is sent before this one begins. Pressed again while the question is open, it goes on from there.
+    if (useUi.getState().trial?.id !== t.id) flushNudge();
     const now = useUi.getState().trial;
-    const from = now?.id === t.id && now.live ? now : { start: t.start_date, due: t.due_date };
+    const open = now?.id === t.id && now.base ? now : null;
+    const base = open?.base ?? usePmStore.getState().tasks.find((x) => x.id === t.id) ?? t;
+    const from = open ?? { start: base.start_date, due: base.due_date };
     const shift = (d: string | null) => (d && goodDate(d) ? dayIso(dayNumber(d) + days) : d);
     let start = whole ? shift(from.start) : from.start;
     const due = shift(from.due);
     if (start && due && due < start) start = due;
-    setTrial({ id: t.id, start, due, ghosts: ghostsFor(t.id, due), live: true });
-    clearTimeout(settle.current);
-    settle.current = setTimeout(() => {
-      const tr = useUi.getState().trial;
-      const cur = usePmStore.getState().tasks.find((x) => x.id === t.id);
-      if (tr?.id === t.id && tr.live && cur) setDates(cur, tr.start, tr.due);
-    }, 700);
+    setTrial({ id: t.id, start, due, ghosts: ghostsFor(t.id, due), live: true, base });
+    holdNudge(t.id, () => setDates(base, start, due));
   };
-  useEffect(() => () => clearTimeout(settle.current), []);
+  useEffect(() => flushNudge, []);
 
   const startPan = (e: RPointerEvent) => {
     if (e.button !== 0 || (e.target as Element).closest("[data-bar],button")) return;

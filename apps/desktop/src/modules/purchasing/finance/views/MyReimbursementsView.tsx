@@ -4,9 +4,9 @@ import { fmtCents, parseCents } from "../../lib/money";
 import { can } from "../../lib/api";
 import type { PurchasingData } from "../../lib/usePurchasing";
 import { Button, Card, Empty, useConfirm } from "../../components/ui";
-import { attachReceiptsOrUndo, deleteReceipt, requestReimbursement, uploadReceipts, withdrawReimbursement, type ReimbursementWithReceipts } from "../api";
+import { attachReceiptsOrUndo, deleteReceipt, requestReimbursement, withdrawReimbursement, type ReimbursementWithReceipts } from "../api";
 import { today } from "../../lib/dates";
-import { Badge, attempt, input, shortDate, whereLabel } from "./shared";
+import { Badge, attempt, input, shortDate, whereLabel, sendReceipts } from "./shared";
 import { ReceiptList, ReceiptPicker, removeReceiptQuestion } from "./Receipts";
 
 const STATUS: Record<ReimbursementWithReceipts["status"], [string, "warn" | "info" | "good" | "bad"]> = {
@@ -115,7 +115,7 @@ function AddMore({ client, r, reload, flash }: { client: SupabaseClient; r: Reim
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {confirmDialog}
       <div className="min-w-[160px] flex-1"><ReceiptPicker compact files={files} setFiles={setFiles} /></div>
-      {files.length > 0 && <Button onClick={() => void attempt(flash, reload, "Receipts added.", async () => { await uploadReceipts(client, r.id, files); setFiles([]); })}>Upload</Button>}
+      {files.length > 0 && <Button onClick={() => void attempt(flash, reload, "Receipts added.", () => sendReceipts(client, r.id, files, setFiles, reload))}>Upload</Button>}
       <Button kind="ghost" onClick={() => void ask({ title: "Withdraw request", body: "Withdraw this request? Its receipts are removed too.", confirmLabel: "Withdraw", danger: true })
         .then((ok) => ok && attempt(flash, reload, "Withdrawn.", () => withdrawReimbursement(client, r)))}>Withdraw</Button>
     </div>

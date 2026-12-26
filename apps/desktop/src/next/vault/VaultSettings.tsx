@@ -1,5 +1,5 @@
 /** The Vault page of Settings, and a place of its own inside Vault. Works with or without the engine up. */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 import { Button, Checkbox, Command, ConfirmDialog, Popup, Section, TextField, plural } from "../kit";
@@ -102,15 +102,22 @@ export function VaultSettings() {
 function Alert({ vault }: { vault: Vault }) {
   const { data, loadError, saving, saveError, save } = useAssemblyAlert(vault.id);
   const v = useVaultServices();
-  const [on, setOn] = useState(false);
-  const [fileId, setFileId] = useState<string | null>(null);
+  // Only what was changed here and not saved: null shows what was loaded, so
+  // reading it again never overwrites an edit.
+  const [onEdit, setOn] = useState<boolean | null>(null);
+  const [fileEdit, setFileId] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    if (!data) return;
-    setOn(data.enabled);
-    setFileId(data.file_id ?? vault.spotlight_file_id ?? null);
-  }, [data, vault.spotlight_file_id]);
+  const on = onEdit ?? data?.enabled ?? false;
+  const fileId = fileEdit ?? data?.file_id ?? vault.spotlight_file_id ?? null;
+  const send = async () => {
+    if (!(await save({ enabled: on, fileId, webhookUrl: url }))) return;
+    // An edit made during the save is still unsaved.
+    setOn((x) => (x === on ? null : x));
+    setFileId((x) => (x === fileId ? null : x));
+    setUrl((x) => (x === url ? "" : x));
+    setSaved(true);
+  };
   const files = (v?.files ?? []).filter((f) => isAssembly(f.name) || f.id === fileId).sort(byName).slice(0, 800);
   const opts = files.map((f) => ({ id: f.id, label: f.name }));
   if (fileId && !opts.some((o) => o.id === fileId) && data?.file_name) opts.unshift({ id: fileId, label: data.file_name });
@@ -124,7 +131,7 @@ function Alert({ vault }: { vault: Vault }) {
           <label><span className="nx-q">Assembly</span><Popup label="Assembly" value={fileId} options={opts} onChange={touch(setFileId)} placeholder="Choose an assembly" width="100%" /></label>
           <label><span className="nx-q">Slack webhook</span><TextField value={url} onChange={touch(setUrl)} type="password" autoComplete="off" placeholder={data.has_webhook ? "Saved. Paste a new one to replace it." : "https://hooks.slack.com/..."} label="Slack webhook" /></label>
           <div className="nx-actions">
-            <Button busy={saving} onClick={() => void save({ enabled: on, fileId, webhookUrl: url }).then((ok) => { if (ok) { setUrl(""); setSaved(true); } })}>Save</Button>
+            <Button busy={saving} onClick={() => void send()}>Save</Button>
             {saved && !saveError && <span className="nx-q">Saved.</span>}
           </div>
           {saveError && <p className="nx-danger">{saveError.message}</p>}

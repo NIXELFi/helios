@@ -2,7 +2,6 @@ import {
   Component, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type ErrorInfo, type ReactNode,
 } from "react";
-import { listen } from "@tauri-apps/api/event";
 import "../styles/tokens.css";
 import "../styles/kit.css";
 import "../styles/shell.css";
@@ -26,6 +25,7 @@ import { pushOpenFiles, useSidebarAsk } from "./status";
 import { movePane } from "./panes";
 import { useWindowState } from "./Window";
 import { SearchPanel } from "../search/SearchPanel";
+import { listenOpenFiles } from "../../lib/use-file-opener";
 import { SHOW_FILE_EVENT, type ShowFileDetail } from "../../lib/show-file";
 import { wantHelp } from "../system/help/want";
 import { toggleWhatsThis, whatsThisOn } from "../system/help/mode";
@@ -164,7 +164,7 @@ export function NextFrame({ s }: { s: ShellServices }) {
   const open = useCallback((module: ShellPlace, place?: unknown) => {
     const now = sRef.current;
     if (place !== undefined) {
-      if (now.user || module === "logs" || module === "cfd" || module === "sim" || module === "amethyst" || module === "marketplace") nav.go(module, place);
+      if (now.user || module === "logs" || module === "cfd" || module === "paddock" || module === "setup" || module === "sim" || module === "amethyst" || module === "marketplace") nav.go(module, place);
     }
     if (!now.user && !now.authLoading && NEEDS_SIGN_IN.has(module)) wanted.current = { module, place };
     now.activate(module);
@@ -368,21 +368,10 @@ export function NextFrame({ s }: { s: ShellServices }) {
   // Files the system asks Helios to open wait here until Logs takes them.
   useEffect(() => {
     if (!registry.places.has("logs")) return; // the shipped Logs listens for itself
-    let un: (() => void) | undefined;
-    let off = false;
-    listen<string[]>("helios://open-files", (e) => {
-      pushOpenFiles(e.payload);
+    return listenOpenFiles((paths) => {
+      pushOpenFiles(paths);
       sRef.current.activate("logs");
-    })
-      .then((f) => {
-        if (off) f();
-        else un = f;
-      })
-      .catch(() => {});
-    return () => {
-      off = true;
-      un?.();
-    };
+    });
   }, []);
 
   /* ---------- what is on screen ---------- */

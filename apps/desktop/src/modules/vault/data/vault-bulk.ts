@@ -15,6 +15,7 @@
 // fetchAllRows (pagination) lives in paginate.ts and is imported by hooks
 // that scan all rows of a table (useAllFiles, useVaultBom Query 1).
 
+import { fetchAllRows } from "./paginate";
 import type { SwProperty } from "./types";
 
 // Default chunk size: chosen to keep URL well under common 8 KB limits
@@ -98,6 +99,31 @@ export async function fetchByIdsChunked<T = Record<string, unknown>>(
     if (data) results.push(...(data as T[]));
   }
 
+  return results;
+}
+
+/**
+ * fetchByIdsChunked for a table with MANY rows per id (refs by their parent):
+ * 300 assemblies of five parts already pass the 1 000-row cap, so every chunk
+ * is paged as well. `orderBy` must name a unique order, or pages could overlap.
+ */
+export async function fetchManyByIdsChunked<T = Record<string, unknown>>(
+  client: SupabaseClientLike,
+  table: string,
+  selectStr: string,
+  ids: string[],
+  column: string,
+  orderBy: readonly string[],
+  chunkSize: number = DEFAULT_CHUNK_SIZE,
+): Promise<T[]> {
+  const results: T[] = [];
+  for (const chunk of chunkIds(ids, chunkSize)) {
+    const { rows, error } = await fetchAllRows<T>(() =>
+      orderBy.reduce((q, col) => q.order(col, { ascending: true }), (client.from(table) as any).select(selectStr).in(column, chunk)),
+    );
+    if (error) throw error;
+    for (const r of rows) results.push(r);
+  }
   return results;
 }
 

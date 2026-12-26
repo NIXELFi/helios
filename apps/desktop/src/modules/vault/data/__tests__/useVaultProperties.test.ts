@@ -10,12 +10,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 
 const inCalls: string[][] = [];
+let failNext = false;
+/** Set: a request waits for it. */
+let gate: Promise<void> | null = null;
 const PROPS: Record<string, unknown[] | null> = {};
 const client = {
   from: (_t: string) => ({
     select: (_s: string) => ({
       in: async (_c: string, ids: string[]) => {
         inCalls.push(ids);
+        if (gate) await gate;
+        if (failNext) return { data: null, error: { message: "offline" } };
         return {
           data: ids.map((id) => ({ id, file_id: `f-${id}`, properties: PROPS[id] ?? null })),
           error: null,
@@ -28,6 +33,8 @@ vi.mock("@helios/auth", () => ({ useSupabaseClient: () => client }));
 
 import {
   useVaultProperties,
+  useVaultPropertiesState,
+  __resetVaultProperties,
   versionIdsToFetch,
   buildPropertiesMap,
   DEBOUNCE_MS,
@@ -40,6 +47,9 @@ const file = (id: string, vid: string | null, name = `${id}.csv`) =>
   ({ id, latest_version_id: vid, name }) as never;
 
 beforeEach(() => {
+  __resetVaultProperties();
+  failNext = false;
+  gate = null;
   vi.useFakeTimers();
   inCalls.length = 0;
   for (const k of Object.keys(PROPS)) delete PROPS[k];
@@ -153,5 +163,72 @@ describe("useVaultProperties", () => {
     await flush();
     expect(result.current?.size).toBe(0);
     expect(inCalls.at(-1)).toEqual(["v9"]);
+  });
+});
+
+describe("one cache for Search, Today and the Vault filter", () => {
+  it("a second user of the hook downloads nothing again", async () => {
+    PROPS.v1 = [{ name: "Material", value: "Al" }];
+    const files = [file("a", "v1")];
+    const one = renderHook(() => useVaultProperties("vault" as never, files));
+    await flush();
+    expect(one.result.current?.get("a")).toEqual(PROPS.v1);
+    const two = renderHook(() => useVaultProperties("vault" as never, files));
+    await flush();
+    expect(two.result.current?.get("a")).toEqual(PROPS.v1);
+    expect(inCalls).toEqual([["v1"]]);
+  });
+  it("two at once share one download", async () => {
+    const files = [file("a", "v1")];
+    const one = renderHook(() => useVaultProperties("vault" as never, files));
+    const two = renderHook(() => useVaultProperties("vault" as never, files));
+    await flush();
+    expect(inCalls).toEqual([["v1"]]);
+    expect(one.result.current?.size).toBe(0);
+    expect(two.result.current?.size).toBe(0);
+  });
+  it("says when the download failed, so nobody waits for it", async () => {
+    failNext = true;
+    const { result } = renderHook(() => useVaultPropertiesState("vault" as never, [file("a", "v1")]));
+    await flush();
+    expect(result.current).toEqual({ map: null, failed: true });
+  });
+  const held = () => { let open = () => {}; gate = new Promise<void>((r) => { open = r; }); return open; };
+  it("whoever waits for a download gets it, also when the one who began it is gone", async () => {
+    PROPS.v1 = [{ name: "Material", value: "Al" }];
+    const files = Array.from({ length: 301 }, (_, i) => file(`f${i}`, `v${i}`));
+    const open = held();
+    const one = renderHook(() => useVaultProperties("vault" as never, files));
+    const two = renderHook(() => useVaultProperties("vault" as never, files));
+    await flush();
+    expect(inCalls).toHaveLength(1);
+    one.unmount();
+    open();
+    await flush();
+    expect(inCalls.map((c) => c.length)).toEqual([300, 1]);
+    expect(two.result.current?.get("f1")).toEqual(PROPS.v1);
+  });
+  it("a failed download is said too when the one who began it is gone", async () => {
+    const files = [file("a", "v1")];
+    const open = held();
+    const one = renderHook(() => useVaultPropertiesState("vault" as never, files));
+    const two = renderHook(() => useVaultPropertiesState("vault" as never, files));
+    await flush();
+    one.unmount();
+    failNext = true;
+    open();
+    await flush();
+    expect(two.result.current.failed).toBe(true);
+  });
+  it("another vault stops the download of the last one", async () => {
+    const files = Array.from({ length: 301 }, (_, i) => file(`f${i}`, `v${i}`));
+    const open = held();
+    const { rerender } = renderHook((p: { vault: string; files: never[] }) => useVaultProperties(p.vault as never, p.files), { initialProps: { vault: "A", files } });
+    await flush();
+    rerender({ vault: "B", files: [file("x", "v999")] });
+    open();
+    await flush();
+    expect(inCalls.map((c) => c.length)).toEqual([300, 1]);
+    expect(inCalls[1]).toEqual(["v999"]);
   });
 });

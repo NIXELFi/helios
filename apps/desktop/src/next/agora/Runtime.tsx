@@ -9,6 +9,7 @@ import { usePublishAgora } from "../today/data/useAgora";
 import { putAgora, type AgoraServices } from "./services";
 import { resetAct, useSaving } from "./act";
 import { resetLost } from "./lost";
+import { resetDrafts, useDraftsBusy } from "./drafts";
 import { marksCount, resetBallot, useBallot } from "./votes/ballot";
 import { noticeText } from "./model/words";
 
@@ -80,7 +81,7 @@ export default function Runtime({ onScreen, today }: { onScreen: boolean; today:
     };
   }, [client, uid, s.user, pur, purAt, purError, fin, finAt, finError, loading, read, reload, rule, taxPct, names, books]);
   useEffect(() => putAgora(services), [services]);
-  useEffect(() => () => { putAgora(null); resetAct(); resetBallot(); resetLost(); }, [uid]);
+  useEffect(() => () => { putAgora(null); resetAct(); resetBallot(); resetLost(); resetDrafts(); }, [uid]);
 
   usePublishAgora(purAt !== null && pur.caps ? pur : null);
 
@@ -97,6 +98,7 @@ export default function Runtime({ onScreen, today }: { onScreen: boolean; today:
 
   const saving = useSaving();
   useBusy("agora:save", saving.size ? "Agora is saving" : null);
+  useDraftsBusy(services);
   const marks = marksCount(useBallot());
   useBusy("agora:ballot", marks ? `${marks} ${marks === 1 ? "vote is" : "votes are"} marked and not sent` : null);
   return null;

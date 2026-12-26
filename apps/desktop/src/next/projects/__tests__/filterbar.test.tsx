@@ -13,8 +13,9 @@ const CHA: Subteam = { id: "cha", name: "Chassis", code: "CHA", slug: "cha", col
 const U = (id: string): User => ({ id, name: id, email: null });
 
 beforeEach(() => {
-  resetProjectsUi();
+  // The filter is kept in storage: clear it first, or one test's filter starts the next.
   localStorage.clear();
+  resetProjectsUi();
   const data = { tasks: [], subteams: [SUS, CHA], subsystems: [{ id: "s1", subteam_id: "sus", parent_subsystem_id: null, name: "Dampers", code: "DMP", color: null }], users: [U("me")], dependencies: [], milestones: [], pages: [], blocks: [], activity: [], vendors: [], comments: [], links: [], buildRecords: [], events: [] };
   usePmStore.getState().clearWorkspace();
   usePmStore.getState().hydrate({ projects: [{ id: "p", name: "SDM27", description: null }], projectData: { p: data }, activeProjectId: "p", currentUserId: "me", baselineOrg: { subteams: [SUS, CHA], subsystems: data.subsystems, users: data.users }, hiddenSubteams: [], projectRoles: {}, client: {} as unknown as SupabaseClient } as never);
@@ -27,6 +28,16 @@ const bar = (scope: { kind: "car" } | { kind: "subteam"; id: string } = { kind: 
 describe("the filter bar", () => {
   // One row of words, as in Agora's All parts: each opens its choices. Search is the toolbar's filter field.
   const word = (name: RegExp) => screen.getByRole("button", { name });
+  test("the last choice wins between Done and Open tasks only", () => {
+    useUi.getState().pickFilter({ status: ["blocked", "done"] });
+    bar();
+    fireEvent.click(word(/^Show,/));
+    fireEvent.click(screen.getByText("Open tasks only"));
+    expect(useUi.getState().filter).toMatchObject({ done: false, status: ["blocked"] });
+    fireEvent.click(word(/^Status,/));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Done/ }));
+    expect(useUi.getState().filter).toMatchObject({ done: true, status: ["blocked", "done"] });
+  });
   test("every filter Classic's bar has is one press away, each under its own name", () => {
     bar();
     for (const n of [/^Status, Any status/, /^Owner, Any owner/, /^Subteam, Every subteam/, /^Type, Any type/, /^Due, Any due date/, /^Priority, Any priority/, /^Show, All tasks/]) expect(word(n)).toBeTruthy();

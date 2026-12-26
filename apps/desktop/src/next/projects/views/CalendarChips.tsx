@@ -10,14 +10,13 @@ import { Icon, OS, click, contextClick, cx, handSelection, openContextMenu, open
 import { getRights, setDates } from "../actions";
 import type { Work } from "../data";
 import { goodDate } from "../model/tasks";
-import { occurrences, sunday } from "../model/calendar";
+import { gcalDays, occurrences, sunday } from "../model/calendar";
 import { whyNotEdit } from "../model/rules";
 import { useUi } from "../state";
 import { shortDay } from "../text";
 import { taskMenu } from "../parts/menu";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const local = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Which tasks show on which day, as Classic does: on the day each starts (an arrow) and on the day each is due (a dot). */
 export function placeChips(tasks: readonly TaskRow[], sort: TaskSort): { starts: Map<string, TaskRow[]>; dues: Map<string, TaskRow[]> } {
@@ -79,12 +78,9 @@ export const CalendarChips = memo(function CalendarChips(p: Props) {
   }, [p.events, first, rows]);
   const gByDay = useMemo(() => {
     const m = new Map<number, GcalEvent[]>();
-    for (const g of p.gcal) {
-      const s = dayNumber(local(g.startsAt));
-      m.set(s, [...(m.get(s) ?? []), g]);
-    }
+    for (const g of p.gcal) for (const d of gcalDays(g, first, first + rows * 7 - 1)) m.set(d, [...(m.get(d) ?? []), g]);
     return m;
-  }, [p.gcal]);
+  }, [p.gcal, first, rows]);
   const msByDay = useMemo(() => {
     const m = new Map<number, Milestone[]>();
     for (const x of p.milestones) if (goodDate(x.target_date)) m.set(dayNumber(x.target_date), [...(m.get(dayNumber(x.target_date)) ?? []), x]);

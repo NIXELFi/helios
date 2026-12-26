@@ -11,6 +11,7 @@ import { CFD_ACTIONS } from "./content/actions/cfd";
 import { COMMON_ACTIONS, SEARCH_ACTIONS, SHELL_ACTIONS, TODAY_ACTIONS } from "./content/actions/general";
 import { LOGS_ACTIONS } from "./content/actions/logs";
 import { ADMIN_ACTIONS, GAMES_ACTIONS, MARKET_ACTIONS, NOTES_ACTIONS, SIM_ACTIONS } from "./content/actions/others";
+import { PADDOCK_ACTIONS, SETUP_ACTIONS } from "./content/actions/paddock";
 import { PROJECTS_ACTIONS } from "./content/actions/projects";
 import { VAULT_ACTIONS } from "./content/actions/vault";
 import { GLOSSARY } from "./content/glossary";
@@ -22,7 +23,7 @@ export { GLOSSARY, MARKS, THINGS, TOPICS };
 
 /** Particular first, the words that mean the same everywhere last. */
 export const ACTIONS: readonly ActionHelp[] = [
-  ...VAULT_ACTIONS, ...PROJECTS_ACTIONS, ...AGORA_ACTIONS, ...TODAY_ACTIONS, ...LOGS_ACTIONS, ...CFD_ACTIONS,
+  ...VAULT_ACTIONS, ...PROJECTS_ACTIONS, ...AGORA_ACTIONS, ...TODAY_ACTIONS, ...LOGS_ACTIONS, ...CFD_ACTIONS, ...PADDOCK_ACTIONS, ...SETUP_ACTIONS,
   ...SIM_ACTIONS, ...ADMIN_ACTIONS, ...MARKET_ACTIONS, ...NOTES_ACTIONS, ...GAMES_ACTIONS, ...SHELL_ACTIONS, ...SEARCH_ACTIONS,
   ...VAULT_BUTTONS, ...PROJECTS_BUTTONS, ...AGORA_BUTTONS, ...TODAY_BUTTONS, ...CHOICES,
   ...COMMON_ACTIONS, ...FORM_BUTTONS,
@@ -160,7 +161,7 @@ export const hasSomething = (e: MenuExplained): boolean => !!e.thing || e.rows.s
 
 /* ---------- context ---------- */
 
-const PLACE_TOPIC: Partial<Record<HelpModule, string>> = { today: "today", pm: "pm", agora: "agora", vault: "vault", logs: "logs", cfd: "cfd", sim: "sim", amethyst: "amethyst", games: "games", marketplace: "marketplace", org: "org", search: "search" };
+const PLACE_TOPIC: Partial<Record<HelpModule, string>> = { today: "today", pm: "pm", agora: "agora", vault: "vault", logs: "logs", cfd: "cfd", paddock: "paddock", setup: "setup", sim: "sim", amethyst: "amethyst", games: "games", marketplace: "marketplace", org: "org", search: "search" };
 export const topicForModule = (m: HelpModule): HelpTopic | undefined => topicOf(PLACE_TOPIC[m]);
 
 const VAULT_KIND: Record<string, string> = { deleted: "vault-deleted", everyone: "vault-locked", newer: "vault-get", differs: "vault-two", settings: "vault-left-out", yours: "vault-checkin", recent: "vault-versions" };

@@ -58,7 +58,7 @@ describe("marketplace publish-UI migration", () => {
 
   // Helpers only SECURITY DEFINER functions may call, as the owner.
   const INTERNAL = ["validate_manifest", "can_manage_version"];
-  const finalGrant = () => SQL.split("grant execute on function\n").pop()!;
+  const finalGrant = () => SQL.split(/grant execute on function\r?\n/).pop()!;
 
   it("grants execute to authenticated for every API function it defines", () => {
     const defined = [...SQL.matchAll(/create or replace function marketplace\.(\w+)/g)]

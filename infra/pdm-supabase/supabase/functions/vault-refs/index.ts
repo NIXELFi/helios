@@ -2,12 +2,14 @@
  * vault-refs: reads the references inside stored SolidWorks versions.
  *
  *   POST {"version_id": "..."}   one version. The caller must be able to see it.
- *   POST {"backfill": 3}         the next ones nobody has read yet. Vault admins.
+ *   POST {"backfill": 3}         the next ones nobody has read yet, then the assemblies
+ *                                read before their parts were counted. Vault admins.
  *
  * Deployed 2026-11-30. Archived vaults are never read. Needs migration 20261201020000, then:
  *   supabase functions deploy vault-refs         (JWT verification ON)
+ * Counts need migration 20261222000400; without it they are left out by the server.
  */
-import { parseRefs, sortRefs, type VaultName } from "./refs.ts";
+import { parseRefCounts, sortRefs, type Counts, type VaultName } from "./refs.ts";
 
 declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response> | Response): void };
 
@@ -109,9 +111,9 @@ async function read(t: Todo, maxAge: number): Promise<string> {
     await store("too_large");
     return "too_large";
   }
-  let paths: string[] | null;
+  let paths: Counts | null;
   try {
-    paths = await parseRefs(await load(t.sha256.toLowerCase()));
+    paths = await parseRefCounts(await load(t.sha256.toLowerCase()));
   } catch {
     await store("failed");
     return "failed";
@@ -120,9 +122,10 @@ async function read(t: Todo, maxAge: number): Promise<string> {
     await store("unreadable");
     return "unreadable";
   }
-  let s = sortRefs(t.name, paths, await namesOf(t.vault_id, maxAge));
-  if (maxAge && [...s.contains, ...s.context].some((x) => !x.id)) s = sortRefs(t.name, paths, await namesOf(t.vault_id, NAMES_MISSED_MS));
-  await store("ok", s.contains, s.context);
+  let s = sortRefs(t.name, paths.refs, await namesOf(t.vault_id, maxAge));
+  if (maxAge && [...s.contains, ...s.context].some((x) => !x.id)) s = sortRefs(t.name, paths.refs, await namesOf(t.vault_id, NAMES_MISSED_MS));
+  // The last one has no name: it says that the counts were looked for (store_refs).
+  await store("ok", [...s.contains, { counted: true, virtual_parts: paths.virtualParts }], s.context);
   return "ok";
 }
 
@@ -136,7 +139,10 @@ Deno.serve(async (req) => {
     let todo: Todo[];
     if (typeof body.backfill === "number") {
       if ((await rpc<boolean>("pdm_is_admin", {}, asUser(auth))) !== true) return json(403, { error: "admins only" });
-      todo = await rpc<Todo[]>("next_ref_reads", { p_limit: Math.min(5, Math.max(1, Math.floor(body.backfill))) }, asService);
+      const p_limit = Math.min(5, Math.max(1, Math.floor(body.backfill)));
+      todo = await rpc<Todo[]>("next_ref_reads", { p_limit }, asService);
+      // A database without this has no counts to fill in either.
+      if (!todo.length) todo = await rpc<Todo[]>("next_ref_counts", { p_limit }, asService).catch(() => []);
     } else {
       const id = String(body.version_id ?? "");
       if (!UUID.test(id)) return json(400, { error: "which version" });

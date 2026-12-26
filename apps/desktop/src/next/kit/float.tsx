@@ -42,7 +42,7 @@ interface FloatState {
   width?: number;
   onClose?: () => void;
   back: Element | null;
-  /** The popover this menu was opened from: it stays, and is the open one again after. */
+  /** The popover this was opened from: it stays, and is the open one again after. */
   under?: FloatState;
   /** The row or tile a context menu belongs to: outlined while it is open. */
   mark?: Element | null;
@@ -64,12 +64,28 @@ function setExpanded(at: FloatAt | undefined, v: boolean) {
   }
 }
 
-/** A menu over a popover: going back (`restoreFocus`, or `menuOnly`) leaves the popover, anything else closes both. */
-export function closeFloat(restoreFocus = true, menuOnly = restoreFocus): void {
+/** What is open, the lowest first: a popover, and what was opened from inside it. */
+function chain(): FloatState[] {
+  const out: FloatState[] = [];
+  for (let f: FloatState | undefined = current ?? undefined; f; f = f.under) out.unshift(f);
+  return out;
+}
+/** The open one an element is in. A copy that is fading out is in none. */
+const holding = (el: Element): FloatState | undefined => {
+  const id = el.closest(".nx-floating:not(.nx-leaving)")?.getAttribute("data-float");
+  return id ? chain().find((f) => String(f.id) === id) : undefined;
+};
+/** Closes what lies over `f`. */
+function closeOver(f: FloatState): void {
+  while (current && current !== f) closeFloat(false, true);
+}
+
+/** Over a popover, going back (`restoreFocus`, or `topOnly`) closes only the top one, anything else closes all of them. */
+export function closeFloat(restoreFocus = true, topOnly = restoreFocus): void {
+  if (!topOnly) while (current?.under) closeFloat(false, true);
   if (!current) return;
-  if (current.under && !menuOnly) closeFloat(false, true);
   const f = current;
-  for (const el of document.querySelectorAll(".nx-floating:not(.nx-leaving)")) if (!f.under || !el.classList.contains("nx-pop")) leave(el);
+  for (const el of document.querySelectorAll(`[data-float="${f.id}"]:not(.nx-leaving)`)) leave(el);
   current = f.under ?? null;
   setExpanded(f.at, false);
   f.mark?.removeAttribute("data-menuopen");
@@ -86,8 +102,13 @@ if (typeof document !== "undefined") {
 }
 
 function open(f: Omit<FloatState, "id" | "back" | "pointer">) {
-  const from = f.items && current?.content && f.at instanceof Element && f.at.closest(".nx-pop") ? current : undefined;
-  if (current && !from) closeFloat(false);
+  // It is placed outside every boundary: with nothing to hang on it took the whole window down.
+  if (!f.at) return console.error("[float] nothing to open it under", f.label);
+  // Opened from inside a popover it lies over that one. From anywhere else it takes its place.
+  const within = f.at instanceof Element ? holding(f.at) : undefined;
+  const from = within?.content ? within : undefined;
+  if (from) closeOver(from);
+  else if (current) closeFloat(false);
   // The second press on the thing that opened it only closes it.
   if (f.at instanceof Element && swallowed === f.at && performance.now() - swallowedAt < 400) {
     swallowed = null;
@@ -158,7 +179,7 @@ export function openContextMenu(e: React.MouseEvent | MouseEvent, items: MenuIte
   } else openMenu({ x: e.clientX, y: e.clientY }, items, { mark, target: from, help: true });
 }
 
-/** One popover at a time, 8 px from its anchor. */
+/** 8 px from its anchor. One at a time, except that one opened from inside another lies over it. */
 export function openPopover(
   at: FloatAt,
   content: (close: () => void) => ReactNode,
@@ -246,13 +267,15 @@ function FloatLayer() {
     const pop = pushLayer(f.items ? "menu" : "popover", () => closeFloat());
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element;
-      const box = t.closest?.(".nx-floating");
-      if (box && !(f.under && box.classList.contains("nx-pop"))) return;
-      if (f.at instanceof Element && f.at.contains(t)) {
-        swallowed = f.at;
+      const box = holding(t);
+      if (box === f) return;
+      const opener = chain().find((x) => x.at instanceof Element && x.at.contains(t));
+      if (opener) {
+        swallowed = opener.at as Element;
         swallowedAt = performance.now();
       }
-      closeFloat(false, !!box);
+      if (box) closeOver(box);
+      else closeFloat(false);
     };
     const onResize = () => closeFloat(false);
     const onBlur = () => f.items && closeFloat(false, true);
@@ -269,8 +292,7 @@ function FloatLayer() {
   if (!f) return null;
   return (
     <Portal>
-      {f.under && <PopBox key={f.under.id} f={f.under} />}
-      {f.items ? <MenuBox key={f.id} f={f} items={f.items} /> : <PopBox key={f.id} f={f} />}
+      {chain().map((x) => (x.items ? <MenuBox key={x.id} f={x} items={x.items} /> : <PopBox key={x.id} f={x} />))}
     </Portal>
   );
 }
@@ -293,7 +315,12 @@ class FloatBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 function PopBox({ f }: { f: FloatState }) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => closeFloat(), []);
+  const close = useCallback(() => {
+    // An answer that comes late closes its own box, not one opened since.
+    if (!chain().includes(f)) return;
+    closeOver(f);
+    closeFloat();
+  }, [f]);
   useLayoutEffect(() => {
     const el = ref.current!;
     const put = () => place(el, f.at, f.align, 8);
@@ -307,6 +334,7 @@ function PopBox({ f }: { f: FloatState }) {
   return (
     <div
       ref={ref}
+      data-float={f.id}
       // Not role=dialog: the folder history treats any dialog as modal and stops Back.
       role="group"
       aria-label={f.label}
@@ -330,7 +358,7 @@ function clean(items: MenuItem[]): Exclude<MenuItem, null | false | undefined>[]
   return out;
 }
 
-function MenuBox({ f, items, sub }: { f: { at: FloatAt; align: "start" | "end"; label?: string; pointer?: boolean }; items: MenuItem[]; sub?: { onBack: () => void; onEnter: () => void } }) {
+function MenuBox({ f, items, sub }: { f: { id: number; at: FloatAt; align: "start" | "end"; label?: string; pointer?: boolean }; items: MenuItem[]; sub?: { onBack: () => void; onEnter: () => void } }) {
   const list = clean(items);
   const ref = useRef<HTMLDivElement>(null);
   const [child, setChild] = useState<{ index: number; at: Element } | null>(null);
@@ -397,7 +425,7 @@ function MenuBox({ f, items, sub }: { f: { at: FloatAt; align: "start" | "end"; 
 
   return (
     <>
-      <div ref={ref} role="menu" aria-label={f.label} tabIndex={-1} className={cx("nx-floating nx-menu nx-scroll", sub ? "nx-submenu" : f.at instanceof Element && "nx-in")} onKeyDown={onKeyDown} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerEnter={sub?.onEnter}>
+      <div ref={ref} data-float={f.id} role="menu" aria-label={f.label} tabIndex={-1} className={cx("nx-floating nx-menu nx-scroll", sub ? "nx-submenu" : f.at instanceof Element && "nx-in")} onKeyDown={onKeyDown} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerEnter={sub?.onEnter}>
         {list.map((it, i) => {
           if (it === "-") return <hr key={i} />;
           if ("head" in it) return <div key={i} className="nx-mh">{it.head}</div>;
@@ -453,7 +481,7 @@ function MenuBox({ f, items, sub }: { f: { at: FloatAt; align: "start" | "end"; 
         return (
           <MenuBox
             key={child.index}
-            f={{ at: child.at, align: "start", label: it.label }}
+            f={{ id: f.id, at: child.at, align: "start", label: it.label }}
             items={it.items}
             sub={{
               onEnter: () => clearTimeout(hover.current),

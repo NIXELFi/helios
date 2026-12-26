@@ -27,6 +27,86 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.13.0] - 2026-12-22
+
+### Added
+- **Paddock**: a new module that tracks testing. Pick a testing folder and Helios reads the logs for the distance and engine hours of each test day, counting copies of a log once. Distance comes from one corrected speed made from GPS, all four wheels, the gearbox and the IMU, so lock-ups, wheelspin, slides and lost GPS do not distort it; each test day and run shows which sensors were used and which are not working. Tires have serial numbers, tread readings, a wear rate and the distance left; parts collect mileage, engine hours and load cycles (braking, turning, power and roll bar twist, counted from the logs) against their service life or a fatigue curve; roll bar parts count only the days the setup sheet says the bar was connected, unless you overrule it; problems and fixes give the distance between failures. "Present" shows the results full screen.
+- **Paddock, Loading cycles**: a workspace for counting loads. Pick a damper, axle roll, spring, drop link, tire, g or the stress at a place on a part, and see its rainflow plot, how often each size came, its frequency content and the ten biggest cycles as they happened. Give it a stress and a material and it adds up the life used, with the steady load counted by Goodman or Smith-Watson-Topper. Forces follow each day's setup sheet. Helios now keeps each run's driving with its record, so a new question needs no log read again. A test day shows how the car compared with its setup sheet, and Paddock files carry the sheets, analyses and load histories.
+- **Setup**: every version of the car's setup side by side, with what changed since the version before. Copy and paste cells to and from Excel. Drivers rate each setup and pin notes on the course. Ride and roll works out roll, pitch, ride and the gap to the ground; a study tries spring and geometry combinations against your targets. Simulator runs link to the setup they were driven on, and courses are checked against the FSAE autocross rules.
+
+### Fixed
+- **The Slack alert form in Vault settings keeps your changes.** A tick made as the form opened, or a change not saved yet when the spotlight file changed, could be put back.
+- **Projects: a menu entry that opens a picker works again.** With several tasks picked, "Due on...", "Subsystem..." and "Move to a subteam..." took the whole window down; so did "Existing task..." and "Move to another subteam..." in the details of one task.
+- **Projects: undoing a move to another subteam keeps the sharing.** A task that was shared with that subteam before the move is shared with it again after Undo.
+- **Projects: picking a day in the calendar of the Dates box works.** The calendar opened in place of the box and the day was lost. It now lies over the box, the day lands in the field, and Enter saves it. The same goes for "Between two days..." in the filter and the dates of the Agora ledger.
+- **Projects: Enter in the Dates box saves**, or asks first when the task is someone else's. The line under a title or notes you are typing now says which of the two will happen.
+- **Projects: dates moved with the keys are not lost.** Moving a second task, dragging a bar or leaving the Timeline right after moving a task with the arrow keys saves the first move. Escape still drops it. On someone else's task, pressing again while Helios asks goes on from the date shown.
+- **Projects: dragging one end of a task changes that end only.** If someone else changed the other date meanwhile, theirs stays. If the two no longer fit together, Helios says so and changes nothing.
+- **Projects: the tasks drawn as "too early" stay drawn** while Helios asks about them, also after you moved someone else's task.
+- **Clearing a price clears its total.** A part whose price or quantity was emptied kept the old total and still counted against the budget. The total now goes with it, and Undo brings both back. A total typed by hand stays. Parts without a price say "No price" instead of $0.00.
+- **A new date on a ledger line moves the bank's balance too.** Before, the balance kept counting the line on its old day.
+- **Orders typed in without a total add up.** The subtotal and tax you type are now what gets spread over the parts, not the parts' old estimates.
+- **A budget shared by several subteams opens all of them.** "Its parts" and "Its lines" showed only the first subteam. "Its ledger lines" on a balance now shows that account instead of all of them.
+- **What is in a budget is complete.** Lists of more than 1,000 entries were cut off.
+- **Undoing an order puts the old tax and shipping back.** The order's share stayed on the part.
+- **Square refunds.** A fee that Square gave back was booked as another charge.
+- **Assemblies: large vaults show all their parts.** Helios read only the first 1,000 references of each batch of assemblies, so some assemblies looked empty or short.
+- **Assemblies: a new check-in shows its parts by itself.** The list said "References not recorded" until you left it. It now says it is reading them, and fills in when they arrive, also for someone else's check-in.
+- **Deleted: putting one folder back brings only that folder.** Helios used to put back everything that was deleted with it.
+- **Deleting a folder checks it once more.** If someone added a file to it or checked one out while the question was open, nothing is deleted and Helios asks again with the new files named.
+- **The delete question no longer opens over another file.** If you pick something else while Helios is still checking where a part is used, it leaves a note with "Delete..." instead.
+- **The property filter in the Vault no longer hangs on "reading"** after you leave another page that was loading the same properties.
+- **Assemblies: repeated parts are counted.** Four of the same bolt were listed as one, so piece counts, masses and the saved parts list came out too low. Helios now counts every instance that is not suppressed. Suppressed parts are left out of the list. An assembly checked in before this says "at least" until it is checked in again, or until an admin presses "Read references" in the vault's settings.
+- **Agora: what you typed stays when you look at another row.** Unsaved changes to a ledger line or a request were dropped as soon as another one was picked. They are kept now, the row says "Not saved yet", and Quit still asks about them.
+- **Agora: withdrawing a reimbursement an exec already looked at no longer deletes its receipts.** The request stood, but the receipts were gone.
+- **Agora: receipts are not sent twice.** When one of several failed, pressing Send again sent the earlier ones once more. Only what did not arrive stays in the list now, and a file of the wrong kind is named before anything is sent.
+- **Opening a .helios file starts Helios with that file.** With Helios closed, the file was lost in the new look.
+- **Logs: finding a run again at the same place keeps it** instead of taking it off the list.
+- **Sim: a teammate's lap that was only half fetched is fetched again** when you open it. It used to stay broken.
+- **Sign out works without a connection.** Offline, or with the server down, Sign out did nothing and the next person at that computer was still you. The same goes for "Forget this server".
+- **Live updates come back when the server closes them.** Projects and the vault could stay quiet until a restart.
+- **A window snapped to half the screen starts there again** instead of in the middle.
+- **Installing an update no longer risks freezing the window**, and a maximised window comes back maximised after it.
+- **Pressing Quit twice quickly asks once.**
+- **A card on the Projects board no longer goes to a subsystem of another subteam.** Its own subteam's subsystems, the shared ones and "No subsystem" work as before.
+- **A subteam's calendar shows its own events and the whole team's**, by day and in the year too, not only as spans.
+- **The year calendar no longer counts a task with only a start date as due that day.**
+- **Google events over several days show on each day** instead of the first one only. One that ends at midnight stops the day before.
+- **A list where all tasks are done keeps its filters.** It said there was nothing here; Show all now brings the done tasks back.
+- **Subteams and subsystems are said to be added, saved or removed only when they are.** A refusal keeps the sheet open, with what was typed and the reason.
+- **"Show what's in it" works from Checked out.** It opens the assembly at once, in its folder.
+
+## [6.12.1] - 2026-12-17
+
+### Fixed
+- **Vault checks assembly references before deleting files.** A long version history could hide a current assembly. When deleting several files, you can now see which parts are in use and which checks failed. You can cancel while Helios checks, and it stops waiting after ten seconds.
+- **Vault details follow your selection.** Switching parts or assemblies clears the previous file's links right away. If Helios cannot load the parts list, it says so instead of reporting missing parts.
+- **Projects protects shared work during Delete and Undo.** If someone changes a task, adds a subtask or attaches work before deletion, Helios asks you to review again. If deletion fails, subtasks you chose to keep stay with their parent.
+- **Projects reports partial copies.** If a copied task was created but an owner or subteam could not be saved, Helios counts the copy and explains what failed.
+- **Open tasks only** now hides completed tasks when grouping by status and exporting that list. The Open and Done tiles in Productivity also open the matching task lists.
+
+## [6.12.0] - 2026-12-10
+
+### Added
+- **Text size.** Settings, Appearance, "Easier to see" now has a text size from 90% to 150%; the whole window grows or shrinks with it. Ctrl+= and Ctrl+- (Cmd on a Mac) change it anywhere, Ctrl+0 goes back to normal.
+- **Quitting asks first when something is not saved.** Quit from the tray, or closing the window when it is set to quit, now lists what is not saved or not finished (a math channel, a CFD design, a vote not sent, a check-in being sent) and offers Quit anyway or Cancel. With nothing open it quits at once, as before. A window that does not answer within 3 seconds is quit anyway. Closing to the tray and restarting for an update are unchanged.
+- **Vault, Assembly view: "Get N older or missing".** One button gets the newest of every part and sub-assembly in the assembly that is older on this computer or not here, with the count on it. It goes through the sync panel with Stop like any Get, asks first above twenty files, and never writes over a file you changed or have open.
+- **Vault, several files picked:** the right-click menu now has Watch, Copy vault paths, Copy paths on this computer and Set revisions (one number on each, or each its next number).
+- **Today: Status and Move dates** in a task's right-click menu, saved at once with Undo. A task that is also someone else's is changed in Projects, where they are asked first.
+- **Projects: Duplicate** in the task menu copies a task with every subtask under it, all Not started, with Undo.
+- **Projects: Save as CSV...** (in More, and in Search) saves the tasks the view lists, with the filter as it is.
+- **CSV files open right in Excel.** Saved CSVs (Projects, Agora ledger and discrepancies) start with a UTF-8 mark so names with accents read right, and any cell that could run as a formula is kept as text.
+- **Search finds Settings.** Type appearance, shortcuts, account or updates to open that page of Settings; "Check for updates", "Dark theme", "Light theme" and "Theme as the system" are there too.
+- **Search finds Sim runs before Sim was opened** (the runs on this computer; the team's come once Sim is open).
+- **Settings, Shortcuts** now lists the keys of CFD, Sim and Notes, and the text size keys.
+
+### Changed
+- **The window opens where you left it.** Helios remembers its size, place and whether it was maximised. A place on a monitor that is no longer there comes back onto the main screen, and a size too big for this screen is shrunk to fit (the first launch on a 1366x768 laptop now fits).
+- **The Projects filter is kept** between visits and launches, for your account, as you last picked it in the filter bar (not the words typed in the search field, and not a filter a link set for you).
+- **Vault: deleting a few files nobody has goes at once, with Undo.** Up to three files that nobody has checked out, that hold nothing that is in no version, are not open, were not changed in the last ten minutes and are used by no assembly are moved to Deleted without the line; Undo puts them back. The menu then says "Delete" without the dots. Parts and assemblies still ask while anyone has an assembly checked out, because a reference that is not checked in yet cannot be seen. Anything else, and folders, still ask first.
+- **Vault: the list filter finds SolidWorks properties** too, such as part number, material and description, once they are read (the first time you type in the filter). `material=6061` asks one property.
+- **Notes remembers** which folders were open and the last search, for each notes folder.
+
 ## [6.11.0] - 2026-12-07
 
 ### Added

@@ -6,7 +6,7 @@ import type { Folder, FolderId, VaultFile } from "../../modules/vault/data/types
 import { dateText, fileKind } from "../kit";
 import { codeOf, groupOf, isDanger, type FileState } from "./state";
 import { isHugeFile } from "../../modules/vault/data/huge-file-guard";
-import { deletedByPath, filterRows, groupRows, localRowId, placeLocals, rollups, throughTo, upFrom, type GroupBy, type LocalWhy, type Row, type RowGroup, type Rollup, type Sort } from "./rows";
+import { deletedByPath, filterRows, groupRows, localRowId, placeLocals, rollups, throughTo, upFrom, type GroupBy, type LocalWhy, type PropsMap, type Row, type RowGroup, type Rollup, type Sort } from "./rows";
 import type { VaultPlace } from "./place";
 import type { VaultServices } from "./services/store";
 
@@ -50,7 +50,7 @@ export function filesAt(v: VaultServices, p: VaultPlace, deep: boolean): VaultFi
   }
 }
 
-export function useRows(v: VaultServices, place: VaultPlace, o: { filter: string; by: GroupBy; sort: Sort; sorted: boolean; deep: boolean }): Rows | null {
+export function useRows(v: VaultServices, place: VaultPlace, o: { filter: string; by: GroupBy; sort: Sort; sorted: boolean; deep: boolean; props?: PropsMap | null }): Rows | null {
   const { files, folders, states, unmatched, blockedSolverOutput, autoAdd, nameOf, lockByFile } = v;
 
   const counts = useMemo(() => fileCountByFolder(files ?? [], folders ?? []), [files, folders]);
@@ -115,15 +115,16 @@ export function useRows(v: VaultServices, place: VaultPlace, o: { filter: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, folders, states, placeKey, o.deep, counts, strays, gone, tree, autoAdd, v.perms.canEdit]);
 
-  const shown = useMemo(() => (all ? filterRows(all, o.filter) : null), [all, o.filter]);
+  const props = o.props ?? null;
+  const shown = useMemo(() => (all ? filterRows(all, o.filter, props) : null), [all, o.filter, props]);
   const folderById = v.folderById;
   // What the filter would find one level further, so an empty answer is never the whole answer.
   const below = useMemo(() => {
     if (!o.filter.trim() || place.kind !== "folder" || o.deep || !files || !folders) return 0;
     const rows: Row[] = filesUnder(place.folderId, files, folders).flatMap((f) => { const st = f.folder_id === place.folderId ? undefined : states.get(f.id); return st ? [{ kind: "file" as const, id: f.id, name: f.name, file: f, st }] : []; });
-    return filterRows(rows, o.filter).length;
+    return filterRows(rows, o.filter, props).length;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [o.filter, o.deep, placeKey, files, folders, states]);
+  }, [o.filter, o.deep, placeKey, files, folders, states, props]);
   const up = useCallback((id: FolderId) => upFrom(id, folderById, tree.kids, tree.holds), [folderById, tree]);
   const vaultName = v.vault?.name ?? "Vault";
   const groups = useMemo(

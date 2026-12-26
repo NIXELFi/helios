@@ -77,6 +77,37 @@ describe("keepChannel", () => {
     stop();
   });
 
+  it("a channel the server closed is built again, once", async () => {
+    const h = fakeClient();
+    const stop = keepChannel(h.client, opts);
+    h.fire("SUBSCRIBED");
+    h.fire("CLOSED");
+    h.fire("CLOSED");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.channels()).toBe(2);
+    h.fire("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(h.channels()).toBe(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("our own close is not news, however soon it is told", async () => {
+    const h = fakeClient();
+    // realtime-js can tell CLOSED inside removeChannel itself.
+    h.client.removeChannel = vi.fn(() => h.fire("CLOSED"));
+    const stop = keepChannel(h.client, opts);
+    h.fire("SUBSCRIBED");
+    h.fire("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(5000);
+    h.fire("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(h.channels()).toBe(2);
+    stop();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(h.channels()).toBe(2);
+  });
+
   it("a getSession that never answers does not hold the rebuild", async () => {
     const h = fakeClient("hang");
     const stop = keepChannel(h.client, opts);

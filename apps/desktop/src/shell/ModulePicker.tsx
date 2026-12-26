@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  IconAdjustments,
   IconArchive,
   IconBug,
   IconChartLine,
@@ -8,6 +9,7 @@ import {
   IconClipboardList,
   IconDeviceGamepad2,
   IconDiamond,
+  IconFlag,
   IconPuzzle,
   IconSettings,
   IconShieldLock,
@@ -25,7 +27,7 @@ import { IS_MAC, IS_WINDOWS } from "../lib/platform";
 import type { ReportKind } from "./report/types";
 import { handleWindowDragMouseDown } from "./windowDrag";
 
-export type ModuleId = "logs" | "vault" | "cfd" | "pm" | "agora" | "sim" | "games" | "amethyst" | "marketplace" | "org";
+export type ModuleId = "logs" | "vault" | "cfd" | "pm" | "agora" | "paddock" | "setup" | "sim" | "games" | "amethyst" | "marketplace" | "org";
 
 // Per-module glyphs for the rail — shown beside the label, and the only thing
 // shown when the rail is collapsed to an icon strip.
@@ -35,6 +37,8 @@ export const MODULE_ICON: Record<ModuleId, TablerIcon> = {
   cfd: IconWind,
   pm: IconClipboardList,
   agora: IconShoppingCart,
+  paddock: IconFlag,
+  setup: IconAdjustments,
   sim: IconSteeringWheel,
   games: IconDeviceGamepad2,
   amethyst: IconDiamond,

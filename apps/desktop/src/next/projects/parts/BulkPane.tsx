@@ -39,10 +39,11 @@ export function BulkPane({ tasks, outside, rights, today, onGo, offline }: { tas
       <p className="nx-q nx-pj-why">
         {left > 0 ? `${n} in this list. ${plural(left, "task")} of other subteams ${left === 1 ? "stays" : "stay"} as ${left === 1 ? "it is" : "they are"}.` : why && rights.role !== null ? why : bulkFact(tasks)}
       </p>
+      {/* A menu item runs after the press is over, and by then the event has no currentTarget: the button is kept. */}
       <div className="nx-actions nx-pj-bulkacts">
         <Button why={why} testId="bulk-owner" onClick={(e) => openPersonPick(e.currentTarget, { label: "Owner", subteamId: oneTeam, none: "No owner", onPick: (u) => act.setOwner(list, u, { where: "pane" }) })}>Give {n} to...</Button>
         <Button why={why} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, statusItems(list, "pane"), { label: "Status" })}>Status...</Button>
-        <Button why={why} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+        <Button why={why} aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
           { label: "One day later", run: () => moveBy(list, 1) },
           { label: "One week later", run: () => moveBy(list, 7) },
           { label: "Two weeks later", run: () => moveBy(list, 14) },
@@ -50,22 +51,22 @@ export function BulkPane({ tasks, outside, rights, today, onGo, offline }: { tas
           { label: "One day earlier", run: () => moveBy(list, -1) },
           { label: "One week earlier", run: () => moveBy(list, -7) },
           "-",
-          { label: "Due on...", run: () => openPopover(e.currentTarget, (close) => <MonthGrid value={null} onPick={(d) => { close(); due(list, d); }} />, { label: "Due", width: 248, align: "start" }) },
+          { label: "Due on...", run: () => openPopover(el, (close) => <MonthGrid value={null} onPick={(d) => { close(); due(list, d); }} />, { label: "Due", width: 248, align: "start" }) },
           { label: "Clear the due date...", run: () => due(list, null) },
-        ], { label: "Move" })}>Move...</Button>
-        <Button why={why} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
+        ], { label: "Move" }); }}>Move...</Button>
+        <Button why={why} aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; openMenu(el, [
           { label: "Priority", items: PRIORITY_ORDER.map((p) => ({ label: PRIORITY_WORD[p], run: () => act.setField(list, { priority: p }, { commit: `Set ${n} to ${PRIORITY_WORD[p].toLowerCase()} priority`, done: `${plural(n, "task")}: ${PRIORITY_WORD[p].toLowerCase()} priority.` }, { where: "pane" }) })) },
           { label: "Type", items: TYPE_ORDER.map((t) => ({ label: TYPE_WORD[t], run: () => act.setField(list, { type: t }, { commit: `Call ${n} ${TYPE_WORD[t].toLowerCase()}`, done: `${plural(n, "task")}: ${TYPE_WORD[t].toLowerCase()}.` }, { where: "pane" }) })) },
           { label: "Subsystem...", why: oneTeam ? null : "These are of different subteams", run: () => {
             const choices = subsystemsForSubteam(subsystems, oneTeam!, recallSharing(projectId));
-            openPick(e.currentTarget, { label: "Subsystem", placeholder: "Find a subsystem", empty: "No subsystem by that name.", width: 260, items: [{ id: "-", label: "No subsystem" }, ...choices.map((s) => ({ id: s.id, label: s.name }))], onPick: (id) => act.setField(list, { subsystem_id: id === "-" ? null : id }, { commit: `Set the subsystem of ${n}`, done: `${plural(n, "task")}: ${id === "-" ? "no subsystem" : choices.find((s) => s.id === id)?.name}.` }, { where: "pane" }) });
+            openPick(el, { label: "Subsystem", placeholder: "Find a subsystem", empty: "No subsystem by that name.", width: 260, items: [{ id: "-", label: "No subsystem" }, ...choices.map((s) => ({ id: s.id, label: s.name }))], onPick: (id) => act.setField(list, { subsystem_id: id === "-" ? null : id }, { commit: `Set the subsystem of ${n}`, done: `${plural(n, "task")}: ${id === "-" ? "no subsystem" : choices.find((s) => s.id === id)?.name}.` }, { where: "pane" }) });
           } },
-          { label: "Move to a subteam...", run: () => openSubteamPick(e.currentTarget, { label: "Subteam", current: oneTeam, onPick: (id) => toTeam(list, id) }) },
+          { label: "Move to a subteam...", run: () => openSubteamPick(el, { label: "Subteam", current: oneTeam, onPick: (id) => toTeam(list, id) }) },
           "-",
           { label: "Copy names", run: () => void navigator.clipboard?.writeText(list.map((t) => t.title).join("\n")).catch(() => {}) },
           "-",
           { label: `Delete ${n}...`, why: del, run: () => act.askDelete(list) },
-        ], { label: "More", align: "end" })}>More...</Button>
+        ], { label: "More", align: "end" }); }}>More...</Button>
       </div>
       <div className="nx-pj-bulklist">
         {tasks.map((t) => (

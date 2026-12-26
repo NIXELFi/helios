@@ -19,6 +19,15 @@ import GOLDEN from "./fixtures/pm-workspace-golden.json";
  * behaviour-preserving rather than comparing the new code against itself.
  */
 describe("workspace split", () => {
+  it("keeps legacy review fields on a task when present in the raw workspace", async () => {
+    const { client } = stubClient();
+    const raw = await fetchWorkspaceRaw(client);
+    const tasksRaw = raw.tasksRaw.map(t => ({ ...t, actual_days: "1.5", manual_position_x: 0, review_reason: "Revision" }));
+    const data = buildWorkspace({ ...raw, tasksRaw }).projectData;
+    expect(Object.values(data).flatMap(p => p.tasks)[0]).toMatchObject({
+      actual_days: 1.5, manual_position_x: 0, review_reason: "Revision",
+    });
+  });
   it("fetchWorkspaceRaw returns the un-transformed rows", async () => {
     const { client } = stubClient();
     const raw = await fetchWorkspaceRaw(client);

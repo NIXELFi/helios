@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 // What could not be found or reached in the new look, driven through the whole frame: a popover that reads a
@@ -63,11 +63,17 @@ const go = async (id: string) => fireEvent.click((await waitFor(async () => {
 }, { timeout: 10_000 })) as Element);
 const place = async (text: string | RegExp) => fireEvent.click((await within(await nav()).findByText(text, {}, { timeout: 5000 })).closest("button")!);
 
-it("What to run opens over a design, keeps what it is told, and the window stays", async () => {
+async function openIntake() {
   localStorage.setItem("helios.next.cfd.designs", JSON.stringify([{ path: "/d/intake.json", at: 1 }]));
   render(<App />);
   await go("cfd");
+  // The first visit loads the lazy CFD view. Let React commit it before timing the sidebar lookup.
+  await act(async () => { await vi.dynamicImportSettled(); });
   await place(/intake/);
+}
+
+it("What to run opens over a design, keeps what it is told, and the window stays", async () => {
+  await openIntake();
   fireEvent.click(await screen.findByRole("button", { name: "What to run" }, { timeout: 5000 }));
   const pop = await screen.findByRole("group", { name: "What to run" });
   fireEvent.click(within(pop).getByText("One speed"));
@@ -79,10 +85,7 @@ it("What to run opens over a design, keeps what it is told, and the window stays
 });
 
 it("a design that is open can be left for another file", async () => {
-  localStorage.setItem("helios.next.cfd.designs", JSON.stringify([{ path: "/d/intake.json", at: 1 }]));
-  render(<App />);
-  await go("cfd");
-  await place(/intake/);
+  await openIntake();
   await screen.findByRole("button", { name: "What to run" }, { timeout: 5000 });
   fireEvent.click(screen.getAllByRole("button", { name: "More" }).find((b) => b.closest(".nx-slotcmd, .nx-slot") && b.getAttribute("data-t") !== "account")!);
   expect(await screen.findByRole("menuitem", { name: /Open a design/ })).toBeInTheDocument();

@@ -8,6 +8,7 @@ import { Checkbox, Command, DataList, Empty, Icon, Popup, SubteamGlyph, coldSele
 import { teamCode } from "../system/teams";
 import { NoteGlyph } from "./Figure";
 import { carOf, factOf, plainBody } from "./words";
+import { readOpen, writeOpen } from "./kept";
 
 export interface NoteSearch {
   text: string;
@@ -46,7 +47,14 @@ export function Side({ vault, index, search, onSearch, active, onOpen, onPick, o
   listRef: React.RefObject<DataListHandle>;
 }) {
   const tree = useMemo(() => buildTree(vault.notes), [vault.notes]);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // The folders left open are open again next time, for this notes folder.
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => readOpen(vault.root));
+  const rootWas = useRef(vault.root);
+  useEffect(() => {
+    if (rootWas.current === vault.root) return writeOpen(vault.root, open);
+    rootWas.current = vault.root;
+    setOpen(readOpen(vault.root));
+  }, [vault.root, open]);
   const [sel, setSel] = useState<Selection>(() => coldSelection(active));
 
   // The note being read is always in sight in the tree.

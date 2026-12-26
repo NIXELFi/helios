@@ -6,6 +6,7 @@ import { fmtCents, requireCents } from "../lib/money";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { Button, Card, Empty, StatusPill, SubteamChip, useConfirm } from "../components/ui";
 import { OrderDialog } from "../components/OrderDialog";
+import { cellValue } from "../lib/partCells";
 import { groupOrders, orderStatusText, shippedMessage } from "../lib/orders";
 
 export function OrdersView({
@@ -68,7 +69,7 @@ export function OrdersView({
                     <td className="p-2"><b>{i.title}</b><div className="text-xs text-helios-dim"><span className="font-mono">{i.code}</span>{i.quantity !== null ? ` | qty ${i.quantity}` : ""}{i.notes ? ` | ${i.notes.slice(0, 60)}` : ""}</div></td>
                     <td className="p-2"><SubteamChip subteam={sub(i)} /></td>
                     <td className="p-2">{i.vendor ?? ""}</td>
-                    <td className="p-2 text-right">{fmtCents(itemCost(i))}</td>
+                    <td className="p-2 text-right">{cellValue(i, "total") === null ? "No price" : fmtCents(itemCost(i))}</td>
                     <td className="p-2 text-xs">{i.needed_by ?? ""}</td>
                     <td className="p-2">{i.product_url && <a className="text-asu-gold hover:underline" href={i.product_url} target="_blank" rel="noreferrer">Buy</a>}</td>
                   </tr>

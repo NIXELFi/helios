@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import type { TaskRow } from "@helios/pm-ui";
 import { create } from "zustand";
 import { NO_SELECTION, dropNote, readStored, stackNote, writeStored, type NoteSpec, type Selection } from "../kit";
-import { NO_FILTER, type GroupBy, type SortId, type TaskFilter } from "./model/tasks";
+import { NO_FILTER, type GroupBy, type Only, type SortId, type TaskFilter } from "./model/tasks";
 import { EIGHT_WEEKS } from "./model/timeline";
 import type { View } from "./place";
 
@@ -28,6 +29,8 @@ export interface Trial {
   /** Where what waits on it would have to go. */
   ghosts: { id: string; start: string; due: string | null }[];
   live: boolean;
+  /** The task as it was when this was begun: only what differs from it is a change. */
+  base?: TaskRow;
 }
 
 export interface NewTaskDefaults {
@@ -123,8 +126,12 @@ export interface ProjectsUi {
   prefs: Prefs;
   setPrefs: (p: Partial<Prefs>) => void;
   filter: TaskFilter;
+  /** Set by the app (a link, a scope switch): not kept. */
   setFilter: (p: Partial<TaskFilter>) => void;
   clearFilter: () => void;
+  /** Picked in the filter bar: kept for this account (keepFilterFor). */
+  pickFilter: (p: Partial<TaskFilter>) => void;
+  pickClear: () => void;
   selection: Selection;
   select: (s: Selection) => void;
   reach: ReachSpec | null;
@@ -164,6 +171,48 @@ export interface ProjectsUi {
 
 const GCAL_KEY = "helios:pm:calendarShowGcal";
 
+/** What the person picks in the filter bar is kept between visits and launches, per account; the search words are not. */
+const filterKey = (uid: string) => `helios:next:pm:filter:${uid}`;
+let filterUser: string | null = null;
+const ONLY: readonly Only[] = ["late", "week", "blocked", "unowned", "undated", "review", "longest"];
+/** A stored filter mended into today's shape; anything unknown falls back to no filter. */
+export function migrateFilter(raw: unknown): TaskFilter {
+  const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const words = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const day = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  return {
+    q: "",
+    who: typeof p.who === "string" ? p.who : null,
+    only: ONLY.includes(p.only as Only) ? (p.only as Only) : null,
+    status: words(p.status).filter(s => p.done !== false || s !== "done"),
+    priority: words(p.priority),
+    type: words(p.type),
+    subsystem: words(p.subsystem),
+    team: words(p.team),
+    done: typeof p.done === "boolean" ? p.done : NO_FILTER.done,
+    from: day(p.from),
+    to: day(p.to),
+    dim: typeof p.dim === "boolean" ? p.dim : NO_FILTER.dim,
+  };
+}
+function updateFilter(current: TaskFilter, patch: Partial<TaskFilter>): TaskFilter {
+  const filter = { ...current, ...patch };
+  // Keep the Show menu and status ticks consistent whichever was picked last.
+  if (patch.done === false) filter.status = filter.status.filter(s => s !== "done");
+  else if (patch.status?.includes("done")) filter.done = true;
+  return filter;
+}
+const putFilter = (filter: TaskFilter): TaskFilter => {
+  if (filterUser) writeStored(filterKey(filterUser), { ...filter, q: "" });
+  return filter;
+};
+/** Signed in as `uid` (Projects on screen): that account's kept filter, once. */
+export function keepFilterFor(uid: string | null): void {
+  if (uid === filterUser) return;
+  filterUser = uid;
+  useUi.setState({ filter: uid ? migrateFilter(readStored<unknown>(filterKey(uid), {})) : NO_FILTER });
+}
+
 let noteSeq = 1;
 const initial = () => ({
   filter: NO_FILTER,
@@ -191,8 +240,10 @@ export const useUi = create<ProjectsUi>((set, get) => ({
     set({ prefs });
     writeStored(PREFS_KEY, prefs);
   },
-  setFilter: (p) => set({ filter: { ...get().filter, ...p } }),
+  setFilter: (p) => set({ filter: updateFilter(get().filter, p) }),
   clearFilter: () => set({ filter: { ...NO_FILTER, done: get().filter.done } }),
+  pickFilter: (p) => set({ filter: putFilter(updateFilter(get().filter, p)) }),
+  pickClear: () => set({ filter: putFilter({ ...NO_FILTER, done: get().filter.done }) }),
   select: (selection) => set({ selection, ...(selection.ids.size > 0 ? { thing: null } : {}) }),
   openReach: (reach) => {
     const old = get().reach;
@@ -293,9 +344,37 @@ export function keepDone(id: string, on: boolean): void {
   useUi.setState({ keepDone: next });
 }
 
+/* Dates moved with the keys are sent when the keys rest. Until then they wait here, so that whatever comes between can send them first. */
+let nudged: { id: string; save: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+export function holdNudge(id: string, save: () => void, ms = 700): void {
+  if (nudged?.id === id) dropHeld();
+  else flushNudge();
+  nudged = { id, save, timer: setTimeout(flushNudge, ms) };
+}
+function dropHeld(): string | null {
+  const id = nudged?.id ?? null;
+  clearTimeout(nudged?.timer);
+  nudged = null;
+  return id;
+}
+/** Send what waits now. */
+export function flushNudge(): void {
+  const save = nudged?.save;
+  dropHeld();
+  save?.();
+}
+/** Not wanted, or taken over by another change to that task. With an id, only that task's. */
+export function dropNudge(id?: string): boolean {
+  if (!nudged || (id !== undefined && nudged.id !== id)) return false;
+  dropHeld();
+  return true;
+}
+
 export function resetProjectsUi(): void {
+  dropNudge();
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
+  filterUser = null;
   useUi.setState(initial());
 }
 

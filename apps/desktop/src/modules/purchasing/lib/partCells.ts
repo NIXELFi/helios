@@ -83,12 +83,25 @@ export function toPatch(key: string, text: string): Record<string, unknown> | nu
 export const PRICED: readonly string[] = ["quantity", "unit_price_cents", "tax_shipping_cents"];
 export const movesTotal = (patch: Record<string, unknown>): boolean => !("total_estimate_cents" in patch) && PRICED.some((k) => k in patch);
 
-/** The estimate update_item leaves behind after this patch, for when its answer got lost. */
+/** Quantity x price and the tax, or null when one of the two is missing. */
+function workedOut(i: Item): number | null {
+  const q = i.quantity ?? null, u = i.unit_price_cents ?? null;
+  return q === null || u === null ? null : Math.round(Number(q) * u) + (i.tax_shipping_cents ?? 0);
+}
+/**
+ * The estimate update_item leaves behind after this patch, for when its answer got lost.
+ * Without a price there is nothing to work it out from: a total that came from
+ * the price goes with it, one that was typed or quoted by hand stays.
+ */
 export function totalBy(i: Item, patch: Record<string, unknown>): { total_estimate_cents?: number | null } {
   if (!movesTotal(patch)) return {};
-  const at = { ...i, ...patch } as Item;
-  const q = at.quantity ?? null, u = at.unit_price_cents ?? null;
-  return { total_estimate_cents: q === null || u === null ? (i.total_estimate_cents ?? null) : Math.round(Number(q) * u) + (at.tax_shipping_cents ?? 0) };
+  const old = i.total_estimate_cents ?? null, before = workedOut(i);
+  return { total_estimate_cents: workedOut({ ...i, ...patch } as Item) ?? (before !== null && before === old ? null : old) };
+}
+/** The patch as it is sent. A total that goes with a cleared price is cleared in it: a server without 20261222000000 would keep it. */
+export function withTotal(i: Item, patch: Record<string, unknown>): Record<string, unknown> {
+  const t = totalBy(i, patch).total_estimate_cents;
+  return t === null && (i.total_estimate_cents ?? null) !== null ? { ...patch, total_estimate_cents: null } : patch;
 }
 
 /** The values a patch is about to replace, as the patch that puts them back. The estimate moves with the price, so it goes back with it. */

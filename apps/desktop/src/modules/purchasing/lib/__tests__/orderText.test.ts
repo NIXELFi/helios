@@ -68,6 +68,15 @@ describe("splitOrder", () => {
     const s = splitOrder([{ id: "a", price: 6000 }, { id: "b", price: 3000 }], order, "whole");
     expect(s.reduce((t, x) => t + x.total, 0)).toBe(11810);
   });
+  it("a typed subtotal and tax are the total when the total is blank", () => {
+    const s = splitOrder([{ id: "a", price: 6000 }, { id: "b", price: 3000 }], { ...order, shipping: null, tax: 800, total: null }, "whole");
+    expect(s.reduce((t, x) => t + x.total, 0)).toBe(10800);
+    expect(s.reduce((t, x) => t + x.extra, 0)).toBe(800);
+  });
+  it("without a subtotal each part keeps its own price", () => {
+    const s = splitOrder([{ id: "a", price: 6000 }, { id: "b", price: 3000 }], { ...order, subtotal: null, shipping: null, tax: 900, total: null }, "whole");
+    expect(s).toEqual([{ id: "a", price: 6000, extra: 600, total: 6600 }, { id: "b", price: 3000, extra: 300, total: 3300 }]);
+  });
   it("gives parts only their fraction when the order had other things in it", () => {
     const s = splitOrder([{ id: "a", price: 2500 }], order, "share");
     expect(s).toEqual([{ id: "a", price: 2500, extra: 453, total: 2953 }]);

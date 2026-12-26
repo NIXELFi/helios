@@ -550,11 +550,11 @@ interface PmState {
   }) => void;
 
   // Subteam mutations
-  addSubteam: (subteam: Subteam) => void;
-  updateSubteam: (id: string, patch: Partial<Subteam>) => void;
+  addSubteam: (subteam: Subteam) => Promise<boolean>;
+  updateSubteam: (id: string, patch: Partial<Subteam>) => Promise<boolean>;
   // Non-destructive: sole-membership tasks are REASSIGNED to `fallbackId`
   // instead of being deleted. The caller (Sidebar) must pass a fallback subteam.
-  deleteSubteam: (id: string, fallbackId: string) => void;
+  deleteSubteam: (id: string, fallbackId: string) => Promise<boolean>;
   // Set (or clear with null) a subteam's display icon. Persisted server-wide via
   // the capability-gated `pm.set_subteam_icon` RPC (any lead/exec/owner); null
   // reverts to the auto-derived glyph.
@@ -587,6 +587,8 @@ interface PmState {
     task: TaskRow,
     extra?: {
       extraSubteamIds?: string[];
+      /** The task was inserted but a follow-up failed. Only confirmed memberships are included. */
+      onPartial?: (committed: TaskRow) => void;
       prerequisiteIds?: string[];
       dependentIds?: string[];
       // This id was sent before and got no answer (see insertOrLanded).
@@ -765,6 +767,18 @@ export const usePmStore = create<PmState>((set, get) => {
     } catch {
       finish("failed");
     }
+  }
+
+  // Pull the workspace again, keeping an error that is still on screen (hydrate
+  // clears it). A failed pull leaves things as they are.
+  async function reloadAfterRefusal(): Promise<void> {
+    const shown = get().lastWriteError;
+    try {
+      await get().reloadWorkspace?.();
+    } catch {
+      return;
+    }
+    if (shown && !get().lastWriteError) set({ lastWriteError: shown });
   }
 
   // Take `snap` out of the store again, should the write be refused. Call it
@@ -1219,7 +1233,7 @@ export const usePmStore = create<PmState>((set, get) => {
           payload: { code: subteam.code },
         }),
       }));
-      persist((c) => db.insertSubteam(c, subteam), snapBack(snap));
+      return persist((c) => db.insertSubteam(c, subteam), snapBack(snap));
     },
 
     addSubsystem: (subsystem) => {
@@ -1259,7 +1273,7 @@ export const usePmStore = create<PmState>((set, get) => {
 
     updateSubteam: (id, patch) => {
       const current = get().subteams.find((x) => x.id === id);
-      if (!current) return;
+      if (!current) return NOT_SAVED;
       const snap = { subteams: get().subteams, tasks: get().tasks, activity: get().activity };
       set((s) => {
         const next: Subteam = { ...current, ...patch };
@@ -1277,7 +1291,7 @@ export const usePmStore = create<PmState>((set, get) => {
           }),
         };
       });
-      persist((c) => db.patchSubteam(c, id, patch), snapBack(snap));
+      return persist((c) => db.patchSubteam(c, id, patch), snapBack(snap));
     },
 
     setSubteamIcon: (id, icon) => {
@@ -1305,14 +1319,14 @@ export const usePmStore = create<PmState>((set, get) => {
 
     deleteSubteam: (id, fallbackId) => {
       const removed = get().subteams.find((x) => x.id === id);
-      if (!removed) return;
+      if (!removed) return NOT_SAVED;
       // The fallback must be a real, DIFFERENT subteam — sole-membership tasks
       // are re-homed onto it so they're never left orphaned (or deleted).
-      if (fallbackId === id) return;
+      if (fallbackId === id) return NOT_SAVED;
       const fallback =
         get().subteams.find((x) => x.id === fallbackId) ??
         get().baselineOrg.subteams.find((x) => x.id === fallbackId);
-      if (!fallback) return;
+      if (!fallback) return NOT_SAVED;
       const snap = {
         subteams: get().subteams,
         subsystems: get().subsystems,
@@ -1421,7 +1435,7 @@ export const usePmStore = create<PmState>((set, get) => {
       // fallback primary (set_task_primary_subteam) THEN drop the doomed
       // membership, so the task always retains exactly one membership. Co-owned
       // tasks promote a survivor / demember as before. No task is ever deleted.
-      persist(
+      return persist(
         (c) =>
           inOrder(
             [
@@ -1580,11 +1594,20 @@ export const usePmStore = create<PmState>((set, get) => {
           // separate fire-and-forget writes that raced the INSERT).
           await insertOrLanded(extra?.again, () => db.insertTask(c, seeded), () => db.patchTask(c, seeded.id, seeded));
           taskCommitted = true;
+          const subteams = seeded.subteams.filter((s) => s.id === seeded.subteam_id);
+          const owners = seeded.owners.filter((u) => u.id === seeded.owner_id);
           try {
-            for (const st of extras) await db.insertTaskSubteam(c, seeded.id, st.id);
-            for (const u of ownerExtras) await db.insertTaskOwner(c, seeded.id, u.id);
+            for (const st of extras) {
+              await db.insertTaskSubteam(c, seeded.id, st.id);
+              subteams.push(st);
+            }
+            for (const u of ownerExtras) {
+              await db.insertTaskOwner(c, seeded.id, u.id);
+              owners.push(u);
+            }
             for (const d of newDeps) await db.insertDependency(c, d);
           } catch (err) {
+            extra?.onPartial?.({ ...seeded, subteams, owners });
             if (err instanceof db.PartialWriteError) throw err;
             const raw = (err instanceof Error ? err.message : String(err)).replace(/\.\s*$/, "");
             throw new db.PartialWriteError(
@@ -1759,9 +1782,11 @@ export const usePmStore = create<PmState>((set, get) => {
       // The server cascades to subtasks, comments, links, owners and
       // dependencies. Removing only the row left its subtasks on screen under a
       // parent that no longer existed (BUGS-pm B2).
-      const gone = new Set(keep ? [id] : taskSubtree(get().tasks, id).map((t) => t.id));
+      const reviewed = taskSubtree(get().tasks, id);
+      const gone = new Set(keep ? [id] : reviewed.map((t) => t.id));
       const snap = {
         tasks: get().tasks,
+        buildRecords: get().buildRecords,
         dependencies: get().dependencies,
         comments: get().comments,
         links: get().links,
@@ -1776,6 +1801,7 @@ export const usePmStore = create<PmState>((set, get) => {
         ),
         comments: s.comments.filter((c) => !gone.has(c.task_id)),
         links: s.links.filter((l) => !gone.has(l.task_id)),
+        buildRecords: s.buildRecords.filter((b) => !gone.has(b.task_id)),
         activity: logActivity(s, {
           action: "deleted",
           target_type: "task",
@@ -1786,19 +1812,15 @@ export const usePmStore = create<PmState>((set, get) => {
         }),
       }));
       return persist(
-        (c) =>
-          inOrder(
-            [
-              ...(keep
-                ? [() => db.batchPatchTasks(c, children.map((t) => t.id), { parent_task_id: null })]
-                : []),
-              () => db.removeTask(c, id),
-            ],
-            `Deleting "${removed.title}"`,
-          ),
+        (c) => db.removeTask(c, id, { ...snap, tasks: reviewed }, keep),
         snapBack(snap),
         [id],
-      );
+      ).then((gone) => {
+        // Refused: this copy may be out of date, and a retry would be refused
+        // again until it is not. After a tick, so a dialog has read the error.
+        if (!gone) setTimeout(() => void reloadAfterRefusal(), 0);
+        return gone;
+      });
     },
 
     addTaskSubteam: (taskId, subteamId) => {

@@ -6,13 +6,14 @@ import { movesUp, useSwYears } from "../../modules/vault/data/useSwYears";
 import { useWhereUsed, type WhereUsedRow } from "../../modules/vault/data/useReferences";
 import type { VaultFile } from "../../modules/vault/data/types";
 import { useBrowser, type Ask, type Browser, type Line } from "./ctx";
-import { hasEdits, isCad, type FileState } from "./state";
+import { hasEdits, isAssembly, isCad, type FileState } from "./state";
 import { jobWhy, useFileJob } from "./services/jobs";
 import { vaultStore } from "./services/store";
 import { useSavedAt } from "./useSavedAt";
 import { getVersionWhy, putBackWhy } from "./guards";
 import type { BatchResult } from "../../modules/vault/data/useVaultBatchOps";
 import { nextNum } from "./plan";
+import type { Outcome } from "./services/verbs";
 import { named, refusal } from "./words";
 
 /** `note:<fileId>`: the half typed note belongs to its file. */
@@ -437,6 +438,10 @@ function MessageLine({ file, st }: { file: VaultFile; st: FileState }) {
   );
 }
 
+const looking = "Looking where it is used.";
+const deleteUsage = (used: ReturnType<typeof useWhereUsed>) =>
+  used.loading ? looking : used.error ? "Could not read where it is used." : usedText(used.data);
+
 function DeleteGoneLine({ file }: { file: VaultFile }) {
   const b = useBrowser();
   const s = useSend();
@@ -444,6 +449,8 @@ function DeleteGoneLine({ file }: { file: VaultFile }) {
   return (
     <ReachLine
       commit="Delete from the vault"
+      why={used.loading ? looking : null}
+      safe={used.loading || !!used.error}
       busy={s.busy}
       error={s.error}
       onClose={() => b.openLine(null)}
@@ -454,7 +461,7 @@ function DeleteGoneLine({ file }: { file: VaultFile }) {
         b.say(undoDelete(b, r, [file.id]));
       }}
     >
-      <div className="nx-vault-break">{file.name} is gone from this computer. Delete it from the vault too, for everyone. {usedText(used.data) ?? ""}</div>
+      <div className="nx-vault-break">{file.name} is gone from this computer. Delete it from the vault too, for everyone. {deleteUsage(used)}</div>
     </ReachLine>
   );
 }
@@ -504,6 +511,78 @@ export function riskOf(v: Browser["v"], files: readonly VaultFile[]): Risk {
   return r;
 }
 const isRisky = (r: Risk): boolean => r.edited.length + r.open.length + r.drafts.length > 0;
+
+/** At most this many files are deleted without the line; more always ask. */
+export const QUICK_DELETE_MAX = 3;
+/** A file checked in or added this recently always asks. */
+export const QUICK_DELETE_RECENT_MS = 10 * 60_000;
+/** Deletes under way, by file: a second press (key repeat) does nothing while the first runs. */
+const deleting = new Set<string>();
+/**
+ * Why a delete must ask first, or null when the line would only say "it stays in
+ * Deleted": nobody has it (not someone else, not me, whose check out would end),
+ * nothing here is in no version or unsaved, and it is a few files. Whether an
+ * assembly uses it is asked of the server after this (deleteOrAsk).
+ */
+export function quickDeleteWhyNot(v: Pick<Browser["v"], "fileById" | "states"> & { files?: readonly VaultFile[] | null }, ids: readonly string[], now = Date.now()): string | null {
+  if (!ids.length || ids.length > QUICK_DELETE_MAX) return "many";
+  const files = ids.map((id) => v.fileById.get(id));
+  if (files.some((f) => !f)) return "gone";
+  // Where-used sees only checked-in references. A part or assembly may be in an
+  // assembly somebody has checked out and not checked in yet: ask while any is out.
+  const assemblyOut = () => (v.files ?? [...v.fileById.values()]).some((f) => isAssembly(f.name) && (v.states.get(f.id)?.who ?? "nobody") !== "nobody");
+  for (const f of files as VaultFile[]) {
+    // Just added or checked in: it may be what someone is working with right now.
+    const at = Math.max(Date.parse(f.latest?.created_at ?? "") || 0, Date.parse(f.created_at ?? "") || 0);
+    if (now - at < QUICK_DELETE_RECENT_MS) return "recent";
+    if (/\.(sldprt|sldasm)$/i.test(f.name) && assemblyOut()) return "assembly out";
+    const st = v.states.get(f.id);
+    if (!st) return "unknown";
+    // "asking": the lock list has not answered, so nobody is not known.
+    if (st.who !== "nobody") return st.who === "me" ? "mine" : "held";
+    if (st.saved !== "saved") return "open";
+    if (st.draft || st.unproven || !["current", "behind", "notHere"].includes(st.here)) return "only here";
+  }
+  return null;
+}
+
+/**
+ * Delete at once with Undo when nothing is lost by it (quickDeleteWhyNot) and no
+ * assembly uses it now; anything else, or any doubt, opens the delete line as before.
+ */
+export async function deleteOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  if (ids.some((id) => deleting.has(id))) return;
+  for (const id of ids) deleting.add(id);
+  try {
+    await quickOrAsk(b, ids);
+  } finally {
+    for (const id of ids) deleting.delete(id);
+  }
+}
+async function quickOrAsk(b: Browser, ids: readonly string[]): Promise<void> {
+  const before = b.selNow?.();
+  const ask = () => {
+    // Something else was picked during the wait: a question that opens by itself would be read as about that.
+    const now = b.selNow?.();
+    if (!before || !now || (before.size === now.size && [...before].every((id) => now.has(id)))) return b.openLine({ kind: "delete", ids });
+    const name = ids.length === 1 ? (b.v.fileById.get(ids[0]!)?.name ?? "The file") : plural(ids.length, "file");
+    b.say({ text: `${name} ${ids.length === 1 ? "was" : "were"} not deleted. It has to be asked first.`, action: { label: "Delete...", run: () => b.openLine({ kind: "delete", ids }) } });
+  };
+  if (quickDeleteWhyNot(b.v, ids) || !b.whereUsed) return ask();
+  let used = true;
+  try {
+    used = (await Promise.all(ids.map((id) => b.whereUsed!(id)))).some((rows) => rows.length > 0);
+  } catch {
+    // Not known: ask, the line says where it is used or that it could not tell.
+  }
+  // Looked at again after the wait: someone may have taken it meanwhile.
+  const now = vaultStore.get();
+  if (used || !now || quickDeleteWhyNot(now, ids)) return ask();
+  const r = await b.v.verbs.deleteFiles(ids);
+  const bad = r.result?.outcomes.filter((o) => o.kind === "failed") ?? [];
+  if (!r.done.length) return b.say({ text: bad[0] ? refusal(bad[0].reason, bad[0].name) : r.result?.stopped ? "Stopped. Nothing was deleted." : "Nothing was deleted.", tone: "error" });
+  b.say(undoDelete(b, r, ids));
+}
 function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   if (!isRisky(r)) return null;
   const n = r.edited.length;
@@ -520,11 +599,60 @@ function RiskWords({ r, one }: { r: Risk; one: boolean }) {
   );
 }
 
+/** How long Delete waits for the checks. What is left by then is said to be unchecked. */
+const USAGE_WAIT_MS = 10_000;
+
+/** Read in small batches so a large selection cannot flood the server. */
+function useBulkUsage(ids: readonly string[], b: Browser) {
+  const [result, setResult] = useState<{ ids: readonly string[]; text: string } | null>(null);
+  useEffect(() => {
+    if (ids.length < 2) return;
+    let closed = false;
+    const name = (id: string) => b.v.fileById.get(id)?.name;
+    const read = b.whereUsed;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), USAGE_WAIT_MS); });
+    async function check() {
+      const warnings: string[] = [];
+      const unknown: string[] = [];
+      const batchSize = 3;
+      for (let i = 0; i < ids.length; i += batchSize) {
+        const batch = ids.slice(i, i + batchSize);
+        const results = await Promise.race([Promise.allSettled(batch.map(async (id) => read?.(id))), late]);
+        if (closed) return;
+        if (!results) {
+          unknown.push(...ids.slice(i).map((id) => name(id) ?? "a selected file"));
+          break;
+        }
+        results.forEach((r, j) => {
+          const file = name(batch[j]!) ?? "a selected file";
+          if (r.status === "rejected" || !r.value) return unknown.push(file);
+          const rows = r.value;
+          if (!rows.length) return;
+          const first = name(rows[0]!.parentFileId) ?? "an assembly";
+          warnings.push(`${file} is used in ${first}${rows.length > 1 ? ` and ${rows.length - 1} more` : ""}.`);
+        });
+      }
+      clearTimeout(timer);
+      const shown = warnings.slice(0, 3);
+      if (warnings.length > 3) shown.push(`Also in use: ${plural(warnings.length - 3, "other file")}.`);
+      if (unknown.length) shown.push(`Could not check where ${unknown.length === 1 ? unknown[0] + " is" : unknown.length + " files are"} used.`);
+      setResult({ ids, text: shown.join(" ") });
+    }
+    void check();
+    return () => { closed = true; clearTimeout(timer); };
+    // The browser object is rebuilt on each render. Only a new line needs a new read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids]);
+  return ids.length < 2 ? "" : result?.ids === ids ? result.text : null;
+}
+
 export function DeleteLine({ ids }: { ids: readonly string[] }) {
   const b = useBrowser();
   const s = useSend();
   const files = ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f);
-  const used = useWhereUsed(files.length === 1 ? files[0]!.id : null);
+  const used = useWhereUsed(ids.length === 1 ? ids[0]! : null);
+  const bulk = useBulkUsage(ids, b);
   const stOf = (f: VaultFile) => b.v.states.get(f.id);
   const mine = files.filter((f) => stOf(f)?.who === "me").length;
   const held = files.flatMap((f) => {
@@ -542,7 +670,8 @@ export function DeleteLine({ ids }: { ids: readonly string[] }) {
   return (
     <ReachLine
       commit={held.length ? `Delete ${files.length === 1 ? "it" : files.length}...` : WORDS.moveToTrash.replace("...", "")}
-      safe={risk}
+      safe={risk || ids.length > 1 || used.loading || !!used.error}
+      why={bulk === null ? "Checking where these files are used." : used.loading ? looking : null}
       busy={s.busy}
       error={s.error}
       testId="delete-confirm"
@@ -564,8 +693,9 @@ export function DeleteLine({ ids }: { ids: readonly string[] }) {
             : `${edited.length ? `${plural(edited.length, "file")} ${edited.length === 1 ? "holds" : "hold"} changes that are not in the vault.` : ""}${open.length ? ` ${open.length} may be unsaved.` : ""}`.trim()}
         </div>
       )}
+      {bulk === null ? <div role="status">Checking where these files are used.</div> : bulk && <div className="nx-danger" role="status">{bulk}</div>}
       <div className="nx-vault-break">
-        Delete {what} for everyone. {files.length === 1 ? (used.loading ? "Looking where it is used." : used.error ? "Could not read where it is used." : (usedText(used.data) ?? "")) : ""}
+        Delete {what} for everyone. {ids.length === 1 && deleteUsage(used)}
         {mine > 0 ? ` ${files.length === 1 ? "Your check out ends" : `${plural(mine, "check out")} of yours end`}.` : ""} It stays in Deleted and can be put back{mine > 0 ? ", but not checked out" : ""}.
       </div>
       {held.length > 0 && <div className="nx-danger">{held.slice(0, 3).map((h) => `${h.who} has ${h.file.name}`).join(". ")}{held.length > 3 ? `, and ${held.length - 3} more` : ""}. Deleting ends that.</div>}
@@ -724,6 +854,26 @@ export function NameLine({ kind, parent }: { kind: "folder" | "vault"; parent: s
   );
 }
 
+type Named = { id: string; name: string };
+/** Files a folder question named, and those of them somebody else has. */
+interface Seen { files: readonly Named[]; held: readonly (Named & { who: string })[] }
+const idsOf = (s: Seen) => ({ files: s.files.map((f) => f.id), held: s.held.map((f) => f.id) });
+const nowOf = (b: Browser, now: NonNullable<Outcome["now"]>): Seen => ({ files: now.files, held: now.held.map((l) => ({ ...l, who: b.v.nameOf(l.user) })) });
+
+/** What came into the folder since the question was read. Null: nothing. */
+function cameIn(seen: Seen, now: Seen): string | null {
+  const had = idsOf(seen);
+  const files = now.files.filter((f) => !had.files.includes(f.id));
+  const held = now.held.filter((f) => !had.held.includes(f.id));
+  if (!files.length && !held.length) return null;
+  return [
+    files.length ? `${files.length <= 2 ? files.map((f) => f.name).join(" and ") : plural(files.length, "file")} ${files.length === 1 ? "was" : "were"} added since.` : null,
+    ...held.slice(0, 3).map((h) => `${h.who} checked ${h.name} out since.`),
+    held.length > 3 ? `${held.length - 3} more were checked out too.` : null,
+    "Nothing was deleted. Look at it again, then delete it as it is now.",
+  ].filter(Boolean).join(" ");
+}
+
 export function FolderDeleteLine({ folder }: { folder: import("../../modules/vault/data/types").Folder }) {
   const b = useBrowser();
   const s = useSend();
@@ -731,6 +881,9 @@ export function FolderDeleteLine({ folder }: { folder: import("../../modules/vau
   const risk = riskOf(b.v, files);
   const held = risk.held;
   const kept = keptOf(risk);
+  const now: Seen = { files, held: held.map((h) => ({ id: h.file.id, name: h.file.name, who: h.who })) };
+  // What it said when it opened, or when it last asked again: only that is agreed to.
+  const [seen, setSeen] = useState(now);
   return (
     <ReachLine
       commit={held.length ? "Delete folder..." : WORDS.moveToTrash.replace("...", "")}
@@ -740,8 +893,20 @@ export function FolderDeleteLine({ folder }: { folder: import("../../modules/vau
       testId="delete-folder-confirm"
       onClose={() => b.openLine(null)}
       onCommit={async () => {
-        if (held.length) return b.setAsk({ kind: "deleteHeld", ids: files.map((f) => f.id), folder, held, kept });
-        const r = await s.send(() => b.v.verbs.deleteFolder(folder.id));
+        const more = cameIn(seen, now);
+        if (more) {
+          setSeen(now);
+          return s.setError(more);
+        }
+        if (held.length) return b.setAsk({ kind: "deleteHeld", ids: idsOf(seen).files, folder, held, kept });
+        const r = await s.send(() => b.v.verbs.deleteFolder(folder.id, idsOf(seen)));
+        if (r.now) {
+          const to = nowOf(b, r.now);
+          setSeen(to);
+          s.setError(cameIn(seen, to) ?? r.text);
+          if (to.held.length) b.setAsk({ kind: "deleteHeld", ids: idsOf(to).files, folder, held: to.held.map((h) => ({ file: h, who: h.who })), kept });
+          return;
+        }
         if (!r.ok) return s.setError(r.text);
         b.openLine(null);
         b.say(folderUndo(b, folder, kept));
@@ -789,6 +954,7 @@ export function Asks() {
   const a = b.ask;
   if (!a) return null;
   if (a.kind === "deleteHeld") return <HeldAsk a={a} />;
+  if (a.kind === "revisions") return <RevisionsAsk ids={a.ids} />;
   const file = b.v.fileById.get(a.fileId);
   if (!file) return null;
   if (a.kind === "throwaway") return <ThrowAsk file={file} />;
@@ -882,6 +1048,45 @@ function RevisionAsk({ file }: { file: VaultFile }) {
   );
 }
 
+function RevisionsAsk({ ids }: { ids: readonly string[] }) {
+  const b = useBrowser();
+  const s = useSend();
+  const [n, setN] = useState("");
+  // The versions this is about, as they were when it was asked.
+  const [files] = useState(() => ids.map((id) => b.v.fileById.get(id)).filter((f): f is VaultFile => !!f?.latest));
+  // None has a version any more (deleted, or the list moved on): nothing to ask.
+  useEffect(() => { if (!files.length) b.setAsk(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const bad = n.trim() !== "" && !/^\d+$/.test(n.trim());
+  if (!files.length) return null;
+  return (
+    <ConfirmDialog
+      title={`Set a revision on ${plural(files.length, "file")}?`}
+      confirm="Set revisions"
+      destructive
+      busy={s.busy}
+      error={s.error ?? (bad ? "A revision is a whole number." : null)}
+      onClose={() => b.setAsk(null)}
+      onConfirm={async () => {
+        if (bad) return;
+        const num = n.trim() ? Number(n.trim()) : null;
+        // One after another: each is its own write, and one refused does not stop the rest.
+        const out = await s.send(async () => {
+          const r: { file: VaultFile; ok: boolean; text: string }[] = [];
+          for (const f of files) r.push({ file: f, ...(await b.v.verbs.setRevision(f.id, num, f.latest_version_id)) });
+          return r;
+        });
+        const failed = out.filter((x) => !x.ok);
+        if (failed.length === out.length && failed[0]) return s.setError(named(failed[0].file.name, failed[0].text));
+        b.setAsk(null);
+        b.say(failed[0] ? { text: `Set a revision on ${out.length - failed.length} of ${out.length}. ${named(failed[0].file.name, failed[0].text)}`, tone: "error" } : `Set a revision on ${plural(out.length, "file")}.`);
+      }}
+    >
+      <p>The newest version of each gets the number for good, for everyone. It cannot be removed.</p>
+      <span className="nx-vault-dfield"><TextField value={n} onChange={setN} placeholder="Each its next number" label="Revision number" inputMode="numeric" data-autofocus="" /></span>
+    </ConfirmDialog>
+  );
+}
+
 function HeldAsk({ a }: { a: Extract<Ask, { kind: "deleteHeld" }> }) {
   const b = useBrowser();
   const s = useSend();
@@ -897,7 +1102,13 @@ function HeldAsk({ a }: { a: Extract<Ask, { kind: "deleteHeld" }> }) {
       onClose={() => b.setAsk(null)}
       onConfirm={async () => {
         if (a.folder) {
-          const r = await s.send(() => b.v.verbs.deleteFolder(a.folder!.id));
+          const seen: Seen = { files: a.ids.map((id) => ({ id, name: b.v.fileById.get(id)?.name ?? "A file" })), held: a.held.map((h) => ({ id: h.file.id, name: h.file.name, who: h.who })) };
+          const r = await s.send(() => b.v.verbs.deleteFolder(a.folder!.id, idsOf(seen)));
+          if (r.now) {
+            const to = nowOf(b, r.now);
+            b.setAsk({ ...a, ids: idsOf(to).files, held: to.held.map((h) => ({ file: h, who: h.who })) });
+            return s.setError(cameIn(seen, to) ?? r.text);
+          }
           if (!r.ok) return s.setError(r.text);
           b.setAsk(null);
           b.openLine(null);

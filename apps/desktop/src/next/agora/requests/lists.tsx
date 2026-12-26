@@ -4,8 +4,9 @@ import { STATUS_LABEL, type Item } from "../../../modules/purchasing/lib/api";
 import { remaining } from "../../../modules/purchasing/lib/queue";
 import type { AgoraServices } from "../services";
 import { useSaving } from "../act";
+import { partDraft, useDrafts } from "../drafts";
 import { afterOf, useBallot, whyNotVote } from "../votes/ballot";
-import { BallotMark, Dots, OverMark, Tile, Two, VoteFaces, firstTeam, kindIcon } from "../parts/bits";
+import { BallotMark, Dots, NotSaved, OverMark, Tile, Two, VoteFaces, firstTeam, kindIcon } from "../parts/bits";
 import { costText, daysLate, nowText, qtyText } from "../model/words";
 
 export type ListKind = "requests" | "team" | "votes" | "order" | "orders" | "all";
@@ -34,6 +35,7 @@ const win = OS === "win";
 
 export function PartList({ a, kind, groups, selection, onSelect, menu, onOpen, empty, listRef, label, onKey, sort, onSort, onToggle, order = [], onCycle }: PartListProps) {
   const saving = useSaving();
+  const drafts = useDrafts();
   const ballot = useBallot();
   const teamOf = useMemo(() => new Map(a.pur.subteams.map((s) => [s.id, s])), [a.pur.subteams]);
   const tight = useMedia("(max-width: 1400px)");
@@ -50,7 +52,7 @@ export function PartList({ a, kind, groups, selection, onSelect, menu, onOpen, e
       return [i.requester_name && firstName(i.requester_name), where(i)].filter(Boolean).join(", ");
     };
     const tile: Column<Item> = { id: "tile", head: "", width: 40, cell: (i) => (kind === "requests" || kind === "team" ? <Tile icon={kindIcon(i.title)} /> : <Tile code={team(i)?.code} />) };
-    const item: Column<Item> = { id: "item", head: "Item", width: "flex", min: 130, cell: (i) => <Two a={i.title} b={kind === "votes" && ballot.lifted.has(i.id) ? <b className="nx-b6">{ballot.lifted.get(i.id)}</b> : sub(i)} /> };
+    const item: Column<Item> = { id: "item", head: "Item", width: "flex", min: 130, cell: (i) => <Two a={i.title} b={drafts.has(partDraft(i.id)) ? <NotSaved /> : kind === "votes" && ballot.lifted.has(i.id) ? <b className="nx-b6">{ballot.lifted.get(i.id)}</b> : sub(i)} /> };
     const total = (w = 82, ww = 90): Column<Item> => ({ id: "total", head: "Total", width: w, winWidth: ww, align: "end", sortable: !!onSort, cell: (i) => (saving.has(i.id) ? <span className="nx-q">{saving.get(i.id)}</span> : <span className="nx-num">{costText(i) || <span className="nx-q">No price</span>}</span>) });
     if (kind === "votes") {
       return [
@@ -88,7 +90,7 @@ export function PartList({ a, kind, groups, selection, onSelect, menu, onOpen, e
     if (kind === "orders") {
       return [
         tile,
-        { ...item, cell: (i) => <Two a={i.title} b={[i.vendor, where(i)].filter(Boolean).join(", ")} /> },
+        { ...item, cell: (i) => <Two a={i.title} b={drafts.has(partDraft(i.id)) ? <NotSaved /> : [i.vendor, where(i)].filter(Boolean).join(", ")} /> },
         { id: "state", head: "Now", width: 130, winWidth: 146, cell: (i) => <span className={daysLate(i) ? "nx-b6" : ""}>{saving.has(i.id) ? <span className="nx-q">{saving.get(i.id)}</span> : nowText(i, a.pur.approvals, a.rule)}</span> },
         { id: "dots", head: "Progress", width: 100, hideBelow: 620, cell: (i) => <Dots item={i} code={team(i)?.code} /> },
         { id: "ref", head: "Order", width: 96, hideBelow: 760, cell: (i) => <span className="nx-q nx-cut">{i.vendor_order_id ?? ""}</span> },

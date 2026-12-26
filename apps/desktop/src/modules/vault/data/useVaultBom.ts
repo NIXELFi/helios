@@ -2,12 +2,12 @@
 // for any assembly in the active vault, then assembles the BomGraph input
 // that buildBomTree expects.
 //
-// Strategy (three queries, no new migrations):
+// Strategy:
 //   1. files — fetch ALL live (non-deleted) files for the vault: id + name +
 //              latest_version_id.
 //   2. versions — fetch `properties` for all latest_version_ids in a single
 //                 .in() call (same pattern as useVaultMass).
-//   3. refs — fetch ALL pdm.refs rows for the vault's live versions in one
+//   3. refs (and how many parts were made inside an assembly) — fetch ALL pdm.refs rows for the vault's live versions in one
 //             .in() call so we can do the full recursive walk client-side.
 //
 // The result is a BomGraph (Map-based, pure data) plus the buildBomTree /
@@ -16,11 +16,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSupabaseClient } from "@helios/auth";
 import { parseMassGrams } from "../lib/massStats";
-import type { BomGraph } from "../lib/bom";
+import type { BomGraph, BomRef } from "../lib/bom";
 import type { QueryResult, VaultId } from "./types";
 import type { SwProperty } from "./types";
 import { fetchAllRows } from "./paginate";
-import { fetchByIdsChunked, fetchLatestVersionProperties } from "./vault-bulk";
+import { subscribeRefsWritten } from "./refs-events";
+import { fetchByIdsChunked, fetchLatestVersionProperties, fetchManyByIdsChunked } from "./vault-bulk";
+
+/** A database from before the counts (20261222000400) says so in these words. Any other error is a real one. */
+const noColumn = (e: unknown, col: string): boolean => {
+  const m = e instanceof Error ? e.message : String(e);
+  return m.includes(col) && /does not exist|schema cache/i.test(m);
+};
 
 export type VaultBomResult = QueryResult<BomGraph>;
 
@@ -99,18 +106,25 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
         .filter((id): id is string => id !== null);
 
       // ── Query 3: All refs whose parent version is in our live version set ─
-      // Chunked via fetchByIdsChunked — large vaults produce large versionIds
-      // lists that can exceed 1 000 rows or the URL length limit.
-      const refsMap = new Map<string, { childFileId: string | null; childPathHint: string }[]>();
+      // Chunked and paged via fetchManyByIdsChunked: large vaults exceed the URL
+      // length limit, and one chunk of parents has far more than 1 000 refs.
+      const refsMap = new Map<string, BomRef[]>();
+      const virtualParts = new Map<string, number>();
 
       if (versionIds.length > 0) {
-        let refRows: { parent_version_id: string; child_file_id: string | null; child_path_hint: string }[];
+        interface RefRow { parent_version_id: string; child_file_id: string | null; child_path_hint: string; quantity?: number | null }
+        const readRefs = (cols: string) => fetchManyByIdsChunked<RefRow>(client, "refs", cols, versionIds, "parent_version_id", ["parent_version_id", "child_path_hint"]);
+        let refRows: RefRow[];
+        let made: { version_id: string; virtual_parts: number | null }[] = [];
         try {
-          refRows = await fetchByIdsChunked<{
-            parent_version_id: string;
-            child_file_id: string | null;
-            child_path_hint: string;
-          }>(client, "refs", "parent_version_id,child_file_id,child_path_hint", versionIds, "parent_version_id");
+          try {
+            refRows = await readRefs("parent_version_id,child_file_id,child_path_hint,quantity");
+            const asm = files.flatMap((f) => (f.latest_version_id && /\.sldasm$/i.test(f.name) ? [f.latest_version_id] : []));
+            made = await fetchByIdsChunked(client, "ref_reads", "version_id,virtual_parts", asm, "version_id");
+          } catch (e) {
+            if (!noColumn(e, "quantity")) throw e;
+            refRows = await readRefs("parent_version_id,child_file_id,child_path_hint");
+          }
         } catch (e3) {
           if (!mounted) return;
           setError(e3 instanceof Error ? e3 : new Error(String(e3)));
@@ -137,8 +151,14 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
           list.push({
             childFileId: r.child_file_id,
             childPathHint: r.child_path_hint,
+            // Not counted is not one.
+            quantity: r.quantity ?? null,
           });
           refsMap.set(parentFileId, list);
+        }
+        for (const m of made) {
+          const id = versionToFile.get(m.version_id);
+          if (id && m.virtual_parts) virtualParts.set(id, m.virtual_parts);
         }
       }
 
@@ -153,7 +173,7 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
       }
 
       if (!mounted) return;
-      setData({ files: filesMap, refs: refsMap });
+      setData({ files: filesMap, refs: refsMap, virtualParts });
       setLoading(false);
     })();
 
@@ -163,5 +183,7 @@ export function useVaultBom(vaultId: VaultId | undefined): VaultBomResult {
   }, [client, vaultId, tick]);
 
   const refetch = useCallback(() => setTick((t) => t + 1), []);
+  // A new version is listed before its references are written: read again then.
+  useEffect(() => (vaultId ? subscribeRefsWritten(refetch) : undefined), [vaultId, refetch]);
   return { data, loading, error, refetch };
 }

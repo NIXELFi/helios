@@ -4,7 +4,7 @@
 // summary stats, and a Download CSV button.
 
 import { useMemo, useState } from "react";
-import { buildBomTree, flattenBom, bomTotals, bomToCsv } from "../lib/bom";
+import { assemblyMasses, bomRoot, buildBomTree, flattenBom, bomTotals, bomToCsv } from "../lib/bom";
 import { formatMass } from "../lib/massStats";
 import type { BomGraph, BomNode, FlatBomRow } from "../lib/bom";
 import type { FileId } from "../data/types";
@@ -74,7 +74,7 @@ function TreeRow({ node, depth }: { node: BomNode; depth: number }) {
           </span>
         </td>
         <td className="px-2 py-1 text-right text-xs tabular-nums text-helios-text">
-          ×{node.quantity}
+          {node.atLeast ? "≥" : "×"}{node.quantity}
         </td>
         <td className="py-1 pl-2 text-right text-xs tabular-nums text-helios-dim">
           {node.massGrams != null ? formatMass(node.massGrams) : "—"}
@@ -105,13 +105,13 @@ function FlatRow({ row }: { row: FlatBomRow }) {
         )}
       </td>
       <td className="px-2 py-1 text-right text-xs tabular-nums text-helios-text">
-        {row.totalQty}
+        {row.atLeast ? "≥" : ""}{row.totalQty}
       </td>
       <td className="px-2 py-1 text-right text-xs tabular-nums text-helios-dim">
         {row.massGrams != null ? formatMass(row.massGrams) : "—"}
       </td>
       <td className="py-1 pl-2 text-right text-xs tabular-nums text-helios-dim">
-        {row.extMassGrams != null ? formatMass(row.extMassGrams) : "—"}
+        {row.extMassGrams != null ? `${row.atLeast ? "≥ " : ""}${formatMass(row.extMassGrams)}` : "—"}
       </td>
     </tr>
   );
@@ -137,6 +137,9 @@ export function BomPanel({ fileId, fileName, graph, onClose }: Props) {
   const tree = useMemo(() => buildBomTree(fileId, graph), [fileId, graph]);
   const flat = useMemo(() => flattenBom(tree), [tree]);
   const totals = useMemo(() => bomTotals(tree), [tree]);
+
+  // With what the assembly holds itself, and its own Mass property where the parts are not all known.
+  const mass = useMemo(() => assemblyMasses([bomRoot(fileId, graph, tree)]).get(fileId), [fileId, graph, tree]);
 
   const empty = flat.length === 0;
 
@@ -175,15 +178,15 @@ export function BomPanel({ fileId, fileName, graph, onClose }: Props) {
             <span className="font-semibold text-helios-text">{totals.distinctParts}</span> parts
           </span>
           <span className="text-helios-dim">
-            <span className="font-semibold text-helios-text">{totals.totalInstances}</span> instances
+            <span className="font-semibold text-helios-text">{totals.piecesAtLeast ? "at least " : ""}{totals.totalInstances}</span> instances
           </span>
           <span className="text-helios-dim">
             Total mass:{" "}
             <span className="font-semibold text-helios-text">
-              {totals.totalMass > 0 ? formatMass(totals.totalMass) : "—"}
+              {mass && mass.grams > 0 ? `${mass.missing || mass.atLeast ? "at least " : ""}${formatMass(mass.grams)}` : "—"}
             </span>
           </span>
-          {totals.missingMassCount > 0 && (
+          {totals.missingMassCount > 0 && !mass?.own && (
             <span className="text-helios-dim/60">
               {totals.missingMassCount} missing mass
             </span>
@@ -238,9 +241,9 @@ export function BomPanel({ fileId, fileName, graph, onClose }: Props) {
       <div className="flex-1 overflow-auto">
         {empty ? (
           <div className="px-4 py-8 text-center text-xs text-helios-dim">
-            No child references found.
+            {graph.refs.get(fileId)?.length ? "All parts in it are suppressed, or only in another configuration." : <>No child references found.
             <br />
-            This assembly may have no "Contains" references in the vault.
+            This assembly may have no "Contains" references in the vault.</>}
           </div>
         ) : mode === "structure" ? (
           <table className="w-full border-collapse">

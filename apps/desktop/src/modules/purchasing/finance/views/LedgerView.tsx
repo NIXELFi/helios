@@ -56,7 +56,7 @@ export function LedgerView(props: FinanceProps & { selected: number | null; sele
             <option value="team">Team (shared)</option>
             <option value="unassigned">No subteam yet</option>
           </select>
-          <select className={input} value={f.subteam} onChange={(e) => set({ subteam: e.target.value })}>
+          <select className={input} value={f.subteams[0] ?? ""} onChange={(e) => set({ subteams: e.target.value ? [e.target.value] : [] })}>
             <option value="">All subteams</option>
             {pur.subteams.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>

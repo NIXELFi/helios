@@ -12,6 +12,7 @@ import { PlainPreview } from "./previews";
 import { marks } from "./rank";
 import { pushRecent, readRecent, type Recent } from "./recent";
 import { setSearchOpen } from "./wake";
+import { settingsRows } from "./settingsRows";
 
 interface Row {
   key: string;
@@ -169,6 +170,13 @@ function Open({ initial, onClose }: { initial: string; onClose: () => void }) {
       { key: "cmd:help", group: "Commands", kind: "command", title: "Help", icon: IconHelp, keys: "F1", run: () => openHelp(), score: matchScore(query, "Help") },
       { key: "cmd:report", group: "Commands", kind: "command", title: "Report a problem...", icon: IconHelp, run: () => s.setReportKind("bug"), score: matchScore(query, "Report a problem bug") },
     ];
+    // Each pane of Settings by name, Check for updates and the themes: found when typed, never listed unasked.
+    const prefs: Row[] = query
+      ? settingsRows({ setSettingsTab: s.setSettingsTab, updatePrefs: s.updatePrefs, recheck: s.updater.recheck, vault: s.user !== null && !s.noOrgAccess, theme: s.prefs.theme }).map((x): Row => ({
+          key: `cmd:${x.key}`, group: "Commands", kind: "command", title: x.title, fact: x.checked ? "Now" : undefined, icon: IconSettings, run: x.run,
+          score: Math.max(matchScore(query, x.title), matchScore(query, `${x.title} ${x.also}`) * 0.6),
+        }))
+      : [];
     const cmds: Row[] = commands.map((c) => ({
       key: `cmd:${c.id}`, group: "Commands", kind: "command", title: c.title, fact: c.fact, why: c.why, keys: c.keys, icon: c.icon ?? IconCornerDownRight,
       // What it does is shown where it happens.
@@ -185,7 +193,7 @@ function Open({ initial, onClose }: { initial: string; onClose: () => void }) {
       ];
     }
     const things: Row[] = sources.flatMap((src) => (hits[src.id] ?? []).map((h): Row => ({ key: `${src.id}:${h.id}`, group: THINGS, kind: h.kind, title: h.title, fact: h.fact, icon: h.picture ? undefined : (KIND_ICON[h.kind] ?? IconFile), picture: h.picture, preview: h.preview ?? (() => <PlainPreview icon={KIND_ICON[h.kind] ?? IconFile} title={h.title} lines={[h.fact, src.scope]} />), run: h.open, score: h.score, drag: h.drag })));
-    return arrange(things, places.filter((r) => r.score > 0), [...cmds, ...own].filter((r) => r.score > (query && r.group === "Commands" ? 16 : 0)));
+    return arrange(things, places.filter((r) => r.score > 0), [...cmds, ...own, ...prefs].filter((r) => r.score > (query && r.group === "Commands" ? 16 : 0)));
   }, [q, s, commands, sources, tools, hits, recent, open, openHelp]);
 
   useEffect(() => setAt(0), [q]);

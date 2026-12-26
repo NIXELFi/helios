@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import type { TaskPriority, TaskRow, TaskStatus, TaskType } from "@helios/pm-ui";
@@ -13,6 +13,7 @@ import { Button, Command, ConfirmDialog, DateField, Face, Icon, NumberField, Pop
 import { IconChevronDown, IconSelector, IconX } from "@tabler/icons-react";
 import { offlineNow, personName, ready, undoThing } from "../actions";
 import { differing } from "../model/follow";
+import { duplicateUndoWhyNot, taskChanged } from "../model/duplicate";
 import { Clashes, LOOKED, readForm, useFollowed } from "./ThingPane";
 import { ringState } from "../model/tasks";
 import { nameList, sees } from "../model/people";
@@ -87,7 +88,9 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
     tried.current = task.id = tried.current ?? task.id;
     setBusy(true);
     setError(null);
-    const ok = await s.addTask(task, { extraSubteamIds: share.filter((x) => x !== subteamId), prerequisiteIds: before, dependentIds: after, again });
+    const extraSubteamIds = share.filter((x) => x !== subteamId);
+    const askFirst = told.length + extraSubteamIds.length + before.length + after.length > 0;
+    const ok = await s.addTask(task, { extraSubteamIds, prerequisiteIds: before, dependentIds: after, again });
     setBusy(false);
     if (!ok && !usePmStore.getState().tasks.some((t) => t.id === task.id)) return setError(reason());
     rememberLastSubteam(subteamId);
@@ -103,12 +106,13 @@ export function NewTaskSheet({ defaults, rights, mySubteamId }: { defaults: NewT
             text: `${task.title} added.${told.length ? ` ${nameList(told)} ${told.length === 1 ? "is" : "are"} told.` : ""}`,
             // It can be taken away again only while nobody else has touched it.
             action: {
-              label: told.length ? "Delete it..." : "Undo",
+              label: askFirst ? "Delete it..." : "Undo",
               run: () => {
-                const now = usePmStore.getState().tasks.find((t) => t.id === task.id);
-                if (!now || !ready()) return;
-                const same = now.title === task.title && now.status === task.status && now.owner_id === task.owner_id && now.due_date === task.due_date && now.start_date === task.start_date && now.priority === task.priority && (now.description ?? "") === (task.description ?? "") && now.subteam_id === task.subteam_id && !usePmStore.getState().links.some((l) => l.task_id === task.id) && !usePmStore.getState().comments.some((c) => c.task_id === task.id) && !usePmStore.getState().tasks.some((t) => t.parent_task_id === task.id);
-                if (told.length || !same) return ui.setDeleting({ ids: [task.id] });
+                const now = usePmStore.getState();
+                if (!now.tasks.some((t) => t.id === task.id) || !ready()) return;
+                if (askFirst || duplicateUndoWhyNot([task], now.tasks, now.comments, now.links, now.dependencies, now.buildRecords)) {
+                  return ui.setDeleting({ ids: [task.id] });
+                }
                 void usePmStore.getState().deleteTaskTree(task.id).then((gone) => {
                   ui.say(gone ? { text: "Undone." } : { text: `Not undone. ${reason()}`, tone: "error" });
                   if (gone) setTimeout(landOnWork, 0);
@@ -200,6 +204,17 @@ function TaskTokens({ ids, onChange, skip, near }: { ids: readonly string[]; onC
 
 /* ---------- delete ---------- */
 
+function taskRelations(ids: { has(id: string): boolean }) {
+  const { comments, links, dependencies, buildRecords } = usePmStore.getState();
+  return [
+    ...buildRecords.filter(b => ids.has(b.task_id)).map(b => JSON.stringify(["build", b.task_id, b.part_file, b.drawing_file, b.drawing_review])),
+    ...comments.filter(c => ids.has(c.task_id)).map(c => JSON.stringify(["comment", c.id, c.body, c.kind, c.parent_comment_id, c.resolved_at])),
+    ...links.filter(l => ids.has(l.task_id)).map(l => JSON.stringify(["link", l.id, l.label, l.url])),
+    ...dependencies.filter(d => ids.has(d.predecessor_id) || ids.has(d.successor_id))
+      .map(d => JSON.stringify(["dependency", d.predecessor_id, d.successor_id, d.dep_type, d.lag_days])),
+  ];
+}
+
 export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
   const tasks = usePmStore((s) => s.tasks);
   const comments = usePmStore((s) => s.comments);
@@ -212,21 +227,44 @@ export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
     const all = new Map<string, TaskRow>();
     for (const r of roots) for (const t of taskSubtree(tasks, r.id)) all.set(t.id, t);
     const rootIds = new Set(roots.map((r) => r.id));
-    return { roots, kids: [...all.values()].filter((t) => !rootIds.has(t.id)), ids: new Set(all.keys()) };
+    return { roots, kids: [...all.values()].filter((t) => !rootIds.has(t.id)), ids: new Set(all.keys()), relations: new Set(taskRelations(all)) };
   });
   const { roots, kids, ids } = frozen;
+  const builds = usePmStore(s => s.buildRecords.filter(b => ids.has(b.task_id)).length);
+  // Keep the displayed list frozen. Only successful writes by this dialog may
+  // change what we expect to find before the next delete (including a retry).
+  const remaining = useRef(new Map([...roots, ...kids].map((t) => [t.id, t])));
   const close = () => useUi.getState().setDeleting(null);
   const run = async (keepChildren: boolean) => {
     if (!ready()) return setError("The server cannot be reached. Nothing was deleted.");
     setBusy(true);
     setError(null);
     let gone = 0;
+    const expected = remaining.current;
     for (const r of roots) {
-      if (!usePmStore.getState().tasks.some((t) => t.id === r.id)) {
+      if (!expected.has(r.id)) {
         gone += 1; // went with its parent
         continue;
       }
-      if (!(await usePmStore.getState().deleteTaskTree(r.id, { keepChildren }))) break;
+      // Check every remaining tree before the first write and after each await.
+      // A new descendant must enter through a parent in the reviewed set.
+      const current = usePmStore.getState();
+      const live = new Map(current.tasks.map((t) => [t.id, t]));
+      const changed = [...expected.values()].some((t) => {
+        const now = live.get(t.id);
+        return !now || taskChanged(t, now);
+      });
+      const newRelation = taskRelations(expected).some(key => !frozen.relations.has(key));
+      if (changed || newRelation || current.tasks.some((t) => t.parent_task_id && expected.has(t.parent_task_id) && !expected.has(t.id))) {
+        setBusy(false);
+        return setError(`${gone ? `Deleted ${gone} of ${roots.length}. ` : ""}The tasks changed. Close this dialog and review them again before deleting.`);
+      }
+      const subtree = taskSubtree(current.tasks, r.id);
+      if (!(await current.deleteTaskTree(r.id, { keepChildren }))) break;
+      for (const t of subtree) {
+        if (!keepChildren || t.id === r.id) expected.delete(t.id);
+        else if (t.parent_task_id === r.id) expected.set(t.id, { ...t, parent_task_id: null });
+      }
       gone += 1;
     }
     setBusy(false);
@@ -236,7 +274,7 @@ export function DeleteDialog({ spec }: { spec: DeleteSpec }) {
   };
   const c = comments.filter((x) => ids.has(x.task_id)).length;
   const l = links.filter((x) => ids.has(x.task_id)).length;
-  const lost = [kids.length ? plural(kids.length, "subtask") : "", c ? plural(c, "comment") : "", l ? plural(l, "link") : ""].filter(Boolean);
+  const lost = [kids.length ? plural(kids.length, "subtask") : "", c ? plural(c, "comment") : "", l ? plural(l, "link") : "", builds ? plural(builds, "build record") : ""].filter(Boolean);
   const one = roots.length === 1 ? roots[0]! : null;
   if (!roots.length) return null;
   return (
@@ -392,6 +430,12 @@ const addDays = (iso: string, n: number) => {
 /* ---------- subteams: add, edit, remove (Classic's sidebar pencil, plus and bin) ---------- */
 
 const SWATCHES = ["#34D399", "#10B981", "#F87171", "#A78BFA", "#22D3EE", "#FB923C", "#F472B6", "#FBBF24", "#60A5FA", "#8C1D40", "#FFC627"] as const;
+/** Is the sheet still open? One closed before the answer leaves a refusal to the foot of the module. */
+function useOpen() {
+  const on = useRef(true);
+  useEffect(() => { on.current = true; return () => { on.current = false; }; }, []);
+  return on;
+}
 const slugify = (x: string) => x.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 export function SubteamSheet({ editId, rights }: { editId: string | null; rights: Rights }) {
@@ -400,25 +444,35 @@ export function SubteamSheet({ editId, rights }: { editId: string | null; rights
   const [name, setName] = useState(cur?.name ?? "");
   const [code, setCode] = useState(cur?.code ?? "");
   const [color, setColor] = useState<string>(cur?.color ?? SWATCHES[0]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isOpen = useOpen();
   const why = whyNotCreate(rights) ?? (!name.trim() ? "Give it a name" : offlineNow() ? "Needs the server" : null);
-  const go = () => {
-    if (why || !ready()) return;
+  const go = async () => {
+    if (why || busy || !ready()) return;
     const n = name.trim();
     const saved = { id: cur?.id ?? crypto.randomUUID(), name: n, code: code.trim() || n.slice(0, 3).toUpperCase(), slug: slugify(n) || (cur?.slug ?? crypto.randomUUID()), color };
-    if (cur) usePmStore.getState().updateSubteam(cur.id, saved);
-    else usePmStore.getState().addSubteam(saved);
+    setBusy(true);
+    setError(null);
+    const ok = await (cur ? usePmStore.getState().updateSubteam(cur.id, saved) : usePmStore.getState().addSubteam(saved));
+    if (!ok) {
+      if (!isOpen.current) return;
+      setBusy(false);
+      return setError(`${cur ? "Not saved." : "Not added."} ${reason()}`);
+    }
     useUi.getState().say({ text: cur ? `${n} saved.` : `${n} added.` });
-    closeSheet();
+    if (isOpen.current) closeSheet();
   };
   return (
-    <Sheet title={cur ? "Edit subteam" : "New subteam"} width={420} onClose={closeSheet} actions={buttonOrder(<Button key="a" why={why} onClick={go}>{cur ? "Save" : "Add"}</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
+    <Sheet title={cur ? "Edit subteam" : "New subteam"} width={420} onClose={closeSheet} actions={buttonOrder(<Button key="a" busy={busy} why={why} onClick={() => void go()}>{cur ? "Save" : "Add"}</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
       <div className="nx-pj-newtask">
-        <TextField value={name} onChange={setName} placeholder="Name" label="Name" data-autofocus="" onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
+        <TextField value={name} onChange={setName} placeholder="Name" label="Name" data-autofocus="" onKeyDown={(e) => { if (e.key === "Enter") void go(); }} />
         <Two label="Code"><TextField value={code} onChange={(v) => setCode(v.toUpperCase())} placeholder={name.trim().slice(0, 3).toUpperCase() || "AED"} label="Code" /></Two>
         <div className="nx-pj-swatches" role="radiogroup" aria-label="Colour">
           {SWATCHES.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={c} className="nx-pj-colour" style={{ background: c }} onClick={() => setColor(c)} />)}
         </div>
         <p className="nx-q nx-s12">Everyone sees it. Tasks stay where they are.</p>
+        {error && <p className="nx-danger" role="alert">{error}</p>}
       </div>
     </Sheet>
   );
@@ -427,18 +481,39 @@ export function SubteamSheet({ editId, rights }: { editId: string | null; rights
 /** Tasks that belong only to the subteam must land somewhere; nothing is deleted. */
 export function RemoveSubteamSheet({ id, rights }: { id: string; rights: Rights }) {
   const subteams = usePmStore((s) => s.subteams);
-  const sub = subteams.find((x) => x.id === id) ?? null;
+  const now = subteams.find((x) => x.id === id) ?? null;
+  // It leaves the list before the server has answered: the question goes on being about it.
+  const last = useRef(now);
+  if (now) last.current = now;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isOpen = useOpen();
+  const sub = now ?? (busy ? last.current : null);
   const others = subteams.filter((x) => x.id !== id);
   const [fallback, setFallback] = useState<string | null>(others[0]?.id ?? null);
   const why = rights.role !== "admin" ? "Admins remove subteams." : !sub ? "It is gone." : !fallback ? "There is nowhere to move its tasks." : offlineNow() ? "Needs the server" : null;
   if (!sub) return null;
+  const go = async () => {
+    if (why || busy || !fallback || !ready()) return;
+    setBusy(true);
+    setError(null);
+    const ok = await usePmStore.getState().deleteSubteam(sub.id, fallback);
+    if (!ok) {
+      if (!isOpen.current) return;
+      setBusy(false);
+      return setError(`Not removed. ${reason()}`);
+    }
+    useUi.getState().say({ text: `${sub.name} removed.` });
+    if (isOpen.current) closeSheet();
+  };
   const to = others.find((x) => x.id === fallback);
   return (
-    <Sheet title={`Remove ${sub.name}`} width={440} onClose={closeSheet} actions={buttonOrder(<Button key="a" className="nx-danger" why={why} onClick={() => { if (why || !fallback || !ready()) return; usePmStore.getState().deleteSubteam(sub.id, fallback); useUi.getState().say({ text: `${sub.name} removed.` }); closeSheet(); }}>Remove</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
+    <Sheet title={`Remove ${sub.name}`} width={440} onClose={closeSheet} actions={buttonOrder(<Button key="a" className="nx-danger" busy={busy} why={why} onClick={() => void go()}>Remove</Button>, <Button key="c" onClick={closeSheet}>Cancel</Button>)}>
       <div className="nx-pj-newtask">
         <p>Tasks that belong only to {sub.name} move to another subteam. No task is deleted.</p>
         <Two label="Move them to"><Popup width={220} label="Fallback subteam" value={fallback} options={others.map((x) => ({ id: x.id, label: x.name, lead: <TeamGlyph code={x.code} /> }))} onChange={setFallback} /></Two>
         {to && <p className="nx-q nx-s12">This cannot be undone.</p>}
+        {error && <p className="nx-danger" role="alert">{error}</p>}
       </div>
     </Sheet>
   );
@@ -459,26 +534,40 @@ export function SubsystemsSheet({ rights }: { rights: Rights }) {
   const [primary, setPrimary] = useState<string>(subteams[0]?.id ?? "");
   const [shared, setShared] = useState<Set<string>>(new Set());
   const [arm, setArm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isOpen = useOpen();
   const counts = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of tasks) if (t.subsystem_id) m.set(t.subsystem_id, (m.get(t.subsystem_id) ?? 0) + 1);
     return m;
   }, [tasks]);
   const save = (next: SharingMap) => { setSharing(next); rememberSharing(projectId, next); };
+  /** Asks the server; what it refuses is said here, and whom a subsystem is shared with stays as it was. */
+  const ask = async (write: Promise<boolean>, no: string): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    const ok = await write;
+    if (isOpen.current) {
+      setBusy(false);
+      if (!ok) setError(`${no} ${reason()}`);
+    }
+    return ok;
+  };
   const reset = () => { setEdit(null); setName(""); setCode(""); setColor(""); setPrimary(subteams[0]?.id ?? ""); setShared(new Set()); };
   const why = rights.role !== "admin" ? "Admins edit subsystems." : !name.trim() ? "Give it a name" : !primary ? "Pick its subteam" : offlineNow() ? "Needs the server" : null;
-  const submit = () => {
-    if (why || !ready()) return;
+  const submit = async () => {
+    if (why || busy || !ready()) return;
     const n = name.trim();
     const sharedIds = [...shared].filter((id) => id !== primary);
     const finalCode = code.trim() || n.slice(0, 3).toUpperCase();
     const st = usePmStore.getState();
     if (edit) {
-      st.updateSubsystem(edit, { name: n, code: finalCode, color: color || null, subteam_id: primary });
+      if (!(await ask(st.updateSubsystem(edit, { name: n, code: finalCode, color: color || null, subteam_id: primary }), "Not saved."))) return;
       save({ ...sharing, [edit]: sharedIds });
     } else {
       const id = crypto.randomUUID();
-      st.addSubsystem({ id, subteam_id: primary, parent_subsystem_id: null, name: n, code: finalCode, color: color || null });
+      if (!(await ask(st.addSubsystem({ id, subteam_id: primary, parent_subsystem_id: null, name: n, code: finalCode, color: color || null }), "Not added."))) return;
       if (sharedIds.length) save({ ...sharing, [id]: sharedIds });
     }
     reset();
@@ -498,11 +587,11 @@ export function SubsystemsSheet({ rights }: { rights: Rights }) {
                     <i className="nx-pj-dot" style={{ background: x.color ?? "var(--nx-glyph)" }} aria-hidden />
                     <span className="nx-cut">{x.name}</span>
                     <span className="nx-q nx-s12">{plural(counts.get(x.id) ?? 0, "task")}{(sharing[x.id] ?? []).length ? `, shared with ${(sharing[x.id] ?? []).length}` : ""}</span>
-                    <Command onClick={() => begin(x)}>Edit</Command>
-                    <Command why={rights.role !== "admin" ? "Admins edit subsystems." : null} className="nx-danger" onClick={() => {
+                    <Command why={busy ? "Working" : null} onClick={() => begin(x)}>Edit</Command>
+                    <Command why={rights.role !== "admin" ? "Admins edit subsystems." : busy ? "Working" : null} className="nx-danger" onClick={async () => {
                       if (arm !== x.id) return setArm(x.id);
                       setArm(null);
-                      usePmStore.getState().removeSubsystem(x.id);
+                      if (!(await ask(usePmStore.getState().removeSubsystem(x.id), "Not removed."))) return;
                       const next = { ...sharing };
                       delete next[x.id];
                       save(next);
@@ -515,7 +604,7 @@ export function SubsystemsSheet({ rights }: { rights: Rights }) {
           })}
         </div>
         <h3 className="nx-b6">{edit ? "Edit subsystem" : "New subsystem"}</h3>
-        <TextField value={name} onChange={setName} placeholder="Name" label="Name" onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
+        <TextField value={name} onChange={setName} placeholder="Name" label="Name" onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} />
         <Two label="Code"><TextField value={code} onChange={(v) => setCode(v.toUpperCase())} placeholder={name.trim().slice(0, 3).toUpperCase() || "ABC"} label="Code" /></Two>
         <Two label="Subteam"><Popup width={220} label="Primary subteam" value={primary} options={subteams.map((t) => ({ id: t.id, label: t.name, lead: <TeamGlyph code={t.code} /> }))} onChange={setPrimary} /></Two>
         <div className="nx-pj-swatches" role="radiogroup" aria-label="Colour">
@@ -525,9 +614,10 @@ export function SubsystemsSheet({ rights }: { rights: Rights }) {
           <span className="nx-q nx-s12 nx-pj-chiplabel">Shared with, on this computer</span>
           {subteams.filter((t) => t.id !== primary).map((t) => <button key={t.id} type="button" className="nx-pj-chip" aria-pressed={shared.has(t.id)} onClick={() => { const n = new Set(shared); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); setShared(n); }}>{t.code}</button>)}
         </div>
+        {error && <p className="nx-danger" role="alert">{error}</p>}
         <div className="nx-acts">
-          {edit && <Button onClick={reset}>Cancel edit</Button>}
-          <Button why={why} onClick={submit}>{edit ? "Save subsystem" : "Add subsystem"}</Button>
+          {edit && <Button why={busy ? "Working" : null} onClick={reset}>Cancel edit</Button>}
+          <Button busy={busy} why={why} onClick={() => void submit()}>{edit ? "Save subsystem" : "Add subsystem"}</Button>
         </div>
       </div>
     </Sheet>

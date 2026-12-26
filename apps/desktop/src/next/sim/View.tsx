@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef } from "react";
 import { IconList, IconPlayerPlay, IconUser } from "@tabler/icons-react";
-import { ModulePlaces, Place, PlaceHead, matchScore, useCommands, useSearchSource, useShell, type SearchHit, type SearchSource } from "../shell";
-import { dateText, plural } from "../kit";
-import { HubProvider, best, useHub } from "./hub";
+import { ModulePlaces, Place, PlaceHead, useCommands, useSearchSource, useShell, type SearchSource } from "../shell";
+import { HubProvider, useHub } from "./hub";
 import { BoardScreen } from "./Board";
 import { RunsScreen } from "./Runs";
 import { RunScreen } from "./Run";
 import { LaunchScreen } from "./Launch";
 import { CoursePic } from "./parts/CoursePic";
-import { courseLabel, courses } from "./model/boards";
-import { time } from "./words";
+import { courses } from "./model/boards";
 import "../cfd/cfd.css";
 import "./sim.css";
+import { simHits } from "./search";
 
 export function View() {
   return <HubProvider><Body /></HubProvider>;
@@ -35,12 +34,7 @@ function Body() {
   const runs = c.allRuns;
   const source = useMemo((): SearchSource => ({
     id: "sim", label: "Sim", scope: "Runs read so far",
-    search: (q) => {
-      const out: SearchHit[] = [];
-      for (const t of courses(runs)) { const score = matchScore(q, t.name); if (score > 0) out.push({ id: `sim:c:${t.track}`, kind: "course", title: t.name, fact: `Leaderboard, ${plural(t.runs, "run")}`, score, open: () => open("sim", { at: "board", track: t.track }) }); }
-      for (const r of runs) { const score = matchScore(q, `${r.driver} ${courseLabel(r.track)}`) * 0.8; if (score > 0) out.push({ id: `sim:${r.runId}`, kind: "run", title: `${r.driver}, ${time(best(r)) || "no time"}`, fact: `${courseLabel(r.track)}, ${dateText(r.startedAt)}`, score, open: () => open("sim", { at: "run", run: r.runId }) }); }
-      return out.sort((a, b) => b.score - a.score).slice(0, 12);
-    },
+    search: (q) => simHits(q, runs, open),
   }), [runs, open]);
   useSearchSource(source);
   return (

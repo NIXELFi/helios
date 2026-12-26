@@ -1,0 +1,44 @@
+/* Shared by Paddock and Setup: a stage over a list, details at the right, time below. Prefix nx-bn. */
+.nx-bn { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.nx-bn p { margin: 0; }
+.nx-bn-view { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.nx-bn-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--nx-content); }
+.nx-bn-stagebox { flex: none; position: relative; border-bottom: var(--nx-hair) solid var(--nx-line); }
+.nx-bn-stagebox > * { position: absolute; inset: 0; }
+.nx-bn-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+.nx-bn-body > .nx-list { flex: 1; min-height: 0; }
+.nx-bn-side { position: relative; min-width: 0; min-height: 0; border-left: var(--nx-hair) solid var(--nx-line); background: var(--nx-insp); display: flex; flex-direction: column; overflow: hidden; }
+.nx-bn-side > .nx-insp { flex: 1; min-height: 0; border: 0; }
+.nx-bn-side .nx-inspbody > .nx-seg { margin: 4px 16px 0; }
+.nx-bn-strip { grid-column: 1 / -1; min-width: 0; background: var(--nx-insp); border-top: var(--nx-hair) solid var(--nx-line); position: relative; }
+.nx-bn-under { grid-template-rows: minmax(0, 1fr) 230px auto; }
+.nx-bn-under .nx-bn-side { border-left: 0; border-top: var(--nx-hair) solid var(--nx-line); }
+.nx-bn-gap { margin-top: 10px; }
+.nx-bn-hero { position: absolute; left: 24px; top: 18px; width: 236px; display: grid; gap: 3px; }
+.nx-bn-hero h1, .nx-bn-hero p { margin: 0; }
+.nx-bn-hero.nx-bn-slim { width: 220px; }
+.nx-bn-hero.nx-bn-broad { width: auto; right: 24px; }
+.nx .nx-bn-huge { font: 700 38px/44px var(--nx-font); letter-spacing: -.01em; }
+.nx-bn-acts { position: absolute; left: 24px; bottom: 18px; display: flex; gap: 8px; }
+.nx-bn-steps { left: 18px; gap: 2px; }
+.nx-bn-foot { flex: none; padding: 6px 16px; border-top: var(--nx-hair) solid var(--nx-line); }
+.nx-bn-form { display: grid; gap: 4px; }
+.nx-bn-line { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; align-items: start; min-height: 26px; }
+.nx[data-os="win"] .nx-bn-line { grid-template-columns: 104px minmax(0, 1fr); }
+.nx-bn-line > span { line-height: 24px; }
+.nx-bn-line .nx-fieldwrap, .nx-bn-line .nx-datefield, .nx-bn-line .nx-numfield { display: block; width: 100%; }
+.nx-bn-line p { padding-top: 2px; }
+.nx-bn-line .nx-checkrow, .nx-bn-line .nx-check { min-height: 24px; }
+.nx-bn-ohead { padding-top: 12px; }
+.nx-bn-side .nx-inspbody > .nx-bn-ohead { margin: 0 16px 8px; }
+.nx-bn-ohead h2 { margin: 0; }
+.nx-bn-stripwrap { padding-bottom: 6px; }
+.nx-bn-stripwrap .nx-striphead { padding-left: 24px; padding-right: 24px; }
+.nx-bn-plot { position: relative; }
+.nx-bn-plot > svg { position: absolute; inset: 0; }
+.nx-bn-grid { stroke: var(--nx-line); stroke-width: 1; }
+.nx-bn-ax { fill: var(--nx-ink2); font: 400 var(--nx-axis) var(--nx-font); font-variant-numeric: tabular-nums; }
+.nx-bn-lab { position: absolute; transform: translateY(-50%); display: flex; align-items: center; gap: 5px; white-space: nowrap; padding: 0 4px; border-radius: 3px; color: inherit; }
+.nx-bn-lab > i { width: 10px; height: 3px; border-radius: 1.5px; }
+.nx-bn-lab[aria-pressed="true"] { font-weight: 600; }
+.nx-bn-lab:focus-visible { outline: 2px solid var(--nx-focus); }

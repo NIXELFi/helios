@@ -98,7 +98,7 @@ function MinePane({ a, r, hand }: { a: AgoraServices; r: R; hand: boolean }) {
         {r.status === "denied" && r.denied_reason && <p className="nx-seltext"><span className="nx-q">Why </span>{r.denied_reason}</p>}
         <Section title="Receipts" count={r.reimbursement_receipts.length || undefined} className="nx-ag-sec">
           <ReceiptRows client={a.client} receipts={r.reimbursement_receipts} off={a.off} onRemove={open ? setGone : undefined} />
-          {open && <div className="nx-ag-recadd"><FilePick compact files={files} setFiles={setFiles} />{files.length > 0 && <Button small busy={busy} why={a.off} onClick={() => void run(() => uploadReceipts(a.client, r.id, files), "Added.").then((ok) => ok && setFiles([]))}>Send {plural(files.length, "file")}</Button>}</div>}
+          {open && <div className="nx-ag-recadd"><FilePick compact files={files} setFiles={setFiles} />{files.length > 0 && <Button small busy={busy} why={a.off} onClick={() => void run(() => uploadReceipts(a.client, r.id, files, (f) => setFiles((xs) => xs.filter((x) => x !== f))), "Added.")}>Send {plural(files.length, "file")}</Button>}</div>}
           {!line && error && <p className="nx-danger" role="alert">{error}</p>}
         </Section>
         <Facts rows={[["Paid on", r.requested_date && dateText(r.requested_date)], ["For", whereLabel(a.pur)(r.project_id, r.subteam_id)], ["Part", r.item_id ? a.byId.get(r.item_id)?.title : null], ["Asked", dateText(r.created_at)]]} />

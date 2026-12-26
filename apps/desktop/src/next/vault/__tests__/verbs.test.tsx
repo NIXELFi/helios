@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  only: vi.fn(), removeFolder: vi.fn(),
   checkOut: vi.fn(), send: vi.fn(), undo: vi.fn(), toVault: vi.fn(), toPath: vi.fn(), acquire: vi.fn(), release: vi.fn(), restore: vi.fn(), batch: vi.fn(), remove: vi.fn(), read: vi.fn(), bytesAre: vi.fn(), holdStill: vi.fn(), hold: vi.fn(), stop: vi.fn(), restoreFile: vi.fn(), sendSame: vi.fn(), sha: vi.fn(),
   led: {} as Record<string, { sha256: string }>, move: vi.fn(), left: { current: null as string | null }, moveErr: { current: null as Error | null }, rev: vi.fn(), add: vi.fn(),
   acquireErr: { current: null as Error | null }, restoreErr: { current: null as Error | null }, save: vi.fn(),
@@ -24,9 +25,9 @@ vi.mock("../../../modules/vault/data/sync-ledger", () => ({ loadLedger: async ()
 vi.mock("../../../modules/vault/data/useSetRevision", () => ({ useSetRevision: () => ({ run: h.rev, errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useForceUnlock", () => ({ useForceUnlock: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useDeleteFile", () => ({ useDeleteFile: () => ({ run: h.remove, errorRef: { current: null } }) }));
-vi.mock("../../../modules/vault/data/useDeleteFolder", () => ({ useDeleteFolder: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
+vi.mock("../../../modules/vault/data/useDeleteFolder", () => ({ useDeleteFolder: () => ({ run: vi.fn(), runReviewed: h.removeFolder, errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useRestoreFile", () => ({ useRestoreFile: () => ({ run: h.restoreFile, errorRef: { current: null } }) }));
-vi.mock("../../../modules/vault/data/useRestoreFolder", () => ({ useRestoreFolder: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
+vi.mock("../../../modules/vault/data/useRestoreFolder", () => ({ useRestoreFolder: () => ({ run: vi.fn(), runOnly: h.only, errorRef: { current: { message: "Only an admin can." } } }) }));
 vi.mock("../../../modules/vault/data/useMoveFile", () => ({ useMoveFile: () => ({ run: h.move, errorRef: h.moveErr, leftRef: h.left }) }));
 vi.mock("../../../modules/vault/data/useCreateFolder", () => ({ useCreateFolder: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
 vi.mock("../../../modules/vault/data/useCreateVault", () => ({ useCreateVault: () => ({ run: vi.fn(), errorRef: { current: null } }) }));
@@ -861,5 +862,44 @@ describe("while nobody knows what SolidWorks holds, a tick is what lets go of it
     expect(h.batch).not.toHaveBeenCalled();
     me();
     expect((await verbs.checkInMany(["f"], null, o))!.done).toEqual(["f"]);
+  });
+});
+
+describe("folders", () => {
+  const gone = (id: string, folder: string, o = {}) => ({ ...file, id, folder_id: folder, name: `${id}.SLDPRT`, deleted_at: "x", delete_batch: "b", ...o });
+  const dir = (id: string, parent: string | null) => ({ id, vault_id: "v", parent_id: parent, name: id, created_at: "x", deleted_at: "x", delete_batch: "b" });
+  const deleted = { deletedFolders: [dir("top", null), dir("left", "top"), dir("deep", "left"), dir("empty", "top")], deletedFiles: [gone("t", "top"), gone("l", "left"), gone("d", "deep"), gone("old", "left", { delete_batch: null })] };
+  beforeEach(() => { h.only.mockReset().mockResolvedValue("done"); h.removeFolder.mockReset().mockResolvedValue("done"); put({}, [], deleted as never); });
+
+  it("puts one folder of a delete back", async () => {
+    expect(await verbs.restoreFolderOnly("left")).toMatchObject({ ok: true });
+    expect(h.restoreFile).not.toHaveBeenCalled();
+  });
+  it("on an older server it brings its files back one by one, and says how many", async () => {
+    h.only.mockResolvedValue("missing");
+    h.restoreFile.mockResolvedValue(true);
+    expect(await verbs.restoreFolderOnly("left")).toMatchObject({ ok: true, say: "Put the 2 files of left back, not checked out." });
+    expect(h.restoreFile.mock.calls.map(([id]) => id)).toEqual(["l", "d"]);
+    h.restoreFile.mockResolvedValueOnce(false);
+    expect(await verbs.restoreFolderOnly("left")).toMatchObject({ ok: false, say: expect.stringContaining("Put 1 of the 2 files of left back.") });
+  });
+  it("an empty folder cannot come back alone there", async () => {
+    h.only.mockResolvedValue("missing");
+    const r = await verbs.restoreFolderOnly("empty");
+    expect(r.ok).toBe(false);
+    expect(r.say).toContain("whole delete");
+  });
+  it("a refusal is not taken for an older server", async () => {
+    h.only.mockResolvedValue("failed");
+    expect(await verbs.restoreFolderOnly("left")).toEqual({ ok: false, text: "Only an admin can." });
+    expect(h.restoreFile).not.toHaveBeenCalled();
+  });
+  it("a folder delete hands over what is there now when that is more", async () => {
+    const seen = { files: ["f"], held: [] };
+    expect(await verbs.deleteFolder("x", seen)).toMatchObject({ ok: true });
+    expect(h.removeFolder).toHaveBeenCalledWith("x", { ...seen, me: "me" });
+    const now = { files: [{ id: "f", name: "f" }, { id: "g", name: "g" }], held: [] };
+    h.removeFolder.mockResolvedValue(now);
+    expect(await verbs.deleteFolder("x", seen)).toMatchObject({ ok: false, now });
   });
 });

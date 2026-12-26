@@ -71,7 +71,7 @@ export function useFieldDraft(key: string, saved: string) {
 }
 
 /** A title or a description: looks like text, edits in place, commits when left. */
-export function InPlace({ draftKey, saved, label, placeholder, why, required, big, onCommit, inputRef }: {
+export function InPlace({ draftKey, saved, label, placeholder, why, required, big, asks, onCommit, inputRef }: {
   draftKey: string;
   saved: string;
   label: string;
@@ -79,6 +79,8 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
   why: string | null;
   required?: boolean;
   big?: boolean;
+  /** It is somebody else's: committing opens a question, it does not save. */
+  asks?: boolean;
   /** Called when it is known: `done(false)` keeps the words, nothing was saved. */
   onCommit: (text: string, done: (ok: boolean) => void) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement>;
@@ -157,7 +159,7 @@ export function InPlace({ draftKey, saved, label, placeholder, why, required, bi
           <Command onMouseDown={(e) => e.preventDefault()} onClick={() => { mineAnyway.current = true; commit(); }}>Use mine</Command>
         </div>
       )}
-      {d.dirty && !moved && <div className="nx-s12 nx-q nx-pj-moved">Not saved yet. {big ? "Enter saves it." : "Leave the field to save it."}</div>}
+      {d.dirty && !moved && <div className="nx-s12 nx-q nx-pj-moved">Not saved yet. {asks ? (big ? "Enter asks first, then saves it." : "Leaving the field asks first, then saves it.") : big ? "Enter saves it." : "Leave the field to save it."}</div>}
     </div>
   );
 }

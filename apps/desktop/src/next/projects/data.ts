@@ -57,6 +57,8 @@ export interface Work {
   byId: ReadonlyMap<string, TaskRow>;
   /** In scope, open (or just ticked, or done when asked for), before the filter. */
   base: TaskRow[];
+  /** Nothing in base, only because what is in scope is done and done is not shown. */
+  allDone: boolean;
   /** Base after the filter. */
   shown: TaskRow[];
   /** Shown but faded: they pass everything but the subteam and type chips, and "dim others" is on. */
@@ -97,17 +99,19 @@ export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
   const wantsLongest = filter.only === "longest";
   const longest = useMemo<ReadonlySet<string>>(() => (wantsLongest ? computeCriticalPath(tasks, deps) : new Set()), [wantsLongest, tasks, deps]);
 
-  const showDone = filter.done || filter.status.includes("done") || by === "status";
+  const showDone = filter.done || filter.status.includes("done");
+  const visibleStatus = useMemo(() => (t: TaskRow) => isOpen(t) || keep.has(t.id) || showDone, [keep, showDone]);
   const base = useMemo(
-    () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && (isOpen(t) || keep.has(t.id) || showDone)),
-    [tasks, scope, uid, today, primaryOnly, keep, showDone],
+    () => tasks.filter((t) => inScope(t, scope, uid, today, primaryOnly) && visibleStatus(t)),
+    [tasks, scope, uid, today, primaryOnly, visibleStatus],
   );
+  const allDone = useMemo(() => base.length === 0 && tasks.some((t) => inScope(t, scope, uid, today, primaryOnly)), [base, tasks, scope, uid, today, primaryOnly]);
   const shown = useMemo(() => base.filter((t) => passesFilter(t, filter, today, longest)), [base, filter, today, longest]);
   const dimmed = useMemo<ReadonlySet<string>>(
     () => (filter.dim && (filter.team.length > 0 || filter.type.length > 0) ? new Set(shown.filter((t) => !matchesScopeChips(t, filter)).map((t) => t.id)) : new Set()),
     [shown, filter],
   );
-  const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest]);
+  const outside = useMemo(() => crossings(shown, scope, deps, byId).filter((c) => visibleStatus(c.task) && passesFilter(c.task, { ...filter, who: null, team: [] }, today, longest)), [shown, scope, deps, byId, filter, today, longest, visibleStatus]);
   const subteam = scope.kind === "subteam" ? (subteams.find((s) => s.id === scope.id) ?? null) : null;
   // The Table is flat, as Classic's; what is done stands at its foot unless the order or the filter is about status.
   const doneLast = flat && by === "none" && sort !== "status" && !filter.status.includes("done");
@@ -122,7 +126,7 @@ export function useWork(scope: Scope, by: GroupBy, flat = false): Work {
     return loadByPerson(base, users, members, today);
   }, [subteam, users, base, today]);
 
-  return { today, scope, subteam, byId, base, shown, dimmed, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
+  return { today, scope, subteam, byId, base, allDone, shown, dimmed, outside, groups, order, load, filtering: isFiltering(filter), counts, users, loop, longest };
 }
 
 /** People for an owner field: this subteam's first, then everyone. Ranked, never filtered. */

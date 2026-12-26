@@ -14,7 +14,15 @@ function mockClient(opts: { refs?: any[]; files?: any[]; versions?: any[] } = {}
     },
     from: (table: string) => ({
       select: () => ({
-        eq: (_c: string, _v: string) => Promise.resolve({ data: table === "refs" ? refs : [], error: null }),
+        eq: (_c: string, _v: string) => {
+          // refs are read page by page: .order(...).range(from, to)
+          const rows = table === "refs" ? refs : [];
+          const q: any = {
+            order: () => q,
+            range: (from: number, to: number) => Promise.resolve({ data: rows.slice(from, to + 1), error: null }),
+          };
+          return q;
+        },
         in: (_c: string, ids: string[]) => {
           const rows = (table === "files" ? files : versions).filter((r: any) => ids.includes(r.id));
           // The files lookup chains .is("deleted_at", null) to exclude

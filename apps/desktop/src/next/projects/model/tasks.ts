@@ -396,3 +396,14 @@ export const inChain = (id: string, deps: readonly TaskDependency[]): boolean =>
   const g = buildTaskGraph(deps);
   return (g.before.get(id)?.length ?? 0) + (g.after.get(id)?.length ?? 0) > 0;
 };
+
+/** Start and due moved by some days; null for a task with no dates. Projects' and Today's "Move dates". */
+export function shiftDates(t: Pick<TaskRow, "start_date" | "due_date">, days: number): Partial<TaskRow> | null {
+  if (!t.start_date && !t.due_date) return null;
+  const iso = (d: string) => {
+    const x = new Date(`${d.slice(0, 10)}T00:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + days);
+    return x.toISOString().slice(0, 10);
+  };
+  return { ...(t.start_date ? { start_date: iso(t.start_date) } : {}), ...(t.due_date ? { due_date: iso(t.due_date) } : {}) };
+}

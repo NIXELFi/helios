@@ -4,6 +4,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { forgetSettledAttempts, recordInstallAttempt, retractInstallAttempt } from "./update-attempts";
 
+/** Save the window's size and place now: the Windows installer ends Helios
+ * inside the install call, before the save at exit (window_place.rs, not the
+ * plugin's own command: that one can lock the window up, see there). Never
+ * holds the update up for more than a moment. */
+async function keepWindowPlace(): Promise<void> {
+  try {
+    await Promise.race([
+      invoke("keep_window_place"),
+      new Promise((done) => setTimeout(done, 500)),
+    ]);
+  } catch {
+    // Best effort: the place is only a convenience.
+  }
+}
+
 /** Lifecycle of the update checker, surfaced to the UI as a discriminated
  *  union so the header pill can pattern-match. */
 export type UpdaterState =
@@ -166,9 +181,10 @@ export function useUpdater(): UpdaterApi {
     // land, and auto-update stops retrying it (update-attempts.ts).
     const { version: target, currentVersion: from } = state.update;
     let recorded = false;
-    const record = () => {
+    const record = async () => {
       recorded = true;
       recordInstallAttempt(target, from);
+      await keepWindowPlace();
     };
     try {
       if (free) {
@@ -189,10 +205,10 @@ export function useUpdater(): UpdaterApi {
           goNowRef.current = end;
         });
         setState({ kind: "installing", update: state.update });
-        record();
+        await record();
         await handle.install();
       } else {
-        record();
+        await record();
         await handle.downloadAndInstall(onEvent);
       }
       // Once the install resolves the new bundle is in place. Use

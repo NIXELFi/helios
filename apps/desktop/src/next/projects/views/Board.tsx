@@ -3,6 +3,7 @@ import { IconChevronRight, IconFlag, IconPlus } from "@tabler/icons-react";
 import type { TaskRow, TaskStatus } from "@helios/pm-ui";
 import { usePmStore } from "@pm/lib/pmStore";
 import { PRIORITY_WORD, STATUS_ORDER, STATUS_WORD, TYPE_WORD } from "@pm/lib/labels";
+import { recallSharing, subsystemsForSubteam } from "@pm/lib/subsystemSharing";
 import { dayNumber } from "@pm/lib/taskGraph";
 import { Icon, OS, click, contextClick, cx, firstName, openContextMenu } from "../../kit";
 import { getRights, personName, setField, setOwner, setStatus } from "../actions";
@@ -19,10 +20,12 @@ import { TeamGlyph } from "../parts/TeamGlyph";
 /** How many cards a column draws before it asks. Nobody reads the ninetieth card. */
 const FIRST = 60;
 
-/** What a drop on a column may not do: a milestone follows the due date, and another subteam's card moves only by status. */
-export function boardDropWhy(g: Pick<TaskGroup, "set">, ids: readonly string[], by: GroupBy, outside: ReadonlySet<string>): string | null {
+/** What a drop on a column may not do: a milestone follows the due date, and another subteam's card moves only by status, and no card goes to a subsystem its subteam does not work on. */
+export function boardDropWhy(g: Pick<TaskGroup, "set">, ids: readonly string[], by: GroupBy, outside: ReadonlySet<string>, fits: (taskId: string, subsystemId: string) => boolean = () => true): string | null {
   if (!g.set) return by === "milestone" ? "A milestone follows the due date. Change the date instead." : "Tasks cannot be dropped here.";
   if (ids.some((id) => outside.has(id)) && by !== "status") return "That task belongs to another subteam.";
+  const sub = g.set.subsystem_id;
+  if (sub && ids.some((id) => !fits(id, sub))) return "That subsystem belongs to another subteam.";
   return null;
 }
 
@@ -87,7 +90,12 @@ export const Board = memo(function Board({ work, groups, by, onOpenTask, onGoTo,
     return null;
   };
 
-  const whyDrop = (g: TaskGroup, ids: readonly string[]) => boardDropWhy(g, ids, by, outside);
+  const fits = (id: string, sub: string) => {
+    const s = usePmStore.getState();
+    const team = byId.get(id)?.subteam_id;
+    return !!team && subsystemsForSubteam(s.subsystems, team, recallSharing(s.projectId)).some((x) => x.id === sub);
+  };
+  const whyDrop = (g: TaskGroup, ids: readonly string[]) => boardDropWhy(g, ids, by, outside, fits);
   const dropOn = (g: TaskGroup, ids: string[]) => {
     const why = whyDrop(g, ids);
     if (why) return useUi.getState().say({ text: why });

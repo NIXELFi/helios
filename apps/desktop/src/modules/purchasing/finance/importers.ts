@@ -91,10 +91,15 @@ export function parseChaseCard(m: string[][]): Line[] {
   });
 }
 
-/** Square: each payment is money in; its processing fee is a separate line. */
+/**
+ * Square: each payment is money in; its processing fee is a separate line. A
+ * refund can bring its fee back. The net total says which way a fee went;
+ * without one, a payment's fee is a cost and a refund's keeps the file's sign.
+ */
 export function parseSquare(m: string[][]): Line[] {
   const [hd = [], ...rows] = m;
   const c = { date: col(hd, "date"), total: col(hd, "total collected"), gross: col(hd, "gross sales"), fees: col(hd, "fees"),
+    net: col(hd, "net total"),
     id: col(hd, "transaction id", "payment id"), who: col(hd, "customer name"), desc: col(hd, "description", "details", "item"),
     event: col(hd, "event type") };
   const out: Line[] = [];
@@ -106,10 +111,13 @@ export function parseSquare(m: string[][]): Line[] {
     const refund = /refund/i.test(r[c.event] ?? "");
     const what = [r[c.who], r[c.desc]].map((x) => (x ?? "").trim()).filter(Boolean).join(": ");
     const n = i + 2;
-    out.push({ n, date, post_date: date, amount_cents: refund ? -Math.abs(total) : total, description: `Square ${refund ? "refund" : "payment"}${what ? ` (${what})` : ""}`,
+    const amount = refund ? -Math.abs(total) : total;
+    out.push({ n, date, post_date: date, amount_cents: amount, description: `Square ${refund ? "refund" : "payment"}${what ? ` (${what})` : ""}`,
       reference: id, type: refund ? "Refund" : "Payment", balance_cents: null, external_id: id });
     const fee = parseCents(r[c.fees]);
-    if (fee) out.push({ n, date, post_date: date, amount_cents: -Math.abs(fee), description: "Square processing fee", reference: id, type: "Fee",
+    const net = parseCents(r[c.net]);
+    const moved = net !== null && fee && Math.abs(net - amount) === Math.abs(fee) ? net - amount : null;
+    if (fee) out.push({ n, date, post_date: date, amount_cents: moved ?? (refund ? fee : -Math.abs(fee)), description: "Square processing fee", reference: id, type: "Fee",
       balance_cents: null, external_id: id ? `${id}:fee` : null, fee_of: n });
   });
   return out;

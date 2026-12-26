@@ -1,26 +1,27 @@
 /** Every state has a way on, in words that are on a button. */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
-const h = vi.hoisted(() => ({ list: null as null | Record<string, unknown>, open: vi.fn(), sync: null as null | Record<string, unknown> }));
+const h = vi.hoisted(() => ({ list: null as null | Record<string, unknown>, open: vi.fn(), sync: null as null | Record<string, unknown>, flat: [] as { fileId: string | null }[] }));
 vi.mock("@helios/auth", () => ({ useSupabaseClient: () => ({}), useUser: () => ({ id: "me" }) }));
 vi.mock("../useSavedAt", () => ({ useSavedAt: () => null }));
 vi.mock("../../part3d", () => ({ PartStage: () => null }));
-vi.mock("../../../modules/vault/data/useReferences", () => ({ useWhereUsed: () => ({ data: [] }), useContains: () => ({ data: [] }) }));
+const usage = vi.hoisted(() => vi.fn((): { data: never[] | null; loading: boolean; error: Error | null } => ({ data: [], loading: false, error: null })));
+vi.mock("../../../modules/vault/data/useReferences", () => ({ useWhereUsed: usage, useContains: () => ({ data: [] }) }));
 vi.mock("../../../modules/vault/data/useSwYears", () => ({ useSwYears: () => ({ yearOf: () => null, newestHere: null }), movesUp: () => null, tooNew: () => null, noType: () => null }));
 vi.mock("../../../modules/vault/data/useInContext", () => ({ useInContext: () => null }));
 vi.mock("../../../modules/vault/data/useFileProperties", () => ({ useFileProperties: () => ({ props: null, notDownloaded: false, loading: false }) }));
 vi.mock("../../../modules/vault/data/useRecentVersions", () => ({ useRecentVersions: () => ({ data: [], error: null, forIds: () => [], refetch: () => {} }) }));
 vi.mock("../../../modules/vault/data/useVaultBom", () => ({ useVaultBom: () => ({ data: { refs: new Map() }, error: null, refetch: () => {} }) }));
-vi.mock("../../../modules/vault/lib/bom", () => ({ assemblyMasses: () => new Map(), bomToCsv: () => "", bomTotals: () => ({ distinctParts: 2, totalInstances: 2, totalMass: 0, missingMassCount: 0 }), flattenBom: () => [], buildBomTree: () => [{ fileId: "a", name: "a", quantity: 1, massGrams: null, children: [] }, { fileId: "b", name: "b", quantity: 1, massGrams: null, children: [] }] }));
+vi.mock("../../../modules/vault/lib/bom", () => ({ assemblyMasses: () => new Map(), bomRoot: () => ({}), bomToCsv: () => "", bomTotals: () => ({ distinctParts: 2, totalInstances: 2, totalMass: 0, missingMassCount: 0 }), flattenBom: () => h.flat, buildBomTree: () => [{ fileId: "a", name: "a", quantity: 1, massGrams: null, children: [] }, { fileId: "b", name: "b", quantity: 1, massGrams: null, children: [] }] }));
 vi.mock("../SyncSwitch", () => ({ SyncSwitch: () => null }));
 vi.mock("../cells", () => ({ HereCell: () => null, WithCell: () => null, RowPicture: () => null, hereMark: () => null }));
 vi.mock("../../shell", async (o) => ({ ...(await o() as object), useShell: () => ({ open: h.open }) }));
 vi.mock("../../kit", async (o) => ({ ...(await o() as object), PartPicture: () => null, DataList: (p: Record<string, unknown>) => { h.list = p; return null; } }));
 
 import { BrowserContext, type Browser, type Line } from "../ctx";
-import { FileLine } from "../Lines";
+import { DeleteLine, FileLine } from "../Lines";
 import { FileInspector } from "../FileInspector";
 import { FolderInspector } from "../FolderInspector";
 import { PlanInspector } from "../PlanInspector";
@@ -64,8 +65,74 @@ function setup(rows: [VaultFile, FileState][], over: Partial<VaultServices> = {}
 const item = (m: MenuItem[], re: RegExp) => m.find((x): x is Extract<MenuItem, { label: string }> => !!x && typeof x === "object" && "label" in x && re.test(String(x.label))) as { label: string; why?: string | null; run: () => void } | undefined;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-beforeEach(() => { for (const f of Object.values(verbs)) f.mockReset().mockResolvedValue({ ok: true, text: "" }); h.open.mockReset(); h.list = null; jobs.reset(); syncStore.set(null); });
+beforeEach(() => { for (const f of Object.values(verbs)) f.mockReset().mockResolvedValue({ ok: true, text: "" }); h.open.mockReset(); h.list = null; h.flat = []; jobs.reset(); syncStore.set(null); });
 afterEach(cleanup);
+
+describe.each(["delete", "deleteFromVault"] as const)("Single file %s", (kind) => {
+  const show = () => {
+    const st = s(kind === "delete" ? {} : { here: "notHere", local: null });
+    const { b, draw } = setup([[file(), st]], {}, kind === "delete" ? { kind, ids: ["a"] } : { kind, fileId: "a" });
+    draw(<FileLine file={file()} st={st} />);
+    return b;
+  };
+  it("waits for the assembly check and allows Cancel", () => {
+    usage.mockReturnValueOnce({ data: null, loading: true, error: null });
+    const b = show();
+    expect(document.querySelector("[data-commit]")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(b.openLine).toHaveBeenCalledWith(null);
+  });
+  it("tells the user if usage is unknown before allowing confirmation", () => {
+    usage.mockReturnValueOnce({ data: null, loading: false, error: new Error("offline") });
+    show();
+    expect(screen.getByText(/Could not read where it is used/)).toBeInTheDocument();
+    expect(document.querySelector("[data-commit]")).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("Deleting several files", () => {
+  it("names the part and its assembly even if another file's check failed", async () => {
+    const { b, draw } = setup([[file(), s({})], [file("b"), s({})], [file("car", { name: "car.SLDASM" }), s({})]]);
+    b.whereUsed = vi.fn(async (id: string) => {
+      if (id === "b") throw new Error("offline");
+      return [{ parentFileId: "car" }];
+    });
+    draw(<DeleteLine ids={["a", "b"]} />);
+    expect(await screen.findByText(/a\.SLDPRT is used in car\.SLDASM/)).toBeInTheDocument();
+    expect(screen.getByText(/Could not check where b\.SLDPRT is used/)).toBeInTheDocument();
+  });
+
+  it("stops waiting for a check that does not answer, and says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const ids = ["a", "b", "c", "d"];
+      const { b, draw } = setup(ids.map((id) => [file(id), s({})]));
+      b.whereUsed = vi.fn(() => new Promise<never>(() => {}));
+      draw(<DeleteLine ids={ids} />);
+      expect(document.querySelector("[data-commit]")).toHaveAttribute("aria-disabled", "true");
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(screen.getByText(/Could not check where 4 files are used/)).toBeInTheDocument();
+      expect(document.querySelector("[data-commit]")).not.toHaveAttribute("aria-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("limits concurrent reads and stops scheduling work after closing", async () => {
+    const ids = ["a", "b", "c", "d", "e"];
+    const { b, draw } = setup(ids.map((id) => [file(id), s({})]));
+    let finish!: () => void;
+    const pending = new Promise<[]>((resolve) => { finish = () => resolve([]); });
+    b.whereUsed = vi.fn(() => pending);
+    const view = draw(<DeleteLine ids={ids} />);
+    expect(b.whereUsed).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/Checking where these files are used/)).toBeInTheDocument();
+    view.unmount();
+    finish();
+    await flush();
+    expect(b.whereUsed).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("1. give back while SolidWorks runs", () => {
   const mine = (o: Partial<FileState> = {}) => s({ who: "me", lock: lock("me"), saved: "unknown", ...o });
@@ -288,6 +355,37 @@ describe("9. the two lists of more than one, and the line of a loose file", () =
     expect(item(p.menu(x, new Set([x!.key, y!.key])), /^Get 2/)).toBeTruthy();
     // One that is not in the selection is on its own.
     expect(item(p.menu(x, new Set([y!.key])), /^Get v16$/)).toBeTruthy();
+  });
+});
+
+describe("the Assembly view gets everything in it that is older or missing", () => {
+  const asm = file("top", { name: "top.SLDASM" });
+  it("counts what is older here or not here, and gets just those the multi-select way", () => {
+    h.flat = [{ fileId: "a" }, { fileId: "b" }, { fileId: "c" }, { fileId: "e" }, { fileId: null }];
+    const { b, draw } = setup([[asm, s({})], [file("a"), s({ here: "behind", localNum: 12 })], [file("b"), s({ here: "notHere", local: null })], [file("c"), s({})], [file("e"), s({ here: "edited" })]]);
+    draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
+    const btn = screen.getByText(/^Get 2 older or missing$/);
+    fireEvent.click(btn);
+    // The edited one is named, not got over.
+    expect(b.get).toHaveBeenCalledWith(["a", "b"], ["e"]);
+  });
+  it("is off when everything is here and newest", () => {
+    h.flat = [{ fileId: "c" }];
+    const { b, draw } = setup([[asm, s({})], [file("c"), s({})]]);
+    draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
+    const btn = screen.getByText("Get older or missing").closest("button")!;
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(btn);
+    expect(b.get).not.toHaveBeenCalled();
+  });
+  it("asks first with a plan above twenty", () => {
+    const many = Array.from({ length: 21 }, (_, i) => file(`p${i}`));
+    h.flat = many.map((f) => ({ fileId: f.id }));
+    const { b, draw } = setup([[asm, s({})], ...many.map((f): [VaultFile, FileState] => [f, s({ here: "notHere", local: null })])]);
+    draw(<AssemblyPane inPlace={["top"]} onPeek={() => {}} />);
+    fireEvent.click(screen.getByText(/^Get 21 older or missing\.\.\.$/));
+    expect(b.setPlan).toHaveBeenCalledWith(expect.objectContaining({ op: "get", name: "top.SLDASM" }));
+    expect(b.get).not.toHaveBeenCalled();
   });
 });
 

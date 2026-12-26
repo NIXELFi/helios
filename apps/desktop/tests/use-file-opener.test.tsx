@@ -5,12 +5,12 @@ import { useFileOpener } from "../src/lib/use-file-opener";
 afterEach(cleanup);
 
 // Mock chain: useFileOpener calls listen() once at mount and invoke()
-// (for get_pending_open_files) once at mount, then for each path it calls
+// (for get_pending_open_files) once it listens and at every nudge, then for each path it calls
 // readTextFile().
-const eventListeners: Array<(payload: { payload: string[] }) => void> = [];
+const eventListeners: Array<(payload: { payload: null }) => void> = [];
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn((_name: string, handler: (payload: { payload: string[] }) => void) => {
+  listen: vi.fn((_name: string, handler: (payload: { payload: null }) => void) => {
     eventListeners.push(handler);
     // Return an unlisten function
     return Promise.resolve(() => {});
@@ -21,6 +21,10 @@ const mockInvoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => mockInvoke(cmd),
 }));
+
+/** What Rust holds until a page takes it: the event only says that there is something. */
+let queue: string[] = [];
+const later = (paths: string[]) => { queue.push(...paths); eventListeners[0]!({ payload: null }); };
 
 const mockReadTextFile = vi.fn();
 vi.mock("@tauri-apps/plugin-fs", () => ({
@@ -46,8 +50,8 @@ describe("useFileOpener", () => {
     eventListeners.length = 0;
     mockInvoke.mockReset();
     mockReadTextFile.mockReset();
-    // Default: no pending files at mount
-    mockInvoke.mockResolvedValue([]);
+    queue = [];
+    mockInvoke.mockImplementation(async () => queue.splice(0));
   });
 
   it("on event with two valid paths, fires onPending with PerFileResult[]", async () => {
@@ -58,7 +62,7 @@ describe("useFileOpener", () => {
     render(<Harness onPending={onPending} />);
     await waitFor(() => expect(eventListeners.length).toBe(1));
 
-    eventListeners[0]!({ payload: ["/path/a.helios", "/path/b.helios"] });
+    later(["/path/a.helios", "/path/b.helios"]);
 
     await waitFor(() => expect(onPending).toHaveBeenCalled());
     const arg = onPending.mock.calls[0]![0];
@@ -75,7 +79,7 @@ describe("useFileOpener", () => {
     render(<Harness onPending={onPending} />);
     await waitFor(() => expect(eventListeners.length).toBe(1));
 
-    eventListeners[0]!({ payload: ["/p/a.helios", "/p/b.helios"] });
+    later(["/p/a.helios", "/p/b.helios"]);
     await waitFor(() => expect(onPending).toHaveBeenCalled());
     const arg = onPending.mock.calls[0]![0];
     expect(arg[0].kind).toBe("valid");
@@ -88,7 +92,7 @@ describe("useFileOpener", () => {
     render(<Harness onPending={onPending} />);
     await waitFor(() => expect(eventListeners.length).toBe(1));
 
-    eventListeners[0]!({ payload: ["/p/a.helios"] });
+    later(["/p/a.helios"]);
     await waitFor(() => expect(onPending).toHaveBeenCalled());
     const arg = onPending.mock.calls[0]![0];
     expect(arg[0]).toMatchObject({ kind: "invalid", filename: "a.helios" });
@@ -96,7 +100,7 @@ describe("useFileOpener", () => {
   });
 
   it("at mount, drains get_pending_open_files and processes those paths too", async () => {
-    mockInvoke.mockResolvedValue(["/initial/a.helios"]);
+    queue = ["/initial/a.helios"];
     mockReadTextFile.mockResolvedValue(validBundle("A"));
     const onPending = vi.fn();
     render(<Harness onPending={onPending} />);
@@ -105,5 +109,17 @@ describe("useFileOpener", () => {
     expect(mockInvoke).toHaveBeenCalledWith("get_pending_open_files");
     const arg = onPending.mock.calls[0]![0];
     expect(arg[0]).toMatchObject({ kind: "valid", filename: "a.helios" });
+  });
+
+  it("asks only once it listens, and opens each file once", async () => {
+    queue = ["/initial/a.helios"];
+    mockReadTextFile.mockResolvedValue(validBundle("A"));
+    mockInvoke.mockImplementation(async () => { expect(eventListeners).toHaveLength(1); return queue.splice(0); });
+    const onPending = vi.fn();
+    render(<Harness onPending={onPending} />);
+    await waitFor(() => expect(onPending).toHaveBeenCalledTimes(1));
+    later(["/later/b.helios"]);
+    await waitFor(() => expect(onPending).toHaveBeenCalledTimes(2));
+    expect(mockReadTextFile.mock.calls.map((c) => c[0])).toEqual(["/initial/a.helios", "/later/b.helios"]);
   });
 });

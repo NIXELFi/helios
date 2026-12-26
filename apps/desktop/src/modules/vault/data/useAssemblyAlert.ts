@@ -59,6 +59,8 @@ export function useAssemblyAlert(vaultId: VaultId) {
         setSaveError(new Error(String(error.message ?? error)));
         return false;
       }
+      // What was saved, in case it cannot be read back.
+      setData((d) => d && { ...d, enabled, file_id: fileId, file_name: d.file_id === fileId ? d.file_name : null, has_webhook: d.has_webhook || !!webhookUrl.trim() });
       try {
         setData(await load());
       } catch (e) {

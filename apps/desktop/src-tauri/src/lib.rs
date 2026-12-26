@@ -8,11 +8,31 @@ mod commands;
 mod plugins;
 // The driver-in-loop simulator: launching it, and reading the runs it files.
 mod sim;
+// Remembered window size, position and maximised (tauri-plugin-window-state).
+mod window_place;
+// Quit asks the page about unsaved work first (tray Quit, close-as-quit).
+mod quit;
 
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
-pub struct PendingOpenFiles(pub Mutex<Vec<String>>);
+/// Files the system asked Helios to open. They wait here until a page that
+/// listens takes them (`get_pending_open_files`); the event is only a nudge.
+/// Sent with the event, one that came before the page listened was lost.
+#[derive(Default)]
+pub struct PendingOpenFiles(Mutex<Vec<String>>);
+
+impl PendingOpenFiles {
+    fn add(&self, paths: Vec<String>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    }
+    /// All of them, once.
+    fn take(&self) -> Vec<String> {
+        // Recover from a poisoned mutex instead of crashing the IPC command:
+        // any panic in a holder is non-fatal, the queue is just a Vec<String>.
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
 
 /// Settings → General → "When I close the window". `true` (default) hides the
 /// window to the tray so the SOLIDWORKS bridge stays live; `false` lets the
@@ -56,7 +76,7 @@ fn boot_show(window: tauri::WebviewWindow, light: bool, next: bool) {
     if window.is_visible().unwrap_or(false) {
         return;
     }
-    let _ = window.show();
+    window_place::show(&window);
     let _ = window.set_focus();
 }
 
@@ -87,7 +107,7 @@ fn set_window_background(window: tauri::WebviewWindow, light: bool, next: bool) 
 pub(crate) fn show_main(app: &tauri::AppHandle) {
     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
+        window_place::show(&w);
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
@@ -177,11 +197,7 @@ fn provision_sw_addin(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_pending_open_files(state: tauri::State<'_, PendingOpenFiles>) -> Vec<String> {
-    // Recover from a poisoned mutex instead of crashing the IPC command —
-    // any panic in a holder is non-fatal; the queue is just a Vec<String>.
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    let drained: Vec<String> = guard.drain(..).collect();
-    drained
+    state.take()
 }
 
 fn extract_helios_paths<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
@@ -194,8 +210,8 @@ fn extract_helios_paths<I: IntoIterator<Item = String>>(args: I) -> Vec<String> 
 }
 
 pub fn run() {
-    let first_launch_paths: Vec<String> = extract_helios_paths(std::env::args().skip(1));
-    let pending = PendingOpenFiles(Mutex::new(first_launch_paths));
+    let pending = PendingOpenFiles::default();
+    pending.add(extract_helios_paths(std::env::args().skip(1)));
 
     // Shared state for the SOLIDWORKS add-in bridge. Started in `.setup` once the
     // app is up; the frontend feeds it the session + vault snapshot over IPC.
@@ -210,27 +226,20 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let helios_paths: Vec<String> = extract_helios_paths(argv.into_iter().skip(1));
             if !helios_paths.is_empty() {
+                // Kept first, whether or not the page is there yet to take them.
+                if let Some(state) = app.try_state::<PendingOpenFiles>() {
+                    state.add(helios_paths);
+                }
                 if let Some(window) = app.get_webview_window("main") {
-                    // Common path: window exists, emit directly to it (window-
-                    // scoped, not app.emit which broadcasts to every window).
                     // show() first: the window may be HIDDEN (closed-to-tray /
                     // --hidden autostart), and focus/unminimize on a hidden
                     // window is a no-op — the relaunch would appear to do
                     // nothing.
-                    let _ = window.emit("helios://open-files", &helios_paths);
+                    let _ = window.emit("helios://open-files", ());
                     BOOT_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let _ = window.show();
+                    window_place::show(&window);
                     let _ = window.unminimize();
                     let _ = window.set_focus();
-                } else if let Some(state) = app.try_state::<PendingOpenFiles>() {
-                    // Edge case: a 2nd launch arrived before this 1st instance
-                    // finished booting. Queue the paths into PendingOpenFiles
-                    // so on_page_load drains them when the window is ready.
-                    state
-                        .0
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .extend(helios_paths);
                 }
             } else {
                 // No .helios paths in argv — the user launched Helios (Start
@@ -240,6 +249,9 @@ pub fn run() {
                 show_main(app);
             }
         }))
+        // Saves the main window's size/position/maximised; restoring it is
+        // window_place::restore in setup (it must not show the hidden window).
+        .plugin(window_place::plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -260,6 +272,11 @@ pub fn run() {
         // inert until a plugin is installed (the A dev example still uses srcDoc).
         .register_uri_scheme_protocol("plugin", plugins::protocol::handle)
         .setup(move |app| {
+            // First, before anything can show the window: put it back where
+            // it was left (or fit the first launch on this screen).
+            if let Some(w) = app.get_webview_window("main") {
+                window_place::restore(&w);
+            }
             // Best-effort: a bridge failure (e.g. port bind) must never stop the
             // app from launching. The add-in degrades to "Helios not reachable".
             // Only Windows has anything that talks to it; on Linux the token file
@@ -312,7 +329,7 @@ pub fn run() {
                     .menu(&menu)
                     .on_menu_event(|app, e| match e.id().as_ref() {
                         "open" => show_main(app),
-                        "quit" => bridge::leave_when_idle(app, |app| app.exit(0)),
+                        "quit" => quit::ask(app),
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
@@ -359,7 +376,7 @@ pub fn run() {
                             if !BOOT_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst)
                                 && !w.is_visible().unwrap_or(false)
                             {
-                                let _ = w.show();
+                                window_place::show(&w);
                                 let _ = w.set_focus();
                             }
                         });
@@ -378,8 +395,13 @@ pub fn run() {
                 if to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if !quit::leaving() {
+                    // Close means quit: the page is asked about unsaved work
+                    // first (quit.rs), and that quits when it may.
+                    api.prevent_close();
+                    quit::ask(window.app_handle());
                 }
-                // else: let the close proceed — last window gone, app exits.
+                // else: leaving already, let the close proceed.
             }
         })
         .on_page_load(|window, payload| {
@@ -387,20 +409,19 @@ pub fn run() {
             // Whatever the page before was doing for the add-in, nobody does now.
             if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 app.state::<Arc<bridge::BridgeState>>().page_gone();
+                // A quit question the old page showed went with it.
+                quit::page_loaded();
             }
-            let state = app.state::<PendingOpenFiles>();
-            let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.is_empty() {
-                return;
-            }
-            let drained: Vec<String> = guard.drain(..).collect();
-            let _ = window.emit("helios://open-files", drained);
         })
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
             boot_show,
+            window_place::keep_window_place,
+            quit::quit_answer,
+            quit::quit_settle,
             set_window_background,
             commands::load_csv::load_csv,
+            commands::paddock::paddock_scan_folder,
             commands::restart::helios_relaunch,
             commands::scan_folder::file_sha256,
             commands::idle::system_idle_secs,
@@ -412,6 +433,7 @@ pub fn run() {
             commands::set_readonly::sw_flip_readonly,
             commands::set_readonly::sw_flip_readonly_batch,
             commands::parse_refs::parse_sw_refs,
+            commands::parse_refs::parse_sw_ref_counts,
             commands::parse_refs::parse_sw_properties,
             commands::part_preview::part_preview,
             commands::part_preview::cached_part_preview,
@@ -477,6 +499,8 @@ pub fn run() {
             // elsewhere than on Windows): the add-in then knows at once.
             if let tauri::RunEvent::Exit = _event {
                 _app.state::<Arc<bridge::BridgeState>>().retire();
+                // After the window-state plugin's own save at exit (plugins hear it first).
+                window_place::keep_maximized(_app);
             }
             // macOS counterpart of the Windows single-instance relaunch: a
             // Dock-icon click while the window is hidden-to-tray fires Reopen
@@ -486,4 +510,18 @@ pub fn run() {
                 show_main(_app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_to_open_waits_until_it_is_taken_and_is_given_once() {
+        let q = PendingOpenFiles::default();
+        q.add(extract_helios_paths(["Helios.exe", "C:/a.helios", "C:/b.csv"].map(String::from)));
+        q.add(extract_helios_paths(["C:/c.HELIOS".to_string()]));
+        assert_eq!(q.take(), ["C:/a.helios", "C:/c.HELIOS"]);
+        assert!(q.take().is_empty());
+    }
 }

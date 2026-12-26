@@ -695,3 +695,58 @@ describe("assemblyMasses", () => {
     expect(bomToCsv(flattenBom(buildBomTree("MA", g))).split("\n")[0]).toBe("Name,Qty,Unit Mass (g),Ext Mass (g)");
   });
 });
+
+describe("counted references", () => {
+  const files = new Map([["MA", 0], ["SUB", 0], ["bolt", 10], ["plate", 200], ["cover", 50]].map(([id, g]) => [id as string, { name: `${id}.${/^[A-Z]/.test(id as string) ? "SLDASM" : "SLDPRT"}`, massGrams: (g as number) || null }]));
+  const ref = (id: string, quantity: number | null) => ({ childFileId: id, childPathHint: `${id}.SLDPRT`, quantity });
+  const graph = (sub: ReturnType<typeof ref>[], ma: ReturnType<typeof ref>[], more: { own?: number; virtual?: [string, number][] } = {}) => ({
+    files: more.own ? new Map(files).set("SUB", { name: "SUB.SLDASM", massGrams: more.own }) : files,
+    refs: new Map([["SUB", sub], ["MA", ma]]), virtualParts: new Map(more.virtual ?? []),
+  });
+  const flat = (g: ReturnType<typeof graph>) => Object.fromEntries(flattenBom(buildBomTree("MA", g)).map((r) => [r.fileId, r]));
+
+  test("multiply down the tree and add up over sub-assemblies", () => {
+    const g = graph([ref("bolt", 4), ref("plate", 1)], [ref("SUB", 3), ref("bolt", 2)]);
+    const f = flat(g);
+    expect(f.bolt).toMatchObject({ totalQty: 14, extMassGrams: 140 });
+    expect(f.bolt!.atLeast).toBeUndefined();
+    expect(f.plate!.totalQty).toBe(3);
+    const t = bomTotals(buildBomTree("MA", g));
+    expect(t).toMatchObject({ totalInstances: 20, totalMass: 740 });
+    expect([t.piecesAtLeast, t.massAtLeast]).toEqual([undefined, undefined]);
+    expect(assemblyMasses(buildBomTree("MA", g)).get("SUB")).toEqual({ grams: 240, missing: 0 });
+  });
+  test("a quantity of 0 is not in it, and does not become 1", () => {
+    const tree = buildBomTree("MA", graph([ref("bolt", 4), ref("cover", 0)], [ref("SUB", 1), ref("plate", 0)]));
+    expect(flattenBom(tree).map((r) => r.fileId)).toEqual(["SUB", "bolt"]);
+  });
+  test("a count that is not known is at least one, and so is all that hangs on it", () => {
+    const g = graph([ref("bolt", 4)], [ref("SUB", null), ref("plate", 2)]);
+    const tree = buildBomTree("MA", g);
+    expect(tree[0]).toMatchObject({ quantity: 1, atLeast: true });
+    const f = flat(g);
+    expect([f.SUB!.atLeast, f.bolt!.atLeast, f.plate!.atLeast]).toEqual([true, true, undefined]);
+    expect(bomTotals(tree)).toMatchObject({ totalInstances: 7, piecesAtLeast: true, massAtLeast: true });
+    // One SUB is counted in full; only how many there are is not known.
+    expect(assemblyMasses(tree).get("SUB")).toEqual({ grams: 40, missing: 0 });
+    const csv = bomToCsv(flattenBom(tree)).split("\n");
+    expect(csv[2]).toBe("bolt.SLDPRT,>=4,10,>=40");
+    expect(csv[3]).toBe("plate.SLDPRT,2,200,400");
+  });
+  test("an assembly with uncounted parts weighs at least that, or what SOLIDWORKS says when that is no less", () => {
+    const low = (own?: number) => assemblyMasses(buildBomTree("MA", graph([ref("bolt", null)], [ref("SUB", 1)], { own }))).get("SUB");
+    expect(low()).toEqual({ grams: 10, missing: 0, atLeast: true });
+    expect(low(40)).toEqual({ grams: 40, missing: 0, own: true });
+    expect(low(5)).toEqual({ grams: 10, missing: 0, atLeast: true });
+  });
+  test("a part made inside the assembly is no file, so its mass is not in there", () => {
+    const tree = buildBomTree("MA", graph([ref("bolt", 4)], [ref("SUB", 2)], { virtual: [["SUB", 1]] }));
+    expect(assemblyMasses(tree).get("SUB")).toEqual({ grams: 40, missing: 0, atLeast: true });
+    const t = bomTotals(tree);
+    expect([t.massAtLeast, t.piecesAtLeast]).toEqual([true, undefined]);
+  });
+  test("a cycle still ends", () => {
+    const g = graph([ref("MA", 2), ref("bolt", 1)], [ref("SUB", 2)]);
+    expect(flattenBom(buildBomTree("MA", g)).map((r) => [r.fileId, r.totalQty])).toEqual([["SUB", 2], ["bolt", 2]]);
+  });
+});

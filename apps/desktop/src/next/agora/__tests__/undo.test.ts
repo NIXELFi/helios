@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Approval, Caps, Item } from "../../../modules/purchasing/lib/api";
 import type { Txn } from "../../../modules/purchasing/finance/ledger";
+import { changedTxnFields, formOfTxn } from "../../../modules/purchasing/finance/txnForm";
 
 const api = vi.hoisted(() => ({ updateItem: vi.fn(), setStatus: vi.fn() }));
 const fin = vi.hoisted(() => ({ fetchTransactions: vi.fn(), fetchEvidence: vi.fn(), fetchResolutions: vi.fn(), updateTxn: vi.fn(), setAllocations: vi.fn(), linkEvidence: vi.fn(), linkItem: vi.fn(), reopenDiscrepancy: vi.fn(), resolveDiscrepancy: vi.fn() }));
@@ -127,6 +128,41 @@ describe("the estimate the server works out from a price", () => {
   });
 });
 
+describe("clearing a price in the sheet", () => {
+  const at = (p: Partial<Item> = {}) => item("a", { quantity: 2, unit_price_cents: 500, tax_shipping_cents: null, total_estimate_cents: 1000, ...p });
+  const sent = () => api.updateItem.mock.calls.map((x) => x[2]);
+  /** The server as it is today: it works the total out, and keeps the old one when it cannot. */
+  let row: Item;
+  const serve = () => {
+    read.mockImplementation(async () => ({ items: [row], approvals: [], caps }));
+    api.updateItem.mockImplementation(async (_c: unknown, _id: string, p: Partial<Item>) => {
+      row = { ...row, ...p };
+      if (!("total_estimate_cents" in p) && row.quantity !== null && row.unit_price_cents !== null) row = { ...row, total_estimate_cents: row.quantity * row.unit_price_cents };
+      return row;
+    });
+  };
+  it("takes the total with it, and Undo brings both back", async () => {
+    row = at(); serve();
+    const h = renderHook(() => usePartGrid(svc()));
+    await act(async () => { await h.result.current.send([{ item: at(), patch: { unit_price_cents: null } }], "Saved."); });
+    expect(sent()).toEqual([{ unit_price_cents: null, total_estimate_cents: null }]);
+    await act(async () => { h.result.current.undoLast(); });
+    await waitFor(() => expect(row).toMatchObject({ unit_price_cents: 500, total_estimate_cents: 1000 }));
+  });
+  it("counts from the edit before it when that one is still on its way", async () => {
+    row = at(); serve();
+    const h = renderHook(() => usePartGrid(svc()));
+    await act(async () => {
+      const first = h.result.current.send([{ item: at(), patch: { unit_price_cents: 700 } }], "Saved.");
+      const second = h.result.current.send([{ item: at(), patch: { quantity: null } }], "Saved.");
+      await Promise.all([first, second]);
+    });
+    expect(sent()).toEqual([{ unit_price_cents: 700 }, { quantity: null, total_estimate_cents: null }]);
+    await act(async () => { h.result.current.undoLast(); });
+    await waitFor(() => expect(row).toMatchObject({ quantity: 2, unit_price_cents: 700, total_estimate_cents: 1400 }));
+  });
+});
+
 describe("undo of a part", () => {
   it("leaves another person's price alone and says so", async () => {
     server([item("a", { unit_price_cents: 55500 })]);
@@ -224,6 +260,13 @@ describe("undo in the books", () => {
     await undoTxn(svc(), txn(), { category: "Tools" });
     expect(fin.updateTxn).not.toHaveBeenCalled();
     expect(note()!.text).toMatch(/left alone/);
+  });
+  it("the bank's date goes back with the date", async () => {
+    const was = txn({ post_date: "2026-11-02" });
+    const sent = changedTxnFields(was, formOfTxn(was), { ...formOfTxn(was), date: "2026-11-20" });
+    fin.fetchTransactions.mockResolvedValue([{ ...was, ...sent }]);
+    await undoTxn(svc(), was, sent);
+    expect(fin.updateTxn).toHaveBeenCalledWith({}, 7, { date: "2026-11-02", post_date: "2026-11-02" });
   });
   it("amount and kind go together", async () => {
     fin.fetchTransactions.mockResolvedValue([txn({ amount_cents: -9000, kind: "deposit" })]);

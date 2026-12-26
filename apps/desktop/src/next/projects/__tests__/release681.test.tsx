@@ -13,6 +13,8 @@ import { dayNumber } from "@pm/lib/taskGraph";
 import { RemoveSubteamSheet, SubsystemsSheet, SubteamSheet } from "../parts/Sheets";
 import { recalledView, rememberView } from "../place";
 import { resetProjectsUi, useUi } from "../state";
+import { rememberSharing } from "@pm/lib/subsystemSharing";
+import { Board } from "../views/Board";
 import { Calendar } from "../views/Calendar";
 import { CalendarChips } from "../views/CalendarChips";
 
@@ -92,6 +94,74 @@ test("a week with more than sixty overlapping tasks is drawn, as spans", () => {
   const work = { today: "2026-11-03", scope: { kind: "car" }, byId: new Map(tasks.map((t) => [t.id, t])), dimmed: new Set(), subteam: null } as unknown as Work;
   render(<NxScope><Calendar work={work} tasks={tasks} gcal={[]} defaults={{}} onOpenTask={() => {}} onGoTo={() => {}} /></NxScope>);
   expect(screen.getAllByText(/\d+ more/).length).toBeGreaterThan(0);
+});
+
+describe("what each calendar shows", () => {
+  const E = (id: string, over: object) => ({ id, project_id: "p", title: id, description: null, date: "2026-11-04", recurrence: "none", recurrence_end: null, all_subteams: false, subteam_ids: [], type_tags: [], ...over });
+  function draw(prefs: object, tasks: TaskRow[] = [], gcal: object[] = []) {
+    asRole("engineer");
+    hydrate(tasks);
+    usePmStore.setState({ events: [E("Ours", { subteam_ids: ["sus"] }), E("Theirs", { subteam_ids: ["aer"], date: "2026-11-05" }), E("Everyone's", { all_subteams: true, date: "2026-11-06" })] as never });
+    useUi.getState().setPrefs({ events: true, ...prefs });
+    useUi.getState().setGcal(true);
+    const work = { today: "2026-11-03", scope: { kind: "subteam", id: "sus" }, byId: new Map(tasks.map((t) => [t.id, t])), dimmed: new Set(), subteam: SUS } as unknown as Work;
+    render(<NxScope><Calendar work={work} tasks={tasks} gcal={gcal as never} defaults={{}} onOpenTask={() => {}} onGoTo={() => {}} /></NxScope>);
+  }
+  const marked = (d: number) => screen.getByRole("region", { name: "November" }).querySelectorAll(".nx-pj-yday")[d - 1]!.querySelector("i") !== null;
+  test.each([["days", "month"], ["days", "week"], ["spans", "month"], ["spans", "week"]] as const)("a subteam's own events and the team's, not another's: %s, %s", (calShow, calendarMode) => {
+    draw({ calShow, calendarMode });
+    expect(screen.queryAllByText("Ours").length).toBe(1);
+    expect(screen.queryAllByText("Everyone's").length).toBe(1);
+    expect(screen.queryByText("Theirs")).toBeNull();
+  });
+  test("the year too", () => {
+    draw({ calendarMode: "year" });
+    expect([marked(4), marked(5), marked(6)]).toEqual([true, false, true]);
+  });
+  test("a task with only a start is not due in the year", () => {
+    draw({ calendarMode: "year" }, [T("a", { start_date: "2026-11-10", due_date: null }), T("b", { start_date: null, due_date: "2026-11-12" })]);
+    expect(screen.getByRole("button", { name: /Nov 12.*1 due/ })).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: /due/ })).toHaveLength(1);
+  });
+  test("a Google event over three days is on each of them", () => {
+    const g = { uid: "g", title: "Away", location: null, description: null, startsAt: new Date(2026, 10, 17, 9), endsAt: new Date(2026, 10, 19, 17), allDay: false, isRecurring: false };
+    draw({ calShow: "days", calendarMode: "month" }, [], [g]);
+    expect(screen.getAllByText("Away")).toHaveLength(3);
+    cleanup();
+    draw({ calendarMode: "year" }, [], [g]);
+    expect([16, 17, 18, 19, 20].map(marked)).toEqual([false, true, true, true, false]);
+  });
+});
+
+describe("a card dropped on a subsystem of the Board", () => {
+  test("moves only where its subteam works", async () => {
+    asRole("engineer");
+    const t = T("a");
+    hydrate([t]);
+    const S = (id: string, subteam_id: string) => ({ id, subteam_id, parent_subsystem_id: null, name: id, code: id, color: null });
+    usePmStore.setState({ subsystems: [S("own", "sus"), S("shared", "aer"), S("foreign", "aer")] });
+    rememberSharing("p", { shared: ["sus"] });
+    const update = vi.fn(async () => true);
+    usePmStore.setState({ updateTask: update as never });
+    const col = (id: string | null, tasks: TaskRow[] = [T(`in-${id}`, { subsystem_id: id })]) => ({ id: `b:${id}`, title: id ?? "No subsystem", tasks, outside: new Set<string>(), set: { subsystem_id: id } });
+    const groups = [col("start", [t]), col("own"), col("shared"), col("foreign"), col(null)];
+    const byId = new Map(groups.flatMap((g) => g.tasks).map((x) => [x.id, x]));
+    const work = { today: "2026-11-03", scope: { kind: "car" }, byId, dimmed: new Set(), outside: [], subteam: null } as unknown as Work;
+    render(<NxScope><Board work={work} groups={groups} by="subsystem" defaults={{}} onOpenTask={() => {}} onGoTo={() => {}} /></NxScope>);
+    const drop = async (id: string | null) => {
+      update.mockClear();
+      const to = document.querySelector(`[data-col="b:${id}"]`)!;
+      document.elementFromPoint = () => to;
+      ptr(document.querySelector('[data-id="a"]')!, "pointerdown", { clientX: 10, clientY: 10 });
+      ptr(window, "pointermove", { clientX: 90, clientY: 10 });
+      await act(async () => { ptr(window, "pointerup", { clientX: 90, clientY: 10 }); });
+      return update.mock.calls.length;
+    };
+    expect(await drop("own")).toBe(1);
+    expect(await drop("shared")).toBe(1);
+    expect(await drop("foreign")).toBe(0);
+    expect(useUi.getState().note?.text).toBe("That subsystem belongs to another subteam.");
+  });
 });
 
 describe("who may save a subteam or a subsystem", () => {

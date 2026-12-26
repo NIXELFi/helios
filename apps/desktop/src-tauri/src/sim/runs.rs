@@ -562,7 +562,8 @@ pub fn sim_read_telemetry(run_id: String) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn sim_import_run(run_id: String, manifest: String, telemetry: String) -> Result<String, String> {
     let dir = run_dir(&run_id)?;
-    if dir.join(MANIFEST).is_file() {
+    // A manifest on its own is an import that was cut off: it is done again.
+    if dir.join(MANIFEST).is_file() && dir.join(TELEMETRY).is_file() {
         return Ok(dir.display().to_string());
     }
     // Parsed before anything is written: a manifest that will not load is a
@@ -573,8 +574,9 @@ pub fn sim_import_run(run_id: String, manifest: String, telemetry: String) -> Re
 
     // Same write-then-rename as the simulator's own save, for the same
     // reason: a half-written run.json read by the six-second poll is a run
-    // that vanishes from the list on the next refresh.
-    for (name, body) in [(MANIFEST, manifest.as_str()), (TELEMETRY, telemetry.as_str())] {
+    // that vanishes from the list on the next refresh. The manifest goes last:
+    // it is what makes this directory a run.
+    for (name, body) in [(TELEMETRY, telemetry.as_str()), (MANIFEST, manifest.as_str())] {
         let tmp = dir.join(format!("{name}.tmp"));
         fs::write(&tmp, body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
         fs::rename(&tmp, dir.join(name))
@@ -807,6 +809,33 @@ mod tests {
         assert!(stray.join("important.txt").is_file(), "must not delete a non-run directory");
 
         sim_delete_run("20260101-100000-autocross-aaaa".into()).unwrap();
+        assert!(sim_list_runs(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_import_that_was_cut_off_is_repaired_and_a_whole_one_is_left_alone() {
+        let root = TempRoot::new("import");
+        let id = "20260101-100000-autocross-aaaa";
+        let json = manifest("Alice", "autocross", 44.5);
+        let import = |telemetry: &str| sim_import_run(id.into(), json.clone(), telemetry.into()).unwrap();
+        // What a crash between the two files left: listed, and nothing to replay.
+        let dir = root.path().join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MANIFEST), &json).unwrap();
+        import("time_s\n0\n");
+        assert_eq!(sim_read_telemetry(id.into()).unwrap(), "time_s\n0\n");
+        import("time_s\n1\n");
+        assert_eq!(sim_read_telemetry(id.into()).unwrap(), "time_s\n0\n", "a complete run is not written over");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "no .tmp stays");
+    }
+
+    #[test]
+    fn a_run_being_imported_is_not_listed_before_its_telemetry_is_there() {
+        let root = TempRoot::new("import-order");
+        let id = "20260101-100000-autocross-aaaa";
+        // The telemetry cannot be put in place: a directory has its name.
+        fs::create_dir_all(root.path().join(id).join(TELEMETRY)).unwrap();
+        assert!(sim_import_run(id.into(), manifest("A", "autocross", 1.0), "time_s\n".into()).is_err());
         assert!(sim_list_runs(None).unwrap().is_empty());
     }
 

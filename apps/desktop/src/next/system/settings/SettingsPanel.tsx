@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { IconAdjustments, IconBell, IconDeviceDesktop, IconFolder, IconKeyboard, IconRefresh, IconSunHigh, IconUserCircle } from "@tabler/icons-react";
-import type { SettingsTab } from "../../../components/SettingsDialog";
+import type { SettingsAsk } from "../../../shell/useShellServices";
 import { LoadingRows } from "../../kit";
 import type { ShellServices, SlotProps } from "../../shell";
 import { Panel, PanelClose, SideList, type SideEntry } from "../Panel";
@@ -14,7 +14,7 @@ export type Pane = "general" | "appearance" | "vault" | "computer" | "account" |
 const TITLE: Record<Pane, string> = { general: "General", appearance: "Appearance", vault: "Vault", computer: "This computer", account: "Account", notifications: "Notifications", shortcuts: "Shortcuts", updates: "Updates" };
 
 /** Where the rest of the app asks to go, in the ids both looks share. */
-export const paneOf = (tab: SettingsTab): Pane => (tab === "notifications" ? "notifications" : tab === "data" ? "computer" : tab === "shortcuts" ? "shortcuts" : tab === "about" ? "updates" : "general");
+export const paneOf = (tab: SettingsAsk): Pane => (tab === "notifications" ? "notifications" : tab === "data" ? "computer" : tab === "shortcuts" ? "shortcuts" : tab === "about" ? "updates" : tab === "appearance" || tab === "vault" || tab === "account" ? tab : "general");
 
 const ready = (s: ShellServices) => ["available", "downloading", "installing", "installed"].includes(s.updater.state.kind);
 

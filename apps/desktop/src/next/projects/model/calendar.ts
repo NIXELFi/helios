@@ -1,5 +1,6 @@
 import type { CalendarEvent } from "@helios/pm-ui";
 import { dayIso, dayNumber } from "@pm/lib/taskGraph";
+import type { GcalEvent } from "@pm/lib/useGcalEvents";
 
 /** Sunday on or before. */
 export const sunday = (n: number): number => n - ((((n + 4) % 7) + 7) % 7);
@@ -35,6 +36,17 @@ export function occurrences(e: Pick<CalendarEvent, "date" | "recurrence" | "recu
   let n = start;
   if (n < from) n += Math.ceil((from - n) / step) * step;
   for (; n <= end; n += step) out.push(n);
+  return out;
+}
+
+const localDay = (d: Date): number => dayNumber(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+
+/** Days a Google event covers between two day numbers. Its end is not part of it: one that ends at midnight stops the day before. */
+export function gcalDays(g: Pick<GcalEvent, "startsAt" | "endsAt">, from: number, to: number): number[] {
+  const start = localDay(g.startsAt);
+  const end = g.endsAt ? Math.max(start, localDay(new Date(g.endsAt.getTime() - 1))) : start;
+  const out: number[] = [];
+  for (let d = Math.max(start, from); d <= Math.min(end, to); d++) out.push(d);
   return out;
 }
 

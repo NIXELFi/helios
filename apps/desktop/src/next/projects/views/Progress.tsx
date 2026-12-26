@@ -106,7 +106,7 @@ export const Progress = memo(function Progress({ subteamId, title, onTask, onTab
         <Tile n={done} word="done" go={onTable && (() => onTable({ status: ["done"] }))} note={change(p.deltas.completed.delta, compareLabel(preset, p.range))} />
         {made !== null && <Tile n={made} word="added" note={made > done ? `${made - done} more than done` : undefined} />}
         <Tile n={on.rate === null ? null : Math.round(on.rate * 100)} unit="%" word="on time" note={on.considered ? `of ${plural(on.considered, "task")} with a date` : "nothing had a date"} />
-        <Tile n={p.state.open} word="open" go={onTable && (() => onTable({}))} note={[shared && `and ${shared}`, p.state.noDueDate ? `${p.state.noDueDate} without a date` : ""].filter(Boolean).join(", ") || undefined} />
+        <Tile n={p.state.open} word="open" go={onTable && (() => onTable({ done: false }))} note={[shared && `and ${shared}`, p.state.noDueDate ? `${p.state.noDueDate} without a date` : ""].filter(Boolean).join(", ") || undefined} />
         <Tile n={p.state.overdue} word="late" strong={p.state.overdue > 0} go={onTable && (() => onTable({ only: "late" }))} note={`${p.state.dueThisWeek} due this week`} />
         <Tile n={p.state.stuck} word="stuck" go={onTable && (() => onTable({ status: ["blocked", "needs_review"] }))} note={`${p.state.blocked} blocked, ${p.state.needsReview} needs review`} />
       </div>

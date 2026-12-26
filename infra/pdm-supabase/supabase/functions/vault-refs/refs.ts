@@ -121,17 +121,26 @@ function strings(b: Uint8Array, from: number): string[] {
   return out;
 }
 
-function unique(paths: string[]): string[] {
+/**
+ * One referenced file. `quantity`: how many of it stand, not suppressed, directly in
+ * the assembly in the configuration it was saved in. 0: only suppressed there, or only
+ * in another configuration. Null: not known.
+ */
+export interface Counted { path: string; quantity: number | null }
+/** `virtualParts`: components that live inside the assembly and are no file. Null: not known. */
+export interface Counts { refs: Counted[]; virtualParts: number | null }
+
+function unique(refs: Counted[]): Counted[] {
   const seen = new Set<string>();
-  return paths.filter((p) => {
-    const k = baseOf(p).toLowerCase();
+  return refs.filter((r) => {
+    const k = baseOf(r.path).toLowerCase();
     if (k.includes("^") || seen.has(k)) return false;
     seen.add(k);
     return true;
   }).slice(0, MAX_REFS);
 }
 
-function listed(h: Uint8Array): string[] {
+function listed(h: Uint8Array): Counted[] {
   const needle = new TextEncoder().encode(LIST);
   let at = -1;
   scan: for (let i = h.indexOf(needle[0]!); i >= 0; i = h.indexOf(needle[0]!, i + 1)) {
@@ -147,7 +156,7 @@ function listed(h: Uint8Array): string[] {
     if (s && s.toLowerCase() === all[i + 1]!.toLowerCase()) found.push(i);
   }
   if (found.length && all.length - (found[found.length - 1]! + 2) <= 5) found.pop();
-  return unique(found.map((i) => all[i]!));
+  return unique(found.map((i) => ({ path: all[i]!, quantity: null })));
 }
 
 function attr(tag: string, key: string): string | null {
@@ -155,11 +164,11 @@ function attr(tag: string, key: string): string | null {
   return m ? m[1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, "&") : null;
 }
 
-function components(xml: Uint8Array): string[] {
+function components(xml: Uint8Array): Counts {
   const text = xml[0] === 0xff && xml[1] === 0xfe ? new TextDecoder("utf-16le").decode(xml.subarray(2)) : new TextDecoder().decode(xml);
   const file = new Map<string, string>();
-  const model = new Map<string, { file: string; refs: string[] }>();
-  const roots: string[] = [];
+  const model = new Map<string, { file: string; refs: { to: string; live: boolean; virtual: boolean }[] }>();
+  const roots: { of: string; recent: boolean }[] = [];
   let cur: string | null = null;
   for (const m of text.matchAll(/<(?:\w+:)?(swFile|swModel|swReference|swConfiguration)[\s/][^>]*/g)) {
     const tag = m[0];
@@ -172,26 +181,45 @@ function components(xml: Uint8Array): string[] {
       if (cur !== null) model.set(cur, { file: attr(tag, "swFileRef") ?? "", refs: [] });
     } else if (m[1] === "swReference") {
       const r = attr(tag, "swModelRef");
-      if (cur !== null && r !== null) model.get(cur)!.refs.push(r);
+      if (cur !== null && r !== null) model.get(cur)!.refs.push({ to: r, live: attr(tag, "swSuppressed") !== "YES", virtual: attr(tag, "swIsVirtualComponent") === "YES" });
     } else {
       const r = attr(tag, "swModelRef");
-      if (r !== null) roots.push(r);
+      if (r !== null) roots.push({ of: r, recent: attr(tag, "swMostRecentConfiguration") === "YES" });
     }
   }
-  const out: string[] = [];
-  for (const r of roots) for (const c of model.get(r)?.refs ?? []) {
-    const p = file.get(model.get(c)?.file ?? "");
-    if (p && stem(p) !== null) out.push(p);
+  const pathOf = (to: string) => file.get(model.get(to)?.file ?? "");
+  // The configuration it was saved in. More than one and none marked: not guessed.
+  const marked = roots.filter((r) => r.recent);
+  const now = marked.length === 1 ? marked[0] : roots.length === 1 ? roots[0] : undefined;
+  const shown = now && model.get(now.of);
+  const count = new Map<string, number>();
+  let virtualParts = 0;
+  for (const c of shown?.refs ?? []) {
+    if (!c.live) continue;
+    const p = pathOf(c.to);
+    const base = baseOf(p ?? "").toLowerCase();
+    if (base.includes("^") || (c.virtual && !p)) virtualParts++;
+    else if (base) count.set(base, (count.get(base) ?? 0) + 1);
   }
-  return unique(out);
+  const out: Counted[] = [];
+  for (const r of roots) for (const c of model.get(r.of)?.refs ?? []) {
+    const p = pathOf(c.to);
+    if (p && stem(p) !== null) out.push({ path: p, quantity: shown ? (count.get(baseOf(p).toLowerCase()) ?? 0) : null });
+  }
+  return { refs: unique(out), virtualParts: shown ? virtualParts : null };
 }
 
 /** Paths as stored in the file. Null: no readable header, so nothing is known. */
 export async function parseRefs(file: Uint8Array): Promise<string[] | null> {
+  return (await parseRefCounts(file))?.refs.map((r) => r.path) ?? null;
+}
+
+/** The same, with how many of each there are. */
+export async function parseRefCounts(file: Uint8Array): Promise<Counts | null> {
   const h = await stream(file, HEADER2, MAX_STREAM);
   if (!h) return null;
   const tree = await stream(file, TREE, MAX_TREE);
-  return tree ? components(tree) : listed(h);
+  return tree ? components(tree) : { refs: listed(h), virtualParts: null };
 }
 
 export interface VaultName { id: string; name: string; /** Folders from the top, lower case. */ dir: string[] }
@@ -213,18 +241,21 @@ export function resolve(path: string, byName: ReadonlyMap<string, VaultName[]>):
   return scored.length && scored[0]!.n > 0 && scored[0]!.n > (scored[1]?.n ?? -1) ? scored[0]!.f.id : null;
 }
 
+export interface NamedRef { name: string; id: string | null; quantity?: number | null }
+
 /**
  * What one version says. `contains`: what it is made of. `context`: for a part,
  * the assemblies it was modelled in, which it names but is not made of.
  * Names only: the stored paths are somebody's own folders.
  */
-export function sortRefs(fileName: string, paths: readonly string[], byName: ReadonlyMap<string, VaultName[]>): { contains: { name: string; id: string | null }[]; context: { name: string; id: string | null }[] } {
+export function sortRefs(fileName: string, paths: readonly (string | Counted)[], byName: ReadonlyMap<string, VaultName[]>): { contains: NamedRef[]; context: NamedRef[] } {
   const part = /\.sldprt$/i.test(fileName);
-  const out = { contains: [] as { name: string; id: string | null }[], context: [] as { name: string; id: string | null }[] };
-  for (const p of paths) {
+  const out = { contains: [] as NamedRef[], context: [] as NamedRef[] };
+  for (const x of paths) {
+    const p = typeof x === "string" ? x : x.path;
     const name = baseOf(p);
     if (name.toLowerCase() === fileName.toLowerCase()) continue;
-    (part && /\.sldasm$/i.test(name) ? out.context : out.contains).push({ name, id: resolve(p, byName) });
+    (part && /\.sldasm$/i.test(name) ? out.context : out.contains).push({ name, id: resolve(p, byName), ...(typeof x === "string" ? {} : { quantity: x.quantity }) });
   }
   return out;
 }

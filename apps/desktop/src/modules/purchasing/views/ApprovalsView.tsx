@@ -6,6 +6,7 @@ import { fmtCents } from "../lib/money";
 import type { PurchasingData } from "../lib/usePurchasing";
 import { Button, Card, Empty, PrioritySelect, SubteamChip } from "../components/ui";
 import { partPrice } from "../lib/orderSplit";
+import { cellValue } from "../lib/partCells";
 import { NO_FILTER, WAITING_LABEL, filterApprovals, isFiltered, sanitizeFilter, type ApprovalFilter } from "../lib/approvalFilter";
 
 const FILTER_KEY = "helios:agora:approvals-filter";
@@ -94,7 +95,7 @@ export function ApprovalsView({
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xl font-bold">{fmtCents(itemCost(i))}</div>
+                <div className="text-xl font-bold">{cellValue(i, "total") === null ? "No price" : fmtCents(itemCost(i))}</div>
                 <div className="text-xs text-helios-dim">
                   {i.quantity !== null && i.unit_price_cents !== null ? `${i.quantity} x ${fmtCents(i.unit_price_cents)}` : ""}{i.vendor ? ` | ${i.vendor}` : ""}
                 </div>

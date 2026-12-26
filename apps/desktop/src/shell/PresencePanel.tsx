@@ -10,6 +10,8 @@ const MODULE_LABEL: Record<ModuleId, string> = {
   cfd: "CFD",
   pm: "PM",
   agora: "Agora",
+  paddock: "Paddock",
+  setup: "Setup",
   sim: "Sim",
   games: "Games",
   amethyst: "Amethyst",

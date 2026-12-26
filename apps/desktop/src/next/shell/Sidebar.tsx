@@ -8,12 +8,15 @@ import { useToolRows, type ToolRow } from "./status";
 import { HeliosMark, dragProps } from "./Window";
 import { CarSwitch, useHasCar } from "../system/car/CarSwitch";
 
+/** Places that work from this computer alone, with no account. */
+const LOCAL: ReadonlySet<ShellPlace> = new Set(["logs", "amethyst", "cfd", "paddock", "setup", "sim"]);
+
 /** Why a place cannot be used now, or null. Pressing it still works: it signs in, or shows the waiting page. */
 export function placeWhy(s: ShellServices, id: ShellPlace): string | null {
   if (s.authLoading) return null;
-  const open = id === "logs" || id === "amethyst" || id === "cfd" || id === "sim" || id === "marketplace";
+  const open = LOCAL.has(id) || id === "marketplace";
   if (!s.user) return open ? null : "Sign in to use this.";
-  if (s.noOrgAccess && id !== "logs" && id !== "amethyst" && id !== "cfd" && id !== "sim" && id !== "today") return "A lead or an admin has to let you in first.";
+  if (s.noOrgAccess && !LOCAL.has(id) && id !== "today") return "A lead or an admin has to let you in first.";
   return null;
 }
 
