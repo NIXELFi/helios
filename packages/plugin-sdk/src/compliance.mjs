@@ -12,7 +12,7 @@
 /** Permission keys a manifest may declare. Mirrors `ALL_PERMISSIONS` in
  *  capabilities.ts — kept here too so the plain-ESM CLI can import it without
  *  pulling in the TS catalog. */
-export const ALLOWED_PERMISSIONS = ["file.read", "file.write", "storage", "engine:matlab"];
+export const ALLOWED_PERMISSIONS = ["file.read", "file.write", "clipboard.write", "storage", "engine:matlab"];
 
 // The lookbehind `(?<![.\w])` excludes member-access forms (`store.fetch(`,
 // `obj.eval(`) so only the GLOBAL builtins are flagged.
@@ -34,6 +34,7 @@ export const FORBIDDEN = [
 export const USAGE_TO_PERMISSION = [
   { re: /\bopenFile\s*\(|["']file\.read["']/, perm: "file.read" },
   { re: /\bsave\s*\(|["']file\.write["']/, perm: "file.write" },
+  { re: /\bcopyToClipboard\s*\(|["']clipboard\.write["']/, perm: "clipboard.write" },
   { re: /\bstorage\.(get|set|keys|delete)\s*\(|["']storage\.(get|set|keys|delete)["']/, perm: "storage" },
   { re: /\bengine\.matlab\.run\s*\(|["']engine\.matlab\.run["']/, perm: "engine:matlab" },
 ];

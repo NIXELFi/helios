@@ -193,6 +193,7 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         bullets: [
           "file.read — show the user a file picker and receive the bytes of what they choose. You never see a directory listing, only the file they hand over.",
           "file.write — open a save dialog so the user can write a result to disk. The user chooses the location.",
+          "clipboard.write — copyToClipboard() puts an image (PNG) or text on the clipboard from a copy button. Write-only: plugins can't read the clipboard.",
           "storage — a private key-value store for this plugin, isolated from every other plugin and from Helios data.",
           "engine:matlab — run a MATLAB script through the machine's local licence. High trust: it needs explicit consent at install and a careful review.",
         ],

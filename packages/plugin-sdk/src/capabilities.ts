@@ -4,11 +4,12 @@
 
 /** A declarable permission key. DEFAULT-DENY: a plugin may only use a capability
  *  whose key it lists in `manifest.permissions`. */
-export type PermissionKey = "file.read" | "file.write" | "storage" | "engine:matlab";
+export type PermissionKey = "file.read" | "file.write" | "clipboard.write" | "storage" | "engine:matlab";
 
 export const ALL_PERMISSIONS: readonly PermissionKey[] = [
   "file.read",
   "file.write",
+  "clipboard.write",
   "storage",
   "engine:matlab",
 ];
@@ -37,6 +38,11 @@ export const CAPABILITIES: Record<PermissionKey, CapabilityInfo> = {
     methods: ["file.write"],
     tier: 1,
     description: "Save a result file via a user-confirmed save dialog.",
+  },
+  "clipboard.write": {
+    methods: ["clipboard.write"],
+    tier: 1,
+    description: "Copy text or an image to the clipboard when you click a copy button. Can't read the clipboard.",
   },
   storage: {
     methods: ["storage.get", "storage.set", "storage.keys", "storage.delete"],

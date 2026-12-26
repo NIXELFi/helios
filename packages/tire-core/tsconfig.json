@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // Dense numeric code indexes typed arrays everywhere; unchecked index access
+  // would force a `!` on every sample read without catching real bugs.
+  "compilerOptions": { "outDir": "dist", "noEmit": true, "noUncheckedIndexedAccess": false },
+  "include": ["src", "tests"]
+}

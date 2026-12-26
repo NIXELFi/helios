@@ -127,6 +127,7 @@ export function factLine(i: Item): string {
 const WORDS: Record<PermissionKey, { short: string; long: string }> = {
   "file.read": { short: "Read a file you pick", long: "Only that file. It cannot list folders." },
   "file.write": { short: "Save a file where you choose", long: "The save dialog opens every time." },
+  "clipboard.write": { short: "Copy to your clipboard", long: "Only when you click a copy button. It cannot read the clipboard." },
   storage: { short: "Keep its own settings", long: "On this computer, for you. Other plugins cannot read them." },
   "engine:matlab": { short: "Run MATLAB on this computer", long: "Outside the sandbox, with everything you can do here." },
 };

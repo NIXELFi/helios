@@ -1,0 +1,11 @@
+.tl-cmp { display: grid; gap: 12px; padding: 16px; align-items: start; }
+.tl-cmp-cell { min-width: 0; border: 1px solid var(--nx-line); border-radius: 8px; background: var(--nx-content); overflow: hidden; }
+.tl-cmp-head { display: flex; align-items: center; gap: 4px; padding: 4px 4px 0 10px; min-height: 30px; }
+.tl-cmp-name { all: unset; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--nx-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-cmp-name:hover { text-decoration: underline; }
+.tl-cmp-name:focus-visible { outline: 2px solid var(--nx-accent, currentColor); outline-offset: 2px; }
+.tl-cmp-kind { font-size: 11px; color: var(--nx-ink2); white-space: nowrap; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tl-cmp-empty { padding: 12px 10px; font-size: 12px; color: var(--nx-ink2); }
+.tl-cmp-plots { display: flex; flex-direction: column; gap: 2px; }
+.tl-cmp-prow { display: flex; align-items: center; gap: 2px; min-height: 28px; }
+.tl-cmp-prow > .nx-cut { flex: 1; min-width: 0; font-size: 12px; }

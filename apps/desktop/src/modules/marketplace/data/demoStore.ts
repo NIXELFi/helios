@@ -54,6 +54,17 @@ const SEEDS: Seed[] = [
       "FSAE chassis design + torsional-FEA + evolutionary optimizer (Three.js). Pure sandbox.",
     publishedAt: "2026-06-30T00:00:00Z",
   },
+  {
+    id: "vehicle-dynamics.tire-lab",
+    name: "Tire Lab",
+    subteam: "Vehicle Dynamics",
+    version: "0.2.0",
+    permissions: ["file.read", "file.write", "clipboard.write", "storage"],
+    recommended: true,
+    description:
+      "View, create and fit Pacejka Magic Formula tire models (MF5.2 / PAC2002, MF6.1, MF6.2). Imports TTC .dat/.mat runs, CSV/text and .tir files; clip, bin and combine runs, fit coefficients step by step, compare models in plots, and export .tir files and reports.",
+    publishedAt: "2026-12-08T00:00:00Z",
+  },
 ];
 
 function toPlugin(s: Seed): AvailablePlugin {
@@ -88,6 +99,7 @@ const PLUGINS = SEEDS.map(toPlugin);
 const installed = new Map<string, string>([
   ["vehicle-dynamics.lap-sim", "1.0.0"],
   ["chassis.coast", "0.1.0"],
+  ["vehicle-dynamics.tire-lab", "0.2.0"],
 ]);
 
 const listeners = new Set<() => void>();
@@ -122,6 +134,7 @@ export function demoUninstall(id: string): void {
 const DEMO_LAUNCHABLE: Record<string, string> = {
   "vehicle-dynamics.lap-sim": "/plugins/lap-sim",
   "chassis.coast": "/plugins/coast",
+  "vehicle-dynamics.tire-lab": "/plugins/tire-lab",
 };
 
 export function demoLaunchUrl(id: string): string | null {
