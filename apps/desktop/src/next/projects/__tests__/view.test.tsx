@@ -24,7 +24,9 @@ import { ProjectsView } from "../View";
 const SUS = { id: "sus", name: "Suspension", code: "SUS", slug: "sus", color: null };
 const ME: User = { id: "me", name: "Me Person", email: null };
 const LU: User = { id: "lu", name: "Luca F", email: null };
-// The plot begins at last Monday week: days near today are on it whenever this runs.
+// The plot begins at last Monday week and is only 120 px (13 days) wide in jsdom, so on a Sunday tomorrow
+// would be off it: the tests run on a fixed Wednesday.
+const WEDNESDAY = new Date(2026, 11, 23, 12);
 const day = (n: number) => dayIso(dayNumber(new Date().toLocaleDateString("en-CA")) + n);
 const T = (id: string, own: User, over: Partial<TaskRow> = {}): TaskRow => ({
   id, project_id: "p", subteam_id: "sus", subsystem_id: null, parent_task_id: null, title: `Task ${id}`, description: null, type: "general", status: "in_progress", priority: "medium",
@@ -51,7 +53,7 @@ const rest = () => act(async () => { vi.advanceTimersByTime(750); });
 const reach = () => useUi.getState().reach;
 const TL: PmPlace = { scope: "subteam", subteamId: "sus", view: "timeline" } as PmPlace;
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: WEDNESDAY }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("dates moved with the keys in the Timeline", () => {
