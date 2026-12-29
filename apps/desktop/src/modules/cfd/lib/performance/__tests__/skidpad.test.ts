@@ -5,8 +5,7 @@
 // see the constants' comments.
 
 import { describe, it, expect } from "vitest";
-import { predictSkidpad, SKIDPAD_PATH_RADIUS_M } from "../lapSim";
-import { SDM26_VEHICLE } from "../vehicle";
+import { predictSkidpad, SKIDPAD_PATH_RADIUS_M, SDM26_VEHICLE } from "@helios/lapsim-core";
 
 describe("skidpad prediction", () => {
   it("reproduces SDM26's real 5.02 s comp skidpad with the default vehicle", () => {

@@ -1,16 +1,19 @@
 import { describe, it, expect } from "vitest";
 
-import type { VehicleConfig } from "../types";
-import type { TorqueCurve } from "../torqueCurve";
-import { simLap, makeGripModel } from "../lapSim";
-import { tractionLimit, optimalShiftSpeeds, gearAtSpeed } from "../tractive";
-import { gearVps } from "../vehicle";
 import {
+  simLap,
+  makeGripModel,
+  tractionLimit,
+  optimalShiftSpeeds,
+  gearAtSpeed,
+  gearVps,
   synthesizeAutocross,
   synthesizeEndurance,
   trackLength,
+  type VehicleConfig,
+  type TorqueCurve,
   type Track,
-} from "../track";
+} from "@helios/lapsim-core";
 
 const G = 9.80665;
 
@@ -399,5 +402,24 @@ describe("simLap", () => {
     expect(Number.isFinite(ax.lapTimeS)).toBe(true);
     expect(en.lapTimeS).toBeGreaterThan(0);
     expect(Number.isFinite(en.lapTimeS)).toBe(true);
+  });
+});
+
+describe("a closed lap", () => {
+  it("counts the shift that falls on the start/finish line", () => {
+    // One loop, timed from fifty places. It is the same lap, so the same shifts.
+    const vehicle = makeVehicle({ gearRatios: [3, 2, 1.5], shiftRpm: 1800, revLimitRpm: 1800, shiftTimeS: 0.1, tireRadiusM: 0.25 });
+    const from = (lead: number): Track => ({
+      name: "loop",
+      closed: true,
+      segments: [
+        { length: 200 - lead, radius: Infinity },
+        { length: 30, radius: 6 },
+        ...(lead > 0 ? [{ length: lead, radius: Infinity }] : []),
+      ],
+    });
+    const laps = Array.from({ length: 50 }, (_, i) => simLap(flatCurve(60), vehicle, from(i)));
+    expect(laps[0]!.shiftCount).toBeGreaterThan(0);
+    expect(laps.map((l) => l.shiftCount)).toEqual(laps.map(() => laps[0]!.shiftCount));
   });
 });
