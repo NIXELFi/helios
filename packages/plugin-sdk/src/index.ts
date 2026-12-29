@@ -53,6 +53,8 @@ export function notify(message: string, level: "info" | "warn" | "error" = "info
 export interface PickedFile {
   name: string;
   bytes: Uint8Array;
+  /** Relative path for directory picks, e.g. "Round8/Hoosier/run12.dat". */
+  path?: string;
 }
 
 /** Ask the user to pick a file (host-rendered picker). Requires the `file.read`
@@ -62,10 +64,28 @@ export function openFile(opts?: { accept?: string }): Promise<PickedFile | null>
   return client().call("file.read", opts ?? {});
 }
 
+/** Ask the user to pick several files, or a whole directory (`directory: true`,
+ *  where only files with the extensions in `accept` are read and each carries its
+ *  relative `path`). Rejects over 500 MB. Requires the `file.read` permission. Resolves to `[]` if cancelled. An older host that
+ *  answers with a single file (or null) is normalised to an array. */
+export async function openFiles(opts?: { accept?: string; directory?: boolean }): Promise<PickedFile[]> {
+  const r = await client().call<PickedFile | PickedFile[] | null>("file.read", { accept: opts?.accept, multiple: true, directory: opts?.directory });
+  if (!r) return [];
+  return Array.isArray(r) ? r : [r];
+}
+
 /** Save bytes to a user-confirmed location (host-rendered save dialog). Requires
  *  the `file.write` permission. Resolves true if saved, false if cancelled. */
 export function save(bytes: Uint8Array | string, suggestedName: string): Promise<boolean> {
   return client().call("file.write", { bytes, suggestedName });
+}
+
+/** Put an image (PNG bytes) or text on the system clipboard. Requires the
+ *  `clipboard.write` permission. Call it from a click handler: the host writes
+ *  the clipboard on the user's gesture. Write-only — plugins can't read it.
+ *  Rejects if the host couldn't write the clipboard. */
+export function copyToClipboard(data: Uint8Array | string, type: "image/png" | "text/plain" = typeof data === "string" ? "text/plain" : "image/png"): Promise<void> {
+  return client().call("clipboard.write", typeof data === "string" ? { text: data, type } : { bytes: data, type });
 }
 
 /** Private, plugin-scoped key-value storage. Requires the `storage` permission.

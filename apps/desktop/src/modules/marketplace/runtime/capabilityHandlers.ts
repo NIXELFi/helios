@@ -58,14 +58,34 @@ export function makeHandlers(manifest: PluginManifest, services: HostServices): 
 
     // ── Tier 1: file.read — user-mediated picker ──
     "file.read": async (params) => {
-      const accept = (params as { accept?: string })?.accept;
-      return pickFile(accept);
+      const p = (params as { accept?: string; multiple?: boolean; directory?: boolean }) ?? {};
+      // Without `multiple` the answer is the single file (or null), as it always was.
+      return p.multiple || p.directory ? pickFiles(p.accept, !!p.directory) : pickFile(p.accept);
     },
 
     // ── Tier 1: file.write — user-confirmed save ──
     "file.write": (params) => {
       const p = (params as { bytes?: Uint8Array | string; suggestedName?: string }) ?? {};
       return saveFile(p.bytes ?? new Uint8Array(), p.suggestedName ?? "download.bin");
+    },
+
+    // ── Tier 1: clipboard.write — write-only, on the user's click ──
+    // The plugin's sandboxed iframe can't reach the clipboard itself; the host
+    // writes it (the click's user activation reaches ancestor frames). Only PNG
+    // images and plain text; nothing is ever read back.
+    "clipboard.write": async (params) => {
+      // The install screen promises "only when you click". Engines without
+      // userActivation make their own gesture check in navigator.clipboard.
+      if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error("clipboard.write only works right after a click");
+      const p = (params as { bytes?: Uint8Array; text?: string; type?: string }) ?? {};
+      if (typeof p.text === "string") {
+        await navigator.clipboard.writeText(p.text);
+        return undefined;
+      }
+      if (p.type !== "image/png" || !(p.bytes instanceof Uint8Array)) throw new Error("clipboard.write takes text or PNG bytes");
+      const blob = new Blob([new Uint8Array(p.bytes)], { type: "image/png" });
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      return undefined;
     },
 
     // ── Tier 1: storage — namespaced + quota'd ──
@@ -112,24 +132,28 @@ export function makeHandlers(manifest: PluginManifest, services: HostServices): 
   };
 }
 
-async function pickFile(accept?: string): Promise<{ name: string; bytes: Uint8Array } | null> {
+type Picked = { name: string; bytes: Uint8Array; path?: string };
+
+/** Open the native picker. `null` = cancelled; otherwise the chosen files. */
+function pickInput(accept: string | undefined, multiple: boolean, directory: boolean): Promise<File[] | null> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    if (accept) input.accept = accept;
+    // The folder dialog can't filter; pickFiles applies `accept` afterwards.
+    if (accept && !directory) input.accept = accept;
+    if (multiple || directory) input.multiple = true;
+    if (directory) (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
     input.style.display = "none";
     let settled = false;
-    const finish = (value: { name: string; bytes: Uint8Array } | null) => {
+    const finish = (value: File[] | null) => {
       if (settled) return;
       settled = true;
       if (input.parentNode) input.parentNode.removeChild(input);
       resolve(value);
     };
-    input.addEventListener("change", async () => {
-      const file = input.files?.[0];
-      if (!file) return finish(null);
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      finish({ name: file.name, bytes });
+    input.addEventListener("change", () => {
+      const files = Array.from(input.files ?? []);
+      finish(files.length ? files : null);
     });
     // Modern browsers (incl. the WebView2 the desktop app uses) fire `cancel` on
     // the file input when the dialog is dismissed — a reliable signal that does
@@ -138,6 +162,38 @@ async function pickFile(accept?: string): Promise<{ name: string; bytes: Uint8Ar
     document.body.appendChild(input);
     input.click();
   });
+}
+
+export async function pickFile(accept?: string): Promise<Picked | null> {
+  const files = await pickInput(accept, false, false);
+  const file = files?.[0];
+  if (!file) return null;
+  return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+}
+
+/** Most a plugin can be handed in one go: past this the bytes would not fit in the webview. */
+const MAX_PICK_BYTES = 500 * 1024 * 1024;
+
+/** Does the name end in one of the extensions in `accept` (".csv,.mat")? True when it lists none. */
+function accepted(name: string, accept?: string): boolean {
+  const exts = (accept ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s.startsWith("."));
+  return !exts.length || exts.some((x) => name.toLowerCase().endsWith(x));
+}
+
+/** Several files, or a whole directory: each result carries its relative `path` for directory picks.
+ *  In a directory only files matching `accept` are read, so a plugin never gets the rest of the folder. */
+export async function pickFiles(accept?: string, directory = false): Promise<Picked[]> {
+  const picked = await pickInput(accept, true, directory);
+  if (!picked) return [];
+  const files = directory ? picked.filter((f) => accepted(f.name, accept)) : picked;
+  const total = files.reduce((n, f) => n + f.size, 0);
+  if (total > MAX_PICK_BYTES) throw new Error(`Those files come to ${Math.round(total / 1048576).toLocaleString()} MB. Pick up to 500 MB at a time.`);
+  const out: Picked[] = [];
+  for (const file of files) {
+    const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+    out.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), path: rel || undefined });
+  }
+  return out;
 }
 
 /**

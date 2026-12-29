@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "noUncheckedIndexedAccess": false, "types": ["vite/client"] },
+  "include": ["src", "tests"],
+  "exclude": ["src/later"]
+}

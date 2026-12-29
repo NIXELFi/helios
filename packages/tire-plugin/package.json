@@ -1,0 +1,30 @@
+{
+  "name": "@helios/tire-plugin",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Tire Lab — sandboxed Helios marketplace plugin for viewing, creating and fitting Pacejka tire models from TTC / CSV data. Versioned independently of Helios.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@helios/plugin-sdk": "workspace:*",
+    "@helios/tire-core": "workspace:*",
+    "@tabler/icons-react": "^3.17.0",
+    "fflate": "^0.8.3",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "typescript": "^5.4.0",
+    "vite": "^5.4.0",
+    "vite-plugin-singlefile": "^2.0.0",
+    "vitest": "^2.0.0"
+  }
+}

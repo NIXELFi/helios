@@ -58,7 +58,7 @@ function Head({ s, item, children, onClose }: { s: Session | null; item: Item | 
       {item && <PluginMini item={item} size={16} />}
       <span className="nx-b6 nx-cut">{s?.name ?? item?.name} <span className="nx-q nx-store-v">{version}</span></span>
       {s?.preview && <span className="nx-b5 nx-store-tagp" data-tip="A build you are reviewing. Nobody else can install it until it is approved.">Not approved</span>}
-      <span className="nx-q nx-cut nx-store-from">{item?.bundled ? "Comes with Helios. Placeholder engine curve" : item?.team ? `Plugin from ${item.team}` : "Plugin"}</span>
+      <span className="nx-q nx-cut nx-store-from">{item?.bundled ? ["Comes with Helios", item.bundled.note].filter(Boolean).join(". ") : item?.team ? `Plugin from ${item.team}` : "Plugin"}</span>
       <span className="nx-store-tools">
         {children}
         <ToolButton icon={IconX} label="Close it" onClick={onClose} />

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { IconCheck, IconFileDownload, IconFileImport, IconSettings, IconTerminal2, IconWall, type TablerIcon } from "@tabler/icons-react";
+import { IconCheck, IconClipboard, IconFileDownload, IconFileImport, IconSettings, IconTerminal2, IconWall, type TablerIcon } from "@tabler/icons-react";
 import { permissionDiff } from "../../modules/marketplace/publish/permissionDiff";
 import { useInstall, useUninstall } from "../../modules/marketplace/data/useMarketplace";
 import { Button, Checkbox, ConfirmDialog, Icon, Mark, Sheet, buttonOrder } from "../kit";
@@ -7,7 +7,7 @@ import { useBusy } from "../shell";
 import { permWords, say, type Item } from "./model";
 import { closeSession, useMarket } from "./store";
 
-const ICON: Record<string, TablerIcon> = { "file.read": IconFileImport, "file.write": IconFileDownload, storage: IconSettings, "engine:matlab": IconTerminal2 };
+const ICON: Record<string, TablerIcon> = { "file.read": IconFileImport, "file.write": IconFileDownload, "clipboard.write": IconClipboard, storage: IconSettings, "engine:matlab": IconTerminal2 };
 
 /** What a plugin may do, in words. `fresh` marks what it did not have before. */
 export function Permissions({ keys, fresh, detail }: { keys: readonly string[]; fresh?: readonly string[]; detail?: boolean }) {

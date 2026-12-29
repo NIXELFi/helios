@@ -27,6 +27,12 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.14.0] - 2026-12-29
+
+### Added
+- **Tire Lab**: a new marketplace add-on for Vehicle Dynamics that turns tire test data into tire models (Pacejka MF5.2, MF6.1 and MF6.2). Import TTC `.dat` and `.mat` runs, CSV files and `.tir` models; clip, bin, combine and split runs; and fit the coefficients step by step, with the error of each step shown in newtons beside R². Plot models over the test data as curves, heat maps, contours or 3D surfaces, compare tires side by side, and export `.tir` files, plots and a report. Projects save to one file, and every change can be undone.
+- **Marketplace add-ons can open several files at once, or the files they need from a folder you pick, and copy a picture or text to the clipboard.** Copying is a new permission that Helios lists before you install. An add-on can never read the clipboard.
+
 ## [6.13.0] - 2026-12-22
 
 ### Added
