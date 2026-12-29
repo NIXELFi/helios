@@ -27,6 +27,9 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Logs: switching to a run without the channel you had open no longer breaks the details panel.** It says the channel is not in this run.
+
 ## [6.14.0] - 2026-12-29
 
 ### Added

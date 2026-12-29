@@ -8,7 +8,7 @@ const logsMounts = vi.fn();
 vi.mock("../../App", async () => {
   const { useEffect } = await import("react");
   return {
-    default: () => {
+    default: function LogsApp() {
       useEffect(() => { logsMounts(); }, []);
       return <div data-testid="logs-app">Logs app</div>;
     },
