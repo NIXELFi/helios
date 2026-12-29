@@ -76,7 +76,7 @@ export function Frame({ title, kind, center, commands, inspector, children }: { 
       {asking && (
         <Confirm
           title="Some test data isn't loaded"
-          body="It was too big to keep between sessions. Load it from the project's file before you save, or save a copy without it. Your edits are kept."
+          body="It was too big to keep between sessions. Load it from the project's file or import the test files again before you save, or save a copy without it. Your edits are kept."
           confirm="Load data…"
           extra={
             <Btn

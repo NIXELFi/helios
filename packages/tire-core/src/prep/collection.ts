@@ -253,7 +253,7 @@ function applyStep(ds: TireDataset, step: CollectionStep, srcKeys?: string[]): {
         const labels = binLabels(v, step.bins);
         const keepSet = step.keep ? new Set(step.keep) : null;
         if (!keepSet && !step.dropBetween) return { ds, bins };
-        return { ds: keepWhere(ds, (i) => labels[i] >= 0 && (!keepSet || keepSet.has(labels[i]))), bins };
+        return { ds: keepWhere(ds, (i) => (labels[i] < 0 ? !step.dropBetween : !keepSet || keepSet.has(labels[i]))), bins };
       }
       if (step.channel !== "FZ" && step.channel !== "IA" && step.channel !== "P" && step.channel !== "V") return { ds, note: "no bins set" };
       const x = ds.ch[step.channel];

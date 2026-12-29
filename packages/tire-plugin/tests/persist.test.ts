@@ -13,9 +13,11 @@ vi.mock("../src/host", () => ({
 }));
 
 import * as act from "../src/project/actions";
+import { writeCsv } from "@helios/tire-core";
+import { importMany } from "../src/project/bundle";
 import * as file from "../src/project/file";
 import { loadMissingData, newProject, openProject, restoreAutosave, saveCopyWithoutData, saveProject, scheduleAutosave } from "../src/project/persist";
-import { emptyProject, getProject, getUi, loadProject, undo } from "../src/project/store";
+import { emptyProject, getProject, getUi, loadProject, setNote, undo } from "../src/project/store";
 import { sample, tick } from "./helpers";
 
 const { decodeProject, encodeProject, missingData } = file;
@@ -147,7 +149,58 @@ describe("autosave", () => {
     newProject();
     await restoreAutosave();
     expect(missingData(getProject())).toBe(true);
-    expect(getUi().note?.text).toContain("Load missing data");
+    expect(getUi().note?.text).toContain("Import the same test files again");
+  });
+
+  const big = (k: number) => ({
+    source: `big${k}`, description: "", warnings: [],
+    columns: Array.from({ length: 20 }, (_, i) => ({ name: `c${i}`, unit: "", data: new Float64Array(60_000).map((_, j) => (j * 7919 + i + k) % 1013) })),
+  });
+
+  it("warns once when test data is left out, before it is lost, and keeps an import warning visible", async () => {
+    h.accept = true;
+    act.addDataset("big1.csv", big(1));
+    setNote("Check the units.", "warn");
+    await settle();
+    expect(getUi().note).toMatchObject({ tone: "warn", text: expect.stringMatching(/^Check the units\. This project's test data is too big.*Save the project before/) });
+    setNote(null);
+    await settle();
+    expect(getUi().note).toBeNull();
+    await saveProject();
+    setNote(null);
+    act.addDataset("big2.csv", big(2));
+    await settle();
+    expect(getUi().note?.text).toContain("The test data you added is too big");
+  });
+
+  it("stays quiet when the data is in the project's file", async () => {
+    h.accept = true;
+    act.addDataset("big3.csv", big(3));
+    await saveProject();
+    setNote(null);
+    act.editMeta({ owner: "x" });
+    await settle();
+    expect(getUi().note).toBeNull();
+  });
+
+  it("a project never saved gets its data back by importing the test file again", async () => {
+    loadProject(emptyProject("Never saved"), null);
+    const csv = new TextEncoder().encode(writeCsv(big(4)));
+    importMany([{ name: "big4.csv", bytes: csv }]);
+    const id = getProject().datasets[0].id;
+    act.newProcessed([id], "Built on it");
+    await settle();
+    await restoreAutosave();
+    expect(missingData(getProject())).toBe(true);
+    expect(getUi().note?.text).toContain("Import the same test files again");
+    importMany([{ name: "other.csv", bytes: csv }]);
+    expect(missingData(getProject())).toBe(true);
+    importMany([{ name: "big4.csv", bytes: csv }]);
+    expect(getUi().note).toMatchObject({ tone: "info", text: expect.stringContaining("Loaded the test data for big4 again") });
+    expect(getProject().datasets.map((d) => [d.id === id, d.raw.columns[0].data.length])).toEqual([[true, 60_000], [false, 60_000]]);
+    // With nothing missing, the same file is a new data set.
+    importMany([{ name: "big4.csv", bytes: csv }]);
+    expect(getProject().datasets.length).toBe(3);
   });
 
   it("says so when nothing can be kept", async () => {

@@ -279,7 +279,17 @@ function PointCount({ fitStep, def, model }: { fitStep: FitStep; def: StageDef; 
   if (!fitStep.collectionId) return <span className="nx-q">—</span>;
   if (!plan) return <span className="nx-q">0</span>;
   if (!plan.ok) return <Tag tone="warn" title={plan.reason}>none</Tag>;
-  return <span title={`${plan.levels.loads} loads · ${plan.levels.cambers} cambers · ${plan.levels.pressures} pressures`}>{plan.indices.length.toLocaleString()}</span>;
+  return (
+    <span title={`${plan.levels.loads} loads · ${plan.levels.cambers} cambers · ${plan.levels.pressures} pressures`}>
+      {plan.indices.length.toLocaleString()}
+      {plan.note && (
+        <>
+          {" "}
+          <Tag tone="warn" title={plan.note}>{plan.levels.pressures} pressures mixed</Tag>
+        </>
+      )}
+    </span>
+  );
 }
 
 function ResultCell({ r, skipped, running, queued }: { r?: FitStepResult; skipped?: string; running: boolean; queued: boolean }) {

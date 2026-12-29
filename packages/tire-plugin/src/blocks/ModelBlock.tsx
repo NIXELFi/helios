@@ -6,6 +6,7 @@ import {
   deriveNominals,
   GROUP_LABEL,
   plausibility,
+  resolve,
   VARIANT_FITTYP,
   VARIANT_LABEL,
   writeTir,
@@ -14,7 +15,8 @@ import {
   type MfVariant,
   type TireModel,
 } from "@helios/tire-core";
-import { toast, writeFile } from "../host";
+import { toast } from "../host";
+import { exportFile } from "../lib/exportFile";
 import { fmt, slug } from "../lib/format";
 import { Btn, Check, cx, Empty, Facts, Icon, NumField, Popup, Sec, Tag, Tb } from "../nx/kit";
 import { duplicateItem, editMeta, newFit, setCoeffs, setVariant } from "../project/actions";
@@ -41,8 +43,7 @@ export function ModelBlock({ id }: { id: string }) {
   const info = sel ? COEFF_BY_NAME.get(sel) : undefined;
 
   const exportTir = async () => {
-    const text = writeTir(m, { note: item.notes || undefined });
-    if (await writeFile(text, `${slug(item.name)}.tir`)) {
+    if (await exportFile(`${slug(item.name)}.tir`, () => writeTir(m, { note: item.notes || undefined }))) {
       logOnly({ kind: "export", item: refOf("model", item), summary: `Exported model “${item.name}” as ${slug(item.name)}.tir` });
       toast("Saved .tir");
     }
@@ -144,6 +145,7 @@ function flaggedCount(m: TireModel): number {
 
 export function CoeffTable({ item, rows, sel, onSel }: { item: ModelItem; rows: CoeffInfo[]; sel: string | null; onSel: (n: string) => void }) {
   const m = item.model;
+  const used = useMemo(() => resolve(m).c, [m]);
   return (
     <table className="tl-table">
       <thead>
@@ -167,16 +169,16 @@ export function CoeffTable({ item, rows, sel, onSel }: { item: ModelItem; rows: 
               </td>
               <td className="tl-end" onClick={(e) => e.stopPropagation()}>
                 <NumField
-                  value={set ? v : c.def}
+                  value={set ? v : used[c.name]}
                   dim={!set}
                   width={104}
-                  title={set ? undefined : `Not set: the default ${c.def} applies`}
+                  title={set ? undefined : `Not set: the model uses ${fmt(used[c.name], 6)}`}
                   onCommit={(nv) => nv !== null && setCoeffs(item.id, { [c.name]: nv })}
                 />
               </td>
               <td className="nx-q tl-small">{c.unit}</td>
               <td>
-                <RangeBar info={c} value={set ? v : c.def} />
+                <RangeBar info={c} value={set ? v : used[c.name]} />
               </td>
               <td className="nx-q tl-small">{c.desc}</td>
             </tr>
@@ -220,7 +222,7 @@ function CoeffInfoSec({ info, model }: { info: CoeffInfo; model: TireModel }) {
       </p>
       <Facts
         rows={[
-          ["Value", v === undefined ? `not set (default ${fmt(info.def)})` : `${fmt(v, 6)} ${info.unit}`],
+          ["Value", v === undefined ? `not set (the model uses ${fmt(resolve(model).c[info.name], 6)})` : `${fmt(v, 6)} ${info.unit}`],
           ["Typical", info.typical ? `${info.absTypical ? "|x| " : ""}${fmt(info.typical[0])} … ${fmt(info.typical[1])}` : "—"],
           ["Hard limits", info.hard ? `${fmt(info.hard[0])} … ${fmt(info.hard[1])}` : "—"],
           ["Section", info.section],

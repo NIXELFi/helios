@@ -6,7 +6,8 @@ import { setExportLight, useExportLight, withExportInk } from "../charts/theme";
 import { PlotCanvas } from "../charts/PlotCanvas";
 import { DASH_PATTERN, LEGEND_POS, type Band, type ChartView, type DashStyle, type LegendPos } from "../charts/plotSpec";
 import { AddButton, FixedSection, TiresSection, VariationsSection, type Edit } from "./PlotVary";
-import { copyPng as copyImage, toast, writeFile } from "../host";
+import { copyPng as copyImage, toast } from "../host";
+import { exportFile } from "../lib/exportFile";
 import { defaultRange, INPUT_IDS, quantity, QUANTITIES } from "../lib/customPlot";
 import { slug } from "../lib/format";
 import { buildPlot, defaultCustom, plotCsv, rawPlot, stylable, variations, type PlotView } from "../lib/plotSeries";
@@ -62,8 +63,7 @@ export function PlotBlock({ id }: { id: string }) {
   const savePng = async () => {
     const s = size();
     if (!s || !spec) return;
-    const bytes = await withExportInk(s.el, (el) => chartPng(spec, el, { view: zoom, camera, w: s.w, h: s.h, scale: 2 }));
-    if (await writeFile(bytes, `${slug(plot.name)}.png`)) {
+    if (await exportFile(`${slug(plot.name)}.png`, () => withExportInk(s.el, (el) => chartPng(spec, el, { view: zoom, camera, w: s.w, h: s.h, scale: 2 })))) {
       logOnly({ kind: "export", item: refOf("plot", plot), summary: `Exported plot “${plot.name}” as PNG` });
       toast("Saved PNG");
     }
@@ -75,7 +75,7 @@ export function PlotBlock({ id }: { id: string }) {
     else toast("Couldn't copy here — use Save PNG", "warn");
   };
   const exportCsv = async () => {
-    if (await writeFile(plotCsv(view), `${slug(plot.name)}.csv`)) {
+    if (await exportFile(`${slug(plot.name)}.csv`, () => plotCsv(view))) {
       logOnly({ kind: "export", item: refOf("plot", plot), summary: `Exported plot “${plot.name}” data as CSV` });
       toast("Saved CSV");
     }

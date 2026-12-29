@@ -77,13 +77,17 @@ export interface TireDataset {
   n: number;
   ch: Partial<Record<ChannelId, Float64Array>>;
   warnings: string[];
-  /** Raw columns NOT used by the mapping, in file units, keyed by raw column name; same length n, rows aligned with ch. */
+  /** Raw columns NOT used by the mapping, in file units, keyed by `extraRef(raw column name)`; same length n, rows aligned with ch. */
   extra?: Record<string, Float64Array>;
   /** 0-based row in the source file for each sample (rows dropped for NaN are skipped). */
   row?: Int32Array;
   /** Set by applyCollection: which source dataset each sample came from and its position in it. */
   origin?: { src: Uint16Array; pos: Int32Array };
 }
+
+/** How an unmapped raw column is referred to. One named like a channel ("P") gets a prefix: its values are in
+ *  the file's units, and the plain name means the mapped channel. */
+export const extraRef = (column: string): string => (column in CHANNEL_DEF ? `raw ${column}` : column);
 
 /** Split a header like "SA (deg)", "Fz_N", "FY [lb]" into name + unit. */
 export function splitHeaderUnit(header: string): { name: string; unit: string } {
@@ -104,7 +108,7 @@ export function autoMap(raw: RawTable): Mapping {
       if (used.has(c.name)) return false;
       const { name } = splitHeaderUnit(c.name);
       const n = name.toLowerCase().replace(/[_\s]+/g, " ").trim();
-      return n === def.id.toLowerCase() || def.aliases.includes(n);
+      return n === def.id.toLowerCase() || def.aliases.some((a) => a.replace(/_/g, " ") === n);
     });
     if (!hit) continue;
     used.add(hit.name);
@@ -180,7 +184,7 @@ export function buildDataset(raw: RawTable, map: Mapping, convention: SignConven
 
   const mapped = new Set(Object.values(map).filter(Boolean).map((m) => m!.column));
   let extra: Record<string, Float64Array> = {};
-  for (const c of raw.columns) if (!mapped.has(c.name)) extra[c.name] = c.data;
+  for (const c of raw.columns) if (!mapped.has(c.name)) extra[extraRef(c.name)] = c.data;
   let row: Int32Array = new Int32Array(n);
   for (let i = 0; i < n; i++) row[i] = i;
 
@@ -266,7 +270,23 @@ function pick64(v: Float64Array, idx: ArrayLike<number>): Float64Array {
   return out;
 }
 
-/** Concatenate datasets (channels missing in any input are dropped). `renumber` makes the result one
+/** Read as 0 when a run on its own doesn't have them, so also when it is appended to runs that do. */
+const ZERO_WHEN_MISSING: ReadonlySet<ChannelId> = new Set(["SL", "IA"]);
+
+/** What appending these runs does to channels that only some of them have. */
+export function combineWarnings(list: TireDataset[]): string[] {
+  const out: string[] = [];
+  for (const def of CHANNEL_DEFS) {
+    const lack = list.filter((d) => !d.ch[def.id]).map((d) => d.name);
+    if (!lack.length || lack.length === list.length) continue;
+    const who = lack.slice(0, 3).join(", ") + (lack.length > 3 ? ` and ${lack.length - 3} more` : "");
+    out.push(ZERO_WHEN_MISSING.has(def.id) ? `${def.label} (${def.id}) isn't in ${who}, so it is read as 0 there.` : `${def.label} (${def.id}) is left out, because it isn't in ${who}.`);
+  }
+  return out;
+}
+
+/** Concatenate datasets. Slip ratio and camber missing in some inputs are 0 there; other channels missing in
+ *  any input are dropped, with a warning. `renumber` makes the result one
  *  continuous run: row 0…n−1, ET continuous from 0 (each source starts one median dt after the previous
  *  one ends), origin src all 0 / pos 0…n−1. */
 export function concatDatasets(list: TireDataset[], name = "Combined", opts?: { renumber?: boolean }): TireDataset {
@@ -313,19 +333,20 @@ function renumberDataset(ds: TireDataset, list: TireDataset[]): TireDataset {
 
 function concatRaw(list: TireDataset[], name: string): TireDataset {
   if (list.length === 1) return { ...list[0], name };
-  const ids = (Object.keys(list[0]?.ch ?? {}) as ChannelId[]).filter((id) => list.every((d) => d.ch[id]));
+  const ids = CHANNEL_DEFS.map((d) => d.id).filter((id) => list.length > 0 && (list.every((d) => d.ch[id]) || (ZERO_WHEN_MISSING.has(id) && list.some((d) => d.ch[id]))));
   const n = list.reduce((s, d) => s + d.n, 0);
   const ch: Partial<Record<ChannelId, Float64Array>> = {};
   for (const id of ids) {
     const out = new Float64Array(n);
     let o = 0;
     for (const d of list) {
-      out.set(d.ch[id]!.subarray(0, d.n), o);
+      const src = d.ch[id];
+      if (src) out.set(src.subarray(0, d.n), o);
       o += d.n;
     }
     ch[id] = out;
   }
-  const out: TireDataset = { name, source: list.map((d) => d.source).join(" + "), n, ch, warnings: list.flatMap((d) => d.warnings) };
+  const out: TireDataset = { name, source: list.map((d) => d.source).join(" + "), n, ch, warnings: [...new Set([...combineWarnings(list), ...list.flatMap((d) => d.warnings)])] };
   if (list.length && list.every((d) => d.extra)) {
     const names = Object.keys(list[0].extra!).filter((k) => list.every((d) => d.extra![k]));
     const extra: Record<string, Float64Array> = {};

@@ -445,7 +445,9 @@ export function setCoeffs(id: string, values: Record<string, number>): void {
 export function setVariant(id: string, variant: MfVariant): void {
   const it = findItem(getProject(), "model", id);
   if (!it || it.model.variant === variant) return;
-  replaceModel(id, { ...it.model, variant }, { summary: `Changed model “${it.name}” to ${VARIANT_LABEL[variant]}` });
+  // The imported file's format name belongs to the variant it had.
+  const { PROPERTY_FILE_FORMAT: _old, ...strings } = it.model.strings;
+  replaceModel(id, { ...it.model, variant, strings }, { summary: `Changed model “${it.name}” to ${VARIANT_LABEL[variant]}` });
 }
 
 // ── fits ───────────────────────────────────────────────────────────────────

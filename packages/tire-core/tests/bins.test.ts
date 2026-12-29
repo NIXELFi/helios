@@ -78,7 +78,7 @@ describe("bins", () => {
     const gap = mk(10, (i) => (i < 5 ? 100 : 350));
     expect(applyCollection([gap], [step({ bins, keep: null })]).ds.n).toBe(5);
     expect(applyCollection([gap], [step({ bins, keep: null, dropBetween: false })]).ds.n).toBe(10);
-    expect(applyCollection([gap], [step({ bins, keep: [0], dropBetween: false })]).ds.n).toBe(5);
+    expect(applyCollection([gap], [step({ bins, keep: [0], dropBetween: false })]).ds.n).toBe(10);
     const r = applyCollection([d], [step({ bins, keep: [1] })]).reports[0];
     expect(r.bins).toEqual(binStats(d.ch.FZ!, bins, d.ch.ET));
     expect(applyCollection([d], [step({ bins: [] })]).reports[0].note).toBe("no bins set");

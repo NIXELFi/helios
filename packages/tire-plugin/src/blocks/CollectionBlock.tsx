@@ -24,7 +24,8 @@ import {
 import type { TraceLimit } from "../charts/TimePlot";
 import { DEG, displayUnit, fmt, fromDisplay, levelText, slug, toDisplay } from "../lib/format";
 import { Btn, Check, Cmd, Empty, Facts, Icon, NumField, Popup, Sec, Seg, Switch, Tb } from "../nx/kit";
-import { toast, writeFile } from "../host";
+import { toast } from "../host";
+import { exportFile } from "../lib/exportFile";
 import {
   applyQueued,
   commitStep,
@@ -220,7 +221,7 @@ function Editor({ coll }: { coll: CollectionItem }) {
       return { name: ref, unit: units[ref] ?? "", data: raw };
     });
     const name = `${slug(coll.name)}.csv`;
-    if (await writeFile(writeCsv({ source: coll.name, description: "", columns, warnings: [] }), name)) {
+    if (await exportFile(name, () => writeCsv({ source: coll.name, description: "", columns, warnings: [] }))) {
       logOnly({ kind: "export", item: refOf("collection", coll), summary: `Exported processed data set “${coll.name}” as ${name}` });
     }
   };
@@ -382,6 +383,15 @@ function Editor({ coll }: { coll: CollectionItem }) {
       inspector={
         <ItemInspector kind="collection" item={coll}>
           <SourcesSection p={p} coll={coll} />
+          {input && input.warnings.length > 0 && (
+            <Sec title="Warnings" fold="proc.warnings" defaultOpen summary={input.warnings.length}>
+              <ul className="tl-block tl-small tl-warnc">
+                {input.warnings.slice(0, 8).map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </Sec>
+          )}
           <HistorySection
             coll={coll}
             k={k}

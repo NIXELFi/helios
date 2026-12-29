@@ -13,6 +13,7 @@
 // model uses; the writer always emits SI.
 
 import { COEFFS, COEFF_BY_NAME, usedBy } from "../coeffs/registry";
+import { keepsDefault, resolve } from "../model/mf";
 import { VARIANT_FITTYP, variantFromFittyp, type MfVariant, type TireModel } from "../model/types";
 
 export interface TirEntry {
@@ -64,6 +65,11 @@ function splitComment(line: string): [string, string] {
     else if (ch === "$") return [line.slice(0, i), line.slice(i + 1).trim()];
   }
   return [line, ""];
+}
+
+function variantFromFormat(format: string | undefined): MfVariant | null {
+  const f = (format ?? "").toUpperCase();
+  return f.includes("62") ? "mf62" : f.includes("61") ? "mf61" : f.includes("PAC2002") || f.includes("52") ? "mf52" : null;
 }
 
 /** Parse .tir text into a model. Throws only if the text has no recognisable
@@ -142,8 +148,7 @@ export function parseTir(text: string, name = "Imported tire"): TirParseResult {
 
   let variant = variantFromFittyp(coeffs.FITTYP);
   if (!variant) {
-    const fmt = (strings.PROPERTY_FILE_FORMAT ?? "").toUpperCase();
-    variant = fmt.includes("62") ? "mf62" : fmt.includes("61") ? "mf61" : fmt.includes("PAC2002") || fmt.includes("52") ? "mf52" : null;
+    variant = variantFromFormat(strings.PROPERTY_FILE_FORMAT);
     if (!variant) {
       variant = "PPY1" in coeffs || "PKY4" in coeffs ? "mf61" : "mf52";
       warnings.push(`FITTYP ${coeffs.FITTYP ?? "missing"} not recognised — treated as ${variant === "mf61" ? "MF6.1" : "MF5.2"}.`);
@@ -173,6 +178,9 @@ const SECTION_ORDER = [
   "ROLLING_COEFFICIENTS",
   "ALIGNING_COEFFICIENTS",
 ];
+
+/** Not read by the equations: a missing one is left out rather than written with a made-up value. */
+const INFORMATIONAL = new Set(["WIDTH", "RIM_RADIUS", "ASPECT_RATIO", "VERTICAL_DAMPING"]);
 
 const fmtNum = (v: number): string => String(v);
 
@@ -213,17 +221,24 @@ export function writeTir(model: TireModel, opts: WriteTirOptions = {}): string {
   };
   push("MODEL", line("FITTYP", String(VARIANT_FITTYP[variant]), "Magic Formula version number"));
   const fmt = variant === "mf52" ? "PAC2002" : variant === "mf61" ? "MF_61" : "MF_62";
-  push("MODEL", line("PROPERTY_FILE_FORMAT", `'${model.strings.PROPERTY_FILE_FORMAT ?? fmt}'`, ""));
+  // An imported file's own format name is kept unless it names another variant than this model now is.
+  const named = model.strings.PROPERTY_FILE_FORMAT;
+  push("MODEL", line("PROPERTY_FILE_FORMAT", `'${named && [null, variant].includes(variantFromFormat(named)) ? named : fmt}'`, ""));
   for (const [k, v] of Object.entries(model.strings)) {
     if (k.includes(".") || k === "PROPERTY_FILE_FORMAT") continue;
     push("MODEL", line(k, `'${v}'`, ""));
   }
 
   const written = new Set<string>();
+  const used = resolve(model).c;
   for (const info of COEFFS) {
     const v = model.coeffs[info.name];
-    if (v === undefined) continue;
     if (onlyUsed && !usedBy(info, variant)) continue;
+    if (v === undefined) {
+      // Other programs read a missing entry as 0, so write any default the model is evaluated with here.
+      if (usedBy(info, variant) && keepsDefault(info.name) && used[info.name] !== 0 && !INFORMATIONAL.has(info.name)) push(info.section, line(info.name, fmtNum(used[info.name]), "not set in the model: Tire Lab's default"));
+      continue;
+    }
     push(info.section, line(info.name, fmtNum(v), info.desc.split(".")[0] ?? ""));
     written.add(info.name);
   }

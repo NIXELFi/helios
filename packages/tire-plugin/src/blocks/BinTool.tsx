@@ -137,9 +137,9 @@ export function BinTool({
   );
 
   const idx = useMemo(() => [...selected].filter((i) => i < bins.length).sort((a, b) => a - b), [selected, bins.length]);
-  const makeStep = (keep: number[], from: Bin[], id: string): LevelsStep => ({ id, kind: "levels", enabled: true, channel, bins: from.map((b) => ({ lo: b.lo, hi: b.hi })), keep, dropBetween: drop });
+  const makeStep = (keep: number[], from: Bin[], id: string, dropBetween: boolean): LevelsStep => ({ id, kind: "levels", enabled: true, channel, bins: from.map((b) => ({ lo: b.lo, hi: b.hi })), keep, dropBetween });
   const step = useMemo<LevelsStep | null>(
-    () => (legacy || !idx.length ? null : makeStep(idx, bins, idRef.current)),
+    () => (legacy || !idx.length ? null : makeStep(idx, bins, idRef.current, drop)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [legacy, idx, bins, channel, drop],
   );
@@ -164,15 +164,16 @@ export function BinTool({
 
   const suffix = unit ? ` ${unit}` : "";
   const binName = (b: Bin) => `${name} · ${channel} ${fmt(toD(b.lo), 4)}…${fmt(toD(b.hi), 4)}${suffix}`;
+  // New sets hold only their own bins: samples outside every bin would otherwise land in each of them.
   const perBin = () =>
     onSplit(
-      idx.map((i) => ({ name: binName(bins[i]), step: makeStep([0], [bins[i]], uid("st")) })),
+      idx.map((i) => ({ name: binName(bins[i]), step: makeStep([0], [bins[i]], uid("st"), true) })),
       `${name} bins of ${channel}`,
     );
   const fromSelected = () => {
     const chosen = idx.map((i) => bins[i]);
     const nm = contiguous ? binName({ lo: chosen[0].lo, hi: chosen[chosen.length - 1].hi }) : `${name} · ${channel} ${chosen.length} bins`;
-    onSplit([{ name: nm, step: makeStep(chosen.map((_, i) => i), chosen, uid("st")) }], `${name} bins of ${channel}`);
+    onSplit([{ name: nm, step: makeStep(chosen.map((_, i) => i), chosen, uid("st"), true) }], `${name} bins of ${channel}`);
   };
 
   if (legacy) {

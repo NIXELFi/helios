@@ -30,35 +30,44 @@ function split(line: string, d: Delimiter): string[] {
 
 const isNum = (s: string): boolean => s !== "" && Number.isFinite(Number(s));
 
+/** Share of the filled-in cells that are numbers; blank cells say nothing either way. */
 function numericFraction(tokens: string[]): number {
-  if (tokens.length === 0) return 0;
-  return tokens.filter(isNum).length / tokens.length;
+  const filled = tokens.filter((t) => t !== "");
+  return filled.length ? filled.filter(isNum).length / filled.length : 0;
 }
+
+/** A row of data for a header of `width` cells: at least half filled in, nearly all of it numbers. */
+const isDataRow = (t: string[], width: number): boolean => t.length >= width - 1 && t.filter((x) => x !== "").length >= t.length / 2 && numericFraction(t) >= 0.8;
 
 export interface DelimitedOptions {
   delimiter?: Delimiter;
   /** Force the header row index (0-based); auto when omitted. */
   headerRow?: number;
+  /** The text is exactly what `writeCsv` wrote: names on the first line, a row on every other one, nothing to guess. */
+  exact?: boolean;
 }
 
 export function readDelimited(text: string, source = "data", opts: DelimitedOptions = {}): RawTable {
   const warnings: string[] = [];
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
-  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-  if (lines.length < 2) throw new Error("The file has fewer than two lines — nothing to read.");
-  const d = opts.delimiter ?? detectDelimiter(lines);
+  // In an exact file an empty line is a row (of one blank column); only the last line break ends the file.
+  if (opts.exact) {
+    if (lines[lines.length - 1] === "") lines.pop();
+  } else while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  if (lines.length < (opts.exact ? 1 : 2)) throw new Error("The file has fewer than two lines — nothing to read.");
+  const d = opts.exact ? "," : (opts.delimiter ?? detectDelimiter(lines));
 
   // Header: first line with ≥ 2 tokens, < 50 % numeric, followed (within two
   // lines — a units row may sit between) by a ≥ 80 % numeric row of the same
   // width.
-  let header = opts.headerRow ?? -1;
+  let header = opts.exact ? 0 : (opts.headerRow ?? -1);
   if (header < 0) {
     for (let i = 0; i < Math.min(lines.length - 1, 60); i++) {
       const t = split(lines[i], d);
       if (t.length < 2 || numericFraction(t) >= 0.5) continue;
       const next1 = split(lines[i + 1] ?? "", d);
       const next2 = split(lines[i + 2] ?? "", d);
-      if ((next1.length >= t.length - 1 && numericFraction(next1) >= 0.8) || (next2.length >= t.length - 1 && numericFraction(next2) >= 0.8)) {
+      if (isDataRow(next1, t.length) || isDataRow(next2, t.length)) {
         header = i;
         break;
       }
@@ -70,7 +79,7 @@ export function readDelimited(text: string, source = "data", opts: DelimitedOpti
   let dataStart = header + 1;
   let units: string[] = names.map(() => "");
   const maybeUnits = split(lines[dataStart] ?? "", d);
-  if (numericFraction(maybeUnits) < 0.5) {
+  if (!opts.exact && numericFraction(maybeUnits) < 0.5) {
     units = names.map((_, i) => maybeUnits[i] ?? "");
     dataStart++;
   } else {
@@ -98,7 +107,7 @@ export function readDelimited(text: string, source = "data", opts: DelimitedOpti
   let r = 0;
   for (let i = dataStart; i < lines.length; i++) {
     const line = lines[i];
-    if (!line.trim()) continue;
+    if (!line.trim() && !opts.exact) continue;
     const t = split(line, d);
     let rowBad = false;
     for (let c = 0; c < cols.length; c++) {

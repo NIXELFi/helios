@@ -253,6 +253,23 @@ function nearIdx(c: Coll, k: Combo, tol: number, slip?: (i: number) => boolean):
   return idx;
 }
 
+/** With no pressure picked, curves run at the model's own pressure, so test data is held to it too. Gives the
+ *  pressure (kPa) to hold a source to, or null when that isn't possible, and says so in `notes`. */
+function ownPressure(models: ModelItem[], srcs: Coll[], tol: number, notes: string[]): (c: Coll) => number | null {
+  const ps = models.filter((m) => m.model.variant !== "mf52").map((m) => resolve(m.model).c.INFLPRES);
+  const some = srcs.filter((c) => c.ds.ch.P);
+  if (!ps.length || !some.length) return () => null;
+  if (Math.max(...ps) - Math.min(...ps) > 3000) {
+    notes.push("These tires have different nominal pressures, so test data is shown at every pressure");
+    return () => null;
+  }
+  const near = (x: number) => Math.abs(x - ps[0]) <= Math.max(tol * ps[0], 3000);
+  const held = new Set(some.filter((c) => c.ds.ch.P!.some(near)));
+  const other = some.filter((c) => !held.has(c));
+  if (other.length) notes.push(`${other.map((c) => c.name).join(", ")}: no test data at the curves' ${Math.round(ps[0] / 1000)} kPa, so it is shown at the pressures it has`);
+  return (c) => (held.has(c) ? ps[0] / 1000 : null);
+}
+
 /** Slip condition of an α / κ sweep at the plot's other slip. */
 function slipTest(plot: PlotItem, c: Coll, tol: number): ((i: number) => boolean) | undefined {
   if (plot.kind === "fy-fx") return undefined;
@@ -423,8 +440,9 @@ function construct(p: TireProject, plot: PlotItem): Built {
       const pts: MeshPoints[] = [];
       if (showData) {
         const zCh: ChannelId = out === "Fy" ? "FY" : "MZ";
-        const k: Combo = { ia, p: pk !== undefined ? pk : null, label: "", key: "all" };
+        const own = pk === undefined ? ownPressure([m], srcs, tol, notes) : () => null;
         srcs.forEach((s, si) => {
+          const k: Combo = { ia, p: pk ?? own(s), label: "", key: "all" };
           const { SA, FZ } = s.ds.ch;
           const Z = s.ds.ch[zCh];
           if (!SA || !FZ || !Z) return;
@@ -443,7 +461,7 @@ function construct(p: TireProject, plot: PlotItem): Built {
           if (x.length) pts.push({ label: s.name, color: cc(si), x, y, z });
         });
       }
-      return chartOf([], "slip angle α (°)", "Fz (N)", [], { mesh: { ...c, zLabel: out === "Fy" ? "Fy (N)" : "Mz (N·m)", colormap: "diverging", style: plot.meshStyle ?? "mesh", points: pts.length ? pts : undefined } });
+      return chartOf([], "slip angle α (°)", "Fz (N)", notes, { mesh: { ...c, zLabel: out === "Fy" ? "Fy (N)" : "Mz (N·m)", colormap: "diverging", style: plot.meshStyle ?? "mesh", points: pts.length ? pts : undefined } });
     }
     return chartOf([], "slip angle α (°)", "Fz (N)", [], { heat: { ...c, zLabel: plot.carpetOut === "Fy" ? "Fy (N)" : "Mz (N·m)", colormap: "diverging", contours: 0 } });
   }
@@ -453,6 +471,8 @@ function construct(p: TireProject, plot: PlotItem): Built {
   if (total > combos.length) notes.push(`Showing ${combos.length} of ${total} curves`);
   // Pressure passed to the model: only when it is a curve variable with a value.
   const pres = (cb: Combo) => (cb.p !== null && !pressureLocked(p, plot) ? cb.p * 1000 : undefined);
+  const own = showData && combos.some((cb) => cb.p === null) ? ownPressure(models, srcs, tol, notes) : () => null;
+  const atOwn = (c: Coll, cb: Combo): Combo => (cb.p === null ? { ...cb, p: own(c) } : cb);
   const curveLabel = (cb: Combo, m: ModelItem) => (one ? cb.label || m.name : [m.name, cb.label].filter(Boolean).join(" · "));
 
   switch (plot.kind) {
@@ -466,7 +486,7 @@ function construct(p: TireProject, plot: PlotItem): Built {
       combos.forEach((cb, ci) => {
         if (showData)
           srcs.forEach((c, si) => {
-            const d = points(c, nearIdx(c, cb, tol, slipTest(plot, c, tol)), lat ? "SA" : "SL", yCh);
+            const d = points(c, nearIdx(c, atOwn(c, cb), tol, slipTest(plot, c, tol)), lat ? "SA" : "SL", yCh);
             if (d.x.length) dataSeries.push({ key: dataKey(c, cb), colorFrom: from(cb), label: dataLabel(cb, c), legend: dataLegend(c), ...d, mode: "points", color: dcol(cb, c), alpha: one ? 0.35 : 0.3, noLegend: ci > 0 });
           });
         models.forEach((m) => {
@@ -481,7 +501,7 @@ function construct(p: TireProject, plot: PlotItem): Built {
       combos.forEach((cb, ci) => {
         if (showData)
           srcs.forEach((c, si) => {
-            const d = points(c, nearIdx(c, cb, tol), "FX", "FY");
+            const d = points(c, nearIdx(c, atOwn(c, cb), tol), "FX", "FY");
             if (d.x.length) dataSeries.push({ key: dataKey(c, cb), colorFrom: from(cb), label: dataLabel(cb, c), legend: dataLegend(c), ...d, mode: "points", color: dcol(cb, c), alpha: one ? 0.35 : 0.3, noLegend: ci > 0 });
           });
         models.forEach((m) => {
@@ -513,7 +533,7 @@ function construct(p: TireProject, plot: PlotItem): Built {
                 ]
               : [{ what: stiff as "Kya" | "Kxk", tag: "", col: dcol(cb, c) }];
             for (const k of kinds) {
-              const d = derived(c, cb, tol, k.what);
+              const d = derived(c, atOwn(c, cb), tol, k.what);
               if (d.x.length)
                 dataSeries.push({ key: dataKey(c, cb, k.tag), colorFrom: from(cb, k.tag), label: dataLabel(cb, c, k.tag), legend: dataLegend(c, k.tag), ...d, mode: "points", color: k.col, alpha: 0.9, size: 4.5, noLegend: ci > 0 });
             }
@@ -605,6 +625,7 @@ function buildCustom(p: TireProject, plot: PlotItem): Built {
       const pts: MeshPoints[] = [];
       if (plot.showData !== false && srcs.length) {
         const zr = hasDataMapping(zq);
+        const own = xi === "P" || yi === "P" || held.P !== undefined ? () => null : ownPressure([m], srcs, tol, notes3);
         srcs.forEach((s, si) => {
           const X = dataReader(xi, s.ds);
           const Y = dataReader(yi, s.ds);
@@ -617,7 +638,7 @@ function buildCustom(p: TireProject, plot: PlotItem): Built {
           const k: Combo = {
             fz: xi === "FZ" || yi === "FZ" ? undefined : (held.FZ ?? fz0),
             ia: xi === "IA" || yi === "IA" ? undefined : (held.IA ?? 0),
-            p: xi === "P" || yi === "P" || held.P === undefined ? null : held.P,
+            p: xi === "P" || yi === "P" ? null : (held.P ?? own(s)),
             label: "",
             key: "all",
           };
@@ -714,6 +735,7 @@ function buildCustom(p: TireProject, plot: PlotItem): Built {
   const one = models.length <= 1;
   const curveKey = (m: ModelItem, cb: CCombo) => `c:${m.id}:${cb.key}`;
   const modelOk = modelCan(c.x) && modelCan(c.y);
+  const own = showData && modelOk && sweepVar !== "P" && combos.some((cb) => cb.vals.P === undefined) ? ownPressure(models, srcs, tol, notes) : () => null;
   if (models.length && !modelOk) notes.push("Model curves need model quantities on both axes");
 
   combos.forEach((cb, ci) => {
@@ -729,7 +751,7 @@ function buildCustom(p: TireProject, plot: PlotItem): Built {
         const k: Combo = {
           fz: sweepVar === "FZ" ? undefined : (cb.vals.FZ ?? fzDef),
           ia: sweepVar === "IA" ? undefined : (cb.vals.IA ?? 0),
-          p: sweepVar === "P" || cb.vals.P === undefined ? null : cb.vals.P,
+          p: sweepVar === "P" ? null : (cb.vals.P ?? own(s)),
           label: cb.label,
           key: cb.key,
         };

@@ -132,6 +132,8 @@ function nearestLevel(levels: number[], target: number): number {
 export interface StagePlan {
   ok: boolean;
   reason?: string;
+  /** Usable, but something about the points is worth knowing. */
+  note?: string;
   /** Candidate sample indices (before decimation). */
   indices: Int32Array;
   params: string[];
@@ -174,6 +176,7 @@ export function planStage(def: StageDef, ds: TireDataset, cond: Conditions, mode
   }
   const levels = { loads: seenFz.size, cambers: seenIa.size, pressures: seenP.size };
   const plan: StagePlan = { ok: true, indices: Int32Array.from(idx), params, levels };
+  if (model.variant === "mf52" && levels.pressures > 1) plan.note = `MF5.2 has no pressure terms, so ${levels.pressures} pressures are fitted together as if they were one. Keep a single pressure in the processed data to fit just that one.`;
   const need = def.needs ?? {};
   if (idx.length < Math.max(30, 4 * params.length)) return { ...plan, ok: false, reason: `Only ${idx.length} usable ${def.slip} points.` };
   // A channel that's present but flat (e.g. MX logged as zeros) has nothing to fit.

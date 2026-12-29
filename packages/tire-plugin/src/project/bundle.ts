@@ -15,7 +15,7 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { ACCEPT, assumedUnits, assumedUnitsText, autoMap, guessConvention, importFile, readDelimited, writeCsv, writeTir, type RawTable } from "@helios/tire-core";
 import { pickFiles, writeFile } from "../host";
 import { folderItemIds, folderTreeIds, nextColor, sectionLabel } from "./actions";
-import { addItem, base, findItem, getProject, itemsOf, logOnly, mutate, refOf, select, setNote, uid, uniqueName } from "./store";
+import { addItem, base, fillData, findItem, getProject, itemsOf, logOnly, mutate, refOf, select, setNote, uid, uniqueName } from "./store";
 import type { BlockKind, CollectionItem, CompareItem, DatasetItem, FitItem, ModelItem, PlotItem, ProjectTree, TireProject, TreeFolder, VaryLook } from "./types";
 import { KIND_LABEL, treeOf } from "./types";
 
@@ -178,7 +178,7 @@ function parseBundle(entries: Record<string, Uint8Array>, under: string[], warni
       }
       try {
         const meta = (item.raw ?? {}) as { source?: string; description?: string; warnings?: string[]; units?: { name: string; unit: string }[] };
-        const table = readDelimited(strFromU8(csv), mi.file);
+        const table = readDelimited(strFromU8(csv), mi.file, { exact: true });
         // The stored names and units win over what the CSV header parses to.
         const cols = table.columns.map((col, i) => (meta.units?.length === table.columns.length ? { ...col, name: meta.units[i].name, unit: meta.units[i].unit } : col));
         const raw: RawTable = { source: meta.source ?? name, description: meta.description ?? "", warnings: meta.warnings ?? [], columns: cols };
@@ -203,10 +203,36 @@ export interface ImportResult {
   summary: string;
 }
 
+/** A test file imported again while the project has that data set without its data (too big to keep between
+ *  sessions) fills it in, so everything built on it works again. Takes those out of `c`; returns their names. */
+function refill(c: Collected): string[] {
+  const names: string[] = [];
+  const raws = new Map<string, RawTable["columns"]>();
+  const same = (d: DatasetItem, it: DatasetItem) =>
+    d.file === it.file && d.raw.description === it.raw.description && Object.values(d.mapping).every((m) => !m || it.raw.columns.some((col) => col.name === m.column));
+  const empty = getProject().datasets.filter((d) => !d.raw.columns.length);
+  const fresh = c.staged.filter((s) => s.kind === "dataset").map((s) => s.item as DatasetItem);
+  c.staged = c.staged.filter((s) => {
+    if (s.kind !== "dataset") return true;
+    const it = s.item as DatasetItem;
+    const hits = empty.filter((d) => same(d, it));
+    // Two runs that can't be told apart are imported as new ones.
+    if (hits.length !== 1 || fresh.filter((o) => same(hits[0], o)).length !== 1) return true;
+    raws.set(hits[0].id, it.raw.columns);
+    names.push(hits[0].name);
+    // Its channels are already set up in the project, so what the import had to guess doesn't matter.
+    c.warnings = c.warnings.filter((w) => !w.startsWith(`${it.file}: `));
+    return false;
+  });
+  if (raws.size) fillData(raws);
+  return names;
+}
+
 /** Import files (any mix of .tir, data files and .zip). Files carrying a `path` rebuild that directory structure. */
 export function importMany(files: InFile[], target: ImportTarget = null): ImportResult {
   const c: Collected = { staged: [], bundles: [], skipped: [], failed: [], warnings: [], sources: 0 };
   for (const f of files) stageFile(c, f.name, f.bytes, f.path ? segmentsOf(f.path).slice(0, -1) : []);
+  const refilled = refill(c);
 
   const imported: Partial<Record<BlockKind, number>> = {};
   for (const s of c.staged) imported[s.kind] = (imported[s.kind] ?? 0) + 1;
@@ -245,15 +271,17 @@ export function importMany(files: InFile[], target: ImportTarget = null): Import
   // The on-screen note: counts, then what was left out or needs a look.
   const list = (xs: string[]) => xs.slice(0, 3).join(", ") + (xs.length > 3 ? ` and ${xs.length - 3} more` : "");
   let text: string;
-  if (!total) text = c.failed.length || c.skipped.length ? "Nothing imported" : "No files were chosen";
+  if (!total && refilled.length) text = "";
+  else if (!total) text = c.failed.length || c.skipped.length ? "Nothing imported" : "No files were chosen";
   else if (single) text = summary;
   else text = `${oneFolder ? `Imported folder “${oneFolder}”` : `Imported ${plural(total, what.slice(0, -1))}`}: ${counts}`;
+  if (refilled.length) text = `${text ? `${text}. ` : ""}Loaded the test data for ${list(refilled)} again; your edits are kept`;
   const tail: string[] = [];
   if (c.skipped.length) tail.push(`${c.skipped.length} skipped (${list(c.skipped)})`);
   if (c.failed.length) tail.push(`${c.failed.length} failed (${list(c.failed)})`);
-  if (tail.length) text += (total ? " · " : ": ") + tail.join(" · ");
+  if (tail.length) text += (total || refilled.length ? " · " : ": ") + tail.join(" · ");
   if (c.warnings.length) text += ` — ${c.warnings.slice(0, 2).join(" · ")}${c.warnings.length > 2 ? ` (+${c.warnings.length - 2} more)` : ""}`;
-  const tone = !total ? (c.failed.length ? "error" : "warn") : c.failed.length || c.skipped.length || c.warnings.length ? "warn" : "info";
+  const tone = !total && !refilled.length ? (c.failed.length ? "error" : "warn") : c.failed.length || c.skipped.length || c.warnings.length ? "warn" : "info";
   setNote(text, tone);
   return { imported, skipped: c.skipped, failed: c.failed, warnings: c.warnings, summary };
 }

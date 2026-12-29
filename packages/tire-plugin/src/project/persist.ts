@@ -7,6 +7,11 @@ import { decodeProject, encodeProject, missingData } from "./file";
 import { emptyProject, fillData, getUi, loadProject, logOnly, markSaved, setNote, withEntry, type Change } from "./store";
 import type { DatasetItem, TireProject } from "./types";
 
+type Columns = DatasetItem["raw"]["columns"];
+/** Test data known to be in a project file, so losing it between sessions loses nothing. */
+const onFile = new WeakSet<Columns>();
+const markOnFile = (p: TireProject) => p.datasets.forEach((d) => d.raw.columns.length && onFile.add(d.raw.columns));
+
 const AUTOSAVE = "tirelab.autosave.v2";
 const LIMIT = 900_000;
 
@@ -34,6 +39,7 @@ export async function saveProject(): Promise<void> {
     const change: Change = { kind: "save", item: null, summary: `Saved the project as ${name}` };
     const bytes = encodeProject(withEntry(project, change));
     if (!(await writeFile(bytes, name))) return;
+    markOnFile(project);
     // A fit can finish while the dialog is open: what it changed isn't in the file.
     if (getUi().project === project) markSaved(name);
     logOnly(change);
@@ -60,9 +66,10 @@ function takeData(from: TireProject, file: string): boolean {
   const have = new Map(from.datasets.filter((d) => d.raw.columns.length).map((d) => [d.id, d.raw.columns]));
   const found = lost.filter((d) => have.has(d.id));
   if (!found.length) return false;
+  markOnFile(from);
   fillData(have);
   const left = lost.filter((d) => !have.has(d.id)).map((d) => d.name);
-  if (left.length) setNote(`Loaded test data from ${file}, but it doesn't have ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}. Import ${left.length === 1 ? "that file" : "those files"} again, then delete the empty ${left.length === 1 ? "data set" : "data sets"}.`, "warn");
+  if (left.length) setNote(`Loaded test data from ${file}, but it doesn't have ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}. Import ${left.length === 1 ? "its test file" : "their test files"} again to bring ${left.length === 1 ? "it" : "them"} back.`, "warn");
   else setNote(`Loaded the test data from ${file}. Your edits are kept.`);
   return true;
 }
@@ -90,6 +97,7 @@ export async function openProject(): Promise<void> {
     const { project, dirty } = getUi();
     if (dirty && f.project.id === project.id && missingData(project) && takeData(f.project, f.name)) return;
     loadProject(f.project, f.name, false, `Opened ${f.name}`);
+    markOnFile(f.project);
     const notes = [
       ...(missingData(f.project) ? ["Some of its test data isn't in this file."] : []),
       ...(dirty ? ["The project before it had unsaved changes: Undo brings it back."] : []),
@@ -112,7 +120,11 @@ export async function restoreAutosave(): Promise<boolean> {
   try {
     const p = decodeProject(fromB64(saved.b64));
     loadProject(p, saved.fileName, saved.dirty);
-    if (missingData(p)) setNote("This project's test data is too big to keep between sessions. Choose Load missing data in the project menu to bring it back; your edits are kept.", "warn");
+    if (missingData(p))
+      setNote(
+        `This project's test data is too big to keep between sessions. ${saved.fileName ? "Choose Load missing data in the project menu" : "Import the same test files again"} to bring it back; your edits are kept.`,
+        "warn",
+      );
     return true;
   } catch {
     return false;
@@ -125,16 +137,30 @@ const TOO_BIG = 4_000_000;
 /** The data columns that last turned out too big: no point packing them again on every edit. */
 let tooBig: DatasetItem["raw"][] | null = null;
 
-function packForAutosave(project: TireProject): string {
+function packForAutosave(project: TireProject): { b64: string; whole: boolean } {
   const raws = project.datasets.map((d) => d.raw);
   const bytes = raws.reduce((n, r) => n + r.columns.reduce((m, c) => m + 4 * c.data.length, 0), 0);
   const known = !!tooBig && tooBig.length <= raws.length && tooBig.every((r) => raws.includes(r));
   if (bytes <= TOO_BIG && !known) {
     const b64 = toB64(encodeProject(project, true));
-    if (b64.length <= LIMIT) return b64;
+    if (b64.length <= LIMIT) return { b64, whole: true };
     tooBig = raws;
   }
-  return toB64(encodeProject(project, false));
+  return { b64: toB64(encodeProject(project, false)), whole: false };
+}
+
+/** Data the user was already told about: one warning each. */
+const toldAbout = new WeakSet<Columns>();
+
+/** Autosave had to leave the test data out. Say so while it can still be saved, unless a file has it. */
+function warnLeftOut(project: TireProject, fileName: string | null): void {
+  const atRisk = project.datasets.map((d) => d.raw.columns).filter((c) => c.length && !onFile.has(c));
+  if (atRisk.every((c) => toldAbout.has(c))) return;
+  atRisk.forEach((c) => toldAbout.add(c));
+  const text = `${fileName ? "The test data you added" : "This project's test data"} is too big to keep between sessions. Save the project before you close or restart Tire Lab, or you'll have to import the data again.`;
+  // An import warning may still be up: add to it instead of hiding it.
+  const { note } = getUi();
+  setNote(note && note.tone !== "info" ? `${note.text} ${text}` : text, "warn");
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -145,7 +171,9 @@ export function scheduleAutosave(): void {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     const { project, fileName, dirty } = getUi();
-    void storePref(AUTOSAVE, { b64: packForAutosave(project), fileName, dirty }).then((ok) => {
+    const { b64, whole } = packForAutosave(project);
+    void storePref(AUTOSAVE, { b64, fileName, dirty }).then((ok) => {
+      if (ok && !whole) warnLeftOut(project, fileName);
       if (!ok && !warned) setNote("This project is too big to keep between sessions. Save it to a file before you close Helios.", "warn");
       warned = !ok;
     });

@@ -4,7 +4,7 @@
 
 import { useMemo, useState } from "react";
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand } from "@tabler/icons-react";
-import { CHANNEL_DEF, channelData, channelRefs, type ChannelId, type TireDataset } from "@helios/tire-core";
+import { CHANNEL_DEF, channelData, channelRefs, extraRef, type ChannelId, type TireDataset } from "@helios/tire-core";
 import { ChannelPanel, TRACE_PALETTE, type PanelChannel } from "../charts/ChannelPanel";
 import { TimePlot, type TraceChannel, type TraceLimit } from "../charts/TimePlot";
 import { displayUnit, toDisplay } from "../lib/format";
@@ -82,7 +82,7 @@ function unitsOfRaw(raw: DatasetItem["raw"]): Record<string, string> {
   let u = rawUnits.get(raw);
   if (!u) {
     u = {};
-    for (const c of raw.columns) u[c.name] = c.unit;
+    for (const c of raw.columns) u[extraRef(c.name)] = c.unit;
     rawUnits.set(raw, u);
   }
   return u;

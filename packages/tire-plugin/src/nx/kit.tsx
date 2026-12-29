@@ -1,7 +1,7 @@
 // Small React kit over the new look's `nx-*` classes (copied in ./kit.css),
 // mirroring apps/desktop/src/next/kit so Tire Lab reads as part of Helios.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconCheck, IconChevronDown, IconChevronRight, type Icon as TablerIcon } from "@tabler/icons-react";
 import { useFold } from "../lib/folds";
 
@@ -165,15 +165,24 @@ export function NumField({
   dim?: boolean;
 }) {
   const [text, setText] = useState(fmtNum(value));
-  useEffect(() => setText(fmtNum(value)), [value]);
+  // The field shows a rounded value: leaving it untouched must not write the rounding back.
+  const typed = useRef(false);
+  const reset = () => {
+    typed.current = false;
+    setText(fmtNum(value));
+  };
+  useEffect(reset, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   const commit = () => {
+    // A dimmed value isn't set yet, so typing the number it already shows sets it.
+    if (!typed.current || (!dim && text.trim() === fmtNum(value))) return reset();
+    typed.current = false;
     if (text.trim() === "") {
       if (allowEmpty && value !== null) onCommit(null);
       else setText(fmtNum(value));
       return;
     }
     const v = Number(text);
-    if (Number.isFinite(v) && v !== value) onCommit(v);
+    if (Number.isFinite(v) && (dim || v !== value)) onCommit(v);
     else setText(fmtNum(value));
   };
   return (
@@ -183,11 +192,14 @@ export function NumField({
         value={text}
         placeholder={placeholder}
         className={dim ? "nx-q" : undefined}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          typed.current = true;
+          setText(e.target.value);
+        }}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          if (e.key === "Escape") setText(fmtNum(value));
+          if (e.key === "Escape") reset();
         }}
       />
       {unit && <span className="nx-unit nx-q">{unit}</span>}

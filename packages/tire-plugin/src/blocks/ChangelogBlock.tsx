@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { IconDownload } from "@tabler/icons-react";
 import { Btn, Cmd, Empty, Popup, Tag, type Tone } from "../nx/kit";
-import { writeFile } from "../host";
+import { exportFile } from "../lib/exportFile";
 import { slug, when } from "../lib/format";
 import { findItem, getProject, logOnly, select, useProject } from "../project/store";
 import type { BlockKind, ChangeEntry, ChangeKind } from "../project/types";
@@ -50,7 +50,7 @@ export function ChangelogBlock() {
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
     const rows = ["time,kind,item_type,item,summary", ...log.map((e) => [new Date(e.at).toISOString(), e.kind, e.item?.kind ?? "project", q(e.item?.name ?? ""), q(e.summary)].join(","))];
     const name = `${slug(getProject().meta.name)}-changelog.csv`;
-    if (await writeFile(rows.join("\n"), name)) logOnly({ kind: "export", item: null, summary: `Exported the changelog (${name})` });
+    if (await exportFile(name, () => rows.join("\n"))) logOnly({ kind: "export", item: null, summary: `Exported the changelog (${name})` });
   };
 
   return (

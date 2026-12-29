@@ -1,7 +1,7 @@
 // Derived data, memoised on object identity: project updates are immutable,
 // so an item object that didn't change still hits the cache.
 
-import { applySteps, buildDataset, buildInput, detectConditions, type CollectionResult, type Conditions, type StepReport, type TireDataset } from "@helios/tire-core";
+import { applySteps, buildDataset, buildInput, detectConditions, extraRef, type CollectionResult, type Conditions, type StepReport, type TireDataset } from "@helios/tire-core";
 import { appliedOf, type CollectionItem, type DatasetItem, type TireProject } from "./types";
 
 // Keyed on the inputs that shape the data (raw table, mapping, convention), so
@@ -188,7 +188,10 @@ export function unitsOf(p: TireProject, coll: CollectionItem): Record<string, st
       seen.add(id);
       const d = p.datasets.find((x) => x.id === id);
       if (d) {
-        for (const c of d.raw.columns) if (!(c.name in out)) out[c.name] = c.unit;
+        for (const c of d.raw.columns) {
+          const ref = extraRef(c.name);
+          if (!(ref in out)) out[ref] = c.unit;
+        }
         continue;
       }
       const c = p.collections.find((x) => x.id === id);

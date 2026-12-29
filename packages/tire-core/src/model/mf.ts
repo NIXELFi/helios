@@ -39,6 +39,9 @@ const KEEP_DEFAULT = new Set(
 );
 KEEP_DEFAULT.delete("LMUV");
 
+/** Whether an unset coefficient is evaluated at its registry default (otherwise it is 0). */
+export const keepsDefault = (name: string): boolean => KEEP_DEFAULT.has(name);
+
 export function resolve(model: Pick<TireModel, "variant" | "coeffs">): ResolvedModel {
   const c: Record<string, number> = {};
   for (const info of COEFFS) {

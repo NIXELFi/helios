@@ -71,7 +71,7 @@ export function DatasetBlock({ id }: { id: string }) {
     >
       {!hasData ? (
         <Empty title="Data not loaded" action={<Btn onClick={() => void loadMissingData()}>Load data…</Btn>}>
-          This data set is too big to keep between sessions. Load it from the project's file; your edits are kept.
+          This data set is too big to keep between sessions. Load it from the project's file, or import {item.file} again. Your edits are kept.
         </Empty>
       ) : (
         <div className="tl-pad">
