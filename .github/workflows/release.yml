@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag (e.g. v2.3.0-rc.1)"
+        description: "Version tag (e.g. v2.3.0-rc.1). To publish, also pick that tag under \"Use workflow from\"."
         required: true
 
 concurrency:
@@ -362,6 +362,9 @@ jobs:
     name: Publish release
     needs: [build, updater]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read # wait-for-ci.mjs reads CI's runs
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -390,6 +393,17 @@ jobs:
             echo "First-install instructions: [docs/INSTALL.md](https://github.com/NIXELFi/helios/blob/${RELEASE_TAG}/docs/INSTALL.md)."
           } > release-notes.md
           gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+
+      # v5.14.0 went out with a failed security suite. CI for this commit started
+      # with the build and is normally long finished; if it is not, this waits. When
+      # it refuses, the release stays a draft and the message says what to do.
+      - name: Wait for CI on the tagged commit
+        if: ${{ !contains(needs.build.outputs.tag, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: BUILT_SHA="$(git rev-parse HEAD)" node scripts/wait-for-ci.mjs
 
       - name: Promote draft release to published
         # Auto-publish only for stable releases (no `-rc`, `-beta`, etc. in the

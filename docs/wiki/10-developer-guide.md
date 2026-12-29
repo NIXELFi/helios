@@ -38,7 +38,7 @@ pnpm dev
 2. Opens a 1600×1000 Tauri window with the overlay title bar.
 3. HMR is enabled for the React/TS frontend; Rust backend changes require restart.
 
-Bundled CSV samples are seeded automatically on first launch.
+No CSV files are bundled, so Logs starts empty. Open one of the small files in [`fixtures/good/`](../../fixtures/good/) to have something to look at.
 
 ## Tests
 
@@ -158,7 +158,7 @@ Secrets used:
 
 - **Window** — 1600×1000, resizable, overlay title bar, hidden title, traffic-light position `(14, 14)`, `dragDropEnabled: false` (the frontend handles drops via `useFileDrop`).
 - **CSP** — explicit allow list: `connect-src` permits `ipc:`, `https://*.supabase.co`, `wss://*.supabase.co`; `img-src` allows `data:`, `blob:`, `https:`; `script-src` allows `'wasm-unsafe-eval'`.
-- **Bundled resources** — sample CSVs + `docs/channels.yaml` bundled into the binary.
+- **Bundled resources** — `docs/channels.yaml`, the CFD engine configs and the prebuilt C# files under `resources/`.
 - **File associations** — `.helios` registered as `application/x-helios-bundle` with role `"Editor"`. Wired up so double-clicking a `.helios` file launches Helios with the path.
 - **fs:scope** — `"**"` (widened back from a narrower scope per product requirement in commit `9802f44`).
 
@@ -187,7 +187,6 @@ packages/            TypeScript packages
 
 docs/                architecture, channel registry, install, ui audit
   wiki/              ← you are here
-samples/             bundled sample sessions
 fixtures/            CSV test fixtures (good / malformed / multi-rate / motec)
 infra/               Supabase backend (pdm-supabase package)
 v2_changes/          per-issue write-ups for everything landed since v1

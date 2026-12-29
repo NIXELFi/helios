@@ -29,6 +29,7 @@ follow [semver](https://semver.org/).
 
 ### Fixed
 - **Logs: switching to a run without the channel you had open no longer breaks the details panel.** It says the channel is not in this run.
+- The help pages no longer say that Helios comes with sample logs. Logs starts empty, and the pages now say how to open your first file.
 
 ## [6.14.0] - 2026-12-29
 

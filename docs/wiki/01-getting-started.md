@@ -86,11 +86,11 @@ Helios persists almost everything you'd expect, locally:
 
 CSV files themselves stay on disk; the recent-sessions list is just a list of absolute paths. Missing files are silently dropped on next launch with no popup.
 
-## The bundled samples
+## The first time you open Logs
 
-On first launch — before you've loaded anything — Helios seeds the Sessions panel with a few sample CSVs (`SDM26-5-3-Best_Accel`, `driver_tryout_4_16__57_kaden_good_gps`, two synthetic laps) so the widgets have something to draw. They're not the point; they exist purely so the app has a non-empty default state and you can explore the UI without needing test-day data on hand.
+Logs starts empty: Helios comes without any log files. Drag a CSV onto the window, or press **⌘O** (Ctrl+O on Windows), and it appears in the Sessions panel. MoTeC, Link and plain CSV files all work.
 
-Hide them with the checkbox, remove them with **×**. Removed bundled samples reappear on next launch (they're packaged inside the app); user-loaded files do not (they're loaded from your actual disk).
+The files you open are remembered and load again on the next launch. To take one off the list, press its **×**; the file itself stays on your disk.
 
 ## Where to go next
 

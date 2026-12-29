@@ -3,7 +3,6 @@
 // blackjack RPCs end to end. Run it after touching any games migration,
 // BEFORE applying anything to prod.
 //
-//   npm i @electric-sql/pglite      # not a repo dependency; install ad hoc
 //   node infra/pdm-supabase/tests/games-blackjack-server-shoe.harness.mjs
 //
 // Coverage: fresh-deploy ordering, shoe integrity (208 cards, 4 of each),

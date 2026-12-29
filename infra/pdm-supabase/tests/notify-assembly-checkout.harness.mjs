@@ -3,7 +3,6 @@
 // REAL trigger, sender and settings RPCs. Run it after touching that migration,
 // BEFORE applying anything to prod.
 //
-//   npm i @electric-sql/pglite      # not a repo dependency; install ad hoc
 //   node infra/pdm-supabase/tests/notify-assembly-checkout.harness.mjs
 //   # or point at an existing install:
 //   PGLITE=/abs/path/node_modules/@electric-sql/pglite/dist/index.js node ...

@@ -2,7 +2,6 @@
 // Postgres, compiled to WASM) and exercises it end to end. Run it after
 // touching that migration, BEFORE applying anything to prod.
 //
-//   npm i @electric-sql/pglite      # not a repo dependency; install ad hoc
 //   node infra/pdm-supabase/tests/games-money-plinko.harness.mjs
 //
 // It catches what review does not: this file is how the "column reference
