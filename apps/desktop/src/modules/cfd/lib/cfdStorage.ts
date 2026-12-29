@@ -9,7 +9,7 @@
 // keeps us under 5 MB even pessimistically.
 
 import type { Study } from "../state/types";
-import type { ReferenceBaseline, VehicleConfig } from "./performance/types";
+import type { ReferenceBaseline, VehicleConfig } from "./performance";
 
 const KEY_V2 = "helios.cfd.v2";
 const KEY_V1 = "helios.cfd.v1";   // legacy: header-only

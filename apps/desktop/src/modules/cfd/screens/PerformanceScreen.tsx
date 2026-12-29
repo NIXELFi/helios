@@ -53,7 +53,7 @@ import { ReportButton } from "../components/ReportButton";
 import { tc } from "@helios/ui";
 const GEAR_COLORS = ["#FFC627", "#4FC3F7", "#A5D6A7", "#F48FB1", "#CE93D8", "#FF8A65"];
 
-// The lap sim scores against the real 2026 courses (see lib/performance/tracks).
+// The lap sim scores against the real 2026 courses (see packages/lapsim-core/src/tracks).
 const AX_LEN_M = trackLength(AUTOCROSS_2026);
 const EN_LEN_KM = trackLength(ENDURANCE_2026) / 1000;
 

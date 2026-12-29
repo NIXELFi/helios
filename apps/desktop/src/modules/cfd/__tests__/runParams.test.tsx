@@ -2,7 +2,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { fieldError, fieldErrors, runSizingFields, OPT_N_CYCLES_MAX } from "../lib/runParams";
-import { vdSweepValues, VD_SWEEP_MAX_POINTS } from "../lib/performance/vdSweep";
+import { vdSweepValues, VD_SWEEP_MAX_POINTS } from "../lib/performance";
 import { SweepParamsModal } from "../components/SweepParamsModal";
 
 describe("runParams field checks", () => {

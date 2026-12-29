@@ -11,7 +11,7 @@
 // the whole cache drops. One context is live at a time, which also bounds
 // memory without an LRU.
 
-import type { EventScores } from "./events";
+import type { EventScores } from "@helios/lapsim-core";
 
 const cache = new Map<string, EventScores>();
 let cacheCtx: string | null = null;

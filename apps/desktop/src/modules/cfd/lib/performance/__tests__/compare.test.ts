@@ -1,10 +1,14 @@
 import { describe, it, expect } from "vitest";
 
-import type { VehicleConfig } from "../types";
-import type { TorqueCurve } from "../torqueCurve";
+import {
+  computeEvents,
+  SDM25_VEHICLE,
+  SDM26_VEHICLE,
+  REFERENCE_2026,
+  type VehicleConfig,
+  type TorqueCurve,
+} from "@helios/lapsim-core";
 import { attributeGap, stepDeltas } from "../compare";
-import { computeEvents } from "../events";
-import { SDM25_VEHICLE, SDM26_VEHICLE, REFERENCE_2026 } from "../vehicle";
 
 const flat = (t: number): TorqueCurve => [
   { rpm: 0, torqueNm: t },

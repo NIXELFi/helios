@@ -38,6 +38,9 @@ importers:
       '@helios/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@helios/lapsim-core':
+        specifier: workspace:*
+        version: link:../../packages/lapsim-core
       '@helios/lib':
         specifier: workspace:*
         version: link:../../packages/lib

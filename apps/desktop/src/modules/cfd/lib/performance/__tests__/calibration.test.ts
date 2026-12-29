@@ -11,6 +11,9 @@ import type { TorqueCurve } from "../index";
 import {
   simAccel,
   computeEvents,
+  simLap,
+  enduranceLapOpts,
+  ENDURANCE_2026,
   SDM26_VEHICLE,
   REFERENCE_2026,
   FUELS,
@@ -89,5 +92,15 @@ describe("SDM26 calibration to real 2026 results", () => {
     const sum = (gas.autocross.points ?? 0) + (gas.endurance.points ?? 0) + (gas.efficiency.points ?? 0);
     expect(gas.totalPoints!).toBeCloseTo(sum, 6);
     expect(gas.totalPoints!).toBeGreaterThan(0);
+  });
+});
+
+describe("endurance pedals", () => {
+  it("the brake reads close to full where the managed pace brakes hardest", () => {
+    // Against the car's whole braking capacity, not the paced one, this read 55%.
+    const lap = simLap(SDM26_CURVE, SDM26_VEHICLE, ENDURANCE_2026, { ...enduranceLapOpts(), channels: true });
+    const peak = Math.max(...lap.channels!.brake);
+    expect(peak).toBeGreaterThan(0.9);
+    expect(peak).toBeLessThanOrEqual(1);
   });
 });

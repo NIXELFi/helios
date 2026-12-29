@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { dropoffPctFromSens, sensFromDropoffPct } from "../loadSensitivity";
+import { dropoffPctFromSens, sensFromDropoffPct } from "@helios/lapsim-core";
 
 // The tire load-sensitivity exponent `sens` (VehicleConfig.tireLoadSensitivity)
 // is the source of truth in the grip model: μ_eff = μ·(Fz/Fz_static)^(−sens)

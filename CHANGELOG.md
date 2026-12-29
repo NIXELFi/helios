@@ -30,6 +30,9 @@ follow [semver](https://semver.org/).
 ### Fixed
 - The help pages no longer say that Helios comes with sample logs. Logs starts empty, and the pages now say how to open your first file.
 - **Projects: people added in Admin can comment, and engineers and leads can add events.** Those saves were refused for anybody whose access came only from Admin, although the buttons were there. Presidents, chief engineers and other officers added there can also set milestones.
+- **CFD lap sim: small corrections to lap times and points.** A gear shift right on the start/finish line now costs its time, and no corner on the 2026 courses is tighter than the 4.5 m the rules allow. For our cars an endurance lap gets about 0.02 s slower and the total drops by about 0.15 points, so compare designs scored in the same version.
+- **CFD lap sim: the brake trace on an endurance lap reads right.** It shows braking as a share of what the managed race pace allows, as the throttle does, so the hardest braking reads about 94% instead of 55%.
+- **Lap Sim add-on 1.0.1: the same lap sim as CFD again.** The one that came with Helios was missing the corrections above. It updates with Helios; there is nothing to install.
 
 ## [6.14.0] - 2026-12-29
 

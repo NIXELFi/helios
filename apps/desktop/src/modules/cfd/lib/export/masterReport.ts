@@ -12,7 +12,6 @@
 // (the per-screen "Report" exports); omitted = the full master report.
 
 import type { Study, SweepStudy, OptimizationStudy } from "../../state/types";
-import type { ReferenceBaseline, VehicleConfig } from "../performance/types";
 import {
   carKeyForConfig,
   vehicleForCar,
@@ -31,6 +30,9 @@ import {
   ENDURANCE_2026,
   AUTOCROSS_2026_VISUAL,
   ENDURANCE_2026_VISUAL,
+  lapSectors,
+  type ReferenceBaseline,
+  type VehicleConfig,
   type EventScores,
   type LapChannels,
   type LapResult,
@@ -42,7 +44,6 @@ import { studyName } from "../studyName";
 import { rankTrials, sensitivityTornado } from "../analytics/optimizationStats";
 import { compareDyno } from "../analytics/dynoCompare";
 import { dynoPowerKw } from "../import/importDyno";
-import { lapSectors } from "../performance/sectors";
 import { INK, MUTED, ACCENT, GRID, esc, n, eventsTable, svgVisualTrack } from "./designReport";
 
 export interface MasterReportInput {

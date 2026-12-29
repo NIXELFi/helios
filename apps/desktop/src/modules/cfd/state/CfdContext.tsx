@@ -6,8 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useS
 
 import { loadPersisted, samePersisted, savePersisted, type Persisted, type SaveLevel } from "../lib/cfdStorage";
 import { type CfdBridge, realBridge } from "../lib/tauriBridge";
-import { REFERENCE_2026, SDM26_VEHICLE } from "../lib/performance/vehicle";
-import type { ReferenceBaseline, VehicleConfig } from "../lib/performance/types";
+import { REFERENCE_2026, SDM26_VEHICLE, type ReferenceBaseline, type VehicleConfig } from "../lib/performance";
 import type {
   CycleStats,
   JobEvent,
