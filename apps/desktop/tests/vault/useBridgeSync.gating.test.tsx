@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 /**
  * What the bridge feed asks Supabase for while the add-in is connected. It used

@@ -61,10 +61,10 @@ describe("useLocalFolderScan", () => {
     const { result } = renderHook(() => useLocalFolderScan("/root"));
     await waitFor(() => expect(result.current.files).not.toBeNull());
     expect(result.current.files).toHaveLength(2);
-    expect(result.current.files![0].basename).toBe("a.sldprt");
-    expect(result.current.files![1].relativePath).toBe("sub/b.sldprt");
+    expect(result.current.files![0]!.basename).toBe("a.sldprt");
+    expect(result.current.files![1]!.relativePath).toBe("sub/b.sldprt");
     // sha256 of [1,2,3] is well-known
-    expect(result.current.files![0].sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.current.files![0]!.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("skips hidden files and unreadable files gracefully", async () => {
@@ -171,9 +171,9 @@ describe("useLocalFolderScan", () => {
     vi.mocked(fs.readDir).mockResolvedValue([
       { name: "a.sldprt", isFile: true, isDirectory: false, isSymlink: false },
     ] as any);
-    let releaseRead: (v: Uint8Array) => void = () => {};
+    let releaseRead: (v: Uint8Array<ArrayBuffer>) => void = () => {};
     vi.mocked(fs.readFile).mockImplementation(
-      () => new Promise<Uint8Array>((resolve) => { releaseRead = resolve; }),
+      () => new Promise<Uint8Array<ArrayBuffer>>((resolve) => { releaseRead = resolve; }),
     );
 
     const { result, rerender } = renderHook(

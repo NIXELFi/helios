@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { NavRail } from "../../src/modules/vault/components/NavRail";
 
 // The NavRail now includes a VaultSwitcher that loads `vaults` via Supabase.

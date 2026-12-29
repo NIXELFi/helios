@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useDeletedFolders } from "../../src/modules/vault/data/useDeletedFolders";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let capturedTable: string | null = null;
 let capturedNot: any[] | null = null;

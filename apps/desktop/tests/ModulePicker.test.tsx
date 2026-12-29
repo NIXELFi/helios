@@ -14,6 +14,10 @@ const baseProps = {
   onSignOut: () => {},
   onDisconnect: () => {},
   onChangePassword: () => {},
+  onOpenSettings: () => {},
+  onOpenReport: () => {},
+  canViewReports: false,
+  onOpenReports: () => {},
   vaultEnabled: true,
   pmEnabled: true,
   gamesEnabled: true,
@@ -217,15 +221,15 @@ describe("<ModulePicker>", () => {
     // First item is focused on open.
     expect(items[0]).toHaveFocus();
     // ArrowDown moves to the next item.
-    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
     expect(items[1]).toHaveFocus();
     // ArrowUp from the first wraps to the last.
-    fireEvent.keyDown(items[1], { key: "ArrowUp" });
+    fireEvent.keyDown(items[1]!, { key: "ArrowUp" });
     expect(items[0]).toHaveFocus();
-    fireEvent.keyDown(items[0], { key: "ArrowUp" });
+    fireEvent.keyDown(items[0]!, { key: "ArrowUp" });
     expect(items[items.length - 1]).toHaveFocus();
     // Escape closes and restores focus to the trigger.
-    fireEvent.keyDown(items[items.length - 1], { key: "Escape" });
+    fireEvent.keyDown(items[items.length - 1]!, { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(pill).toHaveFocus();
   });
@@ -240,7 +244,7 @@ describe("<ModulePicker>", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
     const items = screen.getAllByRole("menuitem");
     // Tab from a menu item closes the menu (default Tab navigation proceeds).
-    fireEvent.keyDown(items[0], { key: "Tab" });
+    fireEvent.keyDown(items[0]!, { key: "Tab" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
@@ -257,7 +261,7 @@ describe("<ModulePicker>", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
     // Blur out of the menu to an element outside the component.
     const outside = screen.getByRole("button", { name: /outside/i });
-    fireEvent.blur(screen.getAllByRole("menuitem")[0], { relatedTarget: outside });
+    fireEvent.blur(screen.getAllByRole("menuitem")[0]!, { relatedTarget: outside });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 

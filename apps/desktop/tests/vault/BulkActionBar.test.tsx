@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider, useAuthLoading } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { BulkActionBar } from "../../src/modules/vault/components/BulkActionBar";
 import { TRANSFER_CONCURRENCY } from "../../src/modules/vault/data/useVaultBatchOps";
 import { renderHook } from "@testing-library/react";
@@ -155,8 +155,8 @@ describe("<BulkActionBar>", () => {
     await waitFor(() => expect(screen.getByText(/move to this vault.s deleted tab/i)).toBeInTheDocument());
     // Cancel button inside the modal closes it
     const cancelBtns = screen.getAllByRole("button", { name: /^cancel$/i });
-    fireEvent.click(cancelBtns[0]);
-    await waitFor(() => expect(screen.queryByText(/this cannot be undone/i)).toBeNull());
+    fireEvent.click(cancelBtns[0]!);
+    await waitFor(() => expect(screen.queryByText(/move to this vault.s deleted tab/i)).toBeNull());
   });
 
   it("Check In Changes button appears when selected files have modified local copies", () => {

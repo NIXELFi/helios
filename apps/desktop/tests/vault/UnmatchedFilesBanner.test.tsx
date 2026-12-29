@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { UnmatchedFilesBanner } from "../../src/modules/vault/components/UnmatchedFilesBanner";
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
@@ -81,21 +81,21 @@ function wrap(children: React.ReactNode) {
 describe("<UnmatchedFilesBanner>", () => {
   it("renders nothing when unmatched list is empty", () => {
     const { container } = render(
-      wrap(<UnmatchedFilesBanner vaultId="v1" folders={[]} unmatched={[]} />),
+      wrap(<UnmatchedFilesBanner vaultId="v1" unmatched={[]} />),
     );
     expect(container.firstChild).toBeNull();
   });
 
   it("renders nothing when vaultId is undefined", () => {
     const { container } = render(
-      wrap(<UnmatchedFilesBanner vaultId={undefined} folders={[]} unmatched={unmatched} />),
+      wrap(<UnmatchedFilesBanner vaultId={undefined} unmatched={unmatched} />),
     );
     expect(container.firstChild).toBeNull();
   });
 
   it("renders count and action buttons when there are unmatched files", () => {
     render(
-      wrap(<UnmatchedFilesBanner vaultId="v1" folders={[]} unmatched={unmatched} />),
+      wrap(<UnmatchedFilesBanner vaultId="v1" unmatched={unmatched} />),
     );
     expect(screen.getByText(/2 local files not in vault/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add all to vault/i })).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe("<UnmatchedFilesBanner>", () => {
 
   it("expanding the list shows file relative paths", () => {
     render(
-      wrap(<UnmatchedFilesBanner vaultId="v1" folders={[]} unmatched={unmatched} />),
+      wrap(<UnmatchedFilesBanner vaultId="v1" unmatched={unmatched} />),
     );
     fireEvent.click(screen.getByRole("button", { name: /show/i }));
     expect(screen.getByText("new.sldprt")).toBeInTheDocument();
@@ -118,12 +118,12 @@ describe("<UnmatchedFilesBanner>", () => {
     // surfaces a message naming the file that failed.
     render(
       <SupabaseAuthProvider client={failingClient()}>
-        <UnmatchedFilesBanner vaultId="v1" folders={[]} unmatched={unmatched} />
+        <UnmatchedFilesBanner vaultId="v1" unmatched={unmatched} />
       </SupabaseAuthProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /show/i }));
     const addButtons = screen.getAllByRole("button", { name: /^add$/i });
-    await act(async () => { fireEvent.click(addButtons[0]); });
+    await act(async () => { fireEvent.click(addButtons[0]!); });
     await waitFor(() =>
       expect(screen.getByText(/failed to add "new\.sldprt"/i)).toBeInTheDocument(),
     );

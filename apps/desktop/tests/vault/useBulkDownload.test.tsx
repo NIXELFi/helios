@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { stat, readFile } from "@tauri-apps/plugin-fs";
 import { useBulkDownload } from "../../src/modules/vault/data/useBulkDownload";
 import type { VaultFile, Version } from "../../src/modules/vault/data/types";
@@ -82,6 +82,8 @@ function makeVersion(fileId: string, sha: string, size = 100): Version {
     author_id: null,
     comment: null,
     parent_version_id: null,
+    revision: null,
+    properties: null,
     created_at: "2026-01-01T00:00:00Z",
   };
 }

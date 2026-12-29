@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useLocks } from "../../src/modules/vault/data/useLocks";
 import { notifyLockChange, resetLockEventsForTests } from "../../src/modules/vault/data/lock-events";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let observed: any = null;
 

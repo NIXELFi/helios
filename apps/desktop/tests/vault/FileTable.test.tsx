@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { FileTable } from "../../src/modules/vault/components/FileTable";
 
 // Mock Tauri plugins so tests don't need a real Tauri runtime.
@@ -66,7 +66,7 @@ describe("<FileTable>", () => {
 
   it("says what is left out of downloads, by whom and how to get it, only where it is missing", () => {
     const folders = [{ id: "t", vault_id: "v", parent_id: null, name: "Testing" }] as any;
-    const inside = [{ ...files[0], id: "x", folder_id: "t", name: "run.bin" }, { ...files[0], id: "y", folder_id: null, name: "here.sldprt" }];
+    const inside = [{ ...files[0]!, id: "x", folder_id: "t", name: "run.bin" }, { ...files[0]!, id: "y", folder_id: null, name: "here.sldprt" }];
     const leaveOut = (f: { folder_id: string | null }) => (f.folder_id === "t" ? { by: "team" as const, kind: "folder" as const, value: "t" } : null);
     render(wrap(mockClient(), <FileTable files={inside} selected={null} locks={[]} currentUserId="u" onSelect={() => {}} vaultRoot="/v" localFiles={[]} folders={folders} childFolders={folders} leaveOut={leaveOut} />));
     expect(screen.getByText("Not synced")).toBeInTheDocument();
@@ -209,7 +209,7 @@ describe("<FileTable>", () => {
       ),
     );
     const btns = await screen.findAllByRole("button", { name: /check out/i });
-    fireEvent.click(btns[0]);
+    fireEvent.click(btns[0]!);
     // onSelect must NOT be called
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -287,7 +287,7 @@ describe("<FileTable>", () => {
     );
     const checkboxes = screen.getAllByRole("checkbox");
     // First checkbox is the header; second is for files[0]
-    fireEvent.click(checkboxes[1]);
+    fireEvent.click(checkboxes[1]!);
     expect(onToggleSelect).toHaveBeenCalledWith("f1");
   });
 
@@ -317,7 +317,7 @@ describe("<FileTable>", () => {
     );
     const checkboxes = screen.getAllByRole("checkbox");
     // Click the checkbox CELL (the <td>) — its parentElement of the input.
-    const cell = checkboxes[1].parentElement as HTMLElement;
+    const cell = checkboxes[1]!.parentElement as HTMLElement;
     fireEvent.click(cell);
     expect(onToggleSelect).toHaveBeenCalledWith("f1");
     // Row's onClick must NOT have fired — that would have opened the file
@@ -344,7 +344,7 @@ describe("<FileTable>", () => {
       ),
     );
     const checkboxes = screen.getAllByRole("checkbox");
-    fireEvent.click(checkboxes[0]); // header checkbox
+    fireEvent.click(checkboxes[0]!); // header checkbox
     expect(onToggleSelectAll).toHaveBeenCalled();
   });
 
@@ -389,7 +389,7 @@ describe("<FileTable>", () => {
     // In manual mode the button must still appear because the user opted out
     // of auto-sync and the row action is their only download path.
     const versions = new Map([
-      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, created_at: "x" }]],
+      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x" }]],
     ]);
     const localFiles = [
       { basename: "frame.sldprt", relativePath: "frame.sldprt", absolutePath: "/x/frame.sldprt", sha256: "abc123", sizeBytes: 10 },
@@ -420,7 +420,7 @@ describe("<FileTable>", () => {
     // No vault folder + manual mode → auto mode would hide the button, but
     // manual mode keeps it so the user can pick a destination via save dialog.
     const versions = new Map([
-      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, created_at: "x" }]],
+      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x" }]],
     ]);
     render(
       wrap(
@@ -444,7 +444,7 @@ describe("<FileTable>", () => {
 
   it("auto mode hides the download button when vaultRoot is null (legacy behavior)", () => {
     const versions = new Map([
-      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, created_at: "x" }]],
+      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x" }]],
     ]);
     render(
       wrap(
@@ -593,7 +593,7 @@ describe("<FileTable>", () => {
     // f1 has a version; f2 does not. Neither has a local file → both vault-only.
     // vaultRoot is set → Get Latest should appear for f1 (has sha) but not f2 (no sha).
     const versions = new Map([
-      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, created_at: "x" }]],
+      ["f1", [{ id: "ver1", file_id: "f1", version_num: 1, sha256: "abc123", size_bytes: 10, author_id: "u1", comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x" }]],
     ]);
     const folders = [{ id: "fold1", vault_id: "v", parent_id: null, name: "chassis", created_at: "x" }];
     render(

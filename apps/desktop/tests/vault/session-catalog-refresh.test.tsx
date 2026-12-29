@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { BrowseScreen } from "../../src/modules/vault/screens/BrowseScreen";
 import { VaultFilesProvider } from "../../src/modules/vault/data/vault-files-context";
 import { publishVaultEvent } from "../../src/modules/vault/data/vault-events";

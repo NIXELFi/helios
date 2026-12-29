@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { useAutoSync, AUTO_SYNC_QUIET_MS } from "../../src/modules/vault/data/useAutoSync";
 import { onLocalDeleteBlocked, onLocalDeletesPropagated } from "../../src/modules/vault/data/local-delete-events";
 import type { Folder, Lock, VaultFile, Version } from "../../src/modules/vault/data/types";
@@ -146,7 +146,7 @@ function makeVersion(fileId: string, sha: string, size = 100): Version {
   return {
     id: `${fileId}-v1`, file_id: fileId, version_num: 1,
     sha256: sha, size_bytes: size, author_id: "u1",
-    comment: null, parent_version_id: null,
+    comment: null, parent_version_id: null, revision: null, properties: null,
     created_at: "2026-01-01T00:00:00Z",
   };
 }
@@ -182,7 +182,7 @@ describe("useAutoSync", () => {
     const ro = [{ relativePath: "x.bin", absolutePath: "/v/x.bin", sha256: "strange", sizeBytes: 1, basename: "x.bin", readonly: true }] as LocalFile[];
     const locks: Lock[] = [];
     const disk = { onDisk: async () => false, bytesAre: vi.fn(async () => true), holdStill: vi.fn(async () => async () => true) };
-    const unknown = () => null;
+    const unknown = (): number | null => null;
     const base = { enabled: true, files, versionsByFileId, locks, currentUserId: "u1", vaultRoot: "/v", folders: EMPTY_FOLDERS, vaultId: null, disk };
     const wait = () => act(async () => { await new Promise((r) => setTimeout(r, AUTO_SYNC_QUIET_MS + 60)); });
     const a = renderHook((o: { localFiles: LocalFile[]; known: (id: string, sha: string) => number | null }) => useAutoSync({ ...base, ...o }), { wrapper, initialProps: { localFiles: ro, known: unknown } });
@@ -414,7 +414,7 @@ describe("useAutoSync", () => {
     const files = [makeFile("f1", "a.csv"), makeFile("f2", "b.csv"), makeFile("f3", "c.sldprt")];
     const versions = new Map<string, Version[]>([["f1", [makeVersion("f1", "s1")]], ["f2", [makeVersion("f2", "s2")]], ["f3", [makeVersion("f3", "s3")]]]);
     const locks: Lock[] = [{ id: "l1", file_id: "f1", user_id: "u1", acquired_at: "x", released_at: null, force_released_by: null }];
-    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", size: 1, mtimeMs: 0, sha256: "z" } as LocalFile];
+    const local: LocalFile[] = [{ absolutePath: "/v/other.txt", relativePath: "other.txt", basename: "other.txt", sizeBytes: 1, sha256: "z" }];
     const leaveOut = (f: { name: string }) => (f.name.endsWith(".csv") ? { by: "mine" as const, kind: "ext" as const, value: "csv" } : null);
     const { result } = renderHook(() => useAutoSync({ enabled: true, files, localFiles: local, versionsByFileId: versions, locks, currentUserId: "u1", vaultRoot: "/v", vaultId: "v1", folders: EMPTY_FOLDERS, leaveOut }), { wrapper });
     await waitFor(() => expect(downloadResolvers.has("s3")).toBe(true));

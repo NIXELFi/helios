@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { useAutoSync } from "../../src/modules/vault/data/useAutoSync";
 import { __resetLedgerCacheForTests, ledgerMarkAway, loadLedger } from "../../src/modules/vault/data/sync-ledger";
 import type { Folder, Lock, VaultFile, Version } from "../../src/modules/vault/data/types";

@@ -3,7 +3,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider, useAuthLoading } from "@helios/auth";
 import { useCreateVault } from "../../src/modules/vault/data/useCreateVault";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let observed: any = null;
 

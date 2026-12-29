@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { WhoHasWhatScreen } from "../../src/modules/vault/screens/WhoHasWhatScreen";
 import { resetLockOverlay } from "../../src/modules/vault/data/lock-overlay";
 

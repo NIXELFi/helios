@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useDeleteFile } from "../../src/modules/vault/data/useDeleteFile";
 import * as lockEvents from "../../src/modules/vault/data/lock-events";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let capturedFn: any = null;
 let capturedArgs: any = null;

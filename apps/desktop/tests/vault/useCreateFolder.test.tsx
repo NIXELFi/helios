@@ -3,7 +3,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useCreateFolder } from "../../src/modules/vault/data/useCreateFolder";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 // useCreateFolder calls the pdm_create_folder resurrect-or-create RPC
 // (20260721000000) rather than a direct INSERT, so a recycle-bin tombstone

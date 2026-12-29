@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useMyRole } from "../../src/modules/vault/data/useMyRole";
 import type { MyRole } from "../../src/modules/vault/data/useMyRole";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 function mockClient(session: any, roleRow: any): SupabaseClient {
   // useMyRole now does .select("*").eq("user_id", id) and picks the global row

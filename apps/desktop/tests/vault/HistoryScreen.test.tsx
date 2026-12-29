@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { HistoryScreen } from "../../src/modules/vault/screens/HistoryScreen";
 // The whole-vault file catalog is provided once per Vault tree (VaultHome does
 // it in the app); a screen rendered in isolation needs the provider too.
