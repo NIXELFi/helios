@@ -192,10 +192,9 @@ export function NumField({
         value={text}
         placeholder={placeholder}
         className={dim ? "nx-q" : undefined}
-        onChange={(e) => {
-          typed.current = true;
-          setText(e.target.value);
-        }}
+        // onChange stays silent when the typed text equals the old one; onInput doesn't.
+        onInput={() => (typed.current = true)}
+        onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
