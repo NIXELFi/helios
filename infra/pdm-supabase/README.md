@@ -8,7 +8,7 @@ Supabase project that backs the Helios Vault module. Holds the `pdm` schema migr
 2. Start Docker Desktop.
 3. From this directory: `pnpm db:start`. First run takes ~2 minutes.
 4. Print local credentials: `pnpm db:status`. Copy the `anon key` and `service_role key` into `.env` (use `.env.example` as a template).
-5. Run integration tests: `pnpm test`.
+5. Run integration tests: `pnpm test`. Without Docker, `pnpm test:schema` runs the scripts that check the whole schema in PGlite.
 6. Reset the database (re-applies all migrations from scratch): `pnpm db:reset`.
 7. Stop the local stack: `pnpm db:stop`.
 
