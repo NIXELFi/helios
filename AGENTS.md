@@ -35,11 +35,12 @@ From the root. Needs Node 20 or later, pnpm 9 and stable Rust; see `CONTRIBUTING
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck                                                  # every package
+pnpm lint                                                       # React hook rules; CI fails on errors, not warnings
 pnpm --filter @helios/desktop exec vitest run src/next/vault    # part of the app's tests
 pnpm --filter @helios/lib test                                  # one package
 cargo test -p pdm-core --locked                                 # one crate
 cargo test --workspace --locked                                 # all Rust, as CI does
-node --test scripts/__tests__/*.test.mjs                        # release scripts
+node --test scripts/__tests__/*.test.mjs                        # release scripts, the lint, the add-on bundles
 ```
 
 Run what you touched; CI runs everything. The app's full test run can crash its workers on
@@ -51,7 +52,8 @@ pnpm --filter @helios/desktop exec vitest run --pool=forks --poolOptions.forks.s
 ```
 
 The database tests need Docker: `infra/pdm-supabase/README.md`. Without it,
-`pnpm --filter @helios/pdm-supabase test` runs only the checks that read the SQL.
+`pnpm --filter @helios/pdm-supabase test` runs only the checks that read the SQL, and
+`pnpm --filter @helios/pdm-supabase test:schema` runs the whole schema in PGlite.
 
 ## Rules
 
@@ -73,8 +75,13 @@ The database tests need Docker: `infra/pdm-supabase/README.md`. Without it,
 
 ## Built files that are committed
 
-CI does not build these, and an old one ships without a warning. After changing the source,
-rebuild and commit the result in the same change.
+CI does not build these. After changing the source, rebuild and commit the result in the
+same change.
+
+For Tire Lab and Lap Sim the build also writes `packages/<package>/bundle.json`, a hash of
+everything the bundle was made from. Commit it with the bundle, and never edit it by hand: a
+script test (`scripts/__tests__/plugin-bundles.test.mjs`) fails in CI when it does not match
+the source. For the others an old file ships without a warning.
 
 | Built file | Source | Rebuild |
 | --- | --- | --- |
