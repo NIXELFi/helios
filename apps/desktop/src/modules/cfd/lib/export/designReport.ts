@@ -7,12 +7,18 @@
 // No Tauri / React imports: unit-testable in isolation. The disk write happens
 // in exportStudy.ts via io.ts (saveTextFile), same seam as every other export.
 
-import type { VehicleConfig } from "../performance/types";
-import type { EventScores } from "../performance/events";
-import type { AccelResult } from "../performance/accel";
+import {
+  visualCurvatureRadii,
+  tightnessOf,
+  boundsOf,
+  type VehicleConfig,
+  type EventScores,
+  type AccelResult,
+  type TractiveMap,
+  type VisualTrack,
+  type XY,
+} from "../performance";
 import type { SkidpadResult } from "../performance/skidpad";
-import type { TractiveMap } from "../performance/tractive";
-import { visualCurvatureRadii, tightnessOf, boundsOf, type VisualTrack, type XY } from "../performance/trackGeometry";
 
 export interface DesignReportInput {
   configName: string;

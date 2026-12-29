@@ -2,7 +2,7 @@
 // sweep points — no proprietary data.
 
 import { describe, it, expect } from "vitest";
-import { fuelMapFromSweep, fuelFlowKgS } from "../fuelMap";
+import { fuelMapFromSweep, fuelFlowKgS } from "@helios/lapsim-core";
 import { makeCycleStats } from "../../../__tests__/fakes/study";
 import type { SweepPoint } from "../../../state/types";
 

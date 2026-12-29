@@ -6,7 +6,7 @@
   "description": "Tire Lab — sandboxed Helios marketplace plugin for viewing, creating and fitting Pacejka tire models from TTC / CSV data. Versioned independently of Helios.",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node ../../scripts/plugin-bundles.mjs --write tire-lab",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

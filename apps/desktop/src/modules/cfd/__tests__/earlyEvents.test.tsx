@@ -3,7 +3,7 @@
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CfdProvider, reducer, initialState, useCfd, type CfdContextValue } from "../state/CfdContext";
-import { SDM25_VEHICLE, SDM26_VEHICLE } from "../lib/performance/vehicle";
+import { SDM25_VEHICLE, SDM26_VEHICLE } from "../lib/performance";
 import type { CfdBridge } from "../lib/tauriBridge";
 import type { JobEvent, SingleRpmParams } from "../state/types";
 

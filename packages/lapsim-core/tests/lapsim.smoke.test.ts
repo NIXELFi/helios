@@ -8,6 +8,8 @@ import {
   type CycleStats,
   type SweepPoint,
   trackFromVisual,
+  vdSweepValues,
+  VD_SWEEP_MAX_POINTS,
   type TorqueCurve,
   type VisualTrack,
   type XY,
@@ -63,6 +65,14 @@ describe("lapsim-core smoke", () => {
     // sorted ascending by rpm
     expect(curve.map((p) => p.rpm)).toEqual([4000, 7000, 9500]);
     expect(curve[0]!.torqueNm).toBe(38);
+  });
+
+  it("vdSweepValues caps a runaway step and refuses bounds that are not numbers", () => {
+    const at = (start: number, stop: number, step: number) => vdSweepValues({ param: "massKg", start, stop, step });
+    expect(at(200, 210, 5)).toEqual([200, 205, 210]);
+    expect(at(0, 1e6, 1e-9)).toHaveLength(VD_SWEEP_MAX_POINTS);
+    expect(at(0, Infinity, 1)).toEqual([]);
+    expect(at(0, 10, NaN)).toEqual([]);
   });
 
   it("trackFromVisual applies the minRadius floor AFTER scaleToLength", () => {

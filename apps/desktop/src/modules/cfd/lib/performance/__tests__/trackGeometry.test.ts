@@ -2,15 +2,22 @@ import { describe, it, expect } from "vitest";
 
 import {
   trackPlan,
+  trackFromVisual,
   tightnessOf,
   TIGHTNESS_COLOR,
   boundsOf,
   visualCurvatureRadii,
   parseVisualTrack,
-} from "../trackGeometry";
-import { parseTrack, trackLength, type Track } from "../track";
-import { AUTOCROSS_2026, ENDURANCE_2026 } from "../tracks2026";
-import { AUTOCROSS_2026_VISUAL, ENDURANCE_2026_VISUAL } from "../tracksVisual2026";
+  parseTrack,
+  trackLength,
+  AUTOCROSS_2026,
+  ENDURANCE_2026,
+  AUTOCROSS_2026_VISUAL,
+  ENDURANCE_2026_VISUAL,
+  type Track,
+  type VisualTrack,
+  type XY,
+} from "@helios/lapsim-core";
 
 const straightTrack: Track = parseTrack({
   name: "straight",
@@ -119,5 +126,27 @@ describe("tightnessOf", () => {
     for (const t of ["straight", "open", "medium", "tight", "hairpin"] as const) {
       expect(TIGHTNESS_COLOR[t]).toMatch(/^#/);
     }
+  });
+});
+
+describe("the 4.5 m minimum corner radius", () => {
+  const circle = (r: number): VisualTrack => ({
+    name: "circle",
+    closed: true,
+    trackWidthM: 3,
+    centerline: Array.from({ length: 400 }, (_, i): XY => [r * Math.cos((i / 200) * Math.PI), r * Math.sin((i / 200) * Math.PI)]),
+    leftEdge: [],
+    rightEdge: [],
+  });
+  const tightest = (t: Track) => Math.min(...t.segments.map((s) => s.radius));
+
+  it.each([0.8, 1.2])("holds on the course as driven, scaled by %s", (scale) => {
+    const t = trackFromVisual(circle(3), { smoothM: 1, scaleToLength: 2 * Math.PI * 3 * scale });
+    expect(tightest(t)).toBeCloseTo(4.5, 6);
+  });
+
+  it("holds on both 2026 courses", () => {
+    expect(tightest(AUTOCROSS_2026)).toBeGreaterThanOrEqual(4.5);
+    expect(tightest(ENDURANCE_2026)).toBeGreaterThanOrEqual(4.5);
   });
 });

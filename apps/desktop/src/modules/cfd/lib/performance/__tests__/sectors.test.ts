@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
 
-import type { VehicleConfig } from "../types";
-import type { TorqueCurve } from "../torqueCurve";
-import { simLap } from "../lapSim";
-import { lapSectors, sectorDeltas } from "../sectors";
-import { synthesizeAutocross } from "../track";
+import {
+  simLap,
+  lapSectors,
+  sectorDeltas,
+  synthesizeAutocross,
+  type VehicleConfig,
+  type TorqueCurve,
+} from "@helios/lapsim-core";
 
 const flatCurve = (t: number): TorqueCurve => [
   { rpm: 0, torqueNm: t },

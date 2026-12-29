@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import type { VehicleConfig, ReferenceBaseline } from "../types";
-import type { TorqueCurve } from "../torqueCurve";
+import type { VehicleConfig, ReferenceBaseline, TorqueCurve } from "@helios/lapsim-core";
 import {
   autocrossPoints,
   enduranceTimePoints,

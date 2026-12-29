@@ -9,9 +9,13 @@
 // vehicleForCar() forces FD for known cars, so overriding must happen after
 // identity resolution (don't fight the preset).
 
-import { computeEvents, type EventScores } from "./events";
-import type { ReferenceBaseline, VehicleConfig } from "./types";
-import type { TorqueCurve } from "./torqueCurve";
+import {
+  computeEvents,
+  type EventScores,
+  type ReferenceBaseline,
+  type VehicleConfig,
+  type TorqueCurve,
+} from "@helios/lapsim-core";
 
 /** 520-chain sprockets the team can realistically source. */
 export const FRONT_TEETH = [12, 13, 14, 15, 16];

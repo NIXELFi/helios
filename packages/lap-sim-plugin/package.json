@@ -1,12 +1,12 @@
 {
   "name": "@helios/lap-sim-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Standalone sandboxed Lap Sim marketplace plugin — versioned independently of Helios.",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node ../../scripts/plugin-bundles.mjs --write lap-sim",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

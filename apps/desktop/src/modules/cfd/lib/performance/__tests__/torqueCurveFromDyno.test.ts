@@ -1,7 +1,7 @@
 // Measured-dyno engine source: wheel→crank conversion + banded accuracy.
 
 import { describe, it, expect } from "vitest";
-import { torqueCurveFromDyno } from "../torqueCurve";
+import { torqueCurveFromDyno } from "@helios/lapsim-core";
 import { compareDynoBanded } from "../../analytics/dynoCompare";
 
 describe("torqueCurveFromDyno", () => {

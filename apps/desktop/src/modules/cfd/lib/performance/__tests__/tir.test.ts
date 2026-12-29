@@ -3,10 +3,15 @@
 // must never enter the repo).
 
 import { describe, it, expect } from "vitest";
-import { parseTirText, distillTir, tirMuLat, tirMuLong } from "../tir";
-import { makeGripModel } from "../lapSim";
-import { tractionLimit } from "../tractive";
-import { SDM26_VEHICLE } from "../vehicle";
+import {
+  parseTirText,
+  distillTir,
+  tirMuLat,
+  tirMuLong,
+  makeGripModel,
+  tractionLimit,
+  SDM26_VEHICLE,
+} from "@helios/lapsim-core";
 
 const SYNTH = `[MDI_HEADER]
 FILE_TYPE                = 'tir'

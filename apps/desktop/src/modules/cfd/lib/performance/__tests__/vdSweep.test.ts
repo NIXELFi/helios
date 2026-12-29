@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
 
-import { applyVdParam, runVdSweep, type VdParam } from "../vdSweep";
-import { simLap } from "../lapSim";
-import { SDM26_VEHICLE } from "../vehicle";
-import { dropoffPctFromSens } from "../loadSensitivity";
-import { AUTOCROSS_2026 } from "../tracks2026";
-import type { TorqueCurve } from "../torqueCurve";
+import {
+  applyVdParam,
+  runVdSweep,
+  simLap,
+  SDM26_VEHICLE,
+  dropoffPctFromSens,
+  AUTOCROSS_2026,
+  type VdParam,
+  type TorqueCurve,
+} from "@helios/lapsim-core";
 
 // A real-ish restricted-600 torque curve, plus the production SDM26 preset and
 // the real autocross course — so the directional invariants below assert the

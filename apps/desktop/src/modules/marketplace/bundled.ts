@@ -24,7 +24,7 @@ export const BUNDLED_PLUGINS: BundledPlugin[] = [
     id: "vehicle-dynamics.lap-sim",
     name: "Lap Sim",
     subteam: "Vehicle Dynamics",
-    version: "0.1.0",
+    version: "1.0.1",
     description:
       "Point-mass lap-time simulation over the 2026 FSAE event tracks — limit-state solver, sector splits, A/B compare and CSV export. Ships with Helios and runs fully sandboxed; takes a default engine sweep you can later feed from CFD.",
     note: "Placeholder engine curve",

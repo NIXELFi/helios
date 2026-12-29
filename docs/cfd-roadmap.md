@@ -199,7 +199,7 @@ solve, per-tire combined-slip MF) per the design doc's staged roadmap.
   corrupts multi-byte UTF-8 (—, →, °). Use the editor tooling or .NET
   `ReadAllText/WriteAllText` with UTF-8.
 - **Recalibration treadmill:** any change to grip/shift physics moves the
-  anchors. The three knobs live in `lib/performance/events.ts`
+  anchors. The three knobs live in `packages/lapsim-core/src/events.ts`
   (`LINE_FACTOR`, `ENDURANCE_PACE`, `ENDURANCE_THERMAL_EFF`); recalibrate in
   that order against: SDM26 autocross 42.922 s, Mines clean-lap 148.0 s,
   Mines CO₂ 0.9786 kg/lap (E85). `calibration.test.ts` pins all three.
