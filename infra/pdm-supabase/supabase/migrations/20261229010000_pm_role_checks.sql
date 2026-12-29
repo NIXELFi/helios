@@ -5,6 +5,7 @@
 -- 2. list_directory: members only. Same function and columns, with a WHERE. An
 --    account nobody has given a role yet gets no rows instead of an error, so the
 --    screens that ask for names still load.
+--    The live database already had this WHERE; this puts it in the repository.
 --
 -- Safe to run twice. Changes no data. How to apply: README.md (never `supabase db push`).
 
@@ -118,7 +119,7 @@ as $$
     )
   from auth.users u
   where (select pm.is_org_member())
-     or exists (select 1 from pm.team_memberships tm where tm.user_id = (select auth.uid()))
+     or coalesce((select auth.role()), 'service_role') = 'service_role'
   order by 2 asc;
 $$;
 

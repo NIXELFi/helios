@@ -4,12 +4,12 @@
 import { fullSchema } from "./full-schema.mjs";
 
 const db = await fullSchema({ upTo: process.env.UPTO });
-const [nobody, owner, viewer, legacy] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
-await db.people(nobody, owner, viewer, legacy);
+const [nobody, owner, viewer, orgOnly] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+await db.people(nobody, owner, viewer, orgOnly);
 await db.exec(`insert into pdm.user_roles (user_id, role) values ('${owner}', 'owner'), ('${viewer}', 'viewer');
   insert into pm.projects (name, car_year, car_code, created_by) values ('S', 2027, 'S27', '${owner}');`);
 const project = (await db.query("select id from pm.projects")).rows[0].id;
-await db.exec(`insert into pm.team_memberships (user_id, project_id, team_role) values ('${legacy}', '${project}', 'viewer')`);
+await db.exec(`insert into pm.role_memberships (user_id, role_id) select '${orgOnly}', id from pm.roles limit 1`);
 
 let passed = 0, failed = 0;
 const check = (name, ok) => { ok ? passed++ : failed++; console.log(`  ${ok ? "ok  " : "FAIL"} ${name}`); };
@@ -30,7 +30,7 @@ check("its own test refuses no role, with a source", await refused(nobody, `sele
 
 const names = async (who) => { const r = await db.as(who, "select id from pm.list_directory()"); return (r.rows ?? r).length; };
 check("no role gets no names", (await names(nobody)) === 0);
-for (const [name, who] of [["the owner", owner], ["a viewer", viewer], ["a legacy member", legacy]])
+for (const [name, who] of [["the owner", owner], ["a viewer", viewer], ["somebody with only an Org & Access role", orgOnly]])
   check(`${name} gets everybody`, (await names(who)) === 4);
 
 console.log(`${passed} passed, ${failed} failed`);
