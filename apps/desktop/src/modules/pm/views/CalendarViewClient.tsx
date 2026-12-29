@@ -441,7 +441,7 @@ export function CalendarViewClient({
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventPrefillDate, setEventPrefillDate] = useState<string | null>(null);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
-  // Milestone edit dialog (admin only). Reached from the countdown strip cards.
+  // Milestone edit dialog (leads and admins). Reached from the countdown strip cards.
   const [milestoneDialogOpen, setMilestoneDialogOpen] = useState(false);
   const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(null);
 

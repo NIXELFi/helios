@@ -240,7 +240,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [hiddenCursors, setHiddenCursors] = useState<Set<string>>(new Set());
   const [cursorMenuOpen, setCursorMenuOpen] = useState(false);
-  // Milestone create/edit dialog (admin only). `null` milestone = create mode.
+  // Milestone create/edit dialog (leads and admins). `null` milestone = create mode.
   const [milestoneDialogOpen, setMilestoneDialogOpen] = useState(false);
   const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(null);
   const [dayWidth, setDayWidth] = useState(DEFAULT_DAY_WIDTH);

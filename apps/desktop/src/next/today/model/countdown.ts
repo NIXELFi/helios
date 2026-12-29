@@ -34,7 +34,7 @@ export function countdownWords(c: Pick<Countdown, "label" | "date"> | null | und
 }
 
 /**
- * Who sets it: an admin of the car, the same rule as milestones and seasons
+ * Who sets it: an admin of the car, the same rule as seasons
  * (projects/model/rules.ts) and the same question the server's RLS asks
  * (pm.effective_role(uid, project, null) = 'admin'). Null means go.
  */

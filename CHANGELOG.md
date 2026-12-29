@@ -27,6 +27,8 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [6.14.1] - 2026-12-29
+
 ### Fixed
 - The help pages no longer say that Helios comes with sample logs. Logs starts empty, and the pages now say how to open your first file.
 - **Projects: people added in Admin can comment, and engineers and leads can add events.** Those saves were refused for anybody whose access came only from Admin, although the buttons were there. Presidents, chief engineers and other officers added there can also set milestones.
@@ -36,7 +38,7 @@ follow [semver](https://semver.org/).
 - **Lap Sim add-on 1.0.1: the same lap sim as CFD again.** The one that came with Helios was missing the corrections above. It updates with Helios; there is nothing to install.
 - **Logs: switching to a run without the channel you had open no longer breaks the details panel.** It says the channel is not in this run.
 - **Logs: tiles and panes follow a change at once.** A number, round gauge or steering wheel showed the old channel or run until the playhead moved; in the classic look the time, channel and sector reports kept the old laps after the lap setup changed; and an edited math channel stayed drawn with its old formula.
-- **Vault: the properties of a file are read when its copy arrives.** After Get Latest the card kept saying that the file has to be downloaded until another file was picked.
+- **Vault: the properties of a file are read when its copy arrives or changes.** After Get Latest the card kept saying that the file has to be downloaded, or showed the values of the older copy, until another file was picked.
 - **Projects: days until due are right across a clock change.** Where the clocks change, a task due the day after could read "today", and one a day late read two.
 - **Vault: opening a file you have edited no longer changes its properties for everybody.** When a version had no stored properties, Helios read them from your copy, also one with changes not checked in yet, and stored them for the team. Now it stores them only from an exact copy of that version.
 - **A task title that starts like a formula is text in the exported file.** The Projects history and the CFD exports now do what the other exports already did, so a spreadsheet does not run it.

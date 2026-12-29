@@ -430,7 +430,7 @@ export const TOPICS: readonly HelpTopic[] = [
     summary: "Milestones are days the season works toward. Events are things on a day.",
     also: "milestone event deadline calendar google",
     body: [
-      { p: "A milestone is a day the season works toward. Roles that may plan the season set them. The Timeline groups tasks by them." },
+      { p: "A milestone is a day the season works toward. Your role decides whether you may set them. The Timeline groups tasks by them." },
       { p: "An event is something on a day, such as a meeting. People who change tasks add them, from More or by right-clicking a day in Calendar." },
       { p: "Copy deadlines..., under More, lists what is late and what is due in two weeks, as text to copy or save." },
     ],
