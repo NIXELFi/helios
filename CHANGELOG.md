@@ -27,6 +27,9 @@ follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Projects: people added in Admin can comment, and engineers and leads can add events.** Those saves were refused for anybody whose access came only from Admin, although the buttons were there. Presidents, chief engineers and other officers added there can also set milestones.
+
 ## [6.14.0] - 2026-12-29
 
 ### Added

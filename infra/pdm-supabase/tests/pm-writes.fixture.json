@@ -1,0 +1,17 @@
+[
+  {"name": "Org & Access executive", "org": "executive", "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "Org & Access lead of a subteam", "org": "lead", "subteam": true, "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "Org & Access engineer", "org": "engineer", "subteam": true, "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "Org & Access viewer", "org": "viewer", "subteam": true, "writes": [], "comments": true},
+  {"name": "Org & Access finance team, who only reads PM", "org": "finance_team", "writes": [], "comments": true},
+  {"name": "vault admin and nothing else", "vault": "admin", "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "vault editor and nothing else", "vault": "editor", "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "vault viewer and nothing else", "vault": "viewer", "writes": [], "comments": true},
+  {"name": "legacy admin of the project", "legacy": "admin", "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "legacy lead of the project", "legacy": "lead", "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "legacy engineer of the project", "legacy": "engineer", "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "legacy viewer of the project", "legacy": "viewer", "writes": [], "comments": true},
+  {"name": "legacy admin of another project", "legacyElsewhere": "admin", "writes": [], "comments": false},
+  {"name": "signed in with no role", "writes": [], "comments": false},
+  {"name": "signed out", "anon": true, "writes": [], "comments": false}
+]
