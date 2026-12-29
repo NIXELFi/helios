@@ -22,8 +22,8 @@
 -- new test is dearer, so these are for insert, update and delete only. Reading is
 -- the "members read" policies' business, and they let in everybody who can write.
 --
--- Only policies and two new functions; no data changes. NOT APPLIED to the live
--- database yet. How: README.md, "Production deploy" (never `supabase db push`).
+-- Only policies and two new functions; no data changes. Applied to the live
+-- database on 2026-12-29. How: README.md, "Production deploy" (never `supabase db push`).
 --
 -- Look first (read only):
 --   -- 1. All null: it was not applied before.
