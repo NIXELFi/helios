@@ -4,9 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  # By hand, for a release tag whose commit has no run (scripts/wait-for-ci.mjs).
+  workflow_dispatch:
 
 concurrency:
-  # Cancel superseded PR runs; for main pushes, group by sha so each push runs.
+  # Cancel superseded PR runs only. Every other run is a group of its own, so a
+  # later push to main never cancels the run a release is waiting for.
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

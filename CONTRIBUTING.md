@@ -67,6 +67,10 @@ URL is never committed). `scripts/check-versions.mjs` **fails the release** if t
 tag has no matching `CHANGELOG.md` section, so a missing changelog blocks the
 release rather than shipping silently.
 
+A stable release is published only when every `ci.yml` job passed on the tagged
+commit; until then it stays a draft. `scripts/wait-for-ci.mjs` waits for CI and
+says what to do when it refuses.
+
 ## Ground rules
 
 - **Add your changelog entry under `[Unreleased]` in `CHANGELOG.md`** for any
