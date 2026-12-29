@@ -171,7 +171,7 @@ function StudyBody({ study, strip }: { study: OptimizationStudy; strip: JSX.Elem
   const design = hub.open?.draft ?? study.config ?? null;
   const from: Raw | null = study.config ?? hub.open?.saved ?? null;
   const put = useMemo(() => (trial && from ? applyParams(from, trial.parameterValues, study.params.lockedPairs) : null), [trial, from, study.params.lockedPairs]);
-  const use = () => {
+  const takeInputs = () => {
     if (!trial || !hub.open) return;
     const r = applyParams(hub.open.draft, trial.parameterValues, study.params.lockedPairs);
     hub.edit(r.raw, `${hub.open.name} has trial ${trial.trialIdx + 1}: ${trialWords(study, trial)}`);
@@ -202,7 +202,7 @@ function StudyBody({ study, strip }: { study: OptimizationStudy; strip: JSX.Elem
       hub.note.show({ text: `It did not start. ${e instanceof Error ? e.message : String(e)}`, tone: "error" });
     }
   };
-  useModuleKeys({ u: () => { if (useWhy) return false; use(); } });
+  useModuleKeys({ u: () => { if (useWhy) return false; takeInputs(); } });
 
   const running = isLive(study);
   const stage = <PathStage raw={put?.raw ?? design} refRaw={design} title={trial ? `Trial ${trial.trialIdx + 1}` : studyTitle(study)} sub={trial ? `${trialWords(study, trial)}. Dashed is the design now.` : undefined} readOnly="Use the trial to change the design" />;
@@ -260,7 +260,7 @@ function StudyBody({ study, strip }: { study: OptimizationStudy; strip: JSX.Elem
       {sm && refT && <p className="nx-q nx-s12">Against {bestTrial?.trialIdx === trial?.trialIdx ? "the second best" : "the best"}.</p>}
       {trial && (
         <div className="nx-actions nx-cf-acts">
-          <Button why={useWhy} keys="u" onClick={use}>Use {study.parameterPaths.length === 1 ? trialWords(study, trial) : "these"}</Button>
+          <Button why={useWhy} keys="u" onClick={takeInputs}>Use {study.parameterPaths.length === 1 ? trialWords(study, trial) : "these"}</Button>
           <Button why={sweepWhy} onClick={() => void sweepIt()}>Sweep it</Button>
           <ToolButton icon={IconDots} label="More for this trial" menu onClick={(e) => openMenu(e.currentTarget, [
             { label: "Copy its inputs", run: () => void copied(hub.note.show, study.parameterPaths.map((p) => `${p}\t${trial.parameterValues[p] ?? ""}`).join("\n"), "the inputs") },
@@ -277,7 +277,7 @@ function StudyBody({ study, strip }: { study: OptimizationStudy; strip: JSX.Elem
         {scores.busy && by !== "objective" && <Mark name="ask" title="Scoring" />}
       </div>
       <div className="nx-cf-triallist">
-        <DataList label="Trials" groups={groups} getId={(r) => String(r.trial.trialIdx)} getLabel={(r) => trialWords(study, r.trial)} columns={cols} selection={pickedId === null && trial ? { ...NO_SELECTION, ids: new Set([String(trial.trialIdx)]), lead: String(trial.trialIdx), anchor: String(trial.trialIdx), hand: false } : sel} onSelect={setSel} multi={false} menu={(r) => [{ label: "Use these inputs", keys: "u", run: () => { pickTrial(r.trial.trialIdx); use(); } }, { label: "Copy its inputs", run: () => void copied(hub.note.show, study.parameterPaths.map((p) => `${p}\t${r.trial.parameterValues[p] ?? ""}`).join("\n"), "the inputs") }]} />
+        <DataList label="Trials" groups={groups} getId={(r) => String(r.trial.trialIdx)} getLabel={(r) => trialWords(study, r.trial)} columns={cols} selection={pickedId === null && trial ? { ...NO_SELECTION, ids: new Set([String(trial.trialIdx)]), lead: String(trial.trialIdx), anchor: String(trial.trialIdx), hand: false } : sel} onSelect={setSel} multi={false} menu={(r) => [{ label: "Use these inputs", keys: "u", run: () => { pickTrial(r.trial.trialIdx); takeInputs(); } }, { label: "Copy its inputs", run: () => void copied(hub.note.show, study.parameterPaths.map((p) => `${p}\t${r.trial.parameterValues[p] ?? ""}`).join("\n"), "the inputs") }]} />
       </div>
       <Section title="How it was set up">
         <Facts rows={[

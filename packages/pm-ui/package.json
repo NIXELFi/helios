@@ -15,9 +15,7 @@
   },
   "devDependencies": {
     "@tabler/icons-react": "^3.17.0",
-    "@testing-library/react": "^16.0.0",
     "@types/react": "^18.3.0",
-    "jsdom": "^25.0.0",
     "typescript": "^5.4.0",
     "vitest": "^2.0.0"
   }

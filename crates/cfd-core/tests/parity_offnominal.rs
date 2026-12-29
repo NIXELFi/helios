@@ -2,7 +2,7 @@
 //!
 //! For each scenario, runs BOTH solvers at 8000 RPM for 5 cycles and compares
 //! the final-cycle CycleStats field-by-field. Generates a tab-separated report
-//! at `parity_offnominal_report.md` at the repo root (only when run with
+//! at `target/tmp/parity_offnominal_report.md` (only when run with
 //! `--ignored` so normal CI doesn't depend on Python+numba being installed).
 //!
 //! Run:
@@ -111,6 +111,11 @@ fn repo_root() -> PathBuf {
     // CARGO_MANIFEST_DIR = .../helios/crates/cfd-core
     let m = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     m.parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+/// Where the reports go: `target/tmp`, not a tracked file.
+fn report_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
 }
 
 fn python_ref_dir() -> PathBuf {
@@ -246,7 +251,7 @@ fn parity_offnominal_sweep() {
         }
     }
 
-    let out_path = repo_root().join("parity_offnominal_report.md");
+    let out_path = report_path("parity_offnominal_report.md");
     fs::write(&out_path, &md).expect("write parity_offnominal_report.md");
     eprintln!("\nReport written to: {}", out_path.display());
     eprintln!("Max rel-err: {:.3e} (scenario={}, field={})",
@@ -312,12 +317,11 @@ fn parity_offnominal_rust_invariants() {
     let _ = writeln!(&mut md, "");
     let _ = writeln!(&mut md, "Invariant violations: {} of {}", violations, scenarios.len());
 
-    let out_path = repo_root().join("parity_offnominal_rust_invariants.md");
+    let out_path = report_path("parity_offnominal_rust_invariants.md");
     fs::write(&out_path, &md).expect("write rust-only invariants report");
     eprintln!("Rust-invariants report: {}  ({} violations)",
               out_path.display(), violations);
 
     assert_eq!(violations, 0, "Rust-only invariants failed for {} scenarios; see {}",
                violations, out_path.display());
-    let _ = Path::new("");
 }

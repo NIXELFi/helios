@@ -125,7 +125,7 @@ const shared = {
   subs: new Set<() => void>(),
 };
 const tell = () => { for (const f of [...shared.subs]) f(); };
-function useShared(vaultId: VaultId | undefined): void {
+function showVault(vaultId: VaultId | undefined): void {
   if (shared.vaultId === vaultId) return;
   shared.vaultId = vaultId;
   shared.rows = new Map();
@@ -200,7 +200,7 @@ export function useVaultPropertiesState(
       setPropsMap(null);
       setFailed(false);
     }
-    useShared(vaultId);
+    showVault(vaultId);
     const cache = shared.rows;
 
     let cancelled = false;

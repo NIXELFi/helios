@@ -13,6 +13,7 @@ export function useAnyPicture(v: VaultServices, files: readonly VaultFile[]): bo
   for (let i = 0; i < ASKED; i++) {
     const f = files[i];
     const l = f ? v.states.get(f.id)?.local : null;
+    // eslint-disable-next-line react-hooks/rules-of-hooks
     const s = usePartPreview(f ? (l?.absolutePath ?? null) : null, f ? (l?.sha256 ?? f.latest?.sha256 ?? null) : null, { size: "thumb", name: f?.name ?? "none.txt", enabled: !!f });
     if (!f) continue;
     if (s.status === "ready") any = true;
