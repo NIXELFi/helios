@@ -7,9 +7,7 @@
     "dev": "turbo run dev --filter=@helios/desktop",
     "build": "turbo run build",
     "test": "turbo run test",
-    "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
-    "bench": "turbo run bench"
+    "typecheck": "turbo run typecheck"
   },
   "devDependencies": {
     "turbo": "^2.0.0",
