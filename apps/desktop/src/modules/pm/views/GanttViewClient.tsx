@@ -59,10 +59,10 @@ import {
 } from "@pm/lib/ganttSettings";
 import {
   scopeTasksToSubteam,
-  selectIsAdmin,
   usePmStore,
   type CrossTeamRelation,
 } from "@pm/lib/pmStore";
+import { useCanEditMilestones } from "@pm/lib/useCanEditMilestones";
 import { hasScrollMemory, useScrollMemory } from "@pm/lib/useScrollMemory";
 import { isPlausibleIsoDate } from "@pm/lib/plausibleDate";
 
@@ -209,7 +209,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
   const addMilestone = usePmStore((s) => s.addMilestone);
   const updateMilestone = usePmStore((s) => s.updateMilestone);
   const deleteMilestone = usePmStore((s) => s.deleteMilestone);
-  const isAdmin = usePmStore(selectIsAdmin);
+  const canEditMilestones = useCanEditMilestones();
 
   const currentTeam = teamSlug ? subteams.find((s) => s.slug === teamSlug) ?? null : null;
   const [primaryOnly, setPrimaryOnly] = usePrimaryOnly();
@@ -240,7 +240,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [hiddenCursors, setHiddenCursors] = useState<Set<string>>(new Set());
   const [cursorMenuOpen, setCursorMenuOpen] = useState(false);
-  // Milestone create/edit dialog (admin only). `null` milestone = create mode.
+  // Milestone create/edit dialog (leads and admins). `null` milestone = create mode.
   const [milestoneDialogOpen, setMilestoneDialogOpen] = useState(false);
   const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(null);
   const [dayWidth, setDayWidth] = useState(DEFAULT_DAY_WIDTH);
@@ -621,7 +621,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
               milestones={milestones}
               hidden={hiddenCursors}
               onToggle={toggleCursor}
-              isAdmin={isAdmin}
+              canEdit={canEditMilestones}
               onEditMilestone={(m) => {
                 setEditingMilestone(m);
                 setMilestoneDialogOpen(true);
@@ -871,7 +871,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
                     style={{ left: x }}
                     title={`${MILESTONE_TYPE_LABEL[m.type]}: ${m.name} · ${format(day, "MMM d, yyyy")} · ${countdown}`}
                   >
-                    {isAdmin ? (
+                    {canEditMilestones ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -1078,7 +1078,7 @@ export function GanttViewClient({ teamSlug = null, manufacturingOnly = false }: 
         defaultSubteamId={currentTeam?.id ?? null}
       />
 
-      {isAdmin ? (
+      {canEditMilestones ? (
         <MilestoneDialog
           open={milestoneDialogOpen}
           onClose={() => {
@@ -1108,7 +1108,7 @@ function CursorMenu({
   milestones,
   hidden,
   onToggle,
-  isAdmin,
+  canEdit,
   onEditMilestone,
   onDeleteMilestone,
   onNewMilestone,
@@ -1118,7 +1118,7 @@ function CursorMenu({
   milestones: ReadonlyArray<Milestone>;
   hidden: Set<string>;
   onToggle: (id: string) => void;
-  isAdmin: boolean;
+  canEdit: boolean;
   onEditMilestone: (m: Milestone) => void;
   onDeleteMilestone: (m: Milestone) => void;
   onNewMilestone: () => void;
@@ -1180,7 +1180,7 @@ function CursorMenu({
                       </span>
                     </span>
                   </button>
-                  {isAdmin ? (
+                  {canEdit ? (
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
@@ -1206,7 +1206,7 @@ function CursorMenu({
               );
             })
           )}
-          {isAdmin ? (
+          {canEdit ? (
             <button
               type="button"
               onClick={onNewMilestone}

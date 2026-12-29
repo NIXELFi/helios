@@ -341,7 +341,7 @@ function Body({ file, st, versions, shown }: { file: VaultFile; st: FileState; v
   const latest = versions?.length ? versions[versions.length - 1]! : null;
   const ver = shown ?? (latest && latest.id === file.latest_version_id ? latest : null);
   const meta = ver ?? file.latest ?? null;
-  const { props, notDownloaded, loading } = useFileProperties(ver, shown ? null : (st.local?.absolutePath ?? null), file.name);
+  const { props, notDownloaded, loading } = useFileProperties(ver, shown ? null : (st.local?.absolutePath ?? null), file.name, shown ? null : (st.local?.sha256 ?? null));
   const [all, setAll] = useFold("vault.props", false);
   const { yearOf, newestHere } = useSwYears();
   // The copy here may hold edits: what it is saved in now is what opens or does not.

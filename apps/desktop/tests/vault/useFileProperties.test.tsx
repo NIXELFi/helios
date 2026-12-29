@@ -77,12 +77,21 @@ describe("useFileProperties", () => {
 
   it("reads the file once its copy arrives, with the same version selected", async () => {
     invokeMock.mockRejectedValueOnce(new Error("read failed: no such file"));
-    const { result, rerender } = renderHook((p: { path: string | null; here: boolean }) => useFileProperties(ver() as any, p.path, "p.sldprt", p.here), { wrapper: wrap, initialProps: { path: "/v/p.sldprt", here: false } });
+    const { result, rerender } = renderHook((p: { path: string | null; sha: string | null }) => useFileProperties(ver() as any, p.path, "p.sldprt", p.sha), { wrapper: wrap, initialProps: { path: "/v/p.sldprt", sha: null } as { path: string | null; sha: string | null } });
     await waitFor(() => expect(result.current.notDownloaded).toBe(true));
     invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
-    rerender({ path: "/v/p.sldprt", here: true });
+    rerender({ path: "/v/p.sldprt", sha: "sha1" });
     await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
     expect(result.current.notDownloaded).toBe(false);
+  });
+
+  it("reads the copy again when Get Latest replaces it", async () => {
+    invokeMock.mockResolvedValue([{ name: "Mass", value: "old" }]);
+    const { result, rerender } = renderHook((p: { sha: string }) => useFileProperties(ver() as any, "/v/p.sldprt", "p.sldprt", p.sha), { wrapper: wrap, initialProps: { sha: "sha0" } });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Mass", value: "old" }]));
+    invokeMock.mockResolvedValue([{ name: "Mass", value: "new" }]);
+    rerender({ sha: "sha1" });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Mass", value: "new" }]));
   });
 
   it("the same when there was no path before", async () => {

@@ -28,7 +28,11 @@ export function whyNotDelete(r: Rights, t: Pick<TaskRow, "subteam_id" | "subteam
   if (r.checking) return CHECKING;
   return `${t.subteam?.name ?? "Its subteam"}'s leads and admins delete tasks.`;
 }
-export const whyNotMilestone = (r: Rights): Why => (r.role === "admin" ? null : "Admins set milestones.");
+/** A milestone is the whole car's; the lead of any subteam may set it. Same answer as `pm.can_edit_milestones`. */
+export function whyNotMilestone(r: Rights): Why {
+  if (r.role === "admin" || r.role === "lead" || r.canAnywhere("pm.grant_subteam_roles")) return null;
+  return r.checking ? CHECKING : "Leads and admins set milestones.";
+}
 export const whyNotEvent = (r: Rights): Why => (editor(r.role) ? null : notEditor(r.role)?.replace("Tasks are", "Events are") ?? null);
 export function whyNotSubsystem(r: Rights, subteamId: string): Why {
   if (r.role === "admin" || r.can("pm.manage_subsystems", subteamId)) return null;

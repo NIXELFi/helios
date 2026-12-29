@@ -77,10 +77,10 @@ import {
 } from "@pm/lib/filters";
 import {
   scopeTasksToSubteam,
-  selectIsAdmin,
   usePmStore,
   type CrossTeamRelation,
 } from "@pm/lib/pmStore";
+import { useCanEditMilestones } from "@pm/lib/useCanEditMilestones";
 import { useScrollMemory } from "@pm/lib/useScrollMemory";
 import { useGcalEvents, type GcalEvent } from "@pm/lib/useGcalEvents";
 
@@ -197,8 +197,7 @@ export function CalendarViewClient({
   const addMilestone = usePmStore((s) => s.addMilestone);
   const updateMilestone = usePmStore((s) => s.updateMilestone);
   const deleteMilestone = usePmStore((s) => s.deleteMilestone);
-  // Milestone create/edit/delete is admin-only (matches the Gantt view).
-  const isAdmin = usePmStore(selectIsAdmin);
+  const canEditMilestones = useCanEditMilestones();
 
   const currentTeam = teamSlug ? subteams.find((s) => s.slug === teamSlug) ?? null : null;
 
@@ -442,7 +441,7 @@ export function CalendarViewClient({
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventPrefillDate, setEventPrefillDate] = useState<string | null>(null);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
-  // Milestone edit dialog (admin only). Reached from the countdown strip cards.
+  // Milestone edit dialog (leads and admins). Reached from the countdown strip cards.
   const [milestoneDialogOpen, setMilestoneDialogOpen] = useState(false);
   const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(null);
 
@@ -638,7 +637,7 @@ export function CalendarViewClient({
       {milestonesMenuOpen ? (
         <MilestonesMenu
           milestones={milestones}
-          canEdit={isAdmin}
+          canEdit={canEditMilestones}
           onEdit={openEditMilestone}
           onCreate={() => {
             setEditingMilestone(null);
