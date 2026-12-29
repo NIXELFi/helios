@@ -16,9 +16,11 @@ import type {
 } from "../../state/types";
 import { CYCLE_METRICS, objectiveUnit } from "../metricMeta";
 import { rankTrials } from "../analytics/optimizationStats";
+import { noFormula } from "../../../../lib/csv-safe";
 
 /** Quote a cell when it contains a CSV-special character. csv-export idiom. */
-function csvCell(s: string): string {
+function csvCell(cell: string): string {
+  const s = noFormula(cell);
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }

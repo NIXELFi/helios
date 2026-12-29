@@ -25,6 +25,13 @@ const ver = (over: any = {}) => ({
   comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x", ...over,
 });
 
+/** A copy on disk with one property and this hash (null: hashing it fails). */
+const onDisk = (sha: string | null) => invokeMock.mockImplementation(async (cmd: string) => {
+  if (cmd !== "file_sha256") return [{ name: "Material", value: "Steel" }];
+  if (sha === null) throw new Error("read failed");
+  return sha;
+});
+
 describe("useFileProperties", () => {
   beforeEach(() => { invokeMock.mockReset(); rpcCalls = []; });
 
@@ -37,11 +44,20 @@ describe("useFileProperties", () => {
   });
 
   it("parses the LOCAL copy when present and best-effort caches", async () => {
-    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    onDisk("SHA1");
     const { result } = renderHook(() => useFileProperties(ver() as any, "/v/p.sldprt", "p.sldprt"), { wrapper: wrap });
     await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
     expect(invokeMock).toHaveBeenCalledWith("parse_sw_properties", { path: "/v/p.sldprt" });
-    expect(rpcCalls.some((c) => c.name === "pdm_set_version_properties")).toBe(true);
+    await waitFor(() => expect(rpcCalls.some((c) => c.name === "pdm_set_version_properties")).toBe(true));
+  });
+
+  it.each([["has edits not checked in", "sha2"], ["cannot be read again", null]])("shows but does not store the properties of a copy that %s", async (_why, sha) => {
+    onDisk(sha);
+    const { result } = renderHook(() => useFileProperties(ver() as any, "/v/p.sldprt", "p.sldprt"), { wrapper: wrap });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("file_sha256", { path: "/v/p.sldprt" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rpcCalls).toHaveLength(0);
   });
 
   it("reports notDownloaded (NO download) when the file isn't on disk and nothing is cached", async () => {

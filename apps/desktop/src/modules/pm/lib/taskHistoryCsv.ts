@@ -1,4 +1,5 @@
 import type { TaskHistoryRow } from "@pm/lib/productivityMetrics";
+import { noFormula } from "../../../lib/csv-safe";
 
 // ---------------------------------------------------------------------------
 // CSV rendering of the raw task-history rows — the "export the numbers and go
@@ -47,7 +48,7 @@ const TAIL_COLUMNS = [
  */
 export function csvField(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  const s = noFormula(String(value));
   if (s === "") return "";
   const needsQuotes = /[",\r\n]/.test(s) || s !== s.trim();
   if (!needsQuotes) return s;

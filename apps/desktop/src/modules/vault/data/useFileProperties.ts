@@ -28,6 +28,16 @@ async function parseLocal(path: string): Promise<SwProperty[] | null> {
   }
 }
 
+/** Is the file on disk exactly the one that was checked in? Unsure is no. */
+async function isVersion(path: string, version: Version): Promise<boolean> {
+  try {
+    const hex = await invoke<unknown>("file_sha256", { path });
+    return typeof hex === "string" && !!version.sha256 && hex.toLowerCase() === version.sha256.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export interface ResolvedProperties {
   props: SwProperty[] | null;
   loading: boolean;
@@ -46,7 +56,9 @@ export interface ResolvedProperties {
  *   3. else report `notDownloaded` (the card shows a hint instead of forcing a
  *      multi-MB download).
  * A successful local parse is cached back to the backend (best-effort) so other
- * users / future views get it from Supabase without needing the file locally.
+ * users / future views get it from Supabase without needing the file locally —
+ * but only from a copy that IS that version. One with edits not checked in, or an
+ * older one, would give everybody the wrong card for it.
  */
 export function useFileProperties(
   version: Version | null,
@@ -85,7 +97,7 @@ export function useFileProperties(
         return;
       }
       setState({ props: local, loading: false, notDownloaded: false });
-      if (local.length > 0) {
+      if (local.length > 0 && localPath && (await isVersion(localPath, version))) {
         // Cache to the backend so future views (and other users) get these from
         // Supabase without needing the file locally. Best-effort: a missing RPC
         // / lacking permission must never affect display.

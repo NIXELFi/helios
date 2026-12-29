@@ -37,6 +37,8 @@ follow [semver](https://semver.org/).
 - **Logs: tiles and panes follow a change at once.** A number, round gauge or steering wheel showed the old channel or run until the playhead moved; in the classic look the time, channel and sector reports kept the old laps after the lap setup changed; and an edited math channel stayed drawn with its old formula.
 - **Vault: the properties of a file are read when its copy arrives.** After Get Latest the card kept saying that the file has to be downloaded until another file was picked.
 - **Projects: days until due are right across a clock change.** Where the clocks change, a task due the day after could read "today", and one a day late read two.
+- **Vault: opening a file you have edited no longer changes its properties for everybody.** When a version had no stored properties, Helios read them from your copy, also one with changes not checked in yet, and stored them for the team. Now it stores them only from an exact copy of that version.
+- **A task title that starts like a formula is text in the exported file.** The Projects history and the CFD exports now do what the other exports already did, so a spreadsheet does not run it.
 
 ## [6.14.0] - 2026-12-29
 
