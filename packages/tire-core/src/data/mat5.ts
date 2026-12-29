@@ -192,6 +192,17 @@ export function matToTable(vars: Map<string, MatValue>, source: string): RawTabl
   const channel = vars.get("channel");
   if (channel?.kind === "struct") {
     for (const el of channel.elements) {
+      // One struct holding a cell list of names and one of units, or one struct per channel.
+      if (el.name?.kind === "cell" && el.units?.kind === "cell") {
+        const text = (v: MatValue | undefined) => (v?.kind === "char" ? (v.rows[0] ?? "") : undefined);
+        const us = el.units.items;
+        el.name.items.forEach((item, k) => {
+          const n = text(item);
+          const u = text(us[k]);
+          if (n && u !== undefined) units.set(n, u);
+        });
+        continue;
+      }
       const n = el.name?.kind === "char" ? el.name.rows[0] : undefined;
       const u = el.units?.kind === "char" ? el.units.rows[0] : undefined;
       if (n && u !== undefined) units.set(n, u);

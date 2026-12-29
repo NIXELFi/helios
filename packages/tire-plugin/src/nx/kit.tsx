@@ -359,7 +359,7 @@ export function Tag({ children, tone = "q", title }: { children: ReactNode; tone
   );
 }
 
-export function Confirm({ title, body, confirm, danger, onConfirm, onCancel }: { title: string; body: ReactNode; confirm: string; danger?: boolean; onConfirm: () => void; onCancel: () => void }) {
+export function Confirm({ title, body, confirm, danger, extra, onConfirm, onCancel }: { title: string; body: ReactNode; confirm: string; danger?: boolean; /** A third way out, between Cancel and the main button. */ extra?: ReactNode; onConfirm: () => void; onCancel: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", k);
@@ -372,6 +372,7 @@ export function Confirm({ title, body, confirm, danger, onConfirm, onCancel }: {
         <div className="nx-dialogbody">{body}</div>
         <div className="nx-acts">
           <Btn onClick={onCancel}>Cancel</Btn>
+          {extra}
           <Btn filled danger={danger} onClick={onConfirm}>
             {confirm}
           </Btn>

@@ -7,9 +7,11 @@ import {
   detectConditions,
   guessConvention,
   importFile,
+  matToTable,
   readDelimited,
   writeCsv,
   stratifiedSample,
+  type MatValue,
   type RawTable,
 } from "../src";
 import { synthModel } from "./fixtures";
@@ -171,5 +173,32 @@ describe("writeCsv round trip", () => {
       expect(b.length).toBe(a.length);
       for (let i = 0; i < a.length; i++) expect(Object.is(b[i], a[i])).toBe(true);
     }
+  });
+});
+
+describe("units the file states, or doesn't", () => {
+  const ch = (s: string): MatValue => ({ kind: "char", dims: [1, s.length], rows: [s] });
+  const cell = (a: string[]): MatValue => ({ kind: "cell", dims: [1, a.length], items: a.map(ch) });
+  const vec = (v: number): MatValue => ({ kind: "numeric", dims: [50, 1], data: new Float64Array(50).fill(v) });
+  const vars = (channel?: MatValue) => new Map<string, MatValue>([["FZ", vec(-250)], ["P", vec(12)], ["SA", vec(1)], ...(channel ? [["channel", channel] as [string, MatValue]] : [])]);
+  const load = (channel?: MatValue) => {
+    const t = matToTable(vars(channel), "run.mat");
+    return buildDataset(t, autoMap(t), "SAE");
+  };
+
+  it("reads US units from a .mat channel struct, as cell lists or one struct per channel", () => {
+    const names = ["FZ", "P", "SA"];
+    const us = ["lb", "psi", "deg"];
+    const lists = load({ kind: "struct", dims: [1, 1], fields: ["name", "units"], elements: [{ name: cell(names), units: cell(us) }] });
+    const each = load({ kind: "struct", dims: [1, 3], fields: ["name", "units"], elements: names.map((n, i) => ({ name: ch(n), units: ch(us[i]) })) });
+    for (const d of [lists, each]) {
+      expect(d.ch.FZ![0]).toBeCloseTo(1112.06, 1);
+      expect(d.ch.P![0]).toBeCloseTo(82737, 0);
+      expect(d.warnings).toEqual([]);
+    }
+  });
+
+  it("warns when it has to assume units", () => {
+    expect(load().warnings.join()).toMatch(/FZ \(read as N\).*P \(read as kPa\)/);
   });
 });

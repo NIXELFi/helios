@@ -130,7 +130,7 @@ export async function buildReport(): Promise<string> {
           esc(STAGE_BY_ID.get(s.stageId)?.label ?? s.stageId) + (s.enabled ? "" : ' <span class="q">(off)</span>'),
           esc(p.collections.find((c) => c.id === s.collectionId)?.name ?? "—"),
           r ? r.points.toLocaleString() : "",
-          r ? `${r2Text(r.metricsBefore.r2)} → <b>${r2Text(r.metricsAfter.r2)}</b>` : sk ? `<span class="warn">skipped: ${esc(sk.reason)}</span>` : '<span class="q">not run</span>',
+          r?.kept === false ? `<b>${r2Text(r.metricsAfter.r2)}</b> <span class="q">(no better fit found)</span>` : r ? `${r2Text(r.metricsBefore.r2)} → <b>${r2Text(r.metricsAfter.r2)}</b>` : sk ? `<span class="warn">skipped: ${esc(sk.reason)}</span>` : '<span class="q">not run</span>',
           r ? `${errorText(r.metricsBefore.rmse, r.metricsAfter.rmse, STAGE_BY_ID.get(r.stageId)?.channel)} (${fmt(r.metricsAfter.nrmsePct, 2)}% of peak)` : "",
           r?.atBound.length ? `<span class="warn">${esc(r.atBound.join(", "))}</span>` : "",
         ];

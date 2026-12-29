@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getContext } from "@helios/plugin-sdk";
 import { setChartTheme } from "./charts/theme";
 import { connect, isInHelios } from "./host";
 import { restoreAutosave, scheduleAutosave } from "./project/persist";
-import { getUi, useUi } from "./project/store";
+import { useUi } from "./project/store";
 import { Guard } from "./shell/Guard";
 import { Sidebar } from "./shell/Sidebar";
 import { SideResizer } from "./shell/SideResizer";
@@ -22,6 +22,8 @@ const isWin = typeof navigator !== "undefined" && /Windows/i.test(navigator.user
 export function App() {
   const sel = useUi((s) => s.selection);
   const project = useUi((s) => s.project);
+  const dirty = useUi((s) => s.dirty);
+  const fileName = useUi((s) => s.fileName);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [ready, setReady] = useState(false);
 
@@ -40,10 +42,14 @@ export function App() {
     setChartTheme(theme);
   }, [theme]);
 
-  // Autosave after every change once restored.
+  // Autosave once restored, after every change to the project or its file: a save, open or new project
+  // must be what the next session starts from too.
+  const restored = useRef<string | null>(null);
   useEffect(() => {
-    if (ready && getUi().dirty) scheduleAutosave();
-  }, [project, ready]);
+    if (!ready) return;
+    if (restored.current === null) restored.current = project.id;
+    else scheduleAutosave();
+  }, [project, dirty, fileName, ready]);
 
   // Standalone testing: Alt+T flips the theme (inside Helios the host decides).
   useEffect(() => {

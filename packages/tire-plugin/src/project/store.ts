@@ -3,6 +3,7 @@
 // change; quick repeated edits to one item merge into one changelog entry.
 
 import { useSyncExternalStore } from "react";
+import type { RawTable } from "@helios/tire-core";
 import type { BlockKind, ChangeEntry, ChangeKind, ItemBase, Selection, TireProject } from "./types";
 import { HISTORY_LIMIT, keepDisplay, type HistoryEntry } from "./history";
 import { LIST_KEY } from "./types";
@@ -75,6 +76,18 @@ export function loadProject(p: TireProject, fileName: string | null, dirty = fal
   const past = undoable ? [...st.past, { project: st.project, label: undoable, item: null, file: { fileName: st.fileName, dirty: st.dirty } }].slice(-HISTORY_LIMIT) : [];
   groupOpen = false;
   st = { ...st, project: p, selection: { kind: "project" }, dirty, fileName, past, future: [] };
+  emit();
+}
+
+/** Put loaded columns back into data sets that lost them, by id, in every undo step too (or undo would
+ *  drop them again). Not an edit: nothing is logged and the project stays as edited as it was. */
+export function fillData(raws: Map<string, RawTable["columns"]>): void {
+  const fill = (p: TireProject): TireProject =>
+    p.datasets.some((d) => !d.raw.columns.length && raws.has(d.id))
+      ? { ...p, datasets: p.datasets.map((d) => (!d.raw.columns.length && raws.has(d.id) ? { ...d, raw: { ...d.raw, columns: raws.get(d.id)! } } : d)) }
+      : p;
+  const steps = (h: HistoryEntry[]) => h.map((e) => ({ ...e, project: fill(e.project) }));
+  st = { ...st, project: fill(st.project), past: steps(st.past), future: steps(st.future) };
   emit();
 }
 
@@ -159,10 +172,12 @@ export function mutateQuiet(fn: (p: TireProject) => TireProject): void {
 
 /** Record something that didn't change project content (export, save). */
 export function logOnly(change: Change): void {
-  const now = Date.now();
-  st = { ...st, project: { ...st.project, changelog: logChange(st.project.changelog, change, now) } };
+  st = { ...st, project: withEntry(st.project, change) };
   emit();
 }
+
+/** The project with one more changelog entry. */
+export const withEntry = (p: TireProject, change: Change): TireProject => ({ ...p, changelog: logChange(p.changelog, change, Date.now()) });
 
 // ── item helpers ───────────────────────────────────────────────────────────
 

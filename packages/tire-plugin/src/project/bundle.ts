@@ -12,7 +12,7 @@
 // every item (collections, fits and plots live only there).
 
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
-import { ACCEPT, autoMap, guessConvention, importFile, readDelimited, writeCsv, writeTir, type RawTable } from "@helios/tire-core";
+import { ACCEPT, assumedUnits, assumedUnitsText, autoMap, guessConvention, importFile, readDelimited, writeCsv, writeTir, type RawTable } from "@helios/tire-core";
 import { pickFiles, writeFile } from "../host";
 import { folderItemIds, folderTreeIds, nextColor, sectionLabel } from "./actions";
 import { addItem, base, findItem, getProject, itemsOf, logOnly, mutate, refOf, select, setNote, uid, uniqueName } from "./store";
@@ -121,6 +121,8 @@ function stageFile(c: Collected, name: string, bytes: Uint8Array, dir: string[])
     const item: DatasetItem = { ...base(uid("dat"), stemOf(name)), file: name, raw, mapping, convention: guessConvention(raw, mapping), rev: 0 };
     c.staged.push({ kind: "dataset", dir, item });
     if (!mapping.FZ || !mapping.SA) c.warnings.push(`${name}: couldn't find load (FZ) and slip angle (SA) columns. Map them under Channels.`);
+    const assumed = assumedUnits(raw, mapping);
+    if (assumed.length) c.warnings.push(`${name}: ${assumedUnitsText(assumed)}`);
   } catch (err) {
     c.failed.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -361,9 +363,10 @@ function restoreBundle(p: TireProject, folders: TreeFolder[], placed: Record<str
 
 // ── import: dialogs ────────────────────────────────────────────────────────
 
-async function run(files: InFile[], target: ImportTarget): Promise<void> {
-  if (!files.length) return;
+async function run(pick: Promise<InFile[]>, target: ImportTarget): Promise<void> {
   try {
+    const files = await pick;
+    if (!files.length) return;
     importMany(files, target);
   } catch (err) {
     setNote(err instanceof Error ? err.message : String(err), "error");
@@ -372,17 +375,17 @@ async function run(files: InFile[], target: ImportTarget): Promise<void> {
 
 /** Pick several files (data, .tir, .zip) and import them. */
 export async function importFilesDialog(accept = IMPORT_ACCEPT, target: ImportTarget = null): Promise<void> {
-  await run(await pickFiles(accept), target);
+  await run(pickFiles(accept), target);
 }
 
 /** Pick a directory and mirror it as folders. */
 export async function importFolderDialog(target: ImportTarget = null): Promise<void> {
-  await run(await pickFiles("", { directory: true }), target);
+  await run(pickFiles(IMPORT_ACCEPT, { directory: true }), target);
 }
 
 /** Pick one or more .zip files and import each as a folder. */
 export async function importZipDialog(target: ImportTarget = null): Promise<void> {
-  await run(await pickFiles(".zip"), target);
+  await run(pickFiles(".zip"), target);
 }
 
 // ── export ─────────────────────────────────────────────────────────────────

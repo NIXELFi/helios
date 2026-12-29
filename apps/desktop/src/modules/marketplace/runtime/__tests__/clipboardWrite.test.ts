@@ -48,6 +48,16 @@ describe("clipboard.write", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it("refuses without a recent click", async () => {
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+    await expect(copy({ text: "x", type: "text/plain" })).rejects.toThrow(/click/);
+    expect(writeText).not.toHaveBeenCalled();
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    await copy({ text: "x", type: "text/plain" });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    delete (navigator as { userActivation?: unknown }).userActivation;
+  });
+
   it("refuses anything that isn't text or PNG bytes", async () => {
     await expect(copy({ bytes: new Uint8Array([1]), type: "text/html" })).rejects.toThrow();
     await expect(copy({ type: "image/png" })).rejects.toThrow();

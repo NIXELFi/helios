@@ -125,7 +125,7 @@ export function factLine(i: Item): string {
 /* ---------- permissions in words ---------- */
 
 const WORDS: Record<PermissionKey, { short: string; long: string }> = {
-  "file.read": { short: "Read a file you pick", long: "Only that file. It cannot list folders." },
+  "file.read": { short: "Read files or a folder you pick", long: "Only what you choose in the dialog, nothing else on this computer." },
   "file.write": { short: "Save a file where you choose", long: "The save dialog opens every time." },
   "clipboard.write": { short: "Copy to your clipboard", long: "Only when you click a copy button. It cannot read the clipboard." },
   storage: { short: "Keep its own settings", long: "On this computer, for you. Other plugins cannot read them." },

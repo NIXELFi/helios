@@ -32,7 +32,7 @@ export const CAPABILITIES: Record<PermissionKey, CapabilityInfo> = {
     methods: ["file.read"],
     tier: 1,
     description:
-      "Read a file the user explicitly picks (e.g. from the vault). No directory listing or filesystem access.",
+      "Read files, or a folder, that you pick in a dialog. No access to anything you did not pick.",
   },
   "file.write": {
     methods: ["file.write"],

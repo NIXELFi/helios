@@ -59,7 +59,7 @@ export interface PickedFile {
 /** Several files, or (with `directory`) a whole folder; [] when cancelled. */
 export async function pickFiles(accept: string, opts: { directory?: boolean } = {}): Promise<PickedFile[]> {
   const directory = !!opts.directory;
-  if (inHelios) return openFiles({ accept: directory ? undefined : accept, directory });
+  if (inHelios) return openFiles({ accept, directory });
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
@@ -100,15 +100,17 @@ export async function loadPref<T>(key: string): Promise<T | null> {
   }
 }
 
-export async function storePref(key: string, value: unknown): Promise<void> {
+/** False if it couldn't be kept (over the 1 MB quota, or the host is gone). */
+export async function storePref(key: string, value: unknown): Promise<boolean> {
   if (!inHelios) {
     memory.set(key, value);
-    return;
+    return true;
   }
   try {
     await storage.set(key, value);
+    return true;
   } catch {
-    // Quota (≈1 MB) exceeded or host unavailable: preferences are best-effort.
+    return false;
   }
 }
 

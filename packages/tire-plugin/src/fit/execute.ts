@@ -34,7 +34,7 @@ export interface FitProgress {
 
 export interface FitOutcome {
   model: TireModel;
-  results: (Omit<StageResult, "model"> & { stepId: string })[];
+  results: (Omit<StageResult, "model" | "improved"> & { stepId: string; kept: boolean })[];
   skipped: { stepId: string; reason: string }[];
   cancelled: boolean;
 }
@@ -66,11 +66,16 @@ export async function execute(req: Extract<FitRequest, { type: "run" }>, signal:
         onIter: (iteration, cost) => onProgress({ stepId: step.stepId, stageId: def.id, index: k, total: req.steps.length, iteration, cost }),
       });
       if (signal.aborted) break;
-      // Keep a step only if it didn't make the fit worse on its own data.
-      if (r.metricsAfter.rmse <= r.metricsBefore.rmse * 1.0001) model = r.model;
-      const { model: _m, ...rest } = r;
-      void _m;
-      results.push({ ...rest, stepId: step.stepId });
+      const { model: fitted, improved, ...rest } = r;
+      // Keep a step only if it didn't make the fit worse on its own data. A step that isn't kept
+      // reports what the model still has, never the numbers that were thrown away.
+      if (improved) model = fitted;
+      results.push({
+        ...rest,
+        ...(improved ? {} : { after: r.before, stdErr: {}, atBound: [], metricsAfter: r.metricsBefore }),
+        kept: improved,
+        stepId: step.stepId,
+      });
     } catch (err) {
       skipped.push({ stepId: step.stepId, reason: err instanceof Error ? err.message.replace(`${def.label}: `, "") : String(err) });
     }

@@ -90,6 +90,8 @@ export interface FitStepResult {
   points: number;
   metricsBefore: Metrics;
   metricsAfter: Metrics;
+  /** false = the step found nothing better, so its starting coefficients were kept. Absent (older files) = kept. */
+  kept?: boolean;
 }
 
 export interface FitRun {

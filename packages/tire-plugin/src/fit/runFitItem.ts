@@ -57,6 +57,7 @@ export async function runFitItem(fitId: string, onlyStepId?: string): Promise<vo
       points: r.points,
       metricsBefore: r.metricsBefore,
       metricsAfter: r.metricsAfter,
+      kept: r.kept,
     }));
     const allSkipped = [...skipped, ...outcome.skipped];
     if (results.length === 0) {

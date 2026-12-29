@@ -74,6 +74,9 @@ export function makeHandlers(manifest: PluginManifest, services: HostServices): 
     // writes it (the click's user activation reaches ancestor frames). Only PNG
     // images and plain text; nothing is ever read back.
     "clipboard.write": async (params) => {
+      // The install screen promises "only when you click". Engines without
+      // userActivation make their own gesture check in navigator.clipboard.
+      if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error("clipboard.write only works right after a click");
       const p = (params as { bytes?: Uint8Array; text?: string; type?: string }) ?? {};
       if (typeof p.text === "string") {
         await navigator.clipboard.writeText(p.text);
@@ -136,7 +139,7 @@ function pickInput(accept: string | undefined, multiple: boolean, directory: boo
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    // A directory pick takes everything in it, so `accept` doesn't apply.
+    // The folder dialog can't filter; pickFiles applies `accept` afterwards.
     if (accept && !directory) input.accept = accept;
     if (multiple || directory) input.multiple = true;
     if (directory) (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
@@ -168,10 +171,23 @@ export async function pickFile(accept?: string): Promise<Picked | null> {
   return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
 }
 
-/** Several files, or a whole directory: each result carries its relative `path` for directory picks. */
+/** Most a plugin can be handed in one go: past this the bytes would not fit in the webview. */
+const MAX_PICK_BYTES = 500 * 1024 * 1024;
+
+/** Does the name end in one of the extensions in `accept` (".csv,.mat")? True when it lists none. */
+function accepted(name: string, accept?: string): boolean {
+  const exts = (accept ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s.startsWith("."));
+  return !exts.length || exts.some((x) => name.toLowerCase().endsWith(x));
+}
+
+/** Several files, or a whole directory: each result carries its relative `path` for directory picks.
+ *  In a directory only files matching `accept` are read, so a plugin never gets the rest of the folder. */
 export async function pickFiles(accept?: string, directory = false): Promise<Picked[]> {
-  const files = await pickInput(accept, true, directory);
-  if (!files) return [];
+  const picked = await pickInput(accept, true, directory);
+  if (!picked) return [];
+  const files = directory ? picked.filter((f) => accepted(f.name, accept)) : picked;
+  const total = files.reduce((n, f) => n + f.size, 0);
+  if (total > MAX_PICK_BYTES) throw new Error(`Those files come to ${Math.round(total / 1048576).toLocaleString()} MB. Pick up to 500 MB at a time.`);
   const out: Picked[] = [];
   for (const file of files) {
     const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;

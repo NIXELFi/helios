@@ -65,8 +65,8 @@ export function openFile(opts?: { accept?: string }): Promise<PickedFile | null>
 }
 
 /** Ask the user to pick several files, or a whole directory (`directory: true`,
- *  where `accept` is ignored and each file carries its relative `path`). Requires
- *  the `file.read` permission. Resolves to `[]` if cancelled. An older host that
+ *  where only files with the extensions in `accept` are read and each carries its
+ *  relative `path`). Rejects over 500 MB. Requires the `file.read` permission. Resolves to `[]` if cancelled. An older host that
  *  answers with a single file (or null) is normalised to an array. */
 export async function openFiles(opts?: { accept?: string; directory?: boolean }): Promise<PickedFile[]> {
   const r = await client().call<PickedFile | PickedFile[] | null>("file.read", { accept: opts?.accept, multiple: true, directory: opts?.directory });

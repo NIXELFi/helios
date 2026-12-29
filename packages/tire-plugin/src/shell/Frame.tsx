@@ -1,10 +1,11 @@
 // What every block renders: the toolbar row and the main pane (body, an
 // optional inspector on the right, the note bar under the body).
 
-import type { ReactNode } from "react";
-import { IconArrowBackUp, IconArrowForwardUp, IconDeviceFloppy, IconDots, IconFilePlus, IconFolderOpen, IconX } from "@tabler/icons-react";
-import { cx, Icon, Tb } from "../nx/kit";
-import { newProject, openProject, saveProject } from "../project/persist";
+import { useState, type ReactNode } from "react";
+import { IconArrowBackUp, IconArrowForwardUp, IconDatabaseImport, IconDeviceFloppy, IconDots, IconFilePlus, IconFolderOpen, IconX } from "@tabler/icons-react";
+import { Btn, Confirm, cx, Icon, Tb } from "../nx/kit";
+import { missingData } from "../project/file";
+import { loadMissingData, newProject, openProject, saveCopyWithoutData, saveProject } from "../project/persist";
 import { setNote, useUi } from "../project/store";
 import { useRunState } from "../fit/runState";
 import { keyName, stepHistory } from "./undoKeys";
@@ -17,6 +18,9 @@ export function Frame({ title, kind, center, commands, inspector, children }: { 
   const undoing = useUi((s) => s.past[s.past.length - 1]?.label);
   const redoing = useUi((s) => s.future[s.future.length - 1]?.label);
   const running = !!useRunState();
+  const missing = useUi((s) => missingData(s.project));
+  const [asking, setAsking] = useState(false);
+  const save = () => (missing ? setAsking(true) : void saveProject());
   return (
     <>
       <header className="nx-bar">
@@ -33,7 +37,7 @@ export function Frame({ title, kind, center, commands, inspector, children }: { 
             {fileName ?? "Not saved"}
             {dirty ? " · edited" : ""}
           </span>
-          <button type="button" className="nx-tb" aria-label="Save project" title="Save project (.tirlab)" onClick={() => void saveProject()}>
+          <button type="button" className="nx-tb" aria-label="Save project" title="Save project (.tirlab)" onClick={save}>
             <Icon as={IconDeviceFloppy} />
             {dirty && <span className="nx-dot" />}
           </button>
@@ -42,7 +46,8 @@ export function Frame({ title, kind, center, commands, inspector, children }: { 
             right
             trigger={<Icon as={IconDots} />}
             items={[
-              { label: "Save project…", icon: IconDeviceFloppy, onClick: () => void saveProject() },
+              { label: "Save project…", icon: IconDeviceFloppy, onClick: save },
+              ...(missing ? [{ label: "Load missing data…", icon: IconDatabaseImport, onClick: () => void loadMissingData() }] : []),
               { label: "Open project…", icon: IconFolderOpen, onClick: () => void openProject() },
               "sep",
               { label: "New project", icon: IconFilePlus, onClick: newProject },
@@ -68,6 +73,28 @@ export function Frame({ title, kind, center, commands, inspector, children }: { 
           {inspector && <aside className="nx-insp tl-insp nx-scroll">{inspector}</aside>}
         </div>
       </main>
+      {asking && (
+        <Confirm
+          title="Some test data isn't loaded"
+          body="It was too big to keep between sessions. Load it from the project's file before you save, or save a copy without it. Your edits are kept."
+          confirm="Load data…"
+          extra={
+            <Btn
+              onClick={() => {
+                setAsking(false);
+                void saveCopyWithoutData();
+              }}
+            >
+              Save a copy…
+            </Btn>
+          }
+          onConfirm={() => {
+            setAsking(false);
+            void loadMissingData();
+          }}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </>
   );
 }

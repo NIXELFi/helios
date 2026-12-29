@@ -7,6 +7,7 @@ import { newProcessed, setView, updateDataset } from "../project/actions";
 import { IMPORT_ACCEPT, importFilesDialog, type ImportTarget } from "../project/bundle";
 import { defaultView, LogView } from "./LogView";
 import { conditionsOf, datasetOf } from "../project/cache";
+import { loadMissingData } from "../project/persist";
 import { findItem, useProject } from "../project/store";
 import type { DatasetItem } from "../project/types";
 import { Frame } from "../shell/Frame";
@@ -69,7 +70,9 @@ export function DatasetBlock({ id }: { id: string }) {
       }
     >
       {!hasData ? (
-        <Empty title="Data not loaded">This data set's columns weren't kept between sessions (too big for plugin storage). Open the project file to bring them back.</Empty>
+        <Empty title="Data not loaded" action={<Btn onClick={() => void loadMissingData()}>Load data…</Btn>}>
+          This data set is too big to keep between sessions. Load it from the project's file; your edits are kept.
+        </Empty>
       ) : (
         <div className="tl-pad">
           {tab === "log" ? (

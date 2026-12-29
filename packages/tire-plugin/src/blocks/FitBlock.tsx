@@ -295,6 +295,12 @@ function ResultCell({ r, skipped, running, queued }: { r?: FitStepResult; skippe
       title={`Typical error (RMS) ${errorText(r.metricsBefore.rmse, r.metricsAfter.rmse, channel)}, ${fmt(r.metricsAfter.nrmsePct, 2)}% of the peak · R² ${r2Text(r.metricsBefore.r2)} → ${r2Text(r.metricsAfter.r2)} · ${r.points} points · ${r.iterations} iterations · ${r.reason}`}
     >
       {fmt(r.metricsBefore.rmse, 3)} → <b className={better ? "tl-okc" : "tl-warnc"}>{fmt(r.metricsAfter.rmse, 3)}</b> {fitUnit(channel)}
+      {r.kept === false && (
+        <>
+          {" "}
+          <Tag title="This step found nothing better, so the model keeps the coefficients it had">no change</Tag>
+        </>
+      )}
       {r.atBound.length > 0 && (
         <>
           {" "}

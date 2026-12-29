@@ -115,6 +115,25 @@ export function autoMap(raw: RawTable): Mapping {
   return map;
 }
 
+/** Mapped channels whose unit the file doesn't state in a way we can read, so the TTC SI default was
+ *  taken. Slip ratio and time are left out: they have one sensible unit. */
+export function assumedUnits(raw: RawTable, map: Mapping): { id: ChannelId; unit: string }[] {
+  const out: { id: ChannelId; unit: string }[] = [];
+  for (const def of CHANNEL_DEFS) {
+    const m = map[def.id];
+    if (!m || def.kind === "ratio" || def.kind === "time" || m.unit !== def.ttcSi) continue;
+    const col = raw.columns.find((c) => c.name === m.column);
+    if (!col) continue;
+    const stated = col.unit || splitHeaderUnit(col.name).unit;
+    if (!stated || !converter(def.kind, stated)) out.push({ id: def.id, unit: m.unit });
+  }
+  return out;
+}
+
+export function assumedUnitsText(list: { id: ChannelId; unit: string }[]): string {
+  return `The file doesn't say which units it uses for ${list.map((a) => `${a.id} (read as ${a.unit})`).join(", ")}. Check them under Channels.`;
+}
+
 /** Best guess at the raw sign convention: rigs that report load as negative
  *  are SAE (TTC); positive load means ISO-W-like. */
 export function guessConvention(raw: RawTable, map: Mapping): SignConvention {
@@ -156,6 +175,8 @@ export function buildDataset(raw: RawTable, map: Mapping, convention: SignConven
   }
   for (const def of CHANNEL_DEFS) if (def.required && !cols[def.id]) warnings.push(`${def.label} is not mapped — fitting needs it.`);
   if (!Number.isFinite(n)) n = 0;
+  const assumed = assumedUnits(raw, map);
+  if (assumed.length) warnings.push(assumedUnitsText(assumed));
 
   const mapped = new Set(Object.values(map).filter(Boolean).map((m) => m!.column));
   let extra: Record<string, Float64Array> = {};

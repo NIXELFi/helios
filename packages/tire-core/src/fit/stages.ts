@@ -389,6 +389,10 @@ export interface StageResult {
   lm: Pick<LmResult, "cost" | "initialCost" | "iterations" | "reason">;
   metricsBefore: Metrics;
   metricsAfter: Metrics;
+  /** The fit is at least as good as the starting coefficients by the measure it minimises (load-scaled,
+   *  robust when asked), or the start broke the bounds. Judging by plain RMS error would throw away good
+   *  robust fits, which give up a little RMS to ignore outliers. */
+  improved: boolean;
   points: number;
   /** The fitted model (input model with `after` applied). */
   model: TireModel;
@@ -443,11 +447,20 @@ export async function runStage(def: StageDef, ds: TireDataset, cond: Conditions,
       for (let i = 0; i < data.n; i++) out[i] = (predictPoint(def.target, base, data, i) - data.y[i]) / data.scale[i];
     },
   };
+  // The same loss at the coefficients the step was given (before any seeding).
+  const huber = opts.robust && opts.robust > 0 ? opts.robust : 0;
+  let costBefore = 0;
+  for (let i = 0; i < data.n; i++) {
+    const a = Math.abs((yhat0[i] - data.y[i]) / data.scale[i]);
+    costBefore += 0.5 * (huber && a > huber ? huber * (2 * a - huber) : a * a);
+  }
+  const startOutside = params.some((name, j) => before[name] < lo[j] || before[name] > hi[j]);
+
   const lm = await levenbergMarquardt(prob, p0, {
     lo,
     hi,
     maxIter: opts.maxIter ?? 80,
-    huber: opts.robust ? opts.robust : 0,
+    huber,
     signal: opts.signal,
     onIter: (it, cost) => {
       opts.onIter?.(it, cost);
@@ -476,6 +489,7 @@ export async function runStage(def: StageDef, ds: TireDataset, cond: Conditions,
     lm: { cost: lm.cost, initialCost: lm.initialCost, iterations: lm.iterations, reason: lm.reason },
     metricsBefore,
     metricsAfter: metrics(data.y, yhat1, data.bin),
+    improved: startOutside || !Number.isFinite(costBefore) || lm.cost <= costBefore * 1.0001,
     points: data.n,
     model: fitted,
   };
@@ -514,7 +528,7 @@ export async function quickFit(
       onIter: (it, cost) => opts.onProgress?.({ stageId: def.id, index: k, total: list.length, iteration: it, cost }),
     });
     // Keep a stage only if it didn't make things worse.
-    if (res.metricsAfter.rmse <= res.metricsBefore.rmse * 1.001 || !Number.isFinite(res.metricsBefore.rmse)) {
+    if (res.improved) {
       current = res.model;
       results.push(res);
     } else {
