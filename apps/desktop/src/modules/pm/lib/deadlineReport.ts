@@ -93,7 +93,8 @@ export function buildDeadlineReport(
     if (!due) continue;
 
     // Inline day math against the fixed midnight timestamp — no Date mutation.
-    const daysUntilDue = Math.floor((due.getTime() - refMidnightMs) / MS_PER_DAY);
+    // Rounded: there are 23 or 25 hours in the day the clocks change.
+    const daysUntilDue = Math.round((due.getTime() - refMidnightMs) / MS_PER_DAY);
 
     const weight = PRIORITY_WEIGHT[t.priority];
     const base: ReportTask = {

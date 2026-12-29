@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Subteam, TaskRow } from "@helios/pm-ui";
 import { buildDeadlineReport } from "../deadlineReport";
 
@@ -138,5 +138,21 @@ describe("buildDeadlineReport", () => {
       .map((t) => t.daysUntilDue)
       .sort((a, b) => a - b);
     expect(days).toEqual([-5, 3, 5]);
+  });
+});
+
+// Clocks change on 14 March and 7 November 2027 there: those days have 23 and 25 hours.
+describe("the report across a clock change", () => {
+  const zone = process.env.TZ;
+  beforeAll(() => { process.env.TZ = "America/New_York"; });
+  afterAll(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+
+  test("tomorrow is not today, and one day late is not two", () => {
+    const due = (due_date: string, now: Date) => {
+      const r = buildDeadlineReport([makeTask({ due_date })], now);
+      return [...r.upcoming, ...r.overdue].map((t) => t.daysUntilDue);
+    };
+    expect(due("2027-03-15", new Date(2027, 2, 14, 14, 0))).toEqual([1]);
+    expect(due("2027-11-07", new Date(2027, 10, 8, 14, 0))).toEqual([-1]);
   });
 });

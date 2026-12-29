@@ -31,9 +31,7 @@ export function taskOutlineState(
   if (task.due_date) {
     const due = parseDate(task.due_date);
     if (due) {
-      const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      const ms = due.getTime() - todayMidnight.getTime();
-      const days = Math.floor(ms / (1000 * 60 * 60 * 24));
+      const days = calendarDays(today, due);
       if (days < 0) return "past_due";
       // "Approaching" = days remaining is less than or equal to the
       // estimate plus a small grace window (3 days). If no estimate,
@@ -68,9 +66,14 @@ export function daysUntilDue(
   if (!due_date) return null;
   const d = parseDate(due_date);
   if (!d) return null;
-  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const ms = d.getTime() - todayMidnight.getTime();
-  return Math.floor(ms / (1000 * 60 * 60 * 24));
+  return calendarDays(today, d);
+}
+
+/** Local calendar days from one to the other. By way of UTC, because the day the
+ *  clocks change is not 24 hours long. */
+function calendarDays(from: Date, to: Date): number {
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  return (day(to) - day(from)) / 86_400_000;
 }
 
 function parseDate(iso: string): Date | null {
