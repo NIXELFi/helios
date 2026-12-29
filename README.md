@@ -2,17 +2,22 @@
 
 **Sun Devil Motorsports engineering suite.** Tauri (Rust + React) desktop app built by an FSAE team for the whole car-development loop: telemetry analysis, CAD vaulting, project management, 1D engine simulation, and a sandboxed plugin marketplace — in one signed, auto-updating binary.
 
-> **Status:** `v5.6.0` — see [GitHub Releases](https://github.com/NIXELFi/helios/releases) for installers and changelogs, [`CHANGELOG.md`](CHANGELOG.md) for the release notes, and [`v2_changes/`](v2_changes/) for the per-issue engineering log.
+> See [GitHub Releases](https://github.com/NIXELFi/helios/releases) for the current version and its installers, [`CHANGELOG.md`](CHANGELOG.md) for the release notes, and [`v2_changes/`](v2_changes/) for the per-issue engineering log.
 
-Seven modules ship today, plus admin-only Org & Access tooling:
+What is in it:
 
-- **Telemetry** — MoTeC-style CSV log analysis: multi-session overlay, math channels, GPS basemaps, custom widget workspaces (details below).
+- **Today** — the home page: the car in 3D and what needs you now.
+- **Logs** — telemetry, MoTeC-style CSV log analysis: multi-session overlay, math channels, GPS basemaps, custom widget workspaces (details below).
 - **Vault** — a SolidWorks-PDM-style file vault for the team's CAD (details below).
 - **Projects** — Gantt-style project/task management backed by the same Supabase instance, with per-subteam roles, a "primary subteam" view filter (hide tasks your subteam only contributes to), and Slack notifications that surface the task owner and subteam lead on every change.
+- **Agora** — purchasing and finance: a shared parts list with requests, approvals, orders and budgets.
 - **CFD** — a 1D finite-volume engine simulator (intake/exhaust wave dynamics, calibrated against the team's real dynos) with parameter sweeps, FSAE-points optimization, and print-to-PDF engineering reports — plus a measurement-driven lap simulator: Pacejka `.tir` tire fits, CFD aero maps, and roll-stiffness data load from a team-data folder; grip is pinned by real skidpad/autocross/accel results; fuel burn comes from a solver-derived variable-throttle model (no fudge constants); and a playback "lap player" with a supersport dash, per-axle balance readout, residency histograms, and a filterable channel analyzer.
+- **Paddock** — testing: distance and engine hours read from the logs, tire and part life, loading cycles, problems and fixes.
+- **Setup** — every version of the car's setup sheet side by side, with roll, pitch and ride studies.
+- **Sim** — the team's driving simulator: installs and updates it, and keeps the leaderboards and replays.
 - **Games** — an **arcade** lobby (Breakout, Flappy Bird, Snake, 2048) with global leaderboards, scored across subteams by Grand Prix placement points, and a **casino** that plays for the subteam's own money. Every subteam holds one shared chip budget, seeded at 10,000, that any member can stake at most 5% of per bet — checked against the live balance at the moment the bet is placed, so two teammates playing at once can't spend the same chips. Blackjack is dealt from a counted shoe and rated on the expected value of your decisions rather than on whether you won (luck is reported as its own number and never touches the ladder); Plinko drops through 8/12/16-row boards at three risk levels, all returning ~99%. Money games are server-authoritative: the path, the bucket, the payout and the ledger row all land in one transaction, and the cabinet only animates the result.
 - **Amethyst** — a built-in reader for an Obsidian-style Markdown vault: graph view, backlinks, full-text search, and a command palette over a local folder you pick (no backend, no sign-in).
-- **Marketplace** *(beta)* — install sandboxed, signed, team-built plugins (add-ons) that run in an isolated frame; first-party plugins already published include a lap simulator, a chassis torsional-rigidity tool, and an RF antenna studio.
+- **Marketplace** *(beta)* — install sandboxed, signed, team-built plugins (add-ons) that run in an isolated frame; first-party plugins already published include a lap simulator, a chassis torsional-rigidity tool, an RF antenna studio, and a tire model fitter.
 - **Org & Access** *(admin-only)* — data-driven team structure and role management: subteams, roles, and the capabilities that gate every module. Visible only to owners/admins.
 
 ## The Vault (PDM)
@@ -38,13 +43,13 @@ A self-hosted SolidWorks PDM Standard alternative — check-out/check-in with re
 - **SolidWorks integration** — a Task Pane add-in (check in/out from inside SolidWorks via a localhost bridge with bearer-token auth), Explorer shell overlays, and a one-click in-app installer for both.
 - **Insights** — vault analytics dashboard (activity, storage, lock hygiene, member stats).
 
-The Vault's RLS/RPC security suite (160+ integration tests across 31 files against a real local Supabase stack) runs on every PR — see [`infra/pdm-supabase/`](infra/pdm-supabase/).
+The Vault's RLS/RPC security suite (integration tests against a real local Supabase stack) runs on every PR — see [`infra/pdm-supabase/`](infra/pdm-supabase/).
 
 ## Telemetry highlights
 
 - **Multi-session overlay.** A collapsible left rail lists every loaded CSV; tick more than one to overlay them on every plot. Strip charts, GPS tracks, XY scatters, and histograms all draw a trace per visible session in distinct palette colors. Click any track / chart to scrub the cursor — emits the closest sample's time across sessions.
 - **MoTeC CSV ingest.** Out of the box the loader handles plain time-series CSVs *and* MoTeC i2 exports (the metadata-block-prefixed format with quoted values and a units row). The channel registry in [`docs/channels.yaml`](docs/channels.yaml) maps human-readable MoTeC column names to canonical channel ids via aliases. The GPS widget also decodes MoTeC ADL's int32-as-uint32 micro-degree quirk so longitudes like "3175683584" round-trip back to "-111.93°" without a config change.
-- **Workspace editor.** Drag tiles to move, drag the corner to resize, snap to a 24×16 grid. **+ Add tile** drops any of 18 widget types (incl. Steering Wheel) into the next free slot. Per-tile config editor changes channels, ranges, colors, and even widget type (in-place swap). Workspaces persist to localStorage.
+- **Workspace editor.** Drag tiles to move, drag the corner to resize, snap to a 24×16 grid. **+ Add tile** drops any widget type (incl. Steering Wheel) into the next free slot. Per-tile config editor changes channels, ranges, colors, and even widget type (in-place swap). Workspaces persist to localStorage.
 - **Math channels.** Define computed channels by formula — `derivative(engine.rpm)`, `lowpass(imu.lat_g, 5)`, `engine.rpm * 0.1047` — with full operator precedence, ternary, comparison/logical ops, 17 scalar functions, and time-aware ops (`derivative integral shift smooth lowpass`). New channels appear in every channel picker and inspector instantly. Drag-and-drop palette of channels, operators, and functions in the editor.
 - **GPS basemap.** Toggle the GPS widget between dark canvas, CARTO Dark Matter roads, Esri World Imagery satellite, or a custom tile-URL template. Track polyline + cursor dot project through the active basemap so they ride real lat/lon. Auto-detected turn/straight labels (T1, T2…, S1, S2…) overlay the track when enabled — uses `imu.lat_g` when available for noise-resistant detection, GPS curvature otherwise.
 - **Playback.** ▶ / pause + 0.25–8× speed selector in the header drive the cursor at wall-clock rate, so every widget animates together. Spacebar toggles. Click anywhere on a scrubbable plot to re-anchor while playing.
@@ -58,7 +63,7 @@ pnpm install
 pnpm dev
 ```
 
-The dev command runs Vite + the Tauri shell, opens a window, and seeds three bundled CSVs into the Sessions panel.
+The dev command runs Vite + the Tauri shell and opens a window. No log files are bundled: open or drop in your own CSV. Small ones to try are in [`fixtures/good/`](fixtures/good/).
 
 ## Installing a release build
 
@@ -89,32 +94,37 @@ The C# pieces (SolidWorks add-in `HeliosVault.dll`, Explorer shell extension, re
 
 ```text
 apps/desktop/        Tauri shell + React frontend (the app)
-  src/modules/         vault (PDM), pm (projects), cfd (engine sim + lap sim),
-                       games, marketplace (plugins), amethyst (notes reader),
-                       org (admin)
+  src/next/            the new look, which everyone gets by default
+  src/modules/         the classic look, and the data and logic both looks use:
+                       vault (PDM), pm (projects), purchasing (Agora), cfd (engine
+                       sim + lap sim), sim (driving simulator), games, marketplace
+                       (plugins), amethyst (notes reader), org (admin)
   src-tauri/           Rust shell: bridge server, add-in injector, plugin host, commands
 crates/              Rust crates
   helios-core/         channel store core types
   helios-csv/          CSV loader (incl. MoTeC preprocessor)
   helios-arrow/        Arrow IPC helpers
+  helios-logscan/      reads test-day logs for Paddock
   engine-sim/ cfd-core/  1D finite-volume engine simulator
   helios-bench/        deterministic physics-agent simulation CLI over engine-sim + cfd-core
   helios-mcp/          MCP server (stdio JSON-RPC) exposing the physics-agent tools
   pdm-core/ pdm-client/  Vault domain types + Supabase client
   pdm-sw-parser/       native SolidWorks file parser (refs + custom properties)
+  sw-mesh/             display meshes out of SolidWorks files
   plugin-host/         marketplace bundle verify (sha256 + Ed25519) + safe unpack
 packages/            TypeScript packages
   lib/                 cursor emitter, time helpers, math-expression engine
   store/               JS-side channel store + slice
-  widgets/             18 widgets (strip chart, GPS, gauges, steering wheel)
+  widgets/             chart and gauge widgets (strip chart, GPS, gauges, steering wheel)
   ui/ auth/ pm-ui/     primitives, Supabase auth, project-management UI
   plugin-sdk/          plugin manifest, host/plugin protocol, capability contracts
   lapsim-core/ lap-sim-plugin/  lap-simulator core + its packaged marketplace plugin
+  tire-core/ tire-plugin/       tire model fitting + its plugin, Tire Lab
+  paddock/ setup/      logic of the Paddock and Setup modules
 infra/pdm-supabase/  Vault backend: 190+ SQL migrations + RLS/RPC test suite
 solidworks-addin/    SolidWorks Task Pane add-in (C#)
 shell-ext/ sw-helper/  Explorer overlay shell extension + read-only helper
 docs/                architecture, channel registry, design specs, wiki
-samples/             bundled sample sessions
 fixtures/            CSV test fixtures (good / malformed / multi-rate / motec)
 v2_changes/          per-issue write-ups for everything landed since v1
 ```
@@ -148,7 +158,7 @@ pnpm test          # skips politely if no stack/creds; CI runs it for real
 1. Create `packages/widgets/src/<your-widget>/{index,render,config-editor}.tsx`.
 2. Implement the `Widget<Config>` contract.
 3. Re-export from `packages/widgets/src/index.ts`.
-4. Add it to the `widgets` map in `apps/desktop/src/components/Tile.tsx` and to the palette in [`AddTileModal.tsx`](apps/desktop/src/components/AddTileModal.tsx).
+4. Add it to `BUILTIN_WIDGETS` in `packages/widgets/src/registry.ts` and to the palette in [`AddTileModal.tsx`](apps/desktop/src/components/AddTileModal.tsx).
 5. Add at least one render test in `packages/widgets/tests/`.
 
 ## Contributing & security

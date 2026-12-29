@@ -1,5 +1,9 @@
 # Sub-project B — Marketplace Backend & Distribution — Implementation Plan
 
+> **Never run `supabase db push` on the live database, whatever this plan says.** Its
+> migration history has drifted, so migrations it already has would run again. How to
+> apply one: [`infra/pdm-supabase/README.md`](../../../infra/pdm-supabase/README.md#production-deploy).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **Resolve the Open Decisions below with Nick before executing Phase 1+ (touches production Supabase).**
 
 **Goal:** Let subteams publish versioned `.hplugin` bundles to a backend and let members install them, replacing Sub-project A's static local registry — and close the self-navigation egress gap with a production `plugin://` origin so untrusted plugins are safe to distribute.
