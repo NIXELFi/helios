@@ -1,7 +1,11 @@
 // Every migration of the repo over Supabase-shaped stubs, in a throwaway
 // PGlite: for harnesses that need the real tables, triggers and policies.
 //
-//   PGLITE=/abs/path/@electric-sql/pglite/dist/index.js node tests/<name>.harness.mjs
+//   node tests/<name>.harness.mjs     # one of them
+//   pnpm test:schema                  # all of them, as CI does
+//
+// PGlite is pinned to a build of PostgreSQL 17, the version in supabase/config.toml.
+// PGLITE=/abs/path/@electric-sql/pglite/dist/index.js tries another one.
 import { readFileSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
