@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { designSensitivities } from "../sensitivity";
-import { SDM26_VEHICLE, REFERENCE_2026, EMPTY_BASELINE } from "../vehicle";
-import type { TorqueCurve } from "../torqueCurve";
+import { SDM26_VEHICLE, REFERENCE_2026, EMPTY_BASELINE, type TorqueCurve } from "@helios/lapsim-core";
 
 // Synthetic but plausible restricted-600 torque curve.
 const CURVE: TorqueCurve = Array.from({ length: 19 }, (_, i) => {

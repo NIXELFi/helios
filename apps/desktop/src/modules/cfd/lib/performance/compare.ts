@@ -8,9 +8,14 @@
 // (interactions land on the later step); engine-first matches how the team
 // reasons ("same car, our engine tune" first, hardware identity after).
 
-import type { ReferenceBaseline, VehicleConfig } from "./types";
-import type { TorqueCurve } from "./torqueCurve";
-import { computeEvents, type EventOpts, type EventScores } from "./events";
+import {
+  computeEvents,
+  type ReferenceBaseline,
+  type VehicleConfig,
+  type TorqueCurve,
+  type EventOpts,
+  type EventScores,
+} from "@helios/lapsim-core";
 
 export interface CompareDesign {
   label: string;

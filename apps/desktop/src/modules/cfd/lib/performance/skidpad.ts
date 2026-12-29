@@ -6,9 +6,7 @@
 // just outside the inner cones, so its radius is offset out by ~half the track
 // width plus a little clearance.
 
-import type { VehicleConfig } from "./types";
-import { gearVps } from "./vehicle";
-import { G } from "./tractive";
+import { gearVps, G, type VehicleConfig } from "@helios/lapsim-core";
 
 export const SKIDPAD_INNER_RADIUS_M = 7.625; // 15.25 m dia / 2
 

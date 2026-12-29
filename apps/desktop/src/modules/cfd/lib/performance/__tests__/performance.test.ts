@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 
 import type { SweepPoint } from "../../../state/types";
-import type { VehicleConfig } from "../types";
+import type { VehicleConfig } from "@helios/lapsim-core";
 import {
   torqueCurveFromSweep,
   torqueAtRpm,

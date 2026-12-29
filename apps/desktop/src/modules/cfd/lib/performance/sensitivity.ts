@@ -7,9 +7,13 @@
 // etc.) rather than a uniform %, so the ranking reads as real engineering
 // options. Levers are independent one-at-a-time (no interactions).
 
-import type { ReferenceBaseline, VehicleConfig } from "./types";
-import type { TorqueCurve } from "./torqueCurve";
-import { computeEvents, type EventScores } from "./events";
+import {
+  computeEvents,
+  type ReferenceBaseline,
+  type VehicleConfig,
+  type TorqueCurve,
+  type EventScores,
+} from "@helios/lapsim-core";
 
 export interface SensitivityRow {
   key: string;

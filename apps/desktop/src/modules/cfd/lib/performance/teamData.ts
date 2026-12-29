@@ -14,7 +14,7 @@
 
 import { readDir, readTextFile } from "@tauri-apps/plugin-fs";
 
-import { distillTir, type TirGrip } from "./tir";
+import { distillTir, type TirGrip } from "@helios/lapsim-core";
 import { parseAeroMap, distillAero, type AeroNominal } from "./aeroMap";
 
 export interface TeamData {

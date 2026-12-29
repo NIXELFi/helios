@@ -25,6 +25,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@fontsource/orbitron": "^5.2.8",
     "@helios/auth": "workspace:*",
+    "@helios/lapsim-core": "workspace:*",
     "@helios/lib": "workspace:*",
     "@helios/paddock": "workspace:*",
     "@helios/plugin-sdk": "workspace:*",

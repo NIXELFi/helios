@@ -36,7 +36,7 @@ const SEEDS: Seed[] = [
     id: "vehicle-dynamics.lap-sim",
     name: "Lap Sim",
     subteam: "Vehicle Dynamics",
-    version: "1.0.0",
+    version: "1.0.1",
     permissions: ["file.write"],
     recommended: true,
     description:
@@ -97,7 +97,7 @@ const PLUGINS = SEEDS.map(toPlugin);
 // Seed a couple as already-installed so the Installed tab is populated and one
 // has an update available (installed 0.9.0 < approved 1.0.0).
 const installed = new Map<string, string>([
-  ["vehicle-dynamics.lap-sim", "1.0.0"],
+  ["vehicle-dynamics.lap-sim", "1.0.1"],
   ["chassis.coast", "0.1.0"],
   ["vehicle-dynamics.tire-lab", "0.2.0"],
 ]);
