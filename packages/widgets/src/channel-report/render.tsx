@@ -3,6 +3,7 @@ import { formatLapTime } from "@helios/lib";
 import type { Lap } from "@helios/lib";
 import type { WidgetRenderProps, OverlaySession } from "../types";
 import { WidgetEmpty } from "../lib/widget-empty";
+import { sessionsKey } from "../lib/sessions-key";
 
 export type ChannelReportStat =
   | "avg" | "min" | "max" | "abs_max" | "start" | "end" | "change" | "stddev";
@@ -92,10 +93,9 @@ export function ChannelReportRender(props: WidgetRenderProps<ChannelReportConfig
   const { config, overlays } = props;
   const visible = overlays && overlays.length > 0 ? overlays : [];
 
-  // Stable key: only session ids + config drive the report content. The
-  // `visible` array identity changes every parent render but session ids are
-  // what actually matter; using a string key prevents defeating the memo.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  // The `visible` array identity changes every parent render; using a string
+  // key prevents defeating the memo.
+  const visibleKey = sessionsKey(visible);
 
   const blocks = useMemo(() => {
     const list: { session: OverlaySession; rows: Array<{ lap: Lap; cells: number[][] }> }[] = [];
@@ -117,7 +117,7 @@ export function ChannelReportRender(props: WidgetRenderProps<ChannelReportConfig
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, config]);
+  }, [visibleKey, config]);
 
   if (blocks.length === 0 || blocks.every((b) => b.rows.length === 0)) {
     return (

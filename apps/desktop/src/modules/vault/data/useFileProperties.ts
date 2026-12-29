@@ -52,6 +52,8 @@ export function useFileProperties(
   version: Version | null,
   localPath: string | null,
   fileName: string | null,
+  /** Whether the scan has a copy at `localPath`, for a caller whose path is there before the file is. */
+  here?: boolean,
 ): ResolvedProperties {
   const client = useSupabaseClient();
   const [state, setState] = useState<ResolvedProperties>({
@@ -98,8 +100,9 @@ export function useFileProperties(
     // alone left the panel stuck on "download to read" until re-selection).
     // propertiesKey captures content (name=value pairs), not just count, so
     // value-only updates (same length, different values) also trigger a re-run.
+    // And when the copy arrives: "download to read" is no longer true then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version?.id, propertiesKey]);
+  }, [version?.id, propertiesKey, localPath, here]);
 
   return state;
 }

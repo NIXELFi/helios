@@ -6,6 +6,7 @@ import { findSpeed } from "../lib/speed";
 import { buildSectorTable, formatLapTime, type LapInput } from "./compute";
 
 import { tc } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 export interface SectorTableConfig {
   /** Number of equal-distance sectors to split each lap into. Default 3. */
   sectorCount: number;
@@ -27,7 +28,7 @@ export function SectorTableRender(props: WidgetRenderProps<SectorTableConfig>) {
     : [{ id: "primary", label: "primary", color: "#FFC627", slice, range: timeRange, isPrimary: true }];
 
   const primary = visible.find((o) => o.isPrimary) ?? visible[0]!;
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  const visibleKey = sessionsKey(visible);
 
   const table = useMemo(() => {
     if (!primary.laps || primary.laps.laps.length === 0) return null;
@@ -52,7 +53,7 @@ export function SectorTableRender(props: WidgetRenderProps<SectorTableConfig>) {
     const trimmed = inputs.slice(-Math.max(1, config.maxRows));
     return buildSectorTable(trimmed, Math.max(1, config.sectorCount));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, slice, config.sectorCount, config.maxRows, config.hideUntrusted]);
+  }, [visibleKey, slice, config.sectorCount, config.maxRows, config.hideUntrusted]);
 
   if (!table) {
     return (

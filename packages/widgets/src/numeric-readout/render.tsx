@@ -23,11 +23,13 @@ export function NumericReadoutRender(props: WidgetRenderProps<NumericReadoutConf
   valueRef.current = value;
 
   useEffect(() => {
-    const off = cursorEmitter.subscribe((t) => {
+    const show = (t: number) => {
       const v = sampleAt(slice, config.channelId, t);
       if (v !== valueRef.current) setValue(v);
-    });
-    return off;
+    };
+    // Another channel, run or data: its value now, not once the cursor moves.
+    show(cursorEmitter.get());
+    return cursorEmitter.subscribe(show);
   }, [slice, config.channelId, cursorEmitter]);
 
   const display = value === null ? "—" : value.toFixed(safeDecimals(config.decimals));

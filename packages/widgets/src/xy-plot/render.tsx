@@ -17,6 +17,7 @@ import "./overlays/quadrant-fit";
 import "./overlays/friction-circle";
 
 import { tc } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 /* Re-export for back-compat with `import type { XyPlotConfig } from "./render"`. */
 export type { XyPlotConfig } from "./types";
 
@@ -39,7 +40,7 @@ export function XyPlotRender(props: WidgetRenderProps<XyPlotConfig>) {
   useEffect(() => {
     drawRef.current();
     markerDrawRef.current();
-  }, [slice, config, JSON.stringify(visible.map((v) => v.id))]);
+  }, [slice, config, sessionsKey(visible)]);
 
   const onResize = useCallback(() => {
     drawRef.current();

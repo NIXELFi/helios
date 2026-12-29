@@ -286,7 +286,8 @@ export function usePair(): Pair {
   const selection = useLogs((s) => s.selection);
   const whole = useUi((s) => s.whole);
   const wholeRef = useUi((s) => s.wholeRefs[primaryId ?? ""]);
-  // A remap or a math channel changes the data under the same runs.
+  // A remap or a math channel changes the data under the same runs; math says so only through its errors.
+  useLogs((s) => s.mathErrors);
   const revision = sessions.reduce((a, s) => a + s.store.revision, 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => pairOf(sessions, primaryId, selection, whole, wholeRef), [sessions, primaryId, selection, whole, wholeRef, revision]);

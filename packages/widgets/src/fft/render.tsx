@@ -7,6 +7,7 @@ import { useResizeObserver } from "../lib/use-resize-observer";
 import type { WidgetRenderProps, OverlaySession } from "../types";
 
 import { tc } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 export interface FftConfig {
   channelId: string;
   /** When true, restrict the FFT to the current zoom window (or to the
@@ -37,7 +38,7 @@ export function FftRender(props: WidgetRenderProps<FftConfig>) {
   // Stabilize the visible sessions identity: only the session ids drive which
   // sessions are in the FFT — the slice objects change identity on every parent
   // render but their data is only different when the id set changes.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  const visibleKey = sessionsKey(visible);
 
   // Mirror the zoom window into React state. The spectra memo below has to
   // RECOMPUTE when the zoom changes, and `viewState` is a long-lived emitter
@@ -93,7 +94,7 @@ export function FftRender(props: WidgetRenderProps<FftConfig>) {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, config, effectiveZoom]);
+  }, [visibleKey, config, effectiveZoom]);
 
   const zeroSizeRetries = useRef(0);
   drawRef.current = () => {

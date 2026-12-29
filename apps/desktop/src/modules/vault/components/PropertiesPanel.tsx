@@ -10,6 +10,8 @@ interface Props {
   folderId: FolderId | null;
   vaultRoot: string | null;
   folders: Folder[];
+  /** Whether the scan has a copy of the file here. */
+  here?: boolean;
 }
 
 // Card fields fall into three groups so the (now much richer) card reads as
@@ -48,9 +50,9 @@ function Note({ title, children }: { title: string; children: ReactNode }) {
  *  the Supabase cache or the local copy (never forces a download) and presents
  *  the fields in three groups: computed Physical properties (mass / volume /
  *  surface area / CG), the modeler's custom Properties, and File metadata. */
-export function PropertiesPanel({ version, fileName, folderId, vaultRoot, folders }: Props) {
+export function PropertiesPanel({ version, fileName, folderId, vaultRoot, folders, here }: Props) {
   const localPath = vaultRoot && fileName ? localDestPath(vaultRoot, folderId, fileName, folders) : null;
-  const { props, loading, notDownloaded } = useFileProperties(version, localPath, fileName);
+  const { props, loading, notDownloaded } = useFileProperties(version, localPath, fileName, here);
 
   if (!version) return null;
 

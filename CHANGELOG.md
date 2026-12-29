@@ -34,6 +34,8 @@ follow [semver](https://semver.org/).
 - **CFD lap sim: the brake trace on an endurance lap reads right.** It shows braking as a share of what the managed race pace allows, as the throttle does, so the hardest braking reads about 94% instead of 55%.
 - **Lap Sim add-on 1.0.1: the same lap sim as CFD again.** The one that came with Helios was missing the corrections above. It updates with Helios; there is nothing to install.
 - **Logs: switching to a run without the channel you had open no longer breaks the details panel.** It says the channel is not in this run.
+- **Logs: tiles and panes follow a change at once.** A number, round gauge or steering wheel showed the old channel or run until the playhead moved; in the classic look the time, channel and sector reports kept the old laps after the lap setup changed; and an edited math channel stayed drawn with its old formula.
+- **Vault: the properties of a file are read when its copy arrives.** After Get Latest the card kept saying that the file has to be downloaded until another file was picked.
 
 ## [6.14.0] - 2026-12-29
 

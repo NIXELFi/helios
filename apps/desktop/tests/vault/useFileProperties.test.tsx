@@ -59,6 +59,24 @@ describe("useFileProperties", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it("reads the file once its copy arrives, with the same version selected", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("read failed: no such file"));
+    const { result, rerender } = renderHook((p: { path: string | null; here: boolean }) => useFileProperties(ver() as any, p.path, "p.sldprt", p.here), { wrapper: wrap, initialProps: { path: "/v/p.sldprt", here: false } });
+    await waitFor(() => expect(result.current.notDownloaded).toBe(true));
+    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    rerender({ path: "/v/p.sldprt", here: true });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
+    expect(result.current.notDownloaded).toBe(false);
+  });
+
+  it("the same when there was no path before", async () => {
+    const { result, rerender } = renderHook((p: { path: string | null }) => useFileProperties(ver() as any, p.path, "p.sldprt"), { wrapper: wrap, initialProps: { path: null } as { path: string | null } });
+    await waitFor(() => expect(result.current.notDownloaded).toBe(true));
+    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    rerender({ path: "/v/p.sldprt" });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
+  });
+
   it("skips non-SolidWorks files (no parse)", async () => {
     const { result } = renderHook(() => useFileProperties(ver() as any, "/v/log.csv", "log.csv"), { wrapper: wrap });
     await waitFor(() => expect(result.current.loading).toBe(false));

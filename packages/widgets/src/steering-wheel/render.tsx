@@ -37,20 +37,20 @@ export function SteeringWheelRender(props: WidgetRenderProps<SteeringWheelConfig
   const drawRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    const off = cursorEmitter.subscribe((t) => {
+    const show = (t: number) => {
       valueRef.current = sampleAt(slice, config.channelId, t);
       drawRef.current();
-    });
-    return off;
+    };
+    // Another channel, run or data: its value now, not once the cursor moves.
+    show(cursorEmitter.get());
+    return cursorEmitter.subscribe(show);
   }, [slice, config, cursorEmitter]);
-
-  useEffect(() => { drawRef.current(); }, [config]);
 
   // If the wheel asset is still decoding when this widget mounts, redraw once
   // it's ready so the wheel actually appears (not just the readout).
   useEffect(() => {
     if (wheelImageReady) return;
-    const fn = () => draw();
+    const fn = () => drawRef.current();
     wheelReadyListeners.add(fn);
     return () => { wheelReadyListeners.delete(fn); };
   }, []);

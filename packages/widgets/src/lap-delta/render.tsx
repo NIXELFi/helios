@@ -11,6 +11,7 @@ import { useResizeObserver } from "../lib/use-resize-observer";
 import { computeLapDelta, formatDelta, type DeltaResult } from "./compute";
 
 import { tc } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 export interface LapDeltaConfig {
   /** Reserved for future per-widget tuning. Today the widget needs nothing
    *  beyond the global Main/Ref lap selection. */
@@ -52,7 +53,7 @@ export function LapDeltaRender(props: WidgetRenderProps<LapDeltaConfig>) {
 
   // Resolve main/ref sessions + laps, compute the delta curve. Memoized on
   // the selection + visible-session-ids since neither is cheap.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  const visibleKey = sessionsKey(visible);
   const selectionKey = JSON.stringify(liveSelection);
   const { result, message } = useMemo<{ result: DeltaResult | null; message: string | null }>(() => {
     const sel = liveSelection;
@@ -83,7 +84,7 @@ export function LapDeltaRender(props: WidgetRenderProps<LapDeltaConfig>) {
     if (!r) return { result: null, message: "Not enough data in the selected laps" };
     return { result: r, message: null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, selectionKey, slice]);
+  }, [visibleKey, selectionKey, slice]);
 
   // Build aligned data + dual series (positive in red, negative in green).
   // uPlot can't gradient-color a single series cheaply, so we render two
@@ -255,7 +256,7 @@ export function LapDeltaRender(props: WidgetRenderProps<LapDeltaConfig>) {
     apply(cursorEmitter.get());
     return cursorEmitter.subscribe(apply);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, selectionKey, visibleIdsKey, cursorEmitter]);
+  }, [result, selectionKey, visibleKey, cursorEmitter]);
 
   const finalDelta = result?.finalDeltaS ?? NaN;
   const finalSign = Number.isFinite(finalDelta) ? (finalDelta > 0 ? "main-slower" : finalDelta < 0 ? "main-faster" : "tie") : "unknown";
