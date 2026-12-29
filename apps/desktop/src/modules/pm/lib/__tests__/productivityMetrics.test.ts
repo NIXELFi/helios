@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   attentionLists,
   buildProductivity,
@@ -524,5 +524,17 @@ describe("workload", () => {
     expect(w.ownersKnown).toBe(false);
     // Everything piles into Unowned because nothing says otherwise.
     expect(w.rows.map((r) => r.ownerId)).toEqual([""]);
+  });
+});
+
+// Clocks change on 14 March and 7 November 2027 there: those days have 23 and 25 hours.
+describe("the lists across a clock change", () => {
+  const zone = process.env.TZ;
+  beforeAll(() => { process.env.TZ = "America/New_York"; });
+  afterAll(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+
+  it("a task due two days ago is two days late", () => {
+    const a = attentionLists([row({ action: "open", event_time: "x", task_id: "o", task_status_now: "not_started", due_date: "2027-03-13" })], new Date(2027, 2, 15, 9, 0));
+    expect(a.overdue.map((i) => i.days)).toEqual([2]);
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useVaultAccess } from "../../src/modules/vault/data/useVaultAccess";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import type { ReactNode } from "react";
 
 /** Mock the `rpc("pdm_has_vault_access")` probe (20260714030000): access is

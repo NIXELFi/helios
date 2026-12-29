@@ -5,6 +5,7 @@
 // and is NAMED "derived" so nobody mistakes it for a solver-emitted coordinate.
 
 import type { WaveCapturePacked } from "../../state/types";
+import { noFormula } from "../../../../lib/csv-safe";
 
 // pipeArr field index order, fixed by the packer: 0=rho, 1=u, 2=p, 3=T.
 const RHO = 0;
@@ -12,7 +13,8 @@ const U = 1;
 const P = 2;
 const T = 3;
 
-function csvCell(s: string): string {
+function csvCell(cell: string): string {
+  const s = noFormula(cell);
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }

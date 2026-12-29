@@ -12,6 +12,7 @@ import { sampleAt } from "../lib/sample-at";
 import { useResizeObserver } from "../lib/use-resize-observer";
 
 import { tc, tca } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 export interface StripChartChannel {
   id: string;
   color: string;
@@ -277,10 +278,12 @@ export function StripChartRender(props: WidgetRenderProps<StripChartConfig>) {
     if (!lapSelectionEmitter) return;
     return lapSelectionEmitter.subscribe((s) => setLiveSelection(s));
   }, [lapSelectionEmitter]);
-  // Stable key representing the set of visible session ids. Used as a memo
+  // Stable key representing the visible sessions and their data. Used as a memo
   // dep instead of the `visible` array so identity changes on the array object
   // (which happen every parent render) don't defeat memoization.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  const visibleKey = sessionsKey(visible);
+  // Only what the chart itself is built from: new data must not rebuild it (M14).
+  const seriesKey = JSON.stringify(visible.map((v) => [v.id, v.color]));
 
   // For distance mode, look up speed channels per session via lap config or
   // well-known fallbacks. Captured here so buildDistanceData stays pure.
@@ -292,7 +295,7 @@ export function StripChartRender(props: WidgetRenderProps<StripChartConfig>) {
     }
     return m;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [xMode, visibleIdsKey]);
+  }, [xMode, visibleKey]);
   void speedToMs;  // keep import alive — used at the lib boundary
 
   // Stable refs for values that pointer handlers need but should NOT trigger a
@@ -325,12 +328,12 @@ export function StripChartRender(props: WidgetRenderProps<StripChartConfig>) {
     const emptyReason = (buildResult as { emptyReason?: string }).emptyReason;
     return { data, seriesMeta, emptyReason };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [xMode, config.channels, visibleIdsKey, liveSelectionKey, speedByOverlay, slice]);
+  }, [xMode, config.channels, visibleKey, liveSelectionKey, speedByOverlay, slice]);
 
   // Effect 1: create / destroy the uPlot instance. Deps are limited to things
   // that *structurally* require a new uPlot: the config (channels + ranges +
   // xMode) and the series count (which depends on seriesMeta length, which is
-  // really driven by overlay+channel count, captured by visibleIdsKey).
+  // really driven by overlay+channel count, captured by seriesKey).
   //
   // The data itself is NOT in this dep list — Effect 2 below pushes data via
   // u.setData so the existing instance is preserved across data changes.
@@ -646,7 +649,7 @@ export function StripChartRender(props: WidgetRenderProps<StripChartConfig>) {
     // setData. The deps below are the things that genuinely require a fresh
     // uPlot (configuration that uPlot can't mutate post-construction).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config, xMode, isMulti, seriesCount, visibleIdsKey]);
+  }, [config, xMode, isMulti, seriesCount, seriesKey]);
 
   // Effect 2: push data to the existing uPlot instance. Runs whenever the
   // aligned data changes but the plot's structural config does not.
@@ -811,11 +814,11 @@ export function StripChartRender(props: WidgetRenderProps<StripChartConfig>) {
     };
     seed(cursorEmitter.get());
     return cursorEmitter.subscribe(seed);
-    // visibleIdsKey + channels stringified deps below — visible[] identity
-    // changes per parent render but its session-id set is what we actually
-    // care about.
+    // visibleKey + channels stringified deps below — visible[] identity
+    // changes per parent render but its content is what we actually care
+    // about.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cursorEmitter, visibleIdsKey, JSON.stringify(config.channels.map((c) => c.id))]);
+  }, [cursorEmitter, visibleKey, JSON.stringify(config.channels.map((c) => c.id))]);
 
   return (
     <div ref={containerRef} className="relative w-full h-full bg-helios-panel">

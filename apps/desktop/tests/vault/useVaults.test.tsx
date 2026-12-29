@@ -3,7 +3,7 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useVaults, notifyVaultsChanged, FOCUS_MIN_MS, RETRY_MS } from "../../src/modules/vault/data/useVaults";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 function mockClient(rows: any[], error: any = null): SupabaseClient {
   return {

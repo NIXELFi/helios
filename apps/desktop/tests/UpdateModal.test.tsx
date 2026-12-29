@@ -95,7 +95,7 @@ describe("<UpdateModal>", () => {
   it("Tab from the last focusable wraps to the first (focus-trap, S8)", () => {
     setup(availableState);
     const buttons = screen.getAllByRole("button");
-    const last = buttons[buttons.length - 1];
+    const last = buttons[buttons.length - 1]!;
     last.focus();
     expect(last).toHaveFocus();
     fireEvent.keyDown(window, { key: "Tab" });

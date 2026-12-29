@@ -3,6 +3,7 @@ import { formatLapTime } from "@helios/lib";
 import type { Lap } from "@helios/lib";
 import type { WidgetRenderProps, OverlaySession } from "../types";
 import { WidgetEmpty } from "../lib/widget-empty";
+import { sessionsKey } from "../lib/sessions-key";
 
 export interface TimeReportConfig {
   /** Show one block per visible session vs only the primary. */
@@ -80,13 +81,9 @@ export function TimeReportRender(props: WidgetRenderProps<TimeReportConfig>) {
   const { config, overlays } = props;
   const visible = overlays && overlays.length > 0 ? overlays : [];
 
-  // Stable key: only session ids + config drive the report content. The
-  // `visible` array identity changes every parent render, so listing it as a
-  // dep defeated the memo entirely and re-ran every summary on every render.
-  // Same trade-off channel-report accepts: a session's laps are re-derived into
-  // a new session object (hence a new id-bearing entry) when detection changes,
-  // so ids are a sufficient proxy for the lap content behind them.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  // The `visible` array identity changes every parent render, so listing it as
+  // a dep defeated the memo entirely and re-ran every summary on every render.
+  const visibleKey = sessionsKey(visible);
 
   const blocks = useMemo(() => {
     const out: { session: OverlaySession; rows: { lap: Lap; fullIdx: number }[];
@@ -116,7 +113,7 @@ export function TimeReportRender(props: WidgetRenderProps<TimeReportConfig>) {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, config]);
+  }, [visibleKey, config]);
 
   if (blocks.length === 0 || blocks.every((b) => b.rows.length === 0)) {
     return (

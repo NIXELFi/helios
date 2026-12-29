@@ -6,6 +6,7 @@ import { useResizeObserver } from "../lib/use-resize-observer";
 
 import { tc } from "@helios/ui";
 import { histogramBins, lowerBoundUs } from "./bins";
+import { sessionsKey } from "../lib/sessions-key";
 export interface HistogramConfig {
   channelId: string;
   bins: number;
@@ -29,7 +30,7 @@ export function HistogramRender(props: WidgetRenderProps<HistogramConfig>) {
     : [{ id: "primary", label: "primary", color: config.color, slice, range: timeRange, isPrimary: true }];
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { drawRef.current(); }, [slice, config, JSON.stringify(visible.map((v) => v.id))]);
+  useEffect(() => { drawRef.current(); }, [slice, config, sessionsKey(visible)]);
 
   // Re-bin whenever the global zoom range changes (drag-zoom on a strip
   // chart, double-click reset, etc.). Read via ref so we don't have to

@@ -3,7 +3,7 @@ import { renderHook, act } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useDownloadVersion, downloadVersionOnce } from "../../src/modules/vault/data/useDownloadVersion";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 // Several retry tests below exercise REAL exponential-backoff sleeps (500·2^n,
 // ~1.5s total for the give-up case). On heavily-loaded Windows CI runners the
@@ -59,7 +59,7 @@ function sequencedClient(seq: Array<{ data: any; error: any }>): {
   return { client, downloadFn };
 }
 
-function makeBlob(bytes: Uint8Array): Blob {
+function makeBlob(bytes: Uint8Array<ArrayBuffer>): Blob {
   const blob = new Blob([bytes]);
   if (!blob.arrayBuffer) (blob as any).arrayBuffer = async () => bytes.buffer;
   return blob;
@@ -87,7 +87,7 @@ describe("useDownloadVersion", () => {
     vi.mocked(fs.rename).mockResolvedValue(undefined);
     vi.mocked(fs.writeFile).mockResolvedValue(undefined);
     vi.mocked(fsReadonly.setReadonly).mockClear();
-    vi.mocked(fsReadonly.setReadonly).mockResolvedValue(undefined);
+    vi.mocked(fsReadonly.setReadonly).mockResolvedValue(true);
     vi.mocked(fs.remove).mockResolvedValue(undefined);
     // Pin crypto.randomUUID so the unique temp path is deterministic in tests.
     vi.spyOn(crypto, "randomUUID").mockReturnValue(FIXED_UUID);

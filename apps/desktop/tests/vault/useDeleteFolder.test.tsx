@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useDeleteFolder } from "../../src/modules/vault/data/useDeleteFolder";
 import { useRestoreFolder } from "../../src/modules/vault/data/useRestoreFolder";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let capturedArgs: any = null;
 

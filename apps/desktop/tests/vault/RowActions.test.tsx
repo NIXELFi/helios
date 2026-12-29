@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupabaseAuthProvider, useUser } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { CheckInButton, CheckOutButton, CancelButton } from "../../src/modules/vault/components/RowActions";
 import { flipSwReadonly } from "../../src/modules/vault/data/fs-readonly";
 

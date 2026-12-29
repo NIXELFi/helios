@@ -610,7 +610,8 @@ export interface AttentionOptions {
 }
 
 function wholeDaysBetween(from: Date, to: Date): number {
-  return Math.max(0, Math.floor((atLocalMidnight(to).getTime() - atLocalMidnight(from).getTime()) / MS_PER_DAY));
+  // Rounded: there are 23 or 25 hours in the day the clocks change.
+  return Math.max(0, Math.round((atLocalMidnight(to).getTime() - atLocalMidnight(from).getTime()) / MS_PER_DAY));
 }
 
 /**

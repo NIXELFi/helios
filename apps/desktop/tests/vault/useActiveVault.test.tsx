@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import { useActiveVault } from "../../src/modules/vault/data/useActiveVault";
 
 function clientWith(vaults: Array<{ id: string; name: string; created_at: string }>): SupabaseClient {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import type { ReactNode } from "react";
 import { useFileProperties } from "../../src/modules/vault/data/useFileProperties";
 
@@ -25,6 +25,13 @@ const ver = (over: any = {}) => ({
   comment: null, parent_version_id: null, revision: null, properties: null, created_at: "x", ...over,
 });
 
+/** A copy on disk with one property and this hash (null: hashing it fails). */
+const onDisk = (sha: string | null) => invokeMock.mockImplementation(async (cmd: string) => {
+  if (cmd !== "file_sha256") return [{ name: "Material", value: "Steel" }];
+  if (sha === null) throw new Error("read failed");
+  return sha;
+});
+
 describe("useFileProperties", () => {
   beforeEach(() => { invokeMock.mockReset(); rpcCalls = []; });
 
@@ -37,11 +44,20 @@ describe("useFileProperties", () => {
   });
 
   it("parses the LOCAL copy when present and best-effort caches", async () => {
-    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    onDisk("SHA1");
     const { result } = renderHook(() => useFileProperties(ver() as any, "/v/p.sldprt", "p.sldprt"), { wrapper: wrap });
     await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
     expect(invokeMock).toHaveBeenCalledWith("parse_sw_properties", { path: "/v/p.sldprt" });
-    expect(rpcCalls.some((c) => c.name === "pdm_set_version_properties")).toBe(true);
+    await waitFor(() => expect(rpcCalls.some((c) => c.name === "pdm_set_version_properties")).toBe(true));
+  });
+
+  it.each([["has edits not checked in", "sha2"], ["cannot be read again", null]])("shows but does not store the properties of a copy that %s", async (_why, sha) => {
+    onDisk(sha);
+    const { result } = renderHook(() => useFileProperties(ver() as any, "/v/p.sldprt", "p.sldprt"), { wrapper: wrap });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("file_sha256", { path: "/v/p.sldprt" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rpcCalls).toHaveLength(0);
   });
 
   it("reports notDownloaded (NO download) when the file isn't on disk and nothing is cached", async () => {
@@ -57,6 +73,24 @@ describe("useFileProperties", () => {
     const { result } = renderHook(() => useFileProperties(ver() as any, null, "p.sldprt"), { wrapper: wrap });
     await waitFor(() => expect(result.current.notDownloaded).toBe(true));
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("reads the file once its copy arrives, with the same version selected", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("read failed: no such file"));
+    const { result, rerender } = renderHook((p: { path: string | null; here: boolean }) => useFileProperties(ver() as any, p.path, "p.sldprt", p.here), { wrapper: wrap, initialProps: { path: "/v/p.sldprt", here: false } });
+    await waitFor(() => expect(result.current.notDownloaded).toBe(true));
+    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    rerender({ path: "/v/p.sldprt", here: true });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
+    expect(result.current.notDownloaded).toBe(false);
+  });
+
+  it("the same when there was no path before", async () => {
+    const { result, rerender } = renderHook((p: { path: string | null }) => useFileProperties(ver() as any, p.path, "p.sldprt"), { wrapper: wrap, initialProps: { path: null } as { path: string | null } });
+    await waitFor(() => expect(result.current.notDownloaded).toBe(true));
+    invokeMock.mockResolvedValue([{ name: "Material", value: "Steel" }]);
+    rerender({ path: "/v/p.sldprt" });
+    await waitFor(() => expect(result.current.props).toEqual([{ name: "Material", value: "Steel" }]));
   });
 
   it("skips non-SolidWorks files (no parse)", async () => {

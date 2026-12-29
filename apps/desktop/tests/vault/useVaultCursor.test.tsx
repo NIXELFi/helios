@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useVaultCursor } from "../../src/modules/vault/data/useVaultCursor";
 import type { VaultCursor } from "../../src/modules/vault/data/vault-cursor";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 /** Client whose vault_cursor RPC returns whatever the test currently wants,
  *  per vault id. `calls` counts probes so a disabled hook can be proven idle. */

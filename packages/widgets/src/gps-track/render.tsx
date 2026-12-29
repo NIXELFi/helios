@@ -8,6 +8,7 @@ import { useResizeObserver } from "../lib/use-resize-observer";
 import { detectTrackLabels, SENSITIVITY_PRESETS, type Sensitivity, type TrackLabel } from "./turns";
 
 import { tc, tca } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 /** maplibre-gl (plus its stylesheet) is ~780 KB minified — bigger than the
  *  rest of the widget package put together — and only the `basemap !== "none"`
  *  modes ever touch it. Loading it statically put all of it in the app's main
@@ -222,7 +223,7 @@ export function GpsTrackRender(props: WidgetRenderProps<GpsTrackConfig>) {
   useEffect(() => {
     fitBoundsToData();
     drawRef.current();
-  }, [slice, config, JSON.stringify(visible.map((v) => v.id))]);
+  }, [slice, config, sessionsKey(visible)]);
 
   // Resize: maplibre needs an explicit `resize()` and so does our canvas.
   const onResize = useCallback(() => {

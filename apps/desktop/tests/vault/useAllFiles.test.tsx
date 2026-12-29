@@ -3,7 +3,7 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useAllFiles } from "../../src/modules/vault/data/useAllFiles";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 const FILES = [
   { id: "fi1", vault_id: "v1", folder_id: null, name: "root.sldprt", latest_version_id: null, created_at: "x" },
@@ -101,8 +101,8 @@ describe("useAllFiles", () => {
     const { result } = renderHook(() => useAllFiles("v1"), { wrapper: wrap(c) });
     await waitFor(() => expect(result.current.data).not.toBeNull());
     expect(result.current.data).toHaveLength(2);
-    expect(result.current.data![0].id).toBe("fi1");
-    expect(result.current.data![1].id).toBe("fi2");
+    expect(result.current.data![0]!.id).toBe("fi1");
+    expect(result.current.data![1]!.id).toBe("fi2");
     expect(result.current.error).toBeNull();
   });
 

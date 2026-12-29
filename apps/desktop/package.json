@@ -13,7 +13,7 @@
     "build:win": "pnpm build:addin && pnpm build:shell && pnpm build:swhelper && pnpm tauri build",
     "vite:dev": "vite",
     "vite:build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },

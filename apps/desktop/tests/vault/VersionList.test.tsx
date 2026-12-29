@@ -37,9 +37,9 @@ describe("<VersionList>", () => {
     expect(rows.length).toBe(versions.length);
     // Native buttons are inherently keyboard-operable (Enter/Space → click);
     // assert they're real <button> elements with a type, not clickable divs.
-    expect(rows[0].tagName).toBe("BUTTON");
+    expect(rows[0]!.tagName).toBe("BUTTON");
     expect(rows[0]).toHaveAttribute("type", "button");
-    fireEvent.click(rows[0]);
+    fireEvent.click(rows[0]!);
     expect(onSelect).toHaveBeenCalledWith("v3");
   });
 

@@ -3,7 +3,7 @@ import { computeCriticalPath } from "@helios/pm-ui";
 
 // Minimal task/dep builders — computeCriticalPath only reads id + estimate_days
 // + the scheduled dates.
-type T = { id: string; estimate_days?: number | null; start_date?: string | null; due_date?: string | null };
+type T = { id: string; estimate_days: number | null; start_date: string | null; due_date: string | null };
 const t = (
   id: string,
   estimate_days: number | null = null,

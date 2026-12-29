@@ -3,7 +3,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useIsAdmin } from "../../src/modules/vault/data/useIsAdmin";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 function mockClient(session: any, rpcResult: any): SupabaseClient {
   return {

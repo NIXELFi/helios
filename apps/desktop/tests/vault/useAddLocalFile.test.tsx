@@ -5,7 +5,7 @@ import { useAddLocalFile } from "../../src/modules/vault/data/useAddLocalFile";
 import { subscribeLockChanges } from "../../src/modules/vault/data/lock-events";
 import { readFile } from "@tauri-apps/plugin-fs";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   readFile: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
@@ -303,16 +303,16 @@ describe("useAddLocalFile", () => {
     await waitFor(() => expect(result.current.hook.loading).toBe(false));
 
     expect(rpcCalls).toHaveLength(1);
-    expect(rpcCalls[0].name).toBe("pdm_add_and_lock");
-    expect(rpcCalls[0].args).toMatchObject({
+    expect(rpcCalls[0]!.name).toBe("pdm_add_and_lock");
+    expect(rpcCalls[0]!.args).toMatchObject({
       p_vault_id: "v1",
       p_folder_id: null,
       p_name: "part.sldprt",
       p_size: 3,
     });
-    expect(typeof rpcCalls[0].args.p_sha256).toBe("string");
-    expect(rpcCalls[0].args.p_sha256.length).toBe(64);
-    expect(typeof rpcCalls[0].args.p_comment).toBe("string");
+    expect(typeof rpcCalls[0]!.args.p_sha256).toBe("string");
+    expect(rpcCalls[0]!.args.p_sha256.length).toBe(64);
+    expect(typeof rpcCalls[0]!.args.p_comment).toBe("string");
   });
 
   it("surfaces RPC error and returns ok:false", async () => {
@@ -610,8 +610,8 @@ describe("useAddLocalFile", () => {
     await waitFor(() => expect(result.current.hook.loading).toBe(false));
 
     expect(rpcCalls).toHaveLength(1);
-    expect(rpcCalls[0].args.p_sha256).toBe(SCAN_SHA);
-    expect(rpcCalls[0].args.p_size).toBe(localFileRoot.sizeBytes);
+    expect(rpcCalls[0]!.args.p_sha256).toBe(SCAN_SHA);
+    expect(rpcCalls[0]!.args.p_size).toBe(localFileRoot.sizeBytes);
     expect(readFileMock).not.toHaveBeenCalled();
   });
 

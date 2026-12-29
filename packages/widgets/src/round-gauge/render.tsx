@@ -30,16 +30,14 @@ export function RoundGaugeRender(props: WidgetRenderProps<RoundGaugeConfig>) {
   drawRef.current = draw;  // updated every render so async callbacks see the latest closure
 
   useEffect(() => {
-    const off = cursorEmitter.subscribe((t) => {
+    const show = (t: number) => {
       valueRef.current = sampleAt(slice, config.channelId, t);
       drawRef.current();
-    });
-    return off;
+    };
+    // Another channel, run or data: its value now, not once the cursor moves.
+    show(cursorEmitter.get());
+    return cursorEmitter.subscribe(show);
   }, [slice, config, cursorEmitter]);
-
-  useEffect(() => {
-    drawRef.current();
-  }, [config]);
 
   const onResize = useCallback(() => { drawRef.current(); }, []);
   useResizeObserver(canvasRef, onResize);

@@ -333,6 +333,7 @@ function FileDetailLoader({
               folderId={folderId}
               vaultRoot={vaultRoot}
               folders={folders}
+              here={!!localFile}
             />
             <ReferencesPanel versionId={data[0]?.id ?? null} fileId={fileId} />
           </>

@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useFolders } from "../../src/modules/vault/data/useFolders";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 function mockClient(
   filterAssertion: (col: string, val: any) => void,

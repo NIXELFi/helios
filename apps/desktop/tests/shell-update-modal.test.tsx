@@ -12,10 +12,11 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: () => Promise.resolve("3.7.0
 
 // ── Controllable updater mock ─────────────────────────────────────────────
 // A module-level store the test drives; each mounted useUpdater subscribes so
-// state changes re-render the Shell. recheck/installAndRelaunch are spies.
+// state changes re-render the Shell. the functions are spies.
 let updaterState: UpdaterState = { kind: "checking" };
 const subscribers = new Set<(s: UpdaterState) => void>();
 const recheck = vi.fn();
+const backgroundCheck = vi.fn();
 const installAndRelaunch = vi.fn(() => Promise.resolve());
 
 function setUpdaterState(s: UpdaterState) {
@@ -32,7 +33,7 @@ vi.mock("../src/lib/use-updater", () => ({
       subscribers.add(setS);
       return () => { subscribers.delete(setS); };
     }, []);
-    return { state: s, recheck, installAndRelaunch };
+    return { state: s, recheck, backgroundCheck, installAndRelaunch };
   },
 }));
 

@@ -4,7 +4,7 @@ import { SupabaseAuthProvider } from "@helios/auth";
 import { useCheckIn } from "../../src/modules/vault/data/useCheckIn";
 import { subscribeLockChanges } from "../../src/modules/vault/data/lock-events";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 const VERSION_ROW = {
   id: "v1",

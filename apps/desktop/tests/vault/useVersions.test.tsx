@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
 import { useVersions } from "../../src/modules/vault/data/useVersions";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 let observed: any = null;
 let rangeCalls: Array<{ from: number; to: number }> = [];

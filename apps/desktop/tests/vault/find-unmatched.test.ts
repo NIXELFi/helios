@@ -23,7 +23,7 @@ describe("findUnmatchedLocal", () => {
   it("returns only unmatched local files when some have no vault entry", () => {
     const result = findUnmatchedLocal(vaultFiles as any, [localFrame, localBracket, localNew], folders as any);
     expect(result).toHaveLength(1);
-    expect(result[0].relativePath).toBe("new-part.sldprt");
+    expect(result[0]!.relativePath).toBe("new-part.sldprt");
   });
 
   it("returns empty when local list is empty", () => {

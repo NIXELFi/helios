@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { SupabaseAuthProvider } from "@helios/auth";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 import type { ReactNode } from "react";
 import { useContains, useWhereUsed } from "../../src/modules/vault/data/useReferences";
 
@@ -46,16 +46,16 @@ describe("useContains", () => {
     const files = [{ id: "cf1", name: "frame.sldprt" }];
     const { result } = renderHook(() => useContains("pv" as any), { wrapper: wrap(mockClient({ refs, files })) });
     await waitFor(() => expect(result.current.data?.length).toBe(1));
-    expect(result.current.data?.[0].childName).toBe("frame.sldprt");
-    expect(result.current.data?.[0].resolved).toBe(true);
+    expect(result.current.data?.[0]?.childName).toBe("frame.sldprt");
+    expect(result.current.data?.[0]?.resolved).toBe(true);
   });
 
   it("marks an unresolved hint and falls back to its basename", async () => {
     const refs = [{ parent_version_id: "pv", child_path_hint: "..\\ghost.sldprt", child_file_id: null, child_version_id: null }];
     const { result } = renderHook(() => useContains("pv" as any), { wrapper: wrap(mockClient({ refs })) });
     await waitFor(() => expect(result.current.data?.length).toBe(1));
-    expect(result.current.data?.[0].resolved).toBe(false);
-    expect(result.current.data?.[0].childName).toBe("ghost.sldprt");
+    expect(result.current.data?.[0]?.resolved).toBe(false);
+    expect(result.current.data?.[0]?.childName).toBe("ghost.sldprt");
   });
 
   it("returns null when no version is selected", () => {
@@ -68,8 +68,8 @@ describe("useContains", () => {
     const files = [{ id: "cf1", name: "frame.sldprt", deleted_at: "2026-06-09T00:00:00Z" }];
     const { result } = renderHook(() => useContains("pv" as any), { wrapper: wrap(mockClient({ refs, files })) });
     await waitFor(() => expect(result.current.data?.length).toBe(1));
-    expect(result.current.data?.[0].resolved).toBe(false);
-    expect(result.current.data?.[0].childName).toBe("frame.sldprt");
+    expect(result.current.data?.[0]?.resolved).toBe(false);
+    expect(result.current.data?.[0]?.childName).toBe("frame.sldprt");
   });
 });
 
@@ -81,7 +81,7 @@ describe("useWhereUsed", () => {
     const files = [{ id: "pf1", name: "asm.sldasm", latest_version_id: "pv1" }];
     const { result } = renderHook(() => useWhereUsed("cf1" as any), { wrapper: wrap(mockClient({ refs, versions, files })) });
     await waitFor(() => expect(result.current.data?.length).toBe(1));
-    expect(result.current.data?.[0].parentName).toBe("asm.sldasm");
+    expect(result.current.data?.[0]?.parentName).toBe("asm.sldasm");
   });
 
   it("excludes a parent that referenced the file only in an OLD (non-head) version", async () => {
@@ -114,6 +114,6 @@ describe("useWhereUsed", () => {
     ];
     const { result } = renderHook(() => useWhereUsed("cf1" as any), { wrapper: wrap(mockClient({ refs, versions, files })) });
     await waitFor(() => expect(result.current.data?.length).toBe(1));
-    expect(result.current.data?.[0].parentName).toBe("live.sldasm");
+    expect(result.current.data?.[0]?.parentName).toBe("live.sldasm");
   });
 });

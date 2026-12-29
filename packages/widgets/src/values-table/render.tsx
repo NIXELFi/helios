@@ -9,6 +9,7 @@ import {
 } from "./compute";
 
 import { tc } from "@helios/ui";
+import { sessionsKey } from "../lib/sessions-key";
 export interface ValuesTableConfig {
   /** Channels to show, one row per entry, in this order. */
   channelIds: string[];
@@ -69,9 +70,8 @@ export function ValuesTableRender(props: WidgetRenderProps<ValuesTableConfig>) {
     return viewState.subscribe(apply);
   }, [viewState]);
 
-  // Stable session-set key (channel-report convention): slice identities churn
-  // on every parent render but their content only changes with the id set.
-  const visibleIdsKey = JSON.stringify(visible.map((v) => v.id));
+  // Stable session-set key (channel-report convention).
+  const visibleKey = sessionsKey(visible);
 
   // Primary-session stats over the zoom window (full extent when unzoomed).
   // Keyed on session set + zoom + config — NOT on cursor ticks.
@@ -85,7 +85,7 @@ export function ValuesTableRender(props: WidgetRenderProps<ValuesTableConfig>) {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIdsKey, zoomWindow, config]);
+  }, [visibleKey, zoomWindow, config]);
 
   if (config.channelIds.length === 0) {
     return (

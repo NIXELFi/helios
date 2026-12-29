@@ -11,7 +11,7 @@ import {
   vaultEventSubscriberCount,
 } from "../../src/modules/vault/data/vault-events";
 import type { ReactNode } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@helios/auth";
 
 /** Build a fake Supabase client whose .channel() returns a chainable mock. The
  *  mock captures every .on() registration so tests can fire the corresponding

@@ -32,7 +32,10 @@ const SUBTEAMS: Subteam[] = [
 ] as unknown as Subteam[];
 
 function isoDaysAgo(n: number): string {
-  return new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+  // Calendar days: across a clock change, n times 24 hours is another day near midnight.
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString();
 }
 
 let seq = 0;
@@ -384,9 +387,9 @@ describe("ProductivityViewClient", () => {
   });
 
   it("draws the store's milestones as diamonds on the Weeks strip and names the next one", async () => {
-    const inRange = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const inRange = new Date(isoDaysAgo(3));
     const inRangeKey = `${inRange.getFullYear()}-${String(inRange.getMonth() + 1).padStart(2, "0")}-${String(inRange.getDate()).padStart(2, "0")}`;
-    const later = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000);
+    const later = new Date(isoDaysAgo(-40));
     const laterKey = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
     usePmStore.setState({
       milestones: [

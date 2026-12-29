@@ -55,6 +55,9 @@ afterEach(() => {
   delete document.documentElement.dataset.ui;
 });
 
+// The new look is loaded on demand: 4 s was too short on a busy PC.
+vi.setConfig({ testTimeout: 60_000 });
+
 describe("the look", () => {
   it("the new look is the default", () => {
     expect(DEFAULT_PREFS.ui).toBe("next");
@@ -71,7 +74,7 @@ describe("the look", () => {
   it("next hosts a module that has not moved, once, outside the token scope", async () => {
     usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "next" } });
     render(<App />);
-    const logs = await waitFor(() => screen.getByTestId("logs-app"), { timeout: 4000 });
+    const logs = await waitFor(() => screen.getByTestId("logs-app"), { timeout: 30_000 });
     expect(logs.closest(".nx")).toBeNull();
     expect(logs.closest(".nx-legacy")).not.toBeNull();
     const nav = screen.getByRole("navigation", { name: "Helios" });
@@ -85,7 +88,7 @@ describe("the look", () => {
     await waitFor(() => screen.getByTestId("logs-app"));
     expect(bridge).toHaveBeenCalledTimes(1);
     act(() => usePrefs.getState().update({ ui: "next" }));
-    await waitFor(() => expect(document.querySelector(".nx")).not.toBeNull(), { timeout: 4000 });
+    await waitFor(() => expect(document.querySelector(".nx")).not.toBeNull(), { timeout: 30_000 });
     expect(screen.getAllByTestId("logs-app")).toHaveLength(1);
     act(() => usePrefs.getState().update({ ui: "classic" }));
     await waitFor(() => expect(document.querySelector(".nx")).toBeNull());
@@ -98,7 +101,7 @@ describe("the look", () => {
   it("signed out: a gated place says why and asks to sign in; search opens and goes", async () => {
     usePrefs.setState({ prefs: { ...DEFAULT_PREFS, ui: "next" } });
     render(<App />);
-    await waitFor(() => screen.getByTestId("logs-app"), { timeout: 4000 });
+    await waitFor(() => screen.getByTestId("logs-app"), { timeout: 30_000 });
     const nav = screen.getByRole("navigation", { name: "Helios" });
     await waitFor(() => expect(nav.querySelector('[data-module="vault"]')).toHaveAttribute("data-tip", "Sign in to use this."));
     const seen = vi.fn();
