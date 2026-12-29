@@ -18,7 +18,7 @@ The product has two parts:
 
 The 56-px rail on the left of the window switches between them. Most users live in **Logs**; **Vault** is how a session file gets from the laptop that ran the logger to everyone else on the team.
 
-> Helios ships with a few sample CSVs in the sidebar so the app isn't empty on first launch — but the moment you have your own data, drag it onto the window or use **⌘O** / **＋** in the sidebar. The samples are scaffolding, not the point.
+> Helios comes without any log files, so Logs is empty the first time you open it. Drag your own CSV onto the window, or use **⌘O** / **＋** in the sidebar.
 
 ## Typical workflows
 
