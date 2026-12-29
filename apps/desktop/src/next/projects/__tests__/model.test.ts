@@ -4,7 +4,7 @@ import { chainOf, dayNumber, findCycle, ghostCascade, isViolated, spineOf, taskS
 import { buildNewTask } from "@pm/lib/newTask";
 import { moveEnd, occurrences } from "../model/calendar";
 import { nameList, reachedBy, sees } from "../model/people";
-import { whyNotDelete, whyNotEdit, type Rights } from "../model/rules";
+import { whyNotDelete, whyNotEdit, whyNotMilestone, type Rights } from "../model/rules";
 import { NO_FILTER, countTasks, crossings, groupTasks, inSentence, isBadDate, isFiltering, isLate, isMine, loadByPerson, passesFilter, taskOrder } from "../model/tasks";
 import { barFor, monday, pack, routeEdge, spanOf, stepScale } from "../model/timeline";
 import { heldChanges } from "../held";
@@ -149,6 +149,11 @@ describe("gates", () => {
     expect([r("admin"), r("lead"), r("engineer"), r("viewer"), r(null)].map((x) => whyNotEdit(x) === null)).toEqual([true, true, true, false, false]);
     expect([r("admin"), r("lead"), r("engineer"), r("engineer", ["pm.grant_subteam_roles"]), r("viewer")].map((x) => whyNotDelete(x, chain[1]!) === null)).toEqual([true, true, false, true, false]);
     expect(whyNotEdit(r("viewer"))).toContain("viewer");
+  });
+  test("milestones: admins and every lead, also of one subteam", () => {
+    expect([r("admin"), r("lead"), r("engineer", ["pm.grant_subteam_roles"]), r("engineer"), r("viewer"), r(null)].map((x) => whyNotMilestone(x) === null)).toEqual([true, true, true, false, false, false]);
+    expect(whyNotMilestone(r("engineer"))).toBe("Leads and admins set milestones.");
+    expect(whyNotMilestone({ ...r("engineer"), checking: true })).toBe("Checking what you can do.");
   });
 });
 

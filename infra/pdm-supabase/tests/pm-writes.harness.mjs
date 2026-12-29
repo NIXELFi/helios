@@ -1,4 +1,4 @@
-// Who may write what in PM (20261229000000), on the whole schema in PGlite. The same
+// Who may write what in PM (20261229000000, milestones 20261229030000), on the whole schema in PGlite. The same
 // people and answers as pm-writes.test.ts, which CI runs against a real stack. Run it
 // as full-schema.mjs says; UPTO=20261222000500 shows it before the migration.
 import { readFileSync } from "node:fs";

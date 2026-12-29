@@ -1,6 +1,6 @@
 [
   {"name": "Org & Access executive", "org": "executive", "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
-  {"name": "Org & Access lead of a subteam", "org": "lead", "subteam": true, "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
+  {"name": "Org & Access lead of a subteam", "org": "lead", "subteam": true, "writes": ["milestones", "pages", "blocks", "vendors", "calendar_events"], "comments": true},
   {"name": "Org & Access engineer", "org": "engineer", "subteam": true, "writes": ["pages", "blocks", "vendors", "calendar_events"], "comments": true},
   {"name": "Org & Access viewer", "org": "viewer", "subteam": true, "writes": [], "comments": true},
   {"name": "Org & Access finance team, who only reads PM", "org": "finance_team", "writes": [], "comments": true},
