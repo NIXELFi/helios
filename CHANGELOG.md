@@ -29,6 +29,7 @@ follow [semver](https://semver.org/).
 
 ### Fixed
 - **Projects: people added in Admin can comment, and engineers and leads can add events.** Those saves were refused for anybody whose access came only from Admin, although the buttons were there. Presidents, chief engineers and other officers added there can also set milestones.
+- The help pages no longer say that Helios comes with sample logs. Logs starts empty, and the pages now say how to open your first file.
 
 ## [6.14.0] - 2026-12-29
 

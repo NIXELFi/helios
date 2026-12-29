@@ -13,13 +13,15 @@
     "test:watch": "vitest",
     "bootstrap:admin": "tsx scripts/bootstrap-admin.ts",
     "typecheck": "tsc --noEmit",
-    "test:structure": "vitest run --config vitest.structure.config.ts"
+    "test:structure": "vitest run --config vitest.structure.config.ts",
+    "test:schema": "node tests/agora-money.harness.mjs && node tests/leftover-receipts.harness.mjs && node tests/ref-quantity.harness.mjs && node tests/vault-folders.harness.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.6",
     "@types/node": "^25.6.0",
     "@types/ws": "^8.18.1",
     "tsx": "^4.19.0",

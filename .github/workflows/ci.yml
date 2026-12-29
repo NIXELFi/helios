@@ -4,9 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  # By hand, for a release tag whose commit has no run (scripts/wait-for-ci.mjs).
+  workflow_dispatch:
 
 concurrency:
-  # Cancel superseded PR runs; for main pushes, group by sha so each push runs.
+  # Cancel superseded PR runs only. Every other run is a group of its own, so a
+  # later push to main never cancels the run a release is waiting for.
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -152,3 +155,51 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --workspace --locked
+
+  cargo-test-windows:
+    # Everyone on the team runs the Windows app, and its Windows-only code (drag
+    # out to SolidWorks, the dialogs, the injector) is compiled out of the Linux
+    # job above. v6.8.0 and v6.9.0 were tagged before anybody saw their tests fail
+    # on Windows: one test binary did not even start. Same command as release.yml.
+    name: Rust tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          # About 1 GB each, and the repo's 10 GB of cache is full: only main
+          # saves one, which every PR can read.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Run Rust tests
+        run: cargo test --workspace --locked
+
+  database-scripts:
+    # Every migration, then the rules on top of them, in an in-process Postgres
+    # (PGlite). No Docker and no Supabase stack.
+    name: Database scripts (PGlite)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install JS deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the full-schema scripts
+        run: pnpm --filter @helios/pdm-supabase test:schema

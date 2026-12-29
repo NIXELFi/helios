@@ -21,7 +21,7 @@ Lives on the left at 240 px wide. Collapsible via the `‹` chevron in the heade
 - **Color swatch** — drawn from `SESSION_PALETTE` (8 colors: #FFC627, #4FC3F7, #66BB6A, #EF5350, #BA68C8, #FFB800, #9CCC65, #26A69A). Used as the trace color in every multi-session widget.
 - **Label** — the file's name without extension.
 - **"PRIMARY" badge** — gold pill marking the active primary session. Click any visible row to promote it. There is always exactly one primary.
-- **×** (on hover) — remove. Opens a confirm modal. For user-loaded files, "the file stays on disk; it just leaves this Helios session." For bundled samples, "it will reappear on next launch."
+- **×** (on hover) — remove. Asks first. The file stays on your disk; it only leaves this Helios session.
 - **▶ / ▼ expander** — opens lap detection details: mode, lap count, best lap time, and a **Configure lap detection…** button.
 
 Below an expanded session: the **lap list table**. Each row shows lap #, duration, delta vs best, and three buttons:
@@ -106,7 +106,7 @@ If offline, the pill turns blue and just says "Offline."
 
 ## Loading screen
 
-Shown on every launch while sessions are loaded — both bundled samples (on first run) and any of your own files in the recent-sessions list:
+Shown on launch while the files in your recent-sessions list load:
 
 - Large **HELIOS** wordmark (Orbitron 900, gold).
 - Subtitle "Sun Devil Motorsports · Ground Station".
