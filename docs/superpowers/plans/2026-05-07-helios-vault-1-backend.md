@@ -1,5 +1,9 @@
 # Helios Vault — Plan 1: Backend Foundation
 
+> **Never run `supabase db push` on the live database, whatever this plan says.** Its
+> migration history has drifted, so migrations it already has would run again. How to
+> apply one: [`infra/pdm-supabase/README.md`](../../../infra/pdm-supabase/README.md#production-deploy).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stand up the Supabase Postgres schema, RLS policies, and RPCs that will back Helios Vault. After this plan, an admin can create a vault, an editor can acquire and release a lock, a non-holder cannot insert a version, and an admin can force-unlock — all verifiable by SQL or `supabase-js` against a local Supabase instance.
