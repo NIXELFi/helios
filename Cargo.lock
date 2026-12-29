@@ -825,7 +825,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
- "ulid",
 ]
 
 [[package]]
@@ -2148,7 +2147,6 @@ dependencies = [
  "sha2",
  "svg",
  "tempfile",
- "thiserror 2.0.18",
  "toml 0.8.2",
 ]
 
@@ -2237,7 +2235,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.18",
  "tokio",
 ]
 
@@ -3554,7 +3551,6 @@ dependencies = [
  "cfb 0.10.0",
  "flate2",
  "memchr",
- "pdm-core",
  "png 0.18.1",
  "serde",
  "serde_json",

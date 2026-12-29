@@ -272,6 +272,12 @@ function ChannelFacts({ id, pair }: { id: string; pair: Pair }) {
   const m = run.store.get(id);
   const headers = useMemo(() => run.store.listSourceHeaders(), [run, run.store.revision]);
   const mathAt = useLogs((s) => s.mathChannels.findIndex((x) => x.id === id));
+  const mean = useMemo(() => {
+    if (!c || !pair.main) return null;
+    let sum = 0, n = 0;
+    for (let i = 0; i < c.t.length; i++) { const u = c.t[i]!; if (u < pair.main.startUs || u > pair.main.endUs) continue; const v = c.v[i]!; if (Number.isFinite(v)) { sum += v; n++; } }
+    return n ? sum / n : null;
+  }, [c, pair.main]);
   if (!m && !c) return <Section title={id}><p className="nx-q">Not in this run.</p></Section>;
   const meta = m ?? c!.meta;
   const s = c && pair.main ? stats(c, pair.main.startUs, pair.main.endUs) : null;
@@ -283,12 +289,6 @@ function ChannelFacts({ id, pair }: { id: string; pair: Pair }) {
   const stated = isMath || src.source_units !== undefined;
   const limits = [src.warn !== undefined ? `warn ${fmtValue(src.warn, { decimals: 0 })}` : "", src.alarm !== undefined ? `alarm ${fmtValue(src.alarm, { decimals: 0 })}` : ""].filter(Boolean).join(", ");
   const shown = currentLayout().panes.some((p) => p.kind === "trace" && p.channels.includes(id));
-  const mean = useMemo(() => {
-    if (!c || !pair.main) return null;
-    let sum = 0, n = 0;
-    for (let i = 0; i < c.t.length; i++) { const u = c.t[i]!; if (u < pair.main.startUs || u > pair.main.endUs) continue; const v = c.v[i]!; if (Number.isFinite(v)) { sum += v; n++; } }
-    return n ? sum / n : null;
-  }, [c, pair.main]);
   return (
     <Section title={channelName(meta)} command={shown ? undefined : <Command onClick={() => addPane({ id: paneId(), kind: "trace", channels: [id], h: 84 }, `Added ${channelName(meta)}.`)}>Show it</Command>}>
       <Facts rows={[

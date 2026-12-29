@@ -57,11 +57,11 @@ describe("useVaults", () => {
       (c as any).from = () => ({ select: selects });
       return { c, selects };
     }
-    const five = () => [useVaults(), useVaults(), useVaults(), useVaults(), useVaults()];
+    const useFive = () => [useVaults(), useVaults(), useVaults(), useVaults(), useVaults()];
 
     it("five callers and a focus are one request, and focus asks at most once a minute", async () => {
       const { c, selects } = counting(() => ({ data: ROWS.map((r) => ({ ...r })), error: null }));
-      const { result } = renderHook(five, { wrapper: makeWrapper(c) });
+      const { result } = renderHook(useFive, { wrapper: makeWrapper(c) });
       await waitFor(() => expect(result.current.every((r) => r.data?.length === 1)).toBe(true));
       const afterLoad = selects.mock.calls.length;
       const now = vi.spyOn(Date, "now");

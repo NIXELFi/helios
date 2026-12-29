@@ -22,7 +22,6 @@ toml = { workspace = true }
 clap = { workspace = true }
 sha2 = { workspace = true }
 anyhow = { workspace = true }
-thiserror = { workspace = true }
 rayon = { workspace = true }
 chrono = { workspace = true }
 svg = "0.18"

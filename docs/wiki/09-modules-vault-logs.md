@@ -97,7 +97,7 @@ Vault's data layer is **53 custom hooks** under [`apps/desktop/src/modules/vault
 - `useLocalFolderScan()`, `useAutoSync()`, `useAutoAddDrafts()`, `useDeletedFileReaper()`, `useBridgeSync()` — local sync (download, auto-vaulting, delete propagation, SolidWorks bridge).
 - `useCreateVault()`, `useCreateFolder()`, `useCreateFile()`, `useAddLocalFile()`, `useCheckIn()`, `useDeleteFile()`, `useRestoreFile()`, `useRestoreFolder()` — mutations.
 - `useReferences()` (Contains/Where-Used), `useRecordRefs()`, `useRecordProperties()` — assembly references.
-- `useMyRole()`, `useIsAdmin()`, `useIsOwner()`, `useVaultRole()` (per-vault), `useVaultUsers()`, `useSetUserRole()` — permissions & admin.
+- `useMyRole()`, `useIsAdmin()`, `useVaultRole()` (per-vault), `useVaultUsers()`, `useSetUserRole()` — permissions & admin.
 
 ### Authentication package
 
