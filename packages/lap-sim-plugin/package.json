@@ -1,6 +1,6 @@
 {
   "name": "@helios/lap-sim-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Standalone sandboxed Lap Sim marketplace plugin — versioned independently of Helios.",
